@@ -1,10 +1,11 @@
 """The thin tools for RoboLab's arm, each driven through a real `Executor` over a fake transport.
 
 `FakeArm` keeps the transport's contract (`roboglot_robolab/transport.py`) and has just enough of
-an arm behind it for the tools to be judged by: drives that trail their target by 0.2 s, fingers
-that need 19 steps to close and stop on what is between them, a wall that nothing passes, an
-episode that ends when its time is up, and cameras over a table with one block on it. It raises on
-anything sent after the end, so no test has to remember to look.
+an arm behind it for the tools to be judged by: drives that trail their target by 0.2 s, and in
+`joint` are sent ahead of it where the joints' speeds came along, fingers that need 19 steps to
+close and stop on what is between them, a wall that nothing passes, an episode that ends when its
+time is up, and cameras over a table with one block on it. It raises on anything sent after the end,
+so no test has to remember to look.
 """
 
 from __future__ import annotations
@@ -36,6 +37,8 @@ from roboglot_robolab.transport import EPISODE_OVER, MAX_SEGMENT_STEPS, Seen
 STEP = 1.0 / 15.0
 START = np.array([0.45, 0.0, 0.30])
 """Where the tool point stands when a test begins, fingers straight down and open."""
+START_HIGH = verbs.START["z"]
+"""And how high it stands where the arm begins as the simulator's does."""
 BLOCK = (np.array([0.47, 0.08, 0.0]), np.array([0.53, 0.12, 0.05]))
 """The one thing on the table: its lowest and its highest corner."""
 
@@ -77,6 +80,8 @@ class FakeArm:
     """Why the intent of that number is refused."""
     space: str | None = None
     """An action space, for an arm that says its joints too, by the real chain."""
+    leads: bool = True
+    """Whether a joint that comes with its speed is sent ahead by what it trails."""
     name: str = "fake"
     step_s: float = STEP
 
@@ -98,6 +103,8 @@ class FakeArm:
         self.q = self.joints_at(self.tool, kinematics.START_RAD) if self.space else None
         self.q_sent: np.ndarray | None = None
         """In `joint`, the joints last sent, or the ones of the step being played."""
+        self.q_ahead: np.ndarray | None = None
+        """What the drives are sent for them, where that is not the same."""
         self.let_go = 0
         """How often what was sent last was brought back to where the arm stands."""
 
@@ -119,6 +126,8 @@ class FakeArm:
         self.commanded = target
         share = 1.0 - math.exp(-STEP / 0.2)
         ahead = g.pad_forward(self.closure)
+        if self.q_ahead is not None:
+            target = kinematics.forward(self.q_ahead)
         turn = g.slerp(self.tool[3:], target[3:], share)
         base = self.tool[:3] + share * (target[:3] - self.tool[:3])
         free = g.point_ahead(np.concatenate((base, turn)), ahead)
@@ -147,20 +156,26 @@ class FakeArm:
         self.sent.append(intent)
         steps = intent.params["steps"]
         assert isinstance(steps, int) and 1 <= steps <= MAX_SEGMENT_STEPS
-        joints = [None] * steps
+        joints: list[Any] = [None] * steps
+        speeds: Any = joints
         if intent.kind == "pose":
             self.closed = intent.params["closed"]
             path = g.segment(self.commanded, np.array(intent.params["tool"]), steps)
             if self.space == "joint":
                 joints = self._joints_for(path, intent.params.get("joints"))
+                speeds = self._speeds_for(steps, intent.params)
             else:
-                assert "joints" not in intent.params and intent.params["reckoned"] is True
+                assert not {"joints", "speeds"} & set(intent.params)
+                assert intent.params["reckoned"] is True
         else:
             assert intent.kind == "gripper"
             self.closed = not intent.params["open"]
             path = np.repeat(self.commanded[None], steps, axis=0)
-        for row, told in zip(path, joints, strict=True):
+        for row, told, speed in zip(path, joints, speeds, strict=True):
             self.q_sent = self.q_sent if told is None else told
+            self.q_ahead = None
+            if speed is not None:
+                self.q_ahead = np.clip(told + kinematics.LAG_S * speed, *kinematics.LIMITS_RAD.T)
             self._step(row)
             if self.over:
                 break
@@ -191,6 +206,16 @@ class FakeArm:
         assert (strides <= kinematics.SPEED_RAD_S * STEP + 1e-4).all()
         return list(joints)
 
+    def _speeds_for(self, steps: int, params: dict[str, Any]) -> Any:
+        """How fast each joint turns, a row for each step, and never without the joints."""
+        speeds = params.get("speeds")
+        assert ("joints" in params) is (speeds is not None)
+        if speeds is None or not self.leads:
+            return [None] * steps
+        assert np.shape(speeds) == (steps, 7)
+        assert (np.abs(speeds) <= kinematics.SPEED_RAD_S + 1e-3).all()
+        return np.array(speeds)
+
     def _read_joints(self) -> None:
         if self.q is not None:
             self.q = self.joints_at(self.tool, self.q)
@@ -198,7 +223,7 @@ class FakeArm:
     def let_off(self) -> None:
         assert not self.over
         self.let_go += 1
-        self.commanded = self.tool.copy()
+        self.commanded, self.q_ahead = self.tool.copy(), None
         self.q_sent = self.q if self.space == "joint" else None
 
     async def get_state(self) -> RobotState:
@@ -211,6 +236,7 @@ class FakeArm:
                 "gripper": self.closure if self.readable else None,
                 "q": None if self.q is None or not self.readable else self.q.tolist(),
                 "q_sent": None if self.q_sent is None else self.q_sent.tolist(),
+                "lead_s": kinematics.LAG_S if self.space == "joint" and self.leads else 0.0,
                 "time_limit_s": self.limit,
                 "seconds_left": self.limit - self.t,
                 "episode": 1,
@@ -270,7 +296,8 @@ class SolvedArm(FakeArm):
         super()._step(target)
         for _ in range(8):
             if self.space == "joint":
-                way = (q if self.q_sent is None else self.q_sent) - q
+                told = self.q_sent if self.q_ahead is None else self.q_ahead
+                way = np.zeros(7) if told is None else told - q
             else:
                 here, columns = kinematics.forward(q), kinematics.jacobian(q)
                 turn = g.multiply(target[3:], g.conjugate(here[3:]))
@@ -625,7 +652,7 @@ def test_a_blocked_move_ends_there_and_says_how_far_short_and_which_way() -> Non
     # it did not run on into what stopped it: the last target is within the arm's own trailing, the
     # margin and one segment of where it stands
     past = fly.arm.point[2] - fly.arm.told(-1)[2]
-    assert past <= 0.2 * verbs.LAG_S + verbs.STALL_M + verbs.SEGMENT_M
+    assert past <= 0.2 * kinematics.LAG_S + verbs.STALL_M + verbs.SEGMENT_M
 
 
 def test_a_close_after_a_move_that_ended_short_finds_an_arm_that_is_let_off() -> None:
@@ -641,13 +668,15 @@ def test_a_close_after_a_move_that_ended_short_finds_an_arm_that_is_let_off() ->
     )
 
 
-@pytest.mark.parametrize("stuck", [None, 3, 5])
+@pytest.mark.parametrize(
+    ("leads", "stuck"), [(False, None), (True, None), (True, 3), (True, 5), (False, 5)]
+)
 def test_a_turn_on_the_spot_is_held_against_where_the_joints_would_be_by_now(
-    stuck: int | None,
+    leads: bool, stuck: int | None
 ) -> None:
     """Each joint trails what it is sent on its own, so on the way the tool point leaves its place
-    by two or three centimetres, and that is no reason to say that the arm stopped. A joint that
-    something holds is one, and soon."""
+    by two or three centimetres where none is sent ahead for it, and that is no reason to say that
+    the arm stopped. A joint that something holds is one, and soon."""
 
     class Held(SolvedArm):
         def _step(self, target: np.ndarray) -> None:
@@ -658,7 +687,7 @@ def test_a_turn_on_the_spot_is_held_against_where_the_joints_would_be_by_now(
                 self.tool = kinematics.forward(self.q)
 
     held_from = 10**9
-    fly = Pilot(Held("joint"))
+    fly = Pilot(Held("joint", leads=leads))
     fly.ok("move_tool", x=0.69, y=0.02, z=0.13, yaw=60)
     held_from = fly.arm.steps
     off: list[float] = []
@@ -670,9 +699,51 @@ def test_a_turn_on_the_spot_is_held_against_where_the_joints_would_be_by_now(
     result = fly("move_tool", pitch=30, yaw=22)
     if stuck is None:
         assert result.ok, result.summary
-        assert max(off) > verbs.STALL_M, "or this shows nothing"
+        assert max(off) > verbs.STALL_M, (
+            "or this shows nothing: one ends too near its limit to lead"
+        )
     else:
         assert not result.ok and cost_in(result.summary) < 0.7, result.summary
+
+
+def test_joints_that_are_sent_ahead_keep_the_tool_point_where_the_hand_turns_about_it() -> None:
+    swings = {}
+    for leads in (False, True):
+        fly = Pilot(SolvedArm("joint", leads=leads))
+        fly.ok("move_tool", x=0.69, y=0.02, z=0.13, yaw=60)
+        fly.ok("wait", seconds=1)
+        off: list[float] = []
+
+        async def beside(arm: FakeArm = fly.arm, off: list[float] = off) -> None:
+            off.append(float(np.linalg.norm(arm.point - (0.69, 0.02, 0.13))))
+
+        fly.arm.beside = beside
+        fly.ok("move_tool", pitch=0, yaw=40)
+        swings[leads] = max(off)
+    assert swings[False] > 0.015 and swings[True] < 0.005
+
+
+def test_only_where_the_arm_is_to_rest_is_a_joint_not_sent_ahead() -> None:
+    """One sent ahead there would run past the end, and one that is not at a point it only passes
+    would fall behind its line there."""
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool_path", waypoints=[{"y": 0.2}, {"z": 0.2}, {"z": 0.2, "grip": "close"}])
+    rows = [i.params["speeds"][-1] for i in fly.arm.sent if "speeds" in i.params]
+    ends = [np.abs(row).max() for row in rows]
+    assert [i for i, speed in enumerate(ends) if speed == 0] == [len(ends) - 1]
+    over = fly.arm.told(len(ends) - 1) - fly.arm.told(len(ends) - 2)
+    assert over[2] < 0 and min(ends[:-1]) > 0.1
+
+
+def test_a_move_of_the_joints_is_as_long_as_its_way_and_a_little_more() -> None:
+    """Drives that trail by 0.2 s cost no time where they are sent ahead by it, and what is left at
+    the end is a step or two."""
+    took = {}
+    for leads in (False, True):
+        fly = Pilot(SolvedArm("joint", leads=leads))
+        took[leads] = cost_in(fly.ok("move_tool", y=0.3, z=0.2))
+    assert took[True] <= took[False] - 0.3
+    assert took[True] <= math.dist((0.0, START_HIGH), (0.3, 0.2)) / verbs.SPEED_M_S + 0.25
 
 
 def test_a_move_away_from_what_blocked_it_is_not_called_blocked() -> None:
@@ -848,14 +919,18 @@ def test_a_chain_of_leaning_moves_never_ends_in_a_corner() -> None:
 def test_a_line_too_fast_for_a_joint_goes_as_asked_or_in_the_time_it_needs() -> None:
     """The simulator's own solver catches up by itself. Joints sent from here have nothing to catch
     up for them, so there the move takes longer, and either way it is not refused."""
-    took = {}
+    line = {}
     for space in ("abs_ik", "joint"):
         fly = Pilot(FakeArm(space=space))
-        took[space] = cost_in(fly.ok("move_tool", x=0.5, y=0.2, z=0.15, yaw=90, pitch=0))
+        fly.ok("move_tool", x=0.5, y=0.2, z=0.15, yaw=90, pitch=0)
         given = ["joints" in intent.params for intent in fly.arm.sent]
         assert given[0] is (space == "joint")
         assert fly.arm.point == pytest.approx([0.5, 0.2, 0.15], abs=verbs.ARRIVED_M)
-    assert took["joint"] > took["abs_ik"] + 0.1
+        there = [
+            np.allclose(fly.arm.told(i), (0.5, 0.2, 0.15), atol=1e-4) for i in range(len(given))
+        ]
+        line[space] = sum(i.params["steps"] for i in fly.arm.sent[: there.index(True) + 1])
+    assert line["joint"] >= line["abs_ik"] + 3
 
 
 def test_the_joints_go_on_where_a_grip_moved_the_pads() -> None:
@@ -878,9 +953,9 @@ def test_a_path_that_cannot_go_on_after_a_grip_says_so_there(
     """The pads have moved, and what the arm was just able to do it may not be any more."""
     laid = verbs._laid
 
-    def short(arm: verbs.Arm, *rest: Any) -> Any:
-        if not arm.closed:
-            return laid(arm, *rest)
+    def short(start: Any, goals: Any, closure: float, *rest: Any) -> Any:
+        if not closure:
+            return laid(start, goals, closure, *rest)
         no = verbs._No("the point is 0.01 m past the arm's reach: turn the hand")
         no.waypoint = 1
         raise no
@@ -990,14 +1065,74 @@ def test_a_grip_that_slips_is_said_wherever_it_shows() -> None:
                 self.thing_mm = 0.0
 
     fly = Pilot(Loses(thing_mm=30))
-    said = fly.ok(
-        "move_tool_path", waypoints=[{"z": 0.05, "grip": "close"}, {"z": 0.5, "speed": 0.2}]
-    )
-    assert "closed on 30 mm at 1; on the way the gap went from 30 to 2 mm" in said
-    fly = Pilot(Loses(thing_mm=30))
     fly.ok("move_tool", z=0.05)
     fly.ok("gripper", action="close")
     assert "on the way the gap went from 30 to 2 mm" in fly.ok("move_tool", z=0.5, speed=0.2)
+
+
+@pytest.mark.parametrize("space", ["abs_ik", "joint"])
+def test_a_path_ends_where_it_has_lost_what_it_held(space: str) -> None:
+    """Going on would carry nothing, and cost the seconds for it. It ends at a point that is only
+    passed too, and the arm stays there."""
+
+    class Loses(FakeArm):
+        def _step(self, target: np.ndarray) -> None:
+            super()._step(target)
+            if self.closed and self.closure > 0.6 and self.point[2] > 0.1:
+                self.thing_mm = 0.0
+
+    way = [{"z": 0.05, "grip": "close"}, {"z": 0.45}, {"y": 0.2}, {"z": 0.2, "grip": "open"}]
+    fly = Pilot(Loses(thing_mm=30, space=space))
+    said = fly.no("move_tool_path", waypoints=way)
+    assert re.match(
+        r"Nothing is held any more, took \d\.\d s: on the way to waypoint 2 the gap went from "
+        r"30 to 2 mm, so the path ends there\. Nothing after waypoint 2 was tried\. Before that: "
+        r"closed on 30 mm at 1\. Tool point \(0\.4\d\d, 0\.0\d\d, 0\.4",
+        said,
+    ), said
+    stood = point_in(said)
+    fly.ok("wait", seconds=1)
+    assert fly.arm.point == pytest.approx(stood, abs=0.006) and fly.arm.closed
+    # what it held as the path began counts too, and at the last point nothing is left untried
+    fly = Pilot(Loses(thing_mm=30, space=space))
+    fly.ok("move_tool", z=0.05)
+    fly.ok("gripper", action="close")
+    said = fly.no("move_tool_path", waypoints=[{"z": 0.08}, {"z": 0.45}])
+    assert (
+        "on the way to waypoint 2 the gap went from 30 to 2 mm, so the path ends there. T" in said
+    )
+    # a grip on nothing is no loss, and the answer gives its gap
+    fly = Pilot(FakeArm(space=space))
+    assert "closed to 2 mm, on nothing at 1. Tool" in fly.ok("move_tool_path", waypoints=way[:3])
+
+
+def test_with_something_in_the_hand_a_move_is_slower_unless_it_is_told_a_speed() -> None:
+    def fastest(fly: Pilot, verb: str, **params: Any) -> list[float]:
+        """The longest stride with the hand told open and with it closed, metres a second."""
+        fly.arm.sent.clear()
+        was = fly.arm.commanded[:3]
+        fly.ok(verb, **params)
+        most = {False: 0.0, True: 0.0}
+        for intent in fly.arm.sent:
+            if intent.kind == "pose":
+                to, steps = np.array(intent.params["tool"][:3]), intent.params["steps"]
+                far = float(np.linalg.norm(to - was)) / steps / STEP
+                most[intent.params["closed"]] = max(most[intent.params["closed"]], far)
+                was = to
+        return [round(most[False], 1), round(most[True], 1)]
+
+    fly = Pilot(FakeArm(thing_mm=30))
+    assert fastest(fly, "move_tool", y=0.3) == [0.5, 0]
+    fly.ok("gripper", action="close")
+    assert fastest(fly, "move_tool", y=0) == [0, 0.3]
+    assert fastest(fly, "move_tool", y=0.3, speed=0.6) == [0, 0.6]
+    # what a path will have in the hand is not known before, so a close counts as a grip
+    fly = Pilot(FakeArm(thing_mm=30))
+    way = [{"z": 0.1, "grip": "close"}, {"z": 0.4}, {"y": 0.3, "grip": "open"}, {"y": 0}]
+    assert fastest(fly, "move_tool_path", waypoints=way) == [0.5, 0.3]
+    empty = Pilot()
+    empty.ok("gripper", action="close")
+    assert fastest(empty, "move_tool", y=0.3) == [0, 0.5], "closed on nothing it is free"
 
 
 # ── the gripper, and waiting ─────────────────────────────────────────────────────────────────
@@ -1047,14 +1182,41 @@ def test_fingers_that_stick_are_not_taken_for_a_grip() -> None:
     assert "on the way the gap went from 40 to 2 mm" in said and "gripper closed at 2 mm" in said
 
 
+@pytest.mark.parametrize("space", ["abs_ik", "joint"])
+def test_a_move_ends_with_fingers_that_have_stopped(space: str) -> None:
+    """The gap after a short lift is what tells a grip from fingers that had only stuck, so it is
+    not read while they still close. The joints of the lift go on fitting its line meanwhile, which
+    `FakeArm` looks at in every row."""
+    fly = Pilot(Sticks(84, space=space))
+    fly.ok("gripper", action="close")
+    said = fly.ok("move_tool", z=0.32)
+    assert "on the way the gap went from 84 to 2 mm" in said and "closed at 2 mm" in said
+    assert fly.arm.point[2] == pytest.approx(0.32, abs=verbs.ARRIVED_M)
+    fly = Pilot(Sticks(84, thing_mm=20, space=space))
+    said = fly.ok(
+        "move_tool_path", waypoints=[{"z": 0.2, "grip": "close"}, {"z": 0.23}, {"y": 0.1}]
+    )
+    assert "still 84 mm open at 1; on the way the gap went from 84 to 20 mm" in said
+    assert fly.arm.point == pytest.approx((0.45, 0.1, 0.23), abs=verbs.ARRIVED_M)
+    empty = Pilot(FakeArm(space=space))
+    empty.ok("gripper", action="close")
+    fly = Pilot(FakeArm(space=space))
+    for one in (empty, fly):
+        before = one.arm.t
+        one.ok("move_tool", y=0.1)
+        one.arm.took = one.arm.t - before  # type: ignore[attr-defined]
+    assert empty.arm.took <= fly.arm.took + STEP, "no time where nothing closes"  # type: ignore[attr-defined]
+
+
 def test_fingers_that_hardly_move_are_not_called_closed() -> None:
     fly = Pilot(Sticks(84))
     said = fly.ok("gripper", action="close")
     assert said.startswith("Told to close, still 84 mm open, took 0.3 s: no grip. The tips press ")
     assert "or the fingers stick until the arm moves. Raise the hand a little." in said
     fly = Pilot(Sticks(84))
-    said = fly.ok("move_tool_path", waypoints=[{"z": 0.2, "grip": "close"}, {"z": 0.7}])
-    assert "told to close, still 84 mm open at 1; on the way the gap went from 84 to 2 mm" in said
+    said = fly.no("move_tool_path", waypoints=[{"z": 0.2, "grip": "close"}, {"z": 0.7}])
+    assert "on the way to waypoint 2 the gap went from 84 to 2 mm, so the path ends there" in said
+    assert "Before that: told to close, still 84 mm open at 1." in said
 
 
 def test_the_tool_point_moves_with_the_pads_as_they_close() -> None:
@@ -1383,7 +1545,7 @@ def test_the_cards_say_the_numbers_the_tools_work_by_and_stay_short() -> None:
         assert f"{name} {{" in text and verb.description in text
     assert "move_tool {x, y, z, yaw, pitch, roll, speed}" in text
     assert "waypoints: [{x, y, z, yaw, pitch, roll, speed, grip}, ...]" in text
-    assert "0.5 if left out, 0.02 to 0.8" in text
+    assert "0.02 to 0.8 metres a second. Left out it is 0.5, and 0.3 with something in" in text
     # it is in every prompt of every episode: a word more here has to be worth it
     assert len(text) < 5200
     schemas = json.dumps([verb.tool_schema()["input_schema"] for verb in tools.values()])

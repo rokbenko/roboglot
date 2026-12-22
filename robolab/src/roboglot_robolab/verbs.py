@@ -37,9 +37,11 @@ more by what the weight bends it, 6 to 13 mm for 0.7 kg, each time a move really
 A move begins where the arm stands, whatever it was sent to before, and its whole way is worked
 out before any of it is sent, so one the arm cannot make is refused and costs nothing. Then it goes
 out in short segments, each one intent. Between two of them the tool looks at whether a stop came,
-whether the episode is over and whether the arm still follows. The drives do the rest: RoboLab's
-trail their targets like a first-order lag of 0.2 s, which rounds off every start and every stop, so
-slowing down for one adds little smoothness and costs time (`RAMP_STEPS`).
+whether the episode is over and whether the arm still follows. RoboLab's drives trail what they are
+sent like a first-order lag of 0.2 s, each joint on its own, so on a turn the tool point would leave
+its line by centimetres. In the `joint` action space every row of joints goes out with their speeds,
+by which the transport sends them ahead of it (`_led`), and the arm keeps to the line. In `abs_ik`
+the simulator's own solver moves the joints, and nothing makes up for it.
 
 **No pilot is left with nothing but refusals.** Joints that end at their limits can fold the arm
 into a corner that few straight lines lead out of. So a refusal says what goes instead, and each
@@ -105,19 +107,19 @@ SPEED_M_S = 0.5
 """How fast the tool point goes when the pilot says nothing. The leading public entry on RoboLab
 (silos-0 at e0f332ae, `configs/submission.yaml` and `kinematics.py`) plays moves of up to 0.35 m
 in 12 control steps, 0.47 m/s on average and 0.7 at the fastest."""
+HOLDING_M_S = 0.3
+"""The same with something in the hand. In episodes others have published of this hand, a grip that
+had held was lost in 12 of 357 moves at 0.2 to 0.3 m/s and in 7 of 59 at 0.3 to 0.4."""
 SPEED_MIN_M_S = 0.02
 SPEED_MAX_M_S = 0.8
-"""The slowest and the fastest a pilot may ask for. Past this the arm trails its target by more
-than 16 cm (`LAG_S`), and a blocked move is noticed only after the target has run on that far."""
+"""The slowest and the fastest a pilot may ask for. Past this the drives are sent more than 16 cm
+ahead of the arm (`kinematics.LAG_S`), and that far they press on into whatever stops it."""
 TURN_RAD_S = 2.0
 """How fast the hand turns at most. Straight down a turn is one joint's alone, and RoboLab's wrist
 joints do at most 2.61 (`robolab/robots/droid.py`), so a quarter is left to catch up with. RoboLab
 holds its own LLM policies to 1.5 (`eef_execution_timing_prompt` in
 `policies/ai_native/common/prompts.py`), which makes a turn of 90 degrees a quarter of a second
 longer."""
-LAG_S = 0.2
-"""How far in time the arm trails its target: damping over stiffness, 80 / 400, of the arm's drives
-in `robolab/robots/droid.py`."""
 
 SEGMENT_STEPS = 8
 SEGMENT_M = 0.07
@@ -125,11 +127,12 @@ SEGMENT_RAD = 0.27
 """One intent carries at most this many control steps, this far, and this much of a turn. A segment
 is what a stop and a blocked arm wait for, and it costs one message on the loopback, under a
 millisecond beside a simulator's step, so at speed the last two bound it, to two steps."""
-RAMP_STEPS = 1
-RAMP_SHARE = 0.5
-"""The first and the last steps of a move that starts or ends at rest go at this share of its
-speed. One step is enough beside the drives' own lag: each further one costs half a step of
-simulated time at either end, and the arm's hardest pull barely changes."""
+RAMP = (1 / 3, 2 / 3)
+"""The first steps of a move that starts at rest go at these shares of its speed, and the last ones
+of a move that ends at rest at the same, backwards. A joint that is sent ahead by its lag takes up
+its speed within a thirtieth of a second. Reckoned for one of 0.3 kg m2 at 0.5 m/s, that pulls at 27
+m/s2 without a ramp, at 19 with one step at half the speed and at 12 with these two, which end as
+soon; and at 7 where nothing is sent ahead, with any ramp or none."""
 
 ARRIVED_M = 0.005
 ARRIVED_RAD = math.radians(3.0)
@@ -144,10 +147,12 @@ of 400 N m a radian, and RoboLab takes the weight off the arm itself and not off
 in eight places, to within 2.2 mm of that direction."""
 PASSED_M = 0.02
 PASSED_RAD = math.radians(10.0)
-"""The same for a waypoint that is only passed. From 0.5 m/s it saves a quarter of a second."""
+"""The same for a waypoint that is only passed. An arm that trails its line is let round the corner
+by it, which saves a quarter of a second from 0.5 m/s."""
 SETTLE_S = 1.5
-"""The longest a move waits after its last segment for an arm that is still closing in. From the
-lag of 10 cm at 0.5 m/s an arm in free air is within `ARRIVED_M` in 0.6 s."""
+"""The longest a move waits after its last segment for an arm that is still closing in, or for
+fingers that still close. From the lag of 10 cm at 0.5 m/s an arm in free air is within `ARRIVED_M`
+in 0.6 s, and one that was sent ahead by it in 0.1."""
 CREEP_M = 0.0005
 CREEP_RAD = math.radians(0.3)
 STILL_STEPS = 2
@@ -156,8 +161,8 @@ air one that is 5 mm short comes 1.4 mm nearer in a step."""
 STALL_M = 0.02
 STALL_RAD = math.radians(10.0)
 STALL_SHARE = 0.25
-"""Blocked: the arm trails its target by this much more than its lag explains, by more than one
-segment ago, and has covered less than this share of the last segment."""
+"""Blocked: the arm is this much further behind than its drives explain, further than one segment
+ago, and has covered less than this share of the last segment."""
 HURRY_SHARE = 0.9
 """And, where the simulator's own solver moves the joints, none of them ran at this share of its top
 speed meanwhile. One that does is what holds the hand back, and the arm is catching up."""
@@ -302,7 +307,7 @@ class MoveToolParams(_Params):
     yaw: float | None = Field(default=None, ge=-360, le=360)
     pitch: float | None = Field(default=None, ge=-90, le=180)
     roll: float | None = Field(default=None, ge=-180, le=180)
-    speed: float = Field(default=SPEED_M_S, ge=SPEED_MIN_M_S, le=SPEED_MAX_M_S)
+    speed: float | None = Field(default=None, ge=SPEED_MIN_M_S, le=SPEED_MAX_M_S)
 
     @model_validator(mode="after")
     def _somewhere(self) -> MoveToolParams:
@@ -417,6 +422,8 @@ class Arm:
     """The seven joints, radians, where they could be read."""
     q_sent: Any = None
     """And as they were sent last, which only the `joint` action space does."""
+    lead_s: float = 0.0
+    """By how many seconds of its speed a joint is sent ahead that comes with one."""
 
     @classmethod
     def of(cls, state: RobotState) -> Arm | None:
@@ -437,6 +444,7 @@ class Arm:
             closed=bool(state.extras.get("closed")),
             q=state.extras.get("q"),
             q_sent=state.extras.get("q_sent"),
+            lead_s=float(state.extras.get("lead_s") or 0.0),
         )
 
     @property
@@ -655,11 +663,15 @@ class _Goal:
 
 
 def _goals(
-    at: np.ndarray, turn: np.ndarray, asked: Sequence[MoveToolParams], like: Angles | None
+    arm: Arm, asked: Sequence[MoveToolParams], like: Angles | None, turn: np.ndarray | None = None
 ) -> list[_Goal]:
     """What was asked for, each number left out taken from the waypoint before, and for the first
-    from `at` and `turn`, whose angles go by the name the pilot gave them (`like`)."""
+    from what the arm `keeps`, or from `turn`, whose angles go by the name the pilot gave them
+    (`like`). After a waypoint where it closes, the hand counts as one that holds something: what it
+    has then is not known before it is there."""
     goals: list[_Goal] = []
+    at, told = arm.keeps(like)
+    turn, holds = told if turn is None else turn, arm.holds
     angles, rests = angles_of(turn, like), True
     for i, point in enumerate(asked):
         given = (point.x, point.y, point.z)
@@ -670,8 +682,9 @@ def _goals(
             angles, turn = (yaw, pitch, roll), rotation_of(yaw, pitch, roll)
         grip = getattr(point, "grip", None)
         stops = grip is not None or i == len(asked) - 1
-        goals.append(_Goal(at, turn, angles, point.speed, grip, rests, stops))
-        rests = stops
+        speed = point.speed or (HOLDING_M_S if holds else SPEED_M_S)
+        goals.append(_Goal(at, turn, angles, speed, grip, rests, stops))
+        rests, holds = stops, holds if grip is None else grip == "close"
     return goals
 
 
@@ -680,15 +693,15 @@ def _segments(
 ) -> Iterator[tuple[float, int]]:
     """A leg that is `strides` full strides long, as segments of at most `most` control steps, in
     equal strides each: the share of the leg covered at a segment's end, and its steps."""
-    slow = RAMP_STEPS * RAMP_SHARE
-    ends = slow * (from_rest + to_rest)
-    if strides <= ends:
-        parts = [(strides, max(1, math.ceil(strides / RAMP_SHARE - 1e-9)))]
+    ends = sum(RAMP) * (from_rest + to_rest)
+    if strides <= ends:  # too short for full speed, so all of it goes at what a ramp goes at
+        slow = sum(RAMP) / len(RAMP)
+        parts = [(strides, max(1, math.ceil(strides / slow - 1e-9)))]
     else:
         middle = strides - ends
-        parts = [(slow, RAMP_STEPS)] if from_rest else []
+        parts = [(share, 1) for share in RAMP] if from_rest else []
         parts.append((middle, math.ceil(middle - 1e-9)))
-        parts += [(slow, RAMP_STEPS)] if to_rest else []
+        parts += [(share, 1) for share in reversed(RAMP)] if to_rest else []
     covered = 0.0
     for length, steps in parts:
         for done in range(0, steps, most):
@@ -705,6 +718,9 @@ class _Leg:
     from_at: np.ndarray
     from_turn: np.ndarray
     goal: _Goal
+    closure: float
+    """How far closed the fingers are that it is laid out for: the pads move along them as they
+    close, and it is the mount that goes where the joints take it."""
     metres: float
     radians: float
     parts: tuple[tuple[float, int], ...]
@@ -715,6 +731,8 @@ class _Leg:
     """In the `joint` action space the seven joints at every step, `(n, 7)`, which go with the
     segments. One segment does not show where the line goes on to: of the 497 lines `_leg` was
     tried on, 330 got to their end solved segment by segment, and 439 solved whole."""
+    speeds: np.ndarray | None = None
+    """How fast each of them turns there, radians a second (`_led`)."""
     q: Any = None
     """The joints at its end, by reckoning, where any are known: the next leg begins there."""
     curve: tuple[np.ndarray, np.ndarray] | None = None
@@ -729,24 +747,40 @@ class _Leg:
         at = self.from_at + upto * (self.goal.at - self.from_at)
         return at, slerp(self.from_turn, self.goal.turn, upto)
 
-    def rows(self, closure: float) -> np.ndarray:
+    def mount(self, upto: float) -> np.ndarray:
+        """The mount's pose there."""
+        return base_for_point(*self.where(upto), pad_forward(self.closure))
+
+    def rows(self) -> np.ndarray:
         """The mount's pose at every control step, as the transport will lay them out."""
-        ahead, rows = pad_forward(closure), [np.empty((0, 7))]
-        last = base_for_point(self.from_at, self.from_turn, ahead)
+        rows = [np.empty((0, 7))]
+        last = base_for_point(self.from_at, self.from_turn, pad_forward(self.closure))
         for upto, steps in self.parts:
-            rows.append(segment(last, base_for_point(*self.where(upto), ahead), steps))
+            rows.append(segment(last, self.mount(upto), steps))
             last = rows[-1][-1]
         return np.concatenate(rows)
 
+    def sends(self, lead_s: float) -> np.ndarray | None:
+        """What the drives are sent for each of the steps, as the transport works it out."""
+        if self.joints is None or self.speeds is None:
+            return self.joints
+        return np.clip(self.joints + lead_s * self.speeds, *kinematics.LIMITS_RAD.T)
+
 
 def _laid_out(
-    at: np.ndarray, turn: np.ndarray, goal: _Goal, step: float, *, times: float = 1.0
+    at: np.ndarray,
+    turn: np.ndarray,
+    goal: _Goal,
+    closure: float,
+    step: float,
+    *,
+    times: float = 1.0,
 ) -> _Leg:
     """The leg from a point and a turn to a goal, `times` as long as its speed asks for."""
     metres, radians = float(np.linalg.norm(goal.at - at)), angle_between(goal.turn, turn)
     strides = times * max(metres / (goal.speed * step), radians / (TURN_RAD_S * step))
     if strides <= 1e-3:
-        return _Leg(at, turn, goal, metres, radians, (), (0.0, 0.0))
+        return _Leg(at, turn, goal, closure, metres, radians, (), (0.0, 0.0))
     stride = (metres / strides, radians / strides)
     bounds = zip(stride, (SEGMENT_M, SEGMENT_RAD), strict=True)
     most = min(
@@ -754,7 +788,7 @@ def _laid_out(
         + [max(1, math.floor(longest / one)) for one, longest in bounds if one > 1e-6]
     )
     parts = _segments(strides, most, from_rest=goal.from_rest, to_rest=goal.to_rest)
-    return _Leg(at, turn, goal, metres, radians, tuple(parts), stride)
+    return _Leg(at, turn, goal, closure, metres, radians, tuple(parts), stride)
 
 
 def _leg(
@@ -766,30 +800,30 @@ def _leg(
     In `joint` they are `kinematics.follow`'s, and a line that lacks nothing but time gets it. In
     `abs_ik` they are the simulator's own solver's to choose, so the line is taken through that
     solver by reckoning (`_reckoned`)."""
-    leg = _laid_out(at, turn, goal, step)
+    leg = _laid_out(at, turn, goal, closure, step)
     if q is None:
         return leg
     if not joint:
-        return _reckoned(leg, closure, np.array(q), step)
+        return _reckoned(leg, np.array(q), step)
     if not leg.parts:
         return replace(leg, q=q)
     times, why = 1.0, ""
     for _ in range(1 + STRETCHES):
-        way = kinematics.follow(leg.rows(closure), q)
+        way = kinematics.follow(leg.rows(), q)
         if not isinstance(way, kinematics.Unreachable):
             return replace(leg, joints=way, q=way[-1])
         why = way.why
         if way.slower is None:
             break
         times *= way.slower
-        leg = _laid_out(at, turn, goal, step, times=times)
+        leg = _laid_out(at, turn, goal, closure, step, times=times)
     raise _No(why)
 
 
 def _solved(q: np.ndarray, pose: np.ndarray, step: float) -> np.ndarray:
     """The joints one control step on, as RoboLab's own solver takes them to a pose in `abs_ik`:
     damped least squares, worked out again from where the joints are while they move, and drives
-    that trail it by `LAG_S`. It knows of no limit, so a joint that meets one stays there and the
+    that trail it by their lag. It knows of no limit, so a joint that meets one stays there and the
     hand ends up somewhere else."""
     low, high = kinematics.LIMITS_RAD.T
     for _ in range(SOLVER_ROUNDS):
@@ -800,18 +834,18 @@ def _solved(q: np.ndarray, pose: np.ndarray, step: float) -> np.ndarray:
         about = 2.0 * math.atan2(half, float(turn[0])) / half if half > 1e-12 else 2.0
         missing = np.concatenate((pose[:3] - here[:3], about * turn[1:]))
         damped = columns @ columns.T + SOLVER_DAMPING**2 * np.eye(6)
-        speed = columns.T @ np.linalg.solve(damped, missing) / LAG_S
+        speed = columns.T @ np.linalg.solve(damped, missing) / kinematics.LAG_S
         most = kinematics.SPEED_RAD_S
         q = np.clip(q + np.clip(speed, -most, most) * step / SOLVER_ROUNDS, low, high)
     return q
 
 
-def _reckoned(leg: _Leg, closure: float, q: np.ndarray, step: float) -> _Leg:
+def _reckoned(leg: _Leg, q: np.ndarray, step: float) -> _Leg:
     """In `abs_ik`, the leg with the joints that solver would end it at, or `_No` where it would
     end short. It is all reckoning: Gate 0 holds it to the simulator."""
-    goal, ahead = leg.goal, pad_forward(closure)
+    goal, ahead = leg.goal, pad_forward(leg.closure)
     end = base_for_point(goal.at, goal.turn, ahead)
-    for row in leg.rows(closure):
+    for row in leg.rows():
         q = _solved(q, row, step)
     for _ in range(round(SETTLE_S / step)):
         here = kinematics.forward(q)
@@ -827,19 +861,49 @@ def _reckoned(leg: _Leg, closure: float, q: np.ndarray, step: float) -> _Leg:
     raise _No(f"the way it is folded now the arm would end {_apart(at, turn, goal)}{limits}")
 
 
-def _laid(arm: Arm, goals: Sequence[_Goal], step: float, joint: bool) -> list[_Leg]:
-    """The legs to these goals, one after the other, for the pads as far ahead as they are now, or
-    `_No` with the first of the goals that the arm cannot go to."""
+def _led(legs: Sequence[_Leg], q: Any, step: float) -> list[_Leg]:
+    """These legs with how fast each joint turns at every step: what the way into a row and the way
+    out of it come to in the middle. The transport sends the joint ahead of the row by what it
+    trails at that speed. It is 0 where the arm is to rest, since a joint that is sent ahead there
+    runs past the end. `q` is where the joints are before the first of them.
+
+    Reckoned over 40 turns on the spot and 40 straight moves, the tool point was off its line by 0.7
+    mm (median) with these, by 2.8 with the way out alone, and by 5.9 with neither."""
+    led = list(legs)
+    onward: np.ndarray | None = None
+    for i in reversed(range(len(legs))):
+        leg = legs[i]
+        onward = None if leg.goal.to_rest else onward
+        if leg.joints is None:
+            continue
+        before = q if i == 0 else legs[i - 1].q
+        rows = np.vstack((before, leg.joints, leg.joints[-1] if onward is None else onward))
+        speeds = (rows[2:] - rows[:-2]) / (2 * step)
+        if onward is None:
+            speeds[-1] = 0.0
+        led[i], onward = replace(leg, speeds=speeds), leg.joints[0]
+    return led
+
+
+def _laid(
+    start: tuple[np.ndarray, np.ndarray, Any],
+    goals: Sequence[_Goal],
+    closure: float,
+    step: float,
+    joint: bool,
+) -> list[_Leg]:
+    """The legs to these goals, one after the other from the tool point, turn and joints they start
+    at, or `_No` with the first of the goals that the arm cannot go to."""
     legs: list[_Leg] = []
-    at, turn, q = arm.leaves()
+    at, turn, q = start
     for goal in goals:
         try:
-            legs.append(_leg(at, turn, q, goal, arm.closure, step, joint))
+            legs.append(_leg(at, turn, q, goal, closure, step, joint))
         except _No as no:
             no.waypoint = len(legs)
             raise
         at, turn, q = goal.at, goal.turn, legs[-1].q
-    return legs
+    return _led(legs, start[2], step)
 
 
 def _planned(
@@ -848,13 +912,13 @@ def _planned(
     """A goal and a leg for each waypoint, worked out before any of it is sent, or `_No` with the
     first the arm cannot go to. Where the hand is off the turn the pilot asked for and the arm
     cannot take it back there, a call that leaves the turn out keeps the one it has."""
-    stays, told = arm.keeps(like)
+    told = arm.keeps(like)[1]
     turns = [told, arm.turn] if angle_between(told, arm.turn) > ARRIVED_RAD else [told]
     refused: _No | None = None
     for keeps in turns:
-        goals = _goals(stays, keeps, asked, like)
+        goals = _goals(arm, asked, like, keeps)
         try:
-            return goals, _laid(arm, goals, step, joint)
+            return goals, _laid(arm.leaves(), goals, arm.closure, step, joint)
         except _No as no:
             refused = refused or no
     assert refused is not None
@@ -921,10 +985,11 @@ def _by_joints(arm: Arm, goal: _Goal, step: float) -> _Leg:
     turns = np.array([pose[3:] for pose in poses])
     stride_m = float(np.linalg.norm(np.diff(points, axis=0), axis=1).max())
     stride_rad = max(angle_between(a, b) for a, b in pairwise(turns))
-    return _Leg(
+    leg = _Leg(
         at,
         turn,
         goal,
+        arm.closure,
         float(np.linalg.norm(goal.at - at)),
         angle_between(goal.turn, turn),
         tuple(((n + 1) / len(rows), 1) for n in range(len(rows))),
@@ -933,6 +998,7 @@ def _by_joints(arm: Arm, goal: _Goal, step: float) -> _Leg:
         q=rows[-1],
         curve=(points[1:], turns[1:]),
     )
+    return _led([leg], arm.leaves()[2], step)[0]
 
 
 def _worked_out(
@@ -943,16 +1009,16 @@ def _worked_out(
     try:
         return *_planned(arm, asked, like, step, joint), ""
     except _No:
-        goal, *others = _goals(*arm.keeps(like), asked, like)
+        goal, *others = _goals(arm, asked, like)
         far, askew = np.linalg.norm(goal.at - START_AT), angle_between(goal.turn, DOWN)
         if others or far > NEAR_START_M or askew > ARRIVED_RAD:
             raise
     leg = _by_joints(arm, goal, step)
     if not joint:
         try:
-            leg = replace(_reckoned(leg, arm.closure, np.array(arm.q), step), joints=None)
+            leg = replace(_reckoned(leg, np.array(arm.q), step), joints=None, speeds=None)
         except _No:  # as it was asked for, wherever that solver ends
-            return [goal], [_laid_out(*arm.leaves()[:2], goal, step)], ""
+            return [goal], [_laid_out(*arm.leaves()[:2], goal, arm.closure, step)], ""
     return [goal], [leg], ", by its joints and on a curve, since no straight line leads there"
 
 
@@ -1011,7 +1077,7 @@ def _way_round(
         return isinstance(kinematics.inverse(pose, arm.q), kinematics.Solved)
 
     def goes(call: Sequence[MoveToolParams], arm: Arm = arm) -> bool:
-        if not all(holds(goal) for goal in _goals(*arm.keeps(like), call, like)):
+        if not all(holds(goal) for goal in _goals(arm, call, like)):
             return False  # which is known in a tenth of the time
         try:
             _planned(arm, call, like, step, joint)
@@ -1019,7 +1085,7 @@ def _way_round(
             return False
         return True
 
-    goals = _goals(*arm.keeps(like), asked, like)
+    goals = _goals(arm, asked, like)
     goal, first, last = goals[waypoint], waypoint, waypoint
     while first > 0 and angle_between(goals[first - 1].turn, goal.turn) < 1e-6:
         first -= 1
@@ -1103,21 +1169,26 @@ def _after_start(
 
 
 def _pose_intent(
-    at: np.ndarray, turn: np.ndarray, arm: Arm, steps: int, joints: np.ndarray | None = None
+    mount: np.ndarray,
+    closed: bool,
+    steps: int,
+    joints: np.ndarray | None = None,
+    speeds: np.ndarray | None = None,
 ) -> Intent:
-    pose = base_for_point(at, turn, pad_forward(arm.closure))
     # to a hundredth of a millimetre: the record and the log carry every one of these
-    tool = [round(float(v), 5) for v in pose]
+    tool = [round(float(v), 5) for v in mount]
     # its whole line has been through the simulator's own solver, or nobody knows the joints
-    params: dict[str, Any] = {
-        "tool": tool,
-        "closed": arm.closed,
-        "steps": steps,
-        "reckoned": True,
-    }
-    if joints is not None:  # a row for every step, in the `joint` action space alone
-        params["joints"] = np.round(joints, 5).tolist()
+    params: dict[str, Any] = {"tool": tool, "closed": closed, "steps": steps, "reckoned": True}
+    # a row for every step, in the `joint` action space alone
+    for name, rows in (("joints", joints), ("speeds", speeds)):
+        if rows is not None:
+            params[name] = np.round(rows, 5).tolist()
     return Intent(kind="pose", params=params)
+
+
+def _held(arm: Arm, at: np.ndarray, turn: np.ndarray, steps: int) -> Intent:
+    """The tool point kept at a place, wherever along the fingers the pads are now."""
+    return _pose_intent(base_for_point(at, turn, pad_forward(arm.closure)), arm.closed, steps)
 
 
 def _step_s(ctx: VerbContext) -> float:
@@ -1141,33 +1212,43 @@ def _hurried(before: Arm, after: Arm) -> bool:
     return bool((speeds >= HURRY_SHARE * kinematics.SPEED_RAD_S).any())
 
 
+def _driven(q: np.ndarray, sent: np.ndarray, step: float) -> np.ndarray:
+    """Where the joints are after these rows if nothing stands in their way: in each step one makes
+    up a share of what is left, and no more than it can turn."""
+    share, most = 1.0 - math.exp(-step / kinematics.LAG_S), kinematics.SPEED_RAD_S * step
+    for row in sent:
+        q = q + np.clip(share * (row - q), -most, most)
+    return q
+
+
 async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
     """Send a leg's segments, and say whether the arm got there: near enough to stop at, or to pass
     where the path goes on.
 
     On the way it is held against where it would be by now if nothing stood in its way. In `joint`
-    that is reckoned joint by joint from what each was sent (`due`): they trail it on their own, and
-    on a turn the tool point leaves its line for that by up to 3 cm. In `abs_ik` nobody knows what
-    the joints are told, so the arm may trail its line by the lag at the speed it goes."""
+    that is reckoned joint by joint from what each was sent (`_driven`). In `abs_ik` nobody knows
+    what the joints are told, so there the arm may trail its line by the lag at the speed it goes.
+
+    A move that comes to rest ends with fingers that rest too. Some that stopped on nothing go on
+    closing once the arm moves, and the gap they come to is what the pilot goes by."""
     goal, step = leg.goal, _step_s(ctx)
-    due = None if leg.joints is None else np.array(arm.q)
-    catches_up = 1.0 - math.exp(-step / LAG_S)
+    sends = leg.sends(arm.lead_s)
+    due = None if sends is None or arm.q is None else np.array(arm.q)
     stalls = (STALL_M + (SAG_M if arm.holds else 0.0), STALL_RAD)
     may_trail = [
-        more + (one / step * LAG_S if due is None else 0.0)
+        more + (one / step * kinematics.LAG_S if due is None else 0.0)
         for one, more in zip(leg.stride, stalls, strict=True)
     ]
-    share, sent = 0.0, 0
+    share, sent, last = 0.0, 0, arm
     trailed = arm.off(leg.from_at, leg.from_turn) if due is None else (0.0, 0.0)
     for upto, steps in leg.parts:
-        at, turn = leg.where(upto)
-        last, before = arm, arm.off(goal.at, goal.turn)
-        joints = None if leg.joints is None else leg.joints[sent : sent + steps]
-        arm = await _played(ctx, _pose_intent(at, turn, arm, steps, joints))
-        sent += steps
-        if due is not None and joints is not None:
-            for row in joints:
-                due = due + (row - due) * catches_up
+        last, before, row = arm, arm.off(goal.at, goal.turn), slice(sent, sent + steps)
+        given = [None if rows is None else rows[row] for rows in (leg.joints, leg.speeds)]
+        arm = await _played(ctx, _pose_intent(leg.mount(upto), arm.closed, steps, *given))
+        if due is None or sends is None:
+            at, turn = arm.sent_at, arm.sent_turn
+        else:
+            due = _driven(due, sends[row], step)
             pose = kinematics.forward(due)
             at, turn = point_ahead(pose, pad_forward(arm.closure)), pose[3:]
         now, trails = arm.off(goal.at, goal.turn), arm.off(at, turn)
@@ -1177,20 +1258,24 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
             for i in (0, 1)
         ):
             return arm, False
-        share, trailed = upto, trails
-    near, still, until = goal.near, 0, arm.t + SETTLE_S
-    off = arm.off(goal.at, goal.turn)
-    while off[0] > near[0] or off[1] > near[1]:
-        if still >= STILL_STEPS or arm.t >= until:
-            return arm, arm.there(goal.at, goal.turn)
-        last, arm = arm, await _played(ctx, _pose_intent(goal.at, goal.turn, arm, 1))
-        before, off = off, arm.off(goal.at, goal.turn)
-        slow = float(np.linalg.norm(arm.at - last.at)) <= ARRIVED_M * catches_up
-        if slow and arm.there(goal.at, goal.turn):  # as slow as one without a load that is there
-            return arm, True
-        closing = before[0] - off[0] >= CREEP_M or before[1] - off[1] >= CREEP_RAD
-        still = 0 if closing or _hurried(last, arm) else still + 1
-    return arm, True
+        share, sent, trailed = upto, sent + steps, trails
+    near, still, slow, until = goal.near, 0, False, arm.t + SETTLE_S
+    while True:
+        off = arm.off(goal.at, goal.turn)
+        there = off[0] <= near[0] and off[1] <= near[1]
+        there = there or (slow and arm.there(goal.at, goal.turn))
+        closing = goal.to_rest and arm.closed and abs(arm.closure - last.closure) >= GRIP_STILL
+        if not closing and (there or still >= STILL_STEPS):
+            return arm, there or arm.there(goal.at, goal.turn)
+        if arm.t >= until:
+            return arm, there
+        last, arm = arm, await _played(ctx, _held(arm, goal.at, goal.turn, 1))
+        now = arm.off(goal.at, goal.turn)
+        nearer = off[0] - now[0] >= CREEP_M or off[1] - now[1] >= CREEP_RAD
+        still = 0 if nearer or _hurried(last, arm) else still + 1
+        # as slow as an arm in free air is that has come within `ARRIVED_M`
+        share = 1.0 - math.exp(-step / kinematics.LAG_S)
+        slow = float(np.linalg.norm(arm.at - last.at)) <= share * ARRIVED_M
 
 
 _WAYS = (("forward", "back"), ("left", "right"), ("up", "down"))
@@ -1239,7 +1324,11 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
                 where = f" on the way to waypoint {i + 1}"
                 memory.angles = goal.angles
                 arm, there = await _go(ctx, arm, legs[i])
-                if (slipped := _slipped(grip, arm)) is not None:
+                if path and there and grip.holds and arm.closed and arm.gap_mm <= NOTHING_MM:
+                    if not arm.as_sent:
+                        arm = await _let_off(ctx)
+                    return await _failed(ctx, _lost(goals, i, grip, arm, began, done))
+                if (goal.to_rest or not there) and (slipped := _slipped(grip, arm)) is not None:
                     done.append(slipped)
                     grip = arm
                 if not there:
@@ -1253,12 +1342,15 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
                     where = f" at waypoint {i + 1}"
                     arm = grip = await _grip(ctx, arm, opened=goal.grip == "open")
                     done.append(f"{_gripped(arm)} at {i + 1}")
-                    # the pads move along the fingers as they close: the rest is laid out anew
-                    left = goals[i + 1 :]
+                left = goals[i + 1 :]
+                if left and abs(arm.closure - legs[i + 1].closure) >= GRIP_STILL:
+                    # the pads have moved along the fingers since the rest was laid out
+                    sent = arm.sent_at, arm.sent_turn, arm.q if arm.q_sent is None else arm.q_sent
+                    rest = (sent, left, arm.closure, step, joint)
                     try:
-                        legs[i + 1 :] = await asyncio.to_thread(_laid, arm, left, step, joint)
+                        legs[i + 1 :] = await asyncio.to_thread(_laid, *rest)
                     except _No as no:
-                        n = i + 2 + no.waypoint
+                        where, n = f" at waypoint {i + 1}", i + 2 + no.waypoint
                         raise _Cut(
                             f"from here the arm cannot go to waypoint {n}, {no.wrong}"
                         ) from no
@@ -1273,7 +1365,7 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
 
 async def _stopped(ctx: VerbContext, cut: _Cut, said: str) -> VerbResult:
     """What a tool answers that ended on the way. The arm is told to stay where it is first, and
-    where that is comes after: it trails what it was sent by up to 16 cm (`LAG_S`), and the next
+    where that is comes after: it trails what it was sent by up to 16 cm, and the next
     tool to pass time would let it run on there."""
     if not (await ctx.transport.get_state()).extras.get("over"):
         with contextlib.suppress(_Cut):
@@ -1292,7 +1384,6 @@ def _not_reached(
     joint: bool,
 ) -> str:
     named = f"Waypoint {i + 1} NOT reached" if path else "NOT reached"
-    untried = f" Nothing after waypoint {i + 1} was tried." if i < len(goals) - 1 else ""
     _, turn = arm.keeps(goals[i].angles)
     askew = (
         " The hand is not turned as asked: give pitch, yaw and roll with the next move, or it "
@@ -1303,8 +1394,24 @@ def _not_reached(
     return (
         f"{named}, took {arm.t - began.t:.1f} s: the arm stopped "
         f"{_apart(arm.at, arm.turn, goals[i])}, and holds there."
-        f"{askew}{'' if joint else _folded(arm)}{untried}{_before(done)}"
+        f"{askew}{'' if joint else _folded(arm)}{_untried(goals, i)}{_before(done)}"
     )
+
+
+def _lost(
+    goals: Sequence[_Goal], i: int, grip: Arm, arm: Arm, began: Arm, done: Sequence[str]
+) -> str:
+    """What a path says that ends since what it held is gone. It is asked where a leg ends and not
+    at the grip: fingers that stop on nothing for a while read as a grip until the arm has moved."""
+    return (
+        f"Nothing is held any more, took {arm.t - began.t:.1f} s: on the way to waypoint {i + 1} "
+        f"the gap went from {grip.gap_mm:.0f} to {arm.gap_mm:.0f} mm, so the path ends there."
+        f"{_untried(goals, i)}{_before(done)}"
+    )
+
+
+def _untried(goals: Sequence[_Goal], i: int) -> str:
+    return f" Nothing after waypoint {i + 1} was tried." if i < len(goals) - 1 else ""
 
 
 def _at_limits(q: Any) -> list[int]:
@@ -1415,7 +1522,7 @@ async def wait(ctx: VerbContext, p: WaitParams) -> VerbResult:
             steps = math.ceil(p.seconds / _step_s(ctx) - 1e-6)
             for done in range(0, steps, SEGMENT_STEPS):
                 some = min(SEGMENT_STEPS, steps - done)
-                arm = await _played(ctx, _pose_intent(arm.sent_at, arm.sent_turn, arm, some))
+                arm = await _played(ctx, _held(arm, arm.sent_at, arm.sent_turn, some))
         except _Cut as cut:
             return await _stopped(ctx, cut, f"Stopped: {cut.why}.")
         said = "; ".join(
@@ -1712,9 +1819,10 @@ MOVE_TOOL = (
     "fingers: at 90 the pads close from above and below, and roll + 180 is the same grip at any "
     "pitch.\n"
     'Whatever you leave out stays as it is: {"z": 0.3} goes straight up.\n'
-    f"speed: the most it goes, metres a second, {SPEED_M_S:g} if left out, {SPEED_MIN_M_S:g} to "
-    f"{SPEED_MAX_M_S:g}. Use 0.1 to 0.2 where the fingers, or what they hold, may touch something. "
-    "A turn of 90 degrees takes about a second, so turn on the way and not on the spot.\n"
+    f"speed: the most it goes, {SPEED_MIN_M_S:g} to {SPEED_MAX_M_S:g} metres a second. Left out it "
+    f"is {SPEED_M_S:g}, and {HOLDING_M_S:g} with something in the hand. Use 0.1 to 0.2 where the "
+    "fingers, or what they hold, may touch something. A turn of 90 degrees takes about a second, "
+    "so turn on the way and not on the spot.\n"
     "Nothing avoids obstacles for you: hand, arm and what it holds sweep straight there. "
     f"Reached means measured, within {1000 * ARRIVED_M:.0f} mm and "
     f"{math.degrees(ARRIVED_RAD):.0f} degrees. A weight in the hand bends the arm by up to "
@@ -1729,8 +1837,9 @@ MOVE_TOOL_PATH = (
     f"Up to {MAX_WAYPOINTS} moves in one call: waypoints, each with move_tool's parameters, and "
     "grip, open or close, done on arrival. What a waypoint leaves out stays as in the one before. "
     "The arm stops at the last one and wherever it grips; any other it only passes, within "
-    f"{100 * PASSED_M:.0f} cm. It ends at the first waypoint not reached and says which. It does "
-    "not end when a grip closes on nothing: the answer gives the gap at each. Faster than single "
+    f"{100 * PASSED_M:.0f} cm. It ends at the first waypoint not reached, and at one "
+    "where what the hand held is gone, and says which. It does not end when a grip closes on "
+    "nothing: the answer gives the gap at each. Faster than single "
     "moves, and blind: for a stretch you can already see clearly."
 )
 GRIPPER = (

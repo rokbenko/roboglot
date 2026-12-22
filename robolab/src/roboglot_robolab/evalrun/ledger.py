@@ -52,7 +52,7 @@ HOW = {
     "pilot_done": "the pilot ended its session with the episode still running",
     "episode_over": "the episode ended first",
     "session_failed": "the session ended on an error of its own",
-    "out_of_time": "the session passed its limit of wall time",
+    "out_of_time": "the robot had waited for its pilot for as long as one session may take",
     "outage": "a usage limit or an outage outlasted the wait allowed",
     "refused": "the service or this run's rules refused the session after it had acted",
     "stopped": "it was stopped by hand",

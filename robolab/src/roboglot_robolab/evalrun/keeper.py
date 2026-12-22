@@ -11,6 +11,7 @@ with the keeper. Elsewhere they are one process group, and Linux hands the keepe
 
 While the runner lives it speaks down the pipe, one line at a time:
 
+- `say BASE64` hands those bytes to the command's standard input (`--feed`), and `hush` closes it.
 - `interrupt` asks the command to end by itself, as Ctrl-C would, where there is a signal for it.
 - `stop` ends everything now.
 - `fly EPISODE ROWS` says that a pilot has the engine's episode EPISODE in the air, begun when the
@@ -28,9 +29,11 @@ This is standard library alone, and the wire's codec where it has to say `end`.
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import json
 import os
+import queue
 import signal
 import socket
 import subprocess
@@ -159,6 +162,8 @@ class Keeper:
         self.child: subprocess.Popen[bytes] | None = None
         self.flying: tuple[int, int] | None = None
         """The engine's episode a pilot has in the air, and the rows there were when it began."""
+        self.words: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()
+        """What the runner says to the command, and None for its end."""
 
     def run(self) -> int:
         if self.options.lock is not None and take_lock(self.options.lock) is None:
@@ -177,6 +182,8 @@ class Keeper:
         if sys.platform != "win32":
             for asked in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
                 signal.signal(asked, lambda *_: self.end())
+        if self.options.feed:
+            threading.Thread(target=self._speak, name="keeper speak", daemon=True).start()
         threading.Thread(target=self._listen, name="keeper listen", daemon=True).start()
         code = self.child.wait()
         self._sweep()
@@ -206,8 +213,11 @@ class Keeper:
                 break
             *lines, said = (said + more).split(b"\n")
             for line in lines:
-                if self._told(line.decode("ascii", "replace").split()):
-                    return
+                # whatever a line holds, this thread reads on: it is the one that hears the
+                # runner's end
+                with contextlib.suppress(ValueError):
+                    if self._told(line.decode("ascii", "replace").split()):
+                        return
         # The runner is gone, and nothing it could still say will come.
         if self.flying is not None and self.options.linger_s > 0:
             with contextlib.suppress(Exception):
@@ -220,6 +230,10 @@ class Keeper:
             self.flying = (int(words[1]), int(words[2]))
         elif words == ["land"]:
             self.flying = None
+        elif words[:1] == ["say"] and len(words) == 2:
+            self.words.put(base64.b64decode(words[1]))
+        elif words == ["hush"]:
+            self.words.put(None)
         elif words == ["interrupt"]:
             if sys.platform != "win32" and self.child is not None:
                 with contextlib.suppress(OSError):
@@ -228,6 +242,17 @@ class Keeper:
             self.end()
             return True
         return False
+
+    def _speak(self) -> None:
+        """Hands on what the runner says to the command. On a thread of its own, since a command
+        that does not read holds it up, and `stop` has to be heard all the same."""
+        assert self.child is not None and self.child.stdin is not None
+        with contextlib.suppress(OSError, ValueError):
+            while (data := self.words.get()) is not None:
+                self.child.stdin.write(data)
+                self.child.stdin.flush()
+        with contextlib.suppress(OSError, ValueError):
+            self.child.stdin.close()
 
     # ── an episode whose runner died ─────────────────────────────────────────────────────────
 

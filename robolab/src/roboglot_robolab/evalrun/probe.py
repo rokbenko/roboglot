@@ -3,7 +3,12 @@
 It is started as an episode's session is, but on a robot that brings its own small world, and it is
 told to answer one word. What matters is its opening event, which is held to what the runner asks
 of every session: a new version of Claude Code is tried out this way before an experiment freezes
-it."""
+it.
+
+Where a pilot that stops is sent on, the session is asked for its word a second time, in a second
+turn of the same process, as a pilot would be told that its episode runs on. So the probe also shows
+what no page of Claude Code's says: whether a turn opens with an event of its own, and that the
+second account holds the first turn too."""
 
 from __future__ import annotations
 
@@ -14,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from .pilot import Air, Recipe, Session
-from .stream import Record, objections, signed_in_by
+from .stream import Record, ending_of, objections, signed_in_by
 
 ASK = "Reply with the one word: ready. Call no tool."
 LONGEST_S = 600.0
@@ -55,6 +60,7 @@ def probe(
     )
     opened_s: float | None = None
     found: list[str] = []
+    turns = 0
     began = time.monotonic()
     try:
         session.start()
@@ -62,6 +68,13 @@ def probe(
             if record.init is not None and opened_s is None:
                 opened_s = time.monotonic() - began
                 found = objections(record.init, session.expected)
+            if session.waits:
+                turns += 1
+                if turns == 1 and ending_of(record).kind == "done":
+                    record.send_on(session_id, ASK)
+                    session.say(ASK)
+                else:
+                    session.finish()
             time.sleep(0.05)
         late = session.runs and not found
         if late or found:
@@ -70,6 +83,9 @@ def probe(
         if record.init is not None:
             opened_s = opened_s if opened_s is not None else time.monotonic() - began
             found = objections(record.init, session.expected)
+        left = record.unheard or (ending.kind == "done" and turns < 2)
+        if recipe.send_on and left and not late and not found:
+            found = ["its process left after its first turn, so no pilot can be sent on in it"]
         ended = f"it was stopped after {longest_s:g} s" if late else ending.why
         kind = "stopped" if late or found else ending.kind
     finally:
@@ -87,6 +103,8 @@ def probe(
         "seconds": round(time.monotonic() - began, 1),
         "init": {name: init[name] for name in OPENING if name in init},
         "said": str((record.result or {}).get("result") or "")[:200],
+        "turns": turns,
+        "opening_events": record.openings,
         "totals": totals,
     }
 
@@ -112,9 +130,14 @@ def table(said: Mapping[str, Any]) -> list[str]:
         f"beside them  {len(init.get('slash_commands') or [])} slash commands, "
         f"{len(init.get('skills') or [])} skills, agents: "
         f"{', '.join(str(a) for a in init.get('agents') or []) or 'none'}",
-        f"tokens       {totals['tokens']}",
+        f"tokens       {totals['tokens']}, counted by {totals['counted_by']}",
         f"it said      {said['said']!r}",
     ]
+    if said["turns"]:
+        lines.append(
+            f"turns        {said['turns']} in one process, with {said['opening_events']} opening "
+            "events"
+        )
     for name, window in ((totals["limits"]["last"] or {}).get("windows") or {}).items():
         lines.append(f"limit        {name}: {window['used']:.1%} used")
     return lines

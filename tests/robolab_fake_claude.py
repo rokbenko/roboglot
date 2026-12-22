@@ -16,6 +16,7 @@ start, the last one again for every session after it; or `{"sessions": {PROMPT: 
 which says what a session does by the prompt it is given. A session is `{"opens": {...}, "steps":
 [...]}`. `opens` bends the opening event, and a step is one of:
 
+    ["stop"]                  end the turn there, as a pilot does that thinks it is done
     ["call", TOOL, {...}]     call one of the robot's tools
     ["think", S]              think for S seconds, saying so
     ["windows", {NAME: SHARE}, OVERAGE]     say how much of each usage limit is used
@@ -29,13 +30,21 @@ which says what a session does by the prompt it is given. A session is `{"opens"
 
 A session that comes to the end of its steps ends as one whose pilot is done. One that is resumed
 goes on with the step after the one it ended on. Every start is a file in the folder `FILE.calls`,
-named so that they sort as they started.
+named so that they sort as they started, with all that the session was `told`.
+
+With `--input-format stream-json` its messages come on its standard input, a line of JSON each. The
+end of a turn is then not its own end: it waits for the next message and goes on with the step
+after, for as long as that input is open, after an error too. A session with `"leaves": true` ends
+with its turn all the same, and one with `"opens_once": true` prints no opening event but the first.
 
 **Where the shapes come from.** `init`, `thinking_tokens`, `assistant`, `rate_limit_event`, the last
 `result`, and the `user` event that carries a tool's answer with its pictures are two real sessions'
 of Claude Code 2.1.353 and 2.1.354, of 21 and 22 December 2026, key for key where a runner reads
-them. GUESSED from the documentation and the SDK's published types, and never seen:
-`system/api_retry`, and the `result` of a session that failed.
+them. The shape of a message on standard input, a `result` for each turn, and that its `modelUsage`
+runs on over turns and processes are documented (agent-sdk/typescript and agent-sdk/cost-tracking).
+GUESSED from the documentation and the SDK's published types, and never seen: `system/api_retry`,
+the `result` of a session that failed, an opening event for each turn, and the exit code once
+standard input has closed.
 
 **`robot`** is a quick robot server with the nine tools' names, on the real far end's wire. The real
 one takes seconds to start. **`engine`** is a quick engine behind the real far end: an episode
@@ -312,6 +321,7 @@ ONE = (
     "--effort",
     "--system-prompt",
     "--permission-mode",
+    "--input-format",
     "--output-format",
     "--session-id",
     "--resume",
@@ -422,16 +432,19 @@ def calls(script: Path) -> list[dict[str, Any]]:
 class Claude:
     """One process of one session."""
 
-    def __init__(self, script: Path, said: dict[str, Any], prompt: str) -> None:
+    def __init__(self, script: Path, said: dict[str, Any], prompt: str, streams: bool) -> None:
+        """`streams` says that what it is told comes on its standard input, `prompt` first."""
         self.script = script
         self.said = said
         self.prompt = prompt
+        self.streams = streams
         self.session = said.get("--resume") or said.get("--session-id") or str(uuid.uuid4())
         self.events = Events(self.session, said.get(LLM_FLAG, ""), os.getcwd())
         config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
         self.kept = config / "projects" / f"{self.session}.json"
         self.servers: dict[str, Server] = {}
         self.at = 0
+        self.gone = False
 
     def say(self, event: dict[str, Any]) -> None:
         sys.stdout.buffer.write(json.dumps(event).encode() + b"\n")
@@ -441,9 +454,14 @@ class Claude:
         """Leaves word of this start, whole or not at all: two may start at once."""
         folder = Path(f"{self.script}.calls")
         folder.mkdir(exist_ok=True)
-        path = folder / f"{time.time_ns()}-{os.getpid()}.part"
-        path.write_text(json.dumps(call), "utf-8")
-        path.replace(path.with_suffix(".json"))
+        self.noted = folder / f"{time.time_ns()}-{os.getpid()}.json"
+        self.call = call
+        self.write()
+
+    def write(self) -> None:
+        part = self.noted.with_suffix(".part")
+        part.write_text(json.dumps(self.call), "utf-8")
+        part.replace(self.noted)
 
     def keep(self) -> None:
         """What `--resume` goes on from."""
@@ -458,6 +476,7 @@ class Claude:
                 "session": self.session,
                 "resumed": resumed,
                 "prompt": self.prompt,
+                "told": [self.prompt],
                 "argv": sys.argv[1:],
                 "env": sorted(os.environ),
                 "cwd": os.getcwd(),
@@ -489,10 +508,24 @@ class Claude:
                 server.close()
 
     def fly(self) -> int:
-        opens = dict(self.plan.get("opens") or {})
         self.keep()
-        self.say(self.events.init(**{**self.opening(), **opens}))
+        opening = {**self.opening(), **(self.plan.get("opens") or {})}
+        self.say(self.events.init(**opening))
         self.say(self.events.limits(self.plan.get("windows") or {"seven_day": 0.17}))
+        while True:
+            code = self.turn()
+            if self.gone or not self.streams or self.plan.get("leaves"):
+                return code
+            words = told(sys.stdin.buffer.readline())
+            if words is None:
+                return code
+            self.call["told"].append(words)
+            self.write()
+            if not self.plan.get("opens_once"):
+                self.say(self.events.init(**opening))
+
+    def turn(self) -> int:
+        """Its steps until one that ends a turn, or all of them. Answers the exit code there."""
         steps = self.plan.get("steps") or []
         if not self.servers:
             # a real one whose server had failed had no tool to call: it said a sentence, and ended
@@ -505,9 +538,9 @@ class Claude:
             self.keep()
             if code is not None:
                 return int(code)
-        self.say(self.events.says("Done."))
-        self.say(self.events.result("Done."))
-        return 0
+        code = self._stop()
+        self.keep()
+        return code
 
     def opening(self) -> dict[str, Any]:
         """The servers and the tools there really are, with whatever a missing flag lets in."""
@@ -545,6 +578,11 @@ class Claude:
         }
 
     # ── the steps ────────────────────────────────────────────────────────────────────────────
+
+    def _stop(self) -> int:
+        self.say(self.events.says("Done."))
+        self.say(self.events.result("Done."))
+        return 0
 
     def _call(self, tool: str, arguments: Mapping[str, Any]) -> None:
         if "mcp__robot__*" not in self.said.get("--allowedTools", []):
@@ -596,6 +634,7 @@ class Claude:
 
     def _crash(self, code: int) -> int:
         sys.stderr.write("it crashed\n")
+        self.gone = True
         return code
 
     def _hang(self) -> None:
@@ -612,6 +651,21 @@ class Claude:
         self.events.llm = name
 
 
+def told(line: bytes) -> str | None:
+    """The words of one message on standard input, or None at its end."""
+    if not line.strip():
+        return None
+    said = json.loads(line)
+    message = said.get("message") or {}
+    # the three fields of the published type that are not optional
+    if (said.get("type"), message.get("role")) != (
+        "user",
+        "user",
+    ) or "parent_tool_use_id" not in said:
+        raise SystemExit(f"Error: this is no user message: {line!r}")
+    return str(message["content"])
+
+
 def claude(argv: Sequence[str]) -> int:
     script = Path(argv[argv.index("--script") + 1]) if argv[:1] == ["--script"] else None
     given = list(argv[2:]) if script else list(argv)
@@ -620,7 +674,8 @@ def claude(argv: Sequence[str]) -> int:
         return 0
     assert script is not None, "the stand-in needs --script FILE"
     said, beside = flags(given)
-    if "-p" not in said or len(beside) != 1:
+    streams = said.get("--input-format") == "stream-json"
+    if "-p" not in said or len(beside) != (0 if streams else 1):
         sys.stderr.write("Error: Input must be provided either through stdin or as a prompt\n")
         return 1
     if said.get("--output-format") != "stream-json" or "--verbose" not in said:
@@ -629,7 +684,10 @@ def claude(argv: Sequence[str]) -> int:
     if "CLAUDE_CODE_OAUTH_TOKEN" not in os.environ and "ANTHROPIC_API_KEY" not in os.environ:
         sys.stderr.write("Not logged in\n")
         return 1
-    return Claude(script, said, beside[0]).run()
+    prompt = told(sys.stdin.buffer.readline()) if streams else beside[0]
+    if prompt is None:
+        return 0  # nobody said anything
+    return Claude(script, said, prompt, streams).run()
 
 
 # ── the robot's server ────────────────────────────────────────────────────────────────────────

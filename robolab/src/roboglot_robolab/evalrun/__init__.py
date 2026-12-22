@@ -17,8 +17,9 @@ started again on the same `D` skips the runs that have a row, as RoboLab does.
 
 **An episode** is one session: the runner watches the far end's `status` for a new episode, starts
 `claude -p` with exactly one MCP server, `roboglot serve-mcp --robot robolab:sim --address
-127.0.0.1:P`, keeps the stream as the record, and when the session ends with the episode still
-running, connects as the pilot and says `end`. Nobody flies an episode twice.
+127.0.0.1:P/N` for the engine's episode N, and keeps the stream as the record. A pilot that stops
+while its episode runs on is told so in the same session, and when the session ends with the episode
+still running, the runner connects as the pilot and says `end`. Nobody flies an episode twice.
 
 **Where what is:**
 

@@ -11,8 +11,14 @@ folder is new for each episode, so nothing of another episode, or of whoever run
 Its environment is built from a short list of names and not copied, so no credential but the one it
 signs in with can reach it, and that one is on no command line, in no file and in no record.
 
-Every flag is in `claude --help` of 2.1.353 and ran in a real session of 21 December 2026, but for
-`--session-id` and `--resume`, which are in the help and the cli-reference page alone.
+**A pilot that stops before its episode is over is sent on** (`SEND_ON`). Its session reads what it
+is told from its standard input, which stays open: the end of a turn is then not the end of its
+process, and the robot's server, its seat at the robot and all that it was told live on into the
+next turn. `--no-send-on` starts a session with its one prompt on the command line instead, and its
+first turn is its last.
+
+Every flag is in `claude --help` of 2.1.353 and ran in real sessions of 21 and 22 December 2026, but
+for `--resume` and `--input-format`, which are in the help and the cli-reference page alone.
 """
 
 from __future__ import annotations
@@ -127,6 +133,17 @@ RESUME_PROMPT = "Continue from where you left off."
 """What a session is told when it goes on after an outage: Claude Code's own default words for it
 (`CLAUDE_CODE_RESUME_PROMPT`), so nothing is said to the pilot that this runner made up."""
 
+SEND_ON = (
+    "The episode is still running, N s are left. Look and go on until a tool says that it is over."
+)
+"""What a pilot is told whose turn ended by itself while its episode runs on, with the seconds that
+are left for the N. RoboLab ends an episode the moment it counts, so a pilot that stops before is
+always wrong. It is one sentence for every task and every episode. It decides nothing, and says
+nothing that a tool's answer does not say as well."""
+SENT_IN_A_ROW = 3
+"""How often in a row it is told so without the simulator's clock having moved since. After that its
+word stands, and its session ends."""
+
 ROBOGLOT = (sys.executable, "-m", "roboglot")
 """Roboglot as it is installed beside this runner."""
 
@@ -168,6 +185,8 @@ class Recipe:
     folder: for trying things out where there is no token."""
     wait_s: float = 6 * 3600.0
     """How long a session may wait for a limit or an outage."""
+    send_on: bool = True
+    """Whether a pilot that stops while its episode runs on is told so (`SEND_ON`)."""
 
     def flags(self, mcp_config: str) -> list[str]:
         """Everything after the prompt that is the same for each session but its id."""
@@ -189,17 +208,19 @@ class Recipe:
             "--permission-mode",
             "dontAsk",
             "--disable-slash-commands",
+            *(["--input-format", "stream-json"] if self.send_on else []),
             "--output-format",
             "stream-json",
             "--verbose",
         ]
 
-    def command(self, air: Air, instruction: str, session: str, *, resume: bool) -> list[str]:
-        """The session's command line. The prompt stands right after `-p`, since `--tools`,
-        `--mcp-config` and `--allowedTools` each take as many words as follow them."""
+    def command(self, air: Air, words: str, session: str, *, resume: bool) -> list[str]:
+        """The command line of a session whose first message is `words`. Where it is sent on, they
+        come on its standard input (`message`). Where not, they stand right after `-p`, since
+        `--tools`, `--mcp-config` and `--allowedTools` each take as many words as follow them."""
         which = ["--resume", session] if resume else ["--session-id", session]
-        said = RESUME_PROMPT if resume else instruction
-        return [*self.claude, "-p", said, *which, *self.flags(str(air.robot_json))]
+        prompt = [] if self.send_on else [words]
+        return [*self.claude, "-p", *prompt, *which, *self.flags(str(air.robot_json))]
 
     def settings(self) -> dict[str, str]:
         """The variables a session is given, less its folder and its credential."""
@@ -299,7 +320,19 @@ class Recipe:
             "own_sign_in": self.own_sign_in,
             "flags": flags,
             "environment": {name: value for name, value, _why in SETTINGS},
+            "send_on": SEND_ON if self.send_on else "",
         }
+
+
+def message(words: str) -> bytes:
+    """One message for a session that reads them from its standard input: a line of JSON, in the
+    shape the agent-sdk/typescript page gives as `SDKUserMessage`."""
+    said = {
+        "type": "user",
+        "message": {"role": "user", "content": words},
+        "parent_tool_use_id": None,
+    }
+    return json.dumps(said).encode("ascii") + b"\n"
 
 
 @dataclass(frozen=True)
@@ -365,25 +398,38 @@ class Session:
         self._folder = folder
         self._secrets = [secret.encode() for secret in recipe.secrets(base)]
         self._kept: Kept | None = None
+        self._open = False
+        """Whether something may still be said to it."""
         self._readers: list[threading.Thread] = []
         self._stderr: deque[str] = deque(maxlen=40)
         air.robot_json.write_text(json.dumps(recipe.servers(air, address), indent=1), "utf-8")
 
-    def start(self, *, resume: bool = False) -> None:
-        """Starts the process. What it says goes to the record on a thread of its own, or a line
-        with three pictures in it would fill the pipe and stop the session."""
-        command = self.recipe.command(self.air, self.instruction, self.id, resume=resume)
+    def start(self, *, resume: bool = False, words: str = "") -> None:
+        """Starts the process, and tells it `words`: without any, the task's instruction, or what
+        there is to say after an outage. What it says itself goes to the record on a thread of its
+        own, or a line with three pictures in it would fill the pipe and stop the session."""
+        words = words or (RESUME_PROMPT if resume else self.instruction)
+        command = self.recipe.command(self.air, words, self.id, resume=resume)
         env = self.recipe.environment(self.air, self._base)
         self.record.begin_process(
             session=self.id,
             resume=resume,
+            said=words,
             argv=command,
             environment={**self.recipe.settings(), "names_passed_on": sorted(env)},
         )
         self._stderr.clear()
+        self._open = self.recipe.send_on
         self._kept = kept = Kept(
-            command, env=env, cwd=self.air.work, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            command,
+            env=env,
+            cwd=self.air.work,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            feed=self._open,
         )
+        if self._open:
+            kept.say(message(words))
         errors = kept.stderr
         self._readers = [
             threading.Thread(target=self._read, args=(kept.stdout,), daemon=True),
@@ -412,6 +458,22 @@ class Session:
     def runs(self) -> bool:
         return self._kept is not None and self._kept.poll() is None
 
+    @property
+    def waits(self) -> bool:
+        """Whether its turn has ended while its process runs on, to be told more or to `finish`."""
+        return self._open and self.record.result is not None and self.runs
+
+    def say(self, words: str) -> None:
+        """Begins another turn of the same session."""
+        assert self._kept is not None
+        self._kept.say(message(words))
+
+    def finish(self) -> None:
+        """Nothing more is said to it, so its process ends once its turn has."""
+        if self._open and self._kept is not None:
+            self._kept.hush()
+        self._open = False
+
     def interrupt(self) -> None:
         """Ctrl-C, where the system has one to send: the turn ends and the session says its last
         account. Windows has none for a process without a console."""
@@ -426,6 +488,7 @@ class Session:
             return
         if ask_s > 0 and sys.platform != "win32" and kept.poll() is None:
             self.interrupt()
+            self.finish()
             kept.wait(ask_s)
         kept.stop()
         self._drain()
@@ -489,6 +552,8 @@ __all__ = [
     "RESUME_PROMPT",
     "ROBOGLOT",
     "ROBOT_TOOLS",
+    "SEND_ON",
+    "SENT_IN_A_ROW",
     "SERVER",
     "SETTINGS",
     "SIGN_IN_NAMES",
@@ -498,6 +563,7 @@ __all__ = [
     "claude_version",
     "command_length",
     "full_name",
+    "message",
     "passed_on",
     "too_long",
 ]
