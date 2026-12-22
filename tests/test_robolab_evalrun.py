@@ -2399,6 +2399,36 @@ def test_what_costs_two_episodes_in_a_row_does_not_get_a_third(
     assert len(told) == (2 if any(lost) else 0)
 
 
+@pytest.mark.parametrize("fault", ["", "dies in the air"])
+def test_a_task_that_loses_two_in_a_row_is_set_aside_and_the_others_flown(
+    sims: Callable[..., Sim], fault: str
+) -> None:
+    """One such task ended the whole run, and was the first to be flown again at the next start."""
+    lost = [None, "act"] if fault else [None, "act", "error"]
+    sim = sims(
+        tasks=["A", "B", "C"], episodes=3, faults=(fault,) * 2, plans=[lost, lost, [None, "win"]]
+    )
+    assert sim.fly() == WRONG
+    assert [sim.flight(run, task).success for task in "BC" for run in range(3)] == [True] * 6
+    [aside] = sim.events("aside")
+    assert aside["task"] == "A"
+    assert aside["why"].startswith("2 in a row were lost in slot 0: A run 0 (")
+    end = sim.events("runner_end")[0]
+    assert (end["left"], end["why"]) == (2 if fault else 1, f"A was set aside: {aside['why']}")
+    assert sim.flight(2, "A").state == OPEN
+    assert not [one for one in sim.engines if one.running]
+    said = statuses.survey(sim.experiment)
+    assert said["aside"] == {"A": aside["why"]}
+    said["runner"]["stopped_because"] = None  # as it is while the others are flown
+    assert f"set aside    A: {aside['why']}" in statuses.table(said)
+    # the next start flies what is left of it, and what was lost stays lost
+    assert sim.fly() == LOST
+    sim.check()
+    assert statuses.survey(sim.experiment)["aside"] == {}
+    assert [bool(sim.flight(run, "A").success) for run in range(3)] == [False, False, True]
+    assert len(sim.sessions) == 9
+
+
 def test_a_loss_now_and_then_is_counted_and_stops_nothing(sims: Callable[..., Sim]) -> None:
     plans = [[None, "act", "error"], [None, "win"], [None], [None, "act"]]
     sim = sims(episodes=8, plans=[*plans, *plans, [None, "win"]])
@@ -2424,10 +2454,15 @@ def test_a_loss_now_and_then_is_counted_and_stops_nothing(sims: Callable[..., Si
         # what says nothing either way, and what a person did
         ([(0, "session_failed", 3), (0, "out_of_time", 9), (0, "refused", 3)], "in slot 0"),
         ([(0, "stopped", 0), (1, "stopped", 0), (2, "stopped", 0)], ""),
+        # of one task, in upper case here, they set it aside, and one more of another stops the run
+        ([(0, "ENGINE_DIED", 5), (0, "ENGINE_DIED", 5), (0, "episode_over", 5)], ""),
+        ([(0, "ENGINE_DIED", 5), (0, "REFUSED", 5), (0, "refused", 5)], "3 in a row were lost in"),
+        ([(0, "ENGINE_DIED", 5), (0, "REFUSED", 5), (1, "refused", 5)], "3 in a row were lost: "),
     ],
 )
 def test_the_brake(tmp_path: Path, flights: list[tuple[int, str, int]], stops: str) -> None:
-    experiment = Experiment.freeze(tmp_path / "experiment", frozen(episodes=9))
+    tasks = ["same", *(f"T{n}" for n in range(9))]
+    experiment = Experiment.freeze(tmp_path / "experiment", frozen(tasks=tasks, episodes=9))
     ledger = Ledger(experiment.ledger)
     made = Runner(
         experiment,
@@ -2439,11 +2474,14 @@ def test_the_brake(tmp_path: Path, flights: list[tuple[int, str, int]], stops: s
     try:
         for run, (slot, how, played) in enumerate(flights):
             assert made.level == GO, f"it stopped before flight {run}"
-            ledger.say("begin", task="A", run=run, session=str(run))
-            made.ended(("A", run), how, f"word {run}", {}, slot=slot, played=played)
+            task = "same" if how.isupper() else f"T{run}"
+            ledger.say("begin", task=task, run=run, session=str(run))
+            made.ended((task, run), how.lower(), f"word {run}", {}, slot=slot, played=played)
     finally:
         ledger.close()
-    assert (made.level, made.code) == ((NO_MORE, WRONG) if stops else (GO, DONE))
+    twice = sum(how.isupper() for _slot, how, _played in flights) >= runner.LOST_IN_A_SLOT
+    assert made.aside == ({"same"} if twice else set())
+    assert (made.level, made.code) == (NO_MORE if stops else GO, WRONG if stops or twice else DONE)
     [*_, why] = made.reasons or [""]
     assert stops in why
     assert why.endswith(f"The last one's word was: word {len(flights) - 1}" if stops else "")

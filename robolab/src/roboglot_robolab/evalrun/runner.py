@@ -24,9 +24,11 @@ begins such a run again when it is started again, as it does for anyone. This ru
 at once instead of flying it a second time, RoboLab stands still until the task's time limit and
 writes its row, and the ledger says what happened.
 
-**What repeats is stopped.** One episode may be lost to an accident. Two in a row in one slot, or
-three in a row over all of them, are no accident, and would go on until every episode is lost: the
-run stops there and says what repeated (`Runner._brake`). What was lost stays lost and is counted.
+**What repeats is stopped.** One episode may be lost to an accident, and two in a row in one slot
+are none. Where they are of one task, that task is set aside for this run and the slot flies the
+next. Where they are of two, or where three in a row are lost over all slots, it is no task's own
+trouble and would go on until every episode is lost: the run stops there and says what repeated
+(`Runner._brake`). What was lost stays lost and is counted.
 """
 
 from __future__ import annotations
@@ -67,9 +69,10 @@ ENGINE_TRIES = 3
 them, before the task is set aside for this run."""
 LOST_IN_A_ROW = 3
 """How many episodes may be lost one after the other, over all slots, until the run stops. A task
-that is set aside counts as one."""
+that is set aside because no engine comes up on it counts as one."""
 LOST_IN_A_SLOT = 2
-"""And within one slot. The good flights of the others would hide that this one burns its task."""
+"""And within one slot, where the good flights of the others would hide it. Two of one task set that
+task aside, and the slot goes on with another. Two of two tasks stop the run."""
 LOSES = ("engine_died", "no_picture", "session_failed", "outage", "refused")
 """The ends that count as such a loss. One whose pilot never played a step does too, however it
 ended: then the pilot could not act, or nothing it was told made it."""
@@ -173,6 +176,7 @@ class Outcome:
     """What came of one thing a slot did, for the brake."""
 
     slot: int
+    task: str
     what: str
     """In a few words, such as `A run 3 (engine died)`."""
     why: str
@@ -261,6 +265,8 @@ class Runner:
         self.reasons: list[str] = []
         self.code = DONE
         self.begun = 0
+        self.aside: set[str] = set()
+        """The tasks nothing more is flown of until the runner is started again."""
         self._out = out
         self._asked = GO
         self._lock = threading.RLock()
@@ -467,7 +473,8 @@ class Runner:
             self.ledger.say(
                 "ended", task=key[0], run=key[1], how=how, why=why, played=played, told=told
             )
-            return self._note(Outcome(slot, f"{key[0]} run {key[1]} ({what})", why, lost))
+            said = f"{key[0]} run {key[1]} ({what})"
+            return self._note(Outcome(slot, key[0], said, why, lost))
 
     def row_lost(self, key: Key, outcome: Outcome, why: str) -> None:
         """A flight had ended, and its engine failed before it wrote the row."""
@@ -492,13 +499,19 @@ class Runner:
             **({} if row.decided else {"no_verdict": True}),
         )
 
-    def set_aside(self, task: str, why: str, slot: int) -> None:
+    def will_not_start(self, task: str, why: str, slot: int) -> None:
+        """No engine comes up on a task, and none of its episodes is lost by it. It is one loss for
+        the brake, since there may be a next task like it, and one more."""
         with self._lock:
-            self.ledger.say("aside", task=task, why=why)
-            self.say(f"{task} is set aside for this run: {why}", slot)
-            self.reasons.append(f"{task} was set aside: {why}")
-            self.code = max(self.code, WRONG)
-            self._note(Outcome(slot, f"{task} (set aside)", why, lost=True))
+            self._set_aside(task, why, slot)
+            self._note(Outcome(slot, task, f"{task} (set aside)", why, lost=True))
+
+    def _set_aside(self, task: str, why: str, slot: int) -> None:
+        self.aside.add(task)
+        self.ledger.say("aside", task=task, why=why)
+        self.say(f"{task} is set aside for this run: {why}", slot)
+        self.reasons.append(f"{task} was set aside: {why}")
+        self.code = max(self.code, WRONG)
 
     def _note(self, outcome: Outcome) -> Outcome:
         self._outcomes.append(outcome)
@@ -506,25 +519,36 @@ class Runner:
         return outcome
 
     def _brake(self, slot: int) -> None:
-        """Stops the run where one loss follows the other. What they share costs the next episode
-        too, whatever it is, and only a person can find it."""
+        """Stops where one loss follows the other: a task that lost them alone, or the run. What the
+        losses of two tasks share costs the next episode too, whatever it is, and only a person can
+        find it."""
         if self._braked:
             return
         told = [one for one in self._outcomes if one.lost is not None]
-        for seen, limit, where in (
-            ([one for one in told if one.slot == slot], LOST_IN_A_SLOT, f" in slot {slot}"),
-            (told, LOST_IN_A_ROW, ""),
-        ):
-            lost = list(takewhile(lambda one: one.lost, reversed(seen)))
-            if len(lost) >= limit:
-                self._braked = True
-                each = ", ".join(one.what for one in reversed(lost))
-                self.halt(
-                    f"{len(lost)} in a row were lost{where}: {each}. The last one's word was: "
-                    f"{lost[0].why or 'none'}",
-                    code=WRONG,
-                )
-                return
+        here = _in_a_row([one for one in told if one.slot == slot])
+        everywhere = _in_a_row(told)
+        tasks = {one.task for one in here}
+        if len(here) >= LOST_IN_A_SLOT and len(tasks) > 1:
+            self._braked = True
+            self.halt(_lost(here, f" in slot {slot}"), code=WRONG)
+        elif len(everywhere) >= LOST_IN_A_ROW:
+            self._braked = True
+            self.halt(_lost(everywhere), code=WRONG)
+        elif len(here) >= LOST_IN_A_SLOT and not tasks <= self.aside:
+            self._set_aside(here[0].task, _lost(here, f" in slot {slot}"), slot)
+
+
+def _in_a_row(seen: list[Outcome]) -> list[Outcome]:
+    """The losses at the end of what was seen, with nothing good after the first."""
+    return list(takewhile(lambda one: bool(one.lost), reversed(seen)))[::-1]
+
+
+def _lost(losses: list[Outcome], where: str = "") -> str:
+    each = ", ".join(one.what for one in losses)
+    return (
+        f"{len(losses)} in a row were lost{where}: {each}. The last one's word was: "
+        f"{losses[-1].why or 'none'}"
+    )
 
 
 class Slot:
@@ -560,7 +584,7 @@ class Slot:
         folder = runner.place(task, self.number)
         barren = 0
         while runner.left(task):
-            if runner.level:
+            if runner.level or task in runner.aside:
                 return
             landed = self.landed
             why = self._engine(task, folder)
@@ -569,7 +593,7 @@ class Slot:
             elif why:
                 barren += 1
             if barren >= ENGINE_TRIES:
-                runner.set_aside(task, why, self.number)
+                runner.will_not_start(task, why, self.number)
                 return
 
     def _engine(self, task: str, folder: Path) -> str:
@@ -678,6 +702,8 @@ class Slot:
         while runner.left(task):
             if runner.level:
                 raise _Enough
+            if task in runner.aside:
+                return  # and the run it has begun meanwhile, it begins again another time
             status = _status(engine, line)
             if status is not None and status.phase == "running" and status.episode != seen:
                 seen = status.episode
