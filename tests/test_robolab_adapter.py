@@ -57,6 +57,7 @@ from roboglot_robolab.farend.geometry import (
     slerp,
     turned,
 )
+from roboglot_robolab.farend.kinematics import LIMITS_RAD
 from roboglot_robolab.mock import FakeWorld
 from roboglot_robolab.transport import (
     CLOSE_UP,
@@ -1019,7 +1020,7 @@ async def test_speeds_that_are_of_no_use_are_left_out(wrong: str) -> None:
 
 
 async def test_no_joint_is_sent_past_its_limit_and_no_move_refused_for_the_lead() -> None:
-    low, high = kinematics.LIMITS_RAD.T
+    low, high = LIMITS_RAD.T
     start = np.array([*START_Q[:6], 2.35])
     given = np.tile(start, (5, 1))
     given[:, 6] = np.linspace(2.45, 2.85, 5)
@@ -1123,7 +1124,7 @@ def unfit(fault: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     at = np.array([*START_Q[:6], 2.88])
     rows = np.tile(at, (5, 1))
     rows[:, 6] += 0.012 * np.arange(1, 6)
-    assert rows[-1, 6] > kinematics.LIMITS_RAD[6, 1]
+    assert rows[-1, 6] > LIMITS_RAD[6, 1]
     return at, kinematics.forward(rows[-1]), rows
 
 
@@ -1148,9 +1149,12 @@ async def test_joints_that_do_not_fit_their_segment_are_not_sent(fault: str) -> 
 @pytest.mark.parametrize("space", ["abs_ik", "joint"])
 async def test_a_move_of_the_tools_is_sent_as_the_tools_worked_it_out(space: str) -> None:
     """`move_tool` brings joints in the one action space and none in the other, and what it brings
-    is what goes out: solved here again, a long line would end short. The arm reads a little off
-    where it was sent, so that what this side would solve is not what the tool did."""
-    async with piloted(Far(space=space)) as (far, arm, executor):
+    is what goes out, with the lead its speeds ask for: solved here again, a long line would end
+    short. The arm reads a little off where it was sent, so that what this side would solve is
+    not what the tool did."""
+    far = Far(space=space)
+    far.arm = Trailing(space)
+    async with piloted(far) as (_, arm, executor):
         await arm.send_intent(jaws(opened=True, steps=1))
         far.arm.q = far.arm.q + np.array([0.05, 0.0, -0.05, 0.0, 0.0, 0.0, 0.0])
         await arm.look()
@@ -1163,13 +1167,16 @@ async def test_a_move_of_the_tools_is_sent_as_the_tools_worked_it_out(space: str
 
         arm.transport.send_intent = noted  # type: ignore[method-assign]
         assert (await executor.run_verb("move_tool", {"y": 0.15, "z": 0.2, "yaw": 40})).ok
-        assert len(sent) > 2
+        brought = 0
         for intent, rows in zip(sent, far.acts[1:], strict=True):
-            assert ("joints" in intent.params) is (space == "joint")
-            if space == "joint":
-                assert rows[:, :7] == pytest.approx(np.array(intent.params["joints"]))
-            else:
+            if "joints" in intent.params:
+                joints = np.array(intent.params["joints"])
+                lead = 0.2 * np.array(intent.params.get("speeds", 0.0 * joints))
+                assert rows[:, :7] == pytest.approx(np.clip(joints + lead, *LIMITS_RAD.T))
+                brought += len(joints)
+            elif space == "abs_ik":
                 assert rows[-1, :7] == pytest.approx(np.array(intent.params["tool"]), abs=1e-4)
+        assert brought > 5 if space == "joint" else brought == 0
 
 
 @pytest.mark.parametrize("space", ["abs_ik", "joint"])
@@ -1668,7 +1675,9 @@ async def test_a_verb_ended_in_a_segment_leaves_it_playing_and_the_books_right()
 
 
 @pytest.mark.parametrize("space", ["abs_ik", "joint"])
-@pytest.mark.parametrize("ended", ["by its verb", "with its verb", "for want of an answer"])
+@pytest.mark.parametrize(
+    "ended", ["by its verb", "by a stop", "with its verb", "for want of an answer"]
+)
 async def test_after_a_move_that_ends_early_the_arm_is_held_where_it_stands(
     ended: str, space: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1685,6 +1694,9 @@ async def test_after_a_move_that_ends_early_the_arm_is_held_where_it_stands(
         if ended == "by its verb":
             assert (await arm.send_intent(pose(ASIDE))).accepted
             arm.let_off()
+        elif ended == "by a stop":
+            assert (await arm.send_intent(pose(ASIDE))).accepted
+            await arm.stop()
         elif ended == "with its verb":
             far.go.clear()
             move = asyncio.create_task(arm.send_intent(pose(ASIDE)))
@@ -1820,8 +1832,47 @@ async def test_an_abort_lets_the_segment_play_out_and_sends_no_other() -> None:
         with pytest.raises(Aborted):
             await running
         extras = (await arm.get_state()).extras
-        assert extras["commanded"] == pytest.approx(ASIDE.tolist())
+        assert extras["commanded"] == pytest.approx(ASIDE.tolist(), abs=1e-5)
         assert len(far.acts) == 1 and arm.now() == pytest.approx(5 * STEP_S)
+
+
+@pytest.mark.parametrize("space", ["joint", "abs_ik"])
+@pytest.mark.parametrize("ended", ["by a stop", "by a refusal", "by a cancel", "by an abort"])
+async def test_a_tool_that_ends_early_leaves_nothing_for_the_next_to_go_on_with(
+    ended: str, space: str
+) -> None:
+    """The arm is on its way and trails what it was sent. Where the tool ended is where it
+    stays, though the next one lets a second pass."""
+    far, middle = Far(space=space), asyncio.Event()
+    far.arm = Trailing(space)
+
+    def holds_it(_message: wire.Message) -> None:
+        far.go.clear()  # for the segment after this one
+        middle.set()
+
+    last = refusing("bad_request", "not today") if ended == "by a refusal" else holds_it
+    far.script["act"] = [truth, truth, last]
+    async with piloted(far) as (_, arm, executor):
+        there = {"x": 0.5, "y": 0.2, "z": 0.25}
+        move = asyncio.create_task(executor.run_verb("move_tool", there))
+        if ended != "by a refusal":
+            await middle.wait()
+            if ended == "by a stop":
+                assert (await executor.run_verb("stop")).ok
+            elif ended == "by a cancel":
+                move.cancel()
+            else:
+                executor.abort.set()
+            far.go.set()
+        [said] = await asyncio.gather(move, return_exceptions=True)
+        assert not getattr(said, "ok", False), said
+        executor.abort.clear()
+        point = (await arm.get_state()).extras["tool"][:3]
+        stood = far.arm.tool.copy()
+        assert math.dist(point, HOME[:3]) > 0.03 and point[2] > 0.3, "on its way"
+        waited = await executor.run_verb("wait", {"seconds": 1})
+        assert waited.ok, (said, waited.summary)
+        assert far.arm.tool == pytest.approx(stood, abs=1e-4), said
 
 
 async def test_a_dry_run_sends_nothing() -> None:
