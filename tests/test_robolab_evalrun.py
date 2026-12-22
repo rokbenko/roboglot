@@ -1138,6 +1138,7 @@ class SimSession:
     ) -> None:
         self.sim = sim
         self.id = session
+        self.air = air
         self.address = address
         self.record = record
         self.events = Events(session, LLM)
@@ -1536,6 +1537,27 @@ def test_the_last_session_of_a_task_is_let_finish_when_its_engine_has_left(
         assert [end["why"] for end in sim.events("engine_end")] == [""]
     else:
         assert (flight.how, flight.success, len(sim.engines)) == ("engine_died", False, 2)
+
+
+def test_sessions_fly_from_a_place_of_their_own_where_one_is_named(
+    sims: Callable[..., Sim], tmp_path: Path
+) -> None:
+    """What a runner that died left there is cleared away, and nothing that is not ours."""
+    plain = tmp_path / "plain"
+    other, sim = sims(), sims()
+    ours = sim.experiment.air(plain)
+    for left in (ours / "old" / "work", plain / "somebody" / "else"):
+        left.mkdir(parents=True)
+    assert sim.fly(air=plain) == DONE
+    where = [session.air.work for session in sim.sessions]
+    assert len(set(where)) == 2
+    for path in where:
+        assert path.relative_to(plain).parts[0] == ours.name
+        assert sim.experiment.root.name not in str(path)
+    assert not list(ours.iterdir())
+    assert not sim.experiment.air().exists()
+    assert (plain / "somebody" / "else").exists()
+    assert other.experiment.air(plain) != ours, "two experiments may share the place"
 
 
 def test_a_limit_and_an_outage_are_waited_out_in_the_same_session(
@@ -2671,6 +2693,9 @@ def test_a_dry_run_shows_what_a_session_would_get_and_starts_nothing(
         assert TOKEN not in said
         assert "sk-of-somebody" not in said
         assert "'<the task'\"'\"'s instruction>'" in said
+        assert f"started in   {field.experiment / 'air' / 'ID' / 'work'}\n" in said
+    assert cli.main([*flags, "--air", str(field.folder / "plain")]) == DONE
+    assert f"started in   {field.folder / 'plain'}" in capsys.readouterr().out
     assert not field.experiment.exists()
     assert not field.calls()
 

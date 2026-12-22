@@ -116,7 +116,7 @@ def _run(args: argparse.Namespace) -> int:
     # a later start is held to the settings there are, whatever they make of it
     practice = [] if there else not_for_the_form(asked)
     if args.dry_run:
-        for line in _shown(recipe, root, asked, practice):
+        for line in _shown(recipe, Experiment(root).air(args.air), asked, practice):
             _say(line)
         return DONE
     base = dict(os.environ)
@@ -206,6 +206,7 @@ def _fly(
             backoff_s=tuple(args.backoff_s),
             poll_s=args.poll_s,
             keep_pictures=args.keep_pictures,
+            air=args.air,
         ),
         new_engine=new_engine,
         new_session=new_session,
@@ -465,11 +466,11 @@ def _text(path: Path | None, what: str, flag: str) -> str:
 
 
 def _shown(
-    recipe: Recipe, root: Path, asked: Mapping[str, Any], practice: Sequence[str]
+    recipe: Recipe, folder: Path, asked: Mapping[str, Any], practice: Sequence[str]
 ) -> list[str]:
     """One episode's session as it would be started. The environment is told by its names, and no
     value of this shell's own is looked at, so there is nothing secret in it."""
-    air = Air(root / "air" / "ID")
+    air = Air(folder / "ID")
     signs_in = SIGN_IN_NAMES[0 if recipe.billing == "subscription" else 1]
     ours = {"CLAUDE_CONFIG_DIR": str(air.config), signs_in: "<this shell's>"}
     given = {**({} if recipe.own_sign_in else ours), **recipe.settings()}
@@ -775,6 +776,13 @@ def _free_flags(run: argparse.ArgumentParser) -> None:
         help=f"how long an engine may take to be ready (default: {START_S / 60:g})",
     )
     asked.add_argument("--keep-pictures", action="store_true", help="keep what the pilot saw")
+    asked.add_argument(
+        "--air",
+        type=Path,
+        metavar="DIR",
+        help="make the sessions' empty folders in here and not in the experiment's. The LLM is "
+        "told the path of its folder beside every picture, so give one whose name tells nothing",
+    )
     clocks = Options(max_sessions=1)
     for name, what in (
         ("grace_s", "how long a session may talk on once its episode is over"),
