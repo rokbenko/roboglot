@@ -916,13 +916,13 @@ def _policy(
         "contribution": [
             "Inference or harness method (e.g. a new planning, memory, or coordination method)"
         ],
-        "whats_new": _whats_new(),
+        "whats_new": _whats_new(_by_joints(frozen)),
     }
 
 
 def _arrivals() -> tuple[str, str, str]:
     """What counts as arrived where the arm stops, at a waypoint it only passes, and where a weight
-    in the hand bends the arm."""
+    in the hand bends an arm whose drives nobody told of it."""
     from roboglot_robolab import verbs
 
     return (
@@ -932,6 +932,12 @@ def _arrivals() -> tuple[str, str, str]:
     )
 
 
+def _most_held_up() -> str:
+    from roboglot_robolab.farend import kinematics
+
+    return f"{kinematics.LOAD_MAX_N / 10:.0f} kg"
+
+
 HOME = (
     "One way is not a straight line, and it is our code's: to the pose the arm started at, where "
     "no straight line leads there, every joint turns back to where it began."
@@ -939,10 +945,19 @@ HOME = (
 """`verbs.py` has it so that no arm is stuck where only refusals are left (`_by_joints`)."""
 
 
-def _whats_new() -> str:
+def _whats_new(by_joints: bool) -> str:
     from roboglot_robolab import verbs
 
     stops, passes, hangs = _arrivals()
+    arrived = (
+        f"within {stops} where the arm stops, and within {passes} at a waypoint it only passes. "
+        f"The arm makes up for the weight of what the hand holds, up to {_most_held_up()}, and the "
+        "answer says about how much that is."
+        if by_joints
+        else f"within {stops} where the arm stops, within {passes} at a waypoint it only passes, "
+        f"and within {hangs} where nothing but the weight in the hand bends the arm off its "
+        "target, and then the answer says by how much."
+    )
     waypoints = _word(verbs.MAX_WAYPOINTS)
     count = _word(len(verbs.robolab_verbs()) + 1)  # and `stop`, which every robot of Roboglot has
     return (
@@ -956,10 +971,8 @@ def _whats_new() -> str:
         "picked in a close-up as well as in the whole picture.\n\n"
         "Moving: one straight move of the gripper's tool point to a pose the LLM gave, or up to "
         f"{waypoints} in a row with the gripper opened or closed on arrival. A move counts as "
-        f"reached by measurement alone: within {stops} where the arm stops, within {passes} at a "
-        f"waypoint it only passes, and within {hangs} where nothing but the weight in the hand "
-        "bends the arm off its target, and then the answer says by how much. One that is not "
-        f"reached is answered with how far short it stopped. Nothing retries. {HOME}\n\n"
+        f"reached by measurement alone: {arrived} One that is not reached is answered with how far "
+        f"short it stopped. Nothing retries. {HOME}\n\n"
         "Reach: the whole line is checked with inverse kinematics before anything moves. One the "
         "arm cannot follow is refused, and the refusal says what would go instead, where something "
         "was found that does, for the LLM to ask for or not.\n\n"
@@ -1044,7 +1057,11 @@ def _how_it_moves(by_joints: bool) -> str:
             "position control follows those. So that the arm itself keeps to the line, each joint "
             "is commanded ahead of it by what RoboLab's own drives, with their damping, make it "
             f"trail: by its speed there times {kinematics.LEAD_S:.2g} s, and never past its "
-            "limits. That is reckoned, and nothing that is measured goes into it.",
+            "limits. That is reckoned, and nothing that is measured goes into it. The drives are "
+            "springs, too, which give way to a weight in the hand. So each joint is commanded "
+            f"above the line by as much as that, up to {_most_held_up()}, as the controller of a "
+            "real arm is told its load. That weight is found by how far below its target the arm "
+            "measurably comes to rest.",
             "our inverse kinematics",
             " One on which a joint could not keep up is flown slower than was asked.",
         )
@@ -1082,6 +1099,12 @@ def _context(
     from roboglot_robolab.transport import RoboLabTransport
 
     stops, _passes, hangs = _arrivals()
+    arrived = (
+        f"within {stops}; about how much the hand carries"
+        if _by_joints(frozen)
+        else f"within {stops}, or within {hangs} where only the weight in the hand bends the arm, "
+        "and by how much it then does"
+    )
     cameras = ready.get("cameras") or []
     sizes = _listed(sorted({f"{camera['width']}x{camera['height']}" for camera in cameras}))
     pictures = f"{_listed(_cameras(ready))} at {sizes}" if cameras else "the policy's cameras"
@@ -1101,9 +1124,8 @@ def _context(
         "session, but for what is said under Limits. The arm's measured pose and the gripper's gap "
         "come with every look and every move.\n\n"
         "Text history: all earlier text, tool calls and results stay in the session.\n\n"
-        f"Feedback: whether a move arrived, within {stops}, or within {hangs} where only the "
-        "weight in the hand bends the arm, and by how much it then does; how far short of its "
-        "target a move stopped that did not arrive; the gripper's gap; and the simulated seconds "
+        f"Feedback: whether a move arrived, {arrived}; how far short of its target a move "
+        "stopped that did not arrive; the gripper's gap; and the simulated seconds "
         "left. No success check, score, subtask progress or object state is sent. RoboLab ends an "
         "episode at the step its success check passes, so that an episode still runs, or is over "
         "early, shows in what the LLM is told, as it does to any policy on RoboLab. When it is "

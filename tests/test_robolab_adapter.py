@@ -475,6 +475,7 @@ async def test_connecting_is_a_hello_and_one_reading_and_moves_nothing() -> None
             "q": START_Q.tolist(),
             "q_sent": None,
             "lead_s": kinematics.LEAD_S,
+            "load_n": 0.0,
             "time_limit_s": 60.0,
             "seconds_left": 60.0,
             "step_s": STEP_S,
@@ -852,6 +853,14 @@ async def test_the_gripper_works_while_the_pose_is_held_and_stays_as_it_was_told
         ("gripper", {"steps": 3}, "open is true to open the gripper or false to close it"),
         ("gripper", {"open": "yes", "steps": 3}, "open is true to open the gripper"),
         ("gripper", {"open": True}, "steps is a whole number from 1 to 30, not None"),
+        *(
+            (kind, {**params, "steps": 3, "load_n": load}, "hand, from 0 to 30 newtons, not")
+            for load in (-0.1, 30.1, math.nan, 10**400, "a lot")
+            for kind, params in (
+                ("gripper", {"open": False}),
+                ("pose", {"tool": HOME.tolist(), "closed": True}),
+            )
+        ),
         ("move", {"vx": 0.1}, "takes pose and gripper intents, not move"),
     ],
 )
@@ -1001,6 +1010,82 @@ async def test_joints_are_sent_ahead_by_what_they_trail_and_the_line_stays_the_l
         assert far.acts[2][:, :7] == pytest.approx(solved(segment(ASIDE, HOME, 12), given[-1]))
 
 
+def bent_up(joints: np.ndarray, loads: list[float]) -> np.ndarray:
+    """Where drives of 400 N m a radian have to be sent for the joints to stand at these rows, with
+    a weight of so many newtons at the tool point of a closed hand. It turns each joint down by as
+    much as the point's height would change with that joint."""
+
+    def height(q: np.ndarray) -> float:
+        return float(point_ahead(kinematics.forward(q), pad_forward(1.0))[2])
+
+    nudges = 1e-5 * np.eye(7)
+    levers = [[(height(q + by) - height(q - by)) / 2e-5 for by in nudges] for q in joints]
+    return joints + np.array(loads)[:, None] * np.array(levers) / 400
+
+
+async def test_the_drives_are_sent_above_the_line_by_what_a_weight_bends_them() -> None:
+    """Step by step and never at a jump. What comes next goes on with it, and the line stays what
+    it is."""
+    line = solved(segment(HOME, ASIDE, 6), START_Q)
+    speeds = speeds_on(line, START_Q)
+    async with flown() as (far, arm):
+        await arm.send_intent(jaws(opened=False, steps=2))
+        await arm.look()
+        told = pose(steps=6, closed=True, joints=line, speeds=speeds, load_n=20.0)
+        assert (await arm.send_intent(told)).accepted
+        up = bent_up(line, [7.5, 15, 20, 20, 20, 20])
+        assert far.acts[1][:, :7] == pytest.approx(up + kinematics.LEAD_S * speeds, abs=1e-6)
+        extras = await read(arm)
+        assert extras["load_n"] == 20.0
+        assert extras["q_sent"] == pytest.approx(line[-1].tolist())
+        assert extras["commanded"] == pytest.approx(ASIDE.tolist())
+        await arm.sleep(2 * STEP_S)
+        await arm.send_intent(jaws(opened=False, steps=2))
+        end = np.tile(line[-1], (4, 1))
+        assert np.concatenate(far.acts[2:])[:, :7] == pytest.approx(bent_up(end, [20] * 4))
+        off_again = {"open": False, "steps": 4, "load_n": 0}
+        assert (await arm.send_intent(Intent(kind="gripper", params=off_again))).accepted
+        assert far.acts[-1][:, :7] == pytest.approx(bent_up(end, [12.5, 5, 0, 0]))
+        assert (await read(arm))["load_n"] == 0.0
+
+
+async def test_nothing_is_held_up_from_the_step_that_opens_the_hand() -> None:
+    """A thing that stands bears its own weight then, and what still pulled at it would lift it."""
+    async with flown() as (far, arm):
+        closed = Intent(kind="gripper", params={"open": False, "steps": 4, "load_n": 20.0})
+        assert (await arm.send_intent(closed)).accepted
+        assert (await arm.send_intent(jaws(opened=True, steps=2))).accepted
+        assert far.acts[1][:, :7] == pytest.approx(np.tile(START_Q, (2, 1)))
+        await arm.send_intent(jaws(opened=False, steps=2))
+        await arm.send_intent(pose(HOME, steps=2, closed=False, load_n=20.0))
+        assert np.concatenate(far.acts[2:])[:, :7] == pytest.approx(
+            np.tile(START_Q, (4, 1)), abs=1e-6
+        ), "and it does not come back by itself"
+        assert (await read(arm))["load_n"] == 0.0
+
+
+async def test_what_was_held_up_can_be_taken_off_as_a_move_ends_early() -> None:
+    closed = Intent(kind="gripper", params={"open": False, "steps": 4, "load_n": 20.0})
+    async with flown() as (far, arm):
+        assert (await arm.send_intent(closed)).accepted
+        await arm.look()
+        arm.let_off(5.0)
+        extras = await read(arm)
+        assert extras["load_n"] == 5.0 and extras["q_sent"] == extras["q"]
+        stands = np.array([extras["q"]])
+        await arm.sleep(STEP_S)
+        assert far.acts[1][:, :7] == pytest.approx(bent_up(stands, [5.0]))
+        far.go.clear()  # and while a segment is in the air, once that has played
+        move = asyncio.create_task(arm.send_intent(jaws(opened=False, steps=1)))
+        await far.playing.wait()
+        arm.let_off(0.0)
+        far.go.set()
+        assert (await move).accepted
+        stands = np.array([(await read(arm))["q"]])
+        await arm.sleep(STEP_S)
+        assert far.acts[3][:, :7] == pytest.approx(stands)
+
+
 @pytest.mark.parametrize(
     "wrong", ["no number", "too fast", "too few", "no rows", "no joints", "joints that do not fit"]
 )
@@ -1106,12 +1191,14 @@ async def test_a_move_whose_joints_are_sent_ahead_ends_sooner_and_never_past_its
 async def test_joints_are_left_out_where_the_simulator_solves_for_itself() -> None:
     async with flown(Far(space="abs_ik")) as (far, arm):
         given = np.tile(START_Q, (3, 1))
-        along = pose(ASIDE, steps=3, joints=given, speeds=0.1 + 0.0 * given)
+        speeds = 0.1 + 0.0 * given
+        along = pose(ASIDE, steps=3, closed=True, joints=given, speeds=speeds, load_n=20.0)
         assert (await arm.send_intent(along)).accepted
         assert far.acts[0][:, :7] == pytest.approx(segment(HOME, ASIDE, 3))
         extras = await read(arm)
         assert extras["q_sent"] is None, "since none ever was"
         assert extras["lead_s"] == 0.0
+        assert extras["load_n"] is None
 
 
 def unfit(fault: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
