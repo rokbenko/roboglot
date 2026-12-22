@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import random
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
@@ -95,6 +96,10 @@ class FakeArm:
         self.beside: Callable[[], Any] | None = None
         """Run after each intent, as something that happens beside the tool."""
         self.q = self.joints_at(self.tool, kinematics.START_RAD) if self.space else None
+        self.q_sent: np.ndarray | None = None
+        """In `joint`, the joints last sent, or the ones of the step being played."""
+        self.let_go = 0
+        """How often what was sent last was brought back to where the arm stands."""
 
     # ── the arm ────────────────────────────────────────────────────────────────────────────
 
@@ -142,39 +147,59 @@ class FakeArm:
         self.sent.append(intent)
         steps = intent.params["steps"]
         assert isinstance(steps, int) and 1 <= steps <= MAX_SEGMENT_STEPS
+        joints = [None] * steps
         if intent.kind == "pose":
             self.closed = intent.params["closed"]
             path = g.segment(self.commanded, np.array(intent.params["tool"]), steps)
-            if (joints := intent.params.get("joints")) is not None:
-                self._hold_to(path, np.array(joints))
+            if self.space == "joint":
+                joints = self._joints_for(path, intent.params.get("joints"))
+            else:
+                assert "joints" not in intent.params and intent.params["reckoned"] is True
         else:
             assert intent.kind == "gripper"
             self.closed = not intent.params["open"]
             path = np.repeat(self.commanded[None], steps, axis=0)
-        for row in path:
+        for row, told in zip(path, joints, strict=True):
+            self.q_sent = self.q_sent if told is None else told
             self._step(row)
             if self.over:
                 break
         if self.beside is not None:
             await self.beside()
-        if self.q is not None and "joints" not in intent.params:
-            self.q = self.joints_at(self.tool, self.q)
+        self._read_joints()
         return Ack()
 
-    def _hold_to(self, path: np.ndarray, joints: np.ndarray) -> None:
+    def _joints_for(self, path: np.ndarray, given: Any) -> list[Any]:
         """The joints that come with a segment are its own: one row for each step, on the line,
-        inside the limits, and none faster than a joint turns."""
-        assert self.space == "joint" and joints.shape == (len(path), 7)
-        assert self.q is not None
+        inside the limits, and none faster than a joint turns. Where none come, the transport
+        finds them."""
+        last = self.q if self.q_sent is None else self.q_sent
+        assert last is not None
+        if given is None:
+            found = kinematics.follow(path, last)
+            assert not isinstance(found, kinematics.Unreachable), found.why
+            return list(found)
+        joints = np.array(given)
+        assert joints.shape == (len(path), 7)
+        assert (joints >= kinematics.LIMITS_RAD[:, 0]).all()
+        assert (joints <= kinematics.LIMITS_RAD[:, 1]).all()
         for row, pose in zip(joints, path, strict=True):
             there = kinematics.forward(row)
             assert np.linalg.norm(there[:3] - pose[:3]) < 0.0015
             assert g.angle_between(there[3:], pose[3:]) < 0.015
-        strides = np.abs(np.diff(np.vstack((self.q, joints)), axis=0))
-        # the first is counted from where the arm stands, which is near where it was sent
-        assert (strides[0] <= kinematics.SPEED_RAD_S * STEP + 0.05).all()
-        assert (strides[1:] <= kinematics.SPEED_RAD_S * STEP + 1e-4).all()
-        self.q = joints[-1]
+        strides = np.abs(np.diff(np.vstack((last, joints)), axis=0))
+        assert (strides <= kinematics.SPEED_RAD_S * STEP + 1e-4).all()
+        return list(joints)
+
+    def _read_joints(self) -> None:
+        if self.q is not None:
+            self.q = self.joints_at(self.tool, self.q)
+
+    def let_off(self) -> None:
+        assert not self.over
+        self.let_go += 1
+        self.commanded = self.tool.copy()
+        self.q_sent = self.q if self.space == "joint" else None
 
     async def get_state(self) -> RobotState:
         return RobotState(
@@ -185,6 +210,7 @@ class FakeArm:
                 "closed": self.closed,
                 "gripper": self.closure if self.readable else None,
                 "q": None if self.q is None or not self.readable else self.q.tolist(),
+                "q_sent": None if self.q_sent is None else self.q_sent.tolist(),
                 "time_limit_s": self.limit,
                 "seconds_left": self.limit - self.t,
                 "episode": 1,
@@ -222,6 +248,42 @@ class FakeArm:
 
     async def sleep(self, seconds: float) -> None:
         raise AssertionError("no tool here sleeps: simulated time passes in an intent")
+
+
+class SolvedArm(FakeArm):
+    """An arm of seven joints that end at their limits, moved as the simulator moves it at each of
+    its 8 physics steps: in `joint` towards the joints it is sent, and in `abs_ik` as Isaac Lab's
+    damped least squares take it to a pose, which know of no limit."""
+
+    def __init__(self, space: str, *, q: Any = kinematics.START_RAD, **options: Any) -> None:
+        super().__init__(space=space, limit=1e6, **options)
+        self.q = np.array(q, dtype=float)
+        self.tool = kinematics.forward(self.q)
+        self.commanded = self.tool.copy()
+
+    def _step(self, target: np.ndarray) -> None:
+        q = np.array(self.q)
+        super()._step(target)
+        for _ in range(8):
+            if self.space == "joint":
+                way = (q if self.q_sent is None else self.q_sent) - q
+            else:
+                here, columns = kinematics.forward(q), kinematics.jacobian(q)
+                turn = g.multiply(target[3:], g.conjugate(here[3:]))
+                half = float(np.linalg.norm(turn[1:]))
+                angle = 2 * math.atan2(half, abs(float(turn[0]))) * math.copysign(1, turn[0])
+                error = np.append(target[:3] - here[:3], turn[1:] / max(half, 1e-12) * angle)
+                way = columns.T @ np.linalg.solve(columns @ columns.T + 1e-4 * np.eye(6), error)
+            most = kinematics.SPEED_RAD_S
+            q = np.clip(q + np.clip(way / 0.2, -most, most) / 120, *kinematics.LIMITS_RAD.T)
+        self.q, self.tool = q, kinematics.forward(q)
+        if np.any((held := self.wall(self.point)) != self.point):
+            tool = g.base_for_point(held, self.tool[3:], g.pad_forward(self.closure))
+            self.q = self.joints_at(tool, q)
+            self.tool = kinematics.forward(self.q)
+
+    def _read_joints(self) -> None:
+        pass
 
 
 class Pilot:
@@ -355,11 +417,10 @@ def test_after_a_blocked_move_the_next_begins_where_the_arm_stands(space: str) -
     fly.no("move_tool", z=0.0)
     stood, sent = fly.arm.point.copy(), len(fly.arm.sent)
     assert stood[2] == pytest.approx(0.1) and fly.arm.told(-1)[2] < 0.08
+    assert not fly.arm.let_go, "until then it presses on, as the answer says"
     said = fly.ok("move_tool", x=0.6)
+    assert fly.arm.let_go == 1
     told = [fly.arm.told(i) for i in range(sent, len(fly.arm.sent))]
-    assert told[0] == pytest.approx(stood, abs=1e-4), "it lets go of what it pressed on"
-    # it is there already, so one step does it, but joints sent from here may not jump
-    assert (fly.arm.sent[sent].params["steps"] == 1) is (space == "abs_ik")
     assert told[-1] == pytest.approx([0.6, stood[1], stood[2]], abs=1e-4)
     assert all(point[2] == pytest.approx(0.1, abs=1e-4) for point in told)
     assert "0.100), pitch 90" in said
@@ -417,24 +478,6 @@ def test_an_arm_that_runs_as_fast_as_it_can_is_not_called_blocked() -> None:
     assert "NOT reached" in Pilot(stopped).no("move_tool", y=0.3, speed=0.8)
 
 
-def test_letting_go_is_no_reason_to_be_stuck() -> None:
-    """Where the transport will not take the arm back to where it stands, the move that was asked
-    for still goes, from where the arm was sent."""
-    fly = Pilot(FakeArm(wall=floor(0.1)))
-    fly.no("move_tool", z=0.0)
-    sent = fly.arm.told(-1)
-    fly.arm.refusals[len(fly.arm.sent)] = "no"
-
-    class Once(dict[int, str]):
-        def get(self, key: int, default: Any = None) -> Any:
-            return self.pop(key, default)
-
-    fly.arm.refusals = Once(fly.arm.refusals)
-    at = len(fly.arm.sent)
-    assert "Reached" in fly.ok("move_tool", z=0.3)
-    assert sent[2] < fly.arm.told(at)[2] < 0.1
-
-
 @pytest.mark.parametrize(
     ("asked", "fingers", "across"),
     [
@@ -480,6 +523,26 @@ def test_the_angles_read_back_are_the_ones_asked_for() -> None:
     assert verbs.angles_of(verbs.rotation_of(190, 90, 0))[0] == pytest.approx(-170)
     for yaw in (-180, -179.9, 179.9, 180):
         assert verbs._facing(verbs.rotation_of(yaw, 60, 0)) == "pitch 60, yaw 180"
+
+
+def test_a_turn_keeps_the_name_the_pilot_gave_it() -> None:
+    """Every turn has two, and a pilot who changes one number of three means the ones it gave."""
+
+    def named(said: str) -> list[float]:
+        found = re.search(r"pitch (-?\d+), yaw (-?\d+), roll (-?\d+), gripper", said)
+        assert found is not None, said
+        return [float(v) for v in found.groups()]
+
+    fly = Pilot()
+    said = fly.ok("move_tool", pitch=0, yaw=90, roll=180)
+    assert named(said) == pytest.approx((0, 90, 180), abs=3.5)
+    assert named(fly.ok("move_tool", pitch=30)) == pytest.approx((30, 90, 180), abs=3.5)
+    fingers = g.matrix(fly.arm.commanded[3:])[:, 0]
+    assert fingers == pytest.approx((0, math.cos(math.pi / 6), -0.5), abs=1e-4), "still left"
+    assert named(fly.ok("move_tool", pitch=90)) == pytest.approx((90, 90, 180), abs=3.5)
+    # fingers that point up have only the one name a call would take
+    for like in (None, (0.0, 170.0, 0.0)):
+        assert verbs.angles_of(verbs.rotation_of(0, -20, 180), like) == pytest.approx((0, -20, 180))
 
 
 def test_a_blocked_move_ends_there_and_says_how_far_short_and_which_way() -> None:
@@ -542,18 +605,132 @@ def test_a_refused_segment_is_passed_on_whole() -> None:
 
 @pytest.mark.parametrize("space", ["abs_ik", "joint"])
 def test_what_the_arm_cannot_do_is_refused_before_anything_moves(space: str) -> None:
-    """The place it cannot reach, and the line it cannot follow, in the kinematics' own words."""
     fly = Pilot(FakeArm(space=space))
-    far = "he point is 0.18 m past the arm's reach: bring it 0.18 m back towards the base (x -0.18"
+    far = "he point is 0.18 m past the arm's reach. It goes with "
     said = fly.no("move_tool", x=0.95)
-    assert said.startswith(f"Not moved. T{far}") and "Tool point (0.450, 0.000" in said, said
+    assert said.startswith(f"Not moved. T{far}pitch 45, or with x 0.75. Tool point (0.450, 0."), (
+        said
+    )
     said = fly.no("move_tool_path", waypoints=[{"z": 0.2}, {"x": 0.95, "z": 0.3}, {"x": 0.4}])
     assert said.startswith(f"Not moved. Waypoint 2: t{far}"), said
-    said = fly.no("move_tool", x=0.5, z=0.15, pitch=0)
-    assert "the wrist runs out of turn: turn the grasp by 180 degrees, which is the same" in said
+    assert "with x 0.75 at waypoint 2. Tool point" in said
     assert not fly.arm.sent and fly.arm.t == 0
-    # and what it says to do instead does get there
-    assert "Reached" in fly.ok("move_tool", x=0.5, z=0.15, pitch=0, roll=180)
+
+
+def advised(said: str, asked: list[dict[str, Any]]) -> Iterator[list[list[dict[str, Any]]]]:
+    """For each thing a refusal says to do instead, the calls that do it, one after the other and
+    each of them its waypoints, as a pilot would read them out of the words alone."""
+
+    def numbers(text: str) -> dict[str, Any]:
+        return {n: float(v) for n, v in re.findall(r"(x|y|z|yaw|pitch|roll) (-?[\d.]+)", text)}
+
+    def changed(text: str) -> list[dict[str, Any]]:
+        what, _, where = text.partition(" at waypoint")
+        at = [int(n) - 1 for n in re.findall(r"\d+", where)] or [0]
+        return [{**w, **numbers(what)} if n in at else w for n, w in enumerate(asked)]
+
+    assert said.startswith("Not moved. "), said
+    if found := re.search(r"\. With (.*) it goes, and that is the same grip\. Tool point", said):
+        yield [changed(found[1])]
+        return
+    found = re.search(r"\. It goes (.*)\. Tool point", said)
+    assert found is not None, said
+    for way in found[1].split(", or "):
+        if by := re.match(r"from the start pose: go to (.*), then ask for this again(.*)", way):
+            yield [[numbers(by[1])], [{**asked[0], **numbers(by[2])}, *asked[1:]]]
+        else:
+            yield [changed(way)]
+
+
+def asked_for(fly: Pilot, call: list[dict[str, Any]]) -> VerbResult:
+    if len(call) > 1:
+        return fly("move_tool_path", waypoints=call)
+    return fly("move_tool", **call[0])
+
+
+BEGAN = tuple(kinematics.START_RAD.tolist())
+CORNERS = [
+    # where chains of leaning moves ended that no straight line leads home from
+    (1.97, 0.43, -1.67, -2.55, -2.86, 3.75, -1.98),
+    # and one where turning every joint home at once would put the hand on the table
+    (-1.42, 1.55, 1.23, -2.1, -2.85, 3.75, 1.03),
+]
+
+
+@pytest.mark.parametrize(
+    ("q", "asked", "says"),
+    [
+        (BEGAN, [{"x": 0.45, "z": 0.2, "pitch": 0}], ["the same grip"]),
+        (
+            BEGAN,
+            [{"z": 0.2}, {"x": 0.5, "z": 0.1, "pitch": 0}, {"z": 0.25, "yaw": -20}],
+            ["the same grip"],
+        ),
+        (CORNERS[0], [{"pitch": 90}], ["the start pose"]),
+    ],
+)
+def test_what_a_refusal_says_to_do_is_done_and_not_refused_in_its_turn(
+    q: tuple[float, ...], asked: list[dict[str, Any]], says: list[str]
+) -> None:
+    first = Pilot(SolvedArm("joint", q=q))
+    said = asked_for(first, asked).summary
+    assert not first.arm.sent
+    ways = list(advised(said, asked))
+    assert len(ways) == len(says) and all(word in said for word in says), said
+    for calls in ways:
+        fly = Pilot(SolvedArm("joint", q=q))
+        for call in calls:
+            result = asked_for(fly, call)
+            assert result.ok, (said, call, result.summary)
+
+
+@pytest.mark.parametrize("q", CORNERS)
+def test_the_start_pose_is_refused_from_nowhere(q: tuple[float, ...]) -> None:
+    arm = SolvedArm("joint", q=q)
+    fly = Pilot(arm)
+
+    def lowest() -> float:
+        tips = g.point_ahead(arm.tool, g.pad_forward(arm.closure) + verbs.TIP_M)
+        return float(min(tips[2], arm.tool[2]))
+
+    async def beside() -> None:
+        low.append(lowest())
+
+    low, arm.beside = [lowest()], beside
+    said = fly.ok("move_tool", **verbs.START)
+    assert "by its joints and on a curve, since no straight line leads there" in said
+    assert arm.point == pytest.approx(verbs.START_AT, abs=verbs.ARRIVED_M)
+    assert min(low) > min(low[0], verbs.CLEAR_M) - 0.005, "no lower than it stood"
+
+
+def test_a_chain_of_leaning_moves_never_ends_in_a_corner() -> None:
+    """Whatever comes before, a refusal's own words are followed and not refused again, and the arm
+    gets home: from every third state on a copy of the arm, which the chain goes on from."""
+    dice = random.Random(3)
+    fly = Pilot(SolvedArm("joint"))
+    refused = 0
+    for state in range(9):
+        asked = [
+            {
+                "x": round(dice.uniform(0.35, 0.65), 2),
+                "y": round(dice.uniform(-0.3, 0.3), 2),
+                "z": round(dice.uniform(0.05, 0.3), 2),
+                "pitch": dice.choice([75, 60, 45, 30, 15, 0]),
+                "yaw": dice.randint(-90, 90),
+                "roll": dice.choice([0, 180]),
+            }
+        ]
+        result = asked_for(fly, asked)
+        if not result.ok:
+            refused += 1
+            said = result.summary
+            for call in next(advised(said, asked)):
+                result = asked_for(fly, call)
+                assert result.ok, (said, call, result.summary)
+        if state % 3 == 2:
+            home = Pilot(SolvedArm("joint", q=fly.arm.q))
+            assert "Reached" in home.ok("move_tool", **verbs.START)
+    assert 2 <= refused <= 7
 
 
 def test_a_line_too_fast_for_a_joint_goes_as_asked_or_in_the_time_it_needs() -> None:
@@ -707,6 +884,24 @@ def test_the_tool_point_moves_with_the_pads_as_they_close() -> None:
     assert fly.arm.point[2] == pytest.approx(0.2, abs=verbs.ARRIVED_M)
 
 
+@pytest.mark.parametrize(("late", "quick"), [(0, 7), (4, 7), (4, 19)])
+def test_fingers_that_begin_late_or_close_fast_are_judged_by_what_they_read(
+    late: int, quick: int
+) -> None:
+    """RoboLab's own episode closes in 7 steps, and silos-0's gripper in 19."""
+
+    class Fingers(FakeArm):
+        def _step(self, target: np.ndarray) -> None:
+            was, begun = self.closure, self.closed and self.steps >= late
+            super()._step(target)
+            held = 1.0 if not self.thing_mm else self.closure
+            self.closure = min(max(held, was), was + 1 / quick) if begun else was
+
+    said = Pilot(Fingers()).ok("gripper", action="close")
+    assert said.startswith("Closed to 2 mm, on nothing, took "), said
+    assert cost_in(said) == pytest.approx((late + quick + verbs.STILL_STEPS) * STEP, abs=0.08)
+
+
 def test_a_gripper_already_told_so_is_not_told_again() -> None:
     fly = Pilot(FakeArm(thing_mm=31))
     assert fly.ok("gripper", action="open").startswith("Nothing sent: it is open already.")
@@ -749,6 +944,24 @@ def test_a_stop_ends_a_tool_between_two_segments(verb: str, params: dict[str, An
     assert not result.ok and result.data["ended_by"] == STOP_ENDED
     assert "a stop was sent while it ran, so nothing more was sent" in result.summary
     assert len(arm.sent) == 3
+
+
+def test_a_stopped_arm_stays_where_its_answer_says_it_is() -> None:
+    """It trails what it was sent by up to 16 cm, and whatever passes time next would let it run
+    on there."""
+    arm = FakeArm()
+    fly = Pilot(arm)
+
+    async def beside() -> None:
+        if len(arm.sent) == 5:
+            await fly.executor.run_verb("stop", {})
+
+    arm.beside = beside
+    said = fly.no("move_tool", y=0.4)
+    assert np.linalg.norm(arm.told(-1) - arm.point) > 0.05, "it was on its way"
+    stood = point_in(said)
+    assert "Held" in fly.ok("wait", seconds=1)
+    assert arm.point == pytest.approx(stood, abs=0.001)
 
 
 @pytest.mark.parametrize(("verb", "params"), MOVES)
