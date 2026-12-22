@@ -168,13 +168,15 @@ LOAD_BESIDE = 0.5
 thing that drags on something, or hangs far off the pads, pulls aside too. In a flight on our own
 engine 2.3 kg did so by a third of how far it took the hand down."""
 G_M_S2 = 9.81
-SLIDE_FROM_N, SLIDE_M_S_N, SLIDE_LEAN = 2.45, 0.0021, 0.3
-"""RoboLab's own hand lets what it holds slide out while it moves and not while it rests: by so much
-a second for each newton over the first number, in the main whatever its speed. It stops where more
-than the last share of the weight lies along the line on which the pads close, with one finger
-partly under the thing. Counted in 1,200 episodes that another entry published, over 1,200 carries:
-up to 0.3 kg slid by 1 mm a second, 0.5 kg by 6, 1 kg by 13 and 1.5 kg by 21. Over 0.6 kg, 17% of
-the 63 that hung straight down came to their end, at 19 mm a second; 10 that leaned slid by 0.7."""
+SLIDES, SLIDE_LEAN = ((2.45, 0.0007), (4.9, 0.002)), 0.3
+"""RoboLab's own hand lets what it holds slide out while it moves and not while it rests: for each
+newton over the first number of a pair by the second one a second, both pairs added up, and in the
+main whatever its speed. It stops where more than the last share of the weight lies along the line
+on which the pads close, with one finger partly under the thing. Counted in 1,200 episodes that
+another entry published, over 1,200 carries: up to 0.3 kg slid by 1 mm a second, 0.5 kg by 1.4 in
+free air (after its first second, in which it slid by 4), 1 kg by 13 to 18 and 1.5 kg by 21. Over
+0.6 kg, 17% of the 63 that hung straight down came to their end, at 19 mm a second; 10 that leaned
+slid by 0.7."""
 PASSED_M = 0.02
 PASSED_RAD = math.radians(10.0)
 """The same for a waypoint that is only passed. An arm that trails its line is let round the corner
@@ -1325,10 +1327,10 @@ def _carries(weight: tuple[float, float] | None, arm: Arm, since: float) -> str 
     if weight is None or (kilos := round(weight[1] / G_M_S2, 1)) < 0.1:
         return None
     if not arm.holds:
-        return f"something of about {kilos:.1f} kg hangs on the hand, or holds it down"
+        return f"something of about {kilos:.1f} kg hangs on the hand, or holds it down or back"
     if weight[0] < since and weight[1] * float(np.linalg.norm(arm.bend)) <= ARRIVED_M:
         return None
-    slides = 1000.0 * SLIDE_M_S_N * (weight[1] - SLIDE_FROM_N)
+    slides = 1000.0 * sum(rate * max(0.0, weight[1] - over) for over, rate in SLIDES)
     if slides < 2.0 or abs(float(matrix(arm.turn)[2, 1])) > SLIDE_LEAN:
         return f"carries about {kilos:.1f} kg"
     said = f"carries about {kilos:.1f} kg"
@@ -1378,7 +1380,8 @@ def _weighed(
 
 async def _hung(ctx: VerbContext, arm: Arm, goal: _Goal) -> Arm:
     """Look whether something hangs on a hand that grips nothing, where a move ends that did not go
-    down, and keep how heavy it is.
+    down or that ended too low, and keep how heavy it is. A push from the front takes the hand down
+    as well, 0.7 mm a newton, and is not told from a weight.
 
     A thing as wide as the open hand jams in it, and a handle or a rim hooks onto a finger. The gap
     reads then as it does without: 85 mm in 199 of 205 such cases that were counted in 1,200
@@ -1498,6 +1501,8 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
             and before[i] - now[i] < STALL_SHARE * asked[i]
             for i in (0, 1)
         ):
+            if not arm.holds:  # what is known of a weight is from before it was lost
+                _memory(ctx).weight = None
             return arm, False
         share, sent, trailed, was = upto, sent + steps, trails, by_now
     near, still, slow, until = goal.near, 0, False, arm.t + SETTLE_S
@@ -1539,8 +1544,8 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
         transport: Any = ctx.transport
         transport.let_off(began_n)
         memory.weight = knew
-    rose = goal.at[2] >= leg.from_at[2]
-    if goal.to_rest and rose and not weighs and arm.load_n is not None:
+    low = goal.at[2] >= leg.from_at[2] or arm.at[2] < goal.at[2] - ARRIVED_M
+    if goal.to_rest and low and not weighs and arm.load_n is not None:
         arm = await _hung(ctx, arm, goal)
     return arm, there
 
@@ -1668,6 +1673,7 @@ def _not_reached(
     joint: bool,
 ) -> str:
     named = f"Waypoint {i + 1} NOT reached" if path else "NOT reached"
+    unasked = "" if goals[i].grip is None else f" The hand did not {goals[i].grip}."
     bears = "" if hung is None else f" {_capital(hung)}."
     _, turn = arm.keeps(goals[i].angles)
     askew = (
@@ -1678,7 +1684,7 @@ def _not_reached(
     )
     return (
         f"{named}, took {arm.t - began.t:.1f} s: the arm stopped "
-        f"{_apart(arm.at, arm.turn, goals[i])}, and holds there.{bears}"
+        f"{_apart(arm.at, arm.turn, goals[i])}, and holds there.{unasked}{bears}"
         f"{askew}{'' if joint else _folded(arm)}{_untried(goals, i)}{_before(done)}"
     )
 

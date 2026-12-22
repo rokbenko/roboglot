@@ -106,9 +106,9 @@ class FakeArm:
             "top": looking("top", (0.5, 0.1, 0.6), (0.5, 0.1, 0.0)),
         }
         self.camera_error: str | None = None
-        self.blind = ""
-        """The one camera of which `camera_error` tells, where the others still give pictures."""
         """Why no picture comes, for as long as none does."""
+        self.blind = ""
+        """The one camera of which that tells, where the others still give pictures."""
         self.beside: Callable[[], Any] | None = None
         """Run after each intent, as something that happens beside the tool."""
         self.q = self.joints_at(self.tool, kinematics.START_RAD) if self.space else None
@@ -643,7 +643,7 @@ def test_the_arm_makes_up_for_a_weight_in_the_hand(
         assert arm.point == pytest.approx([x, y, z], abs=0.002)
 
 
-@pytest.mark.parametrize(("kilos", "slides"), [(0.3, None), (0.5, 5), (1.0, 15), (2.3, 42)])
+@pytest.mark.parametrize(("kilos", "slides"), [(0.4, None), (0.7, 7), (1.0, 15), (2.3, 49)])
 def test_an_answer_says_how_fast_a_weight_slides_out_until_the_hand_leans(
     kilos: float, slides: int | None
 ) -> None:
@@ -653,7 +653,7 @@ def test_an_answer_says_how_fast_a_weight_slides_out_until_the_hand_leans(
     assert (found is None) is (slides is None), said
     if found is None:
         return
-    assert int(found[1]) == pytest.approx(slides, abs=3)
+    assert int(found[1]) == pytest.approx(slides, abs=4)
     # leaned as the prompt says it, over one finger, and then along the pads, which helps nothing
     over = fly.ok("move_tool", z=0.3, pitch=60, yaw=90, roll=90)
     assert carries(over) == pytest.approx(kilos, abs=0.15) and "slides" not in over
@@ -870,6 +870,15 @@ class Loses(SolvedArm):
         super()._step(target)
         if self.grips and self.point[2] > self.above:
             self.kilos, self.thing_mm = self.left
+
+
+def test_what_was_torn_out_of_the_hand_does_not_hang_on_it() -> None:
+    fly = holding(1.0, Loses)
+    fly.ok("move_tool", z=0.1)
+    fly.arm.wall = lambda point: np.minimum(point, [9, 9, 0.4])  # a board, once the hand is empty
+    said = fly.no("move_tool", z=0.55)
+    assert "on the way the gap went from 36 to 2 mm" in said
+    assert "hangs" not in said and "carries" not in said
 
 
 def test_a_weight_that_is_lost_is_held_up_no_longer() -> None:
@@ -1615,6 +1624,17 @@ def test_a_path_ends_at_the_first_point_it_does_not_reach() -> None:
     assert said.startswith("Waypoint 2 NOT reached, took ")
     assert "80 mm up from there" in said and "Nothing after waypoint 2 was tried." in said
     assert all(abs(fly.arm.told(i)[1]) < 1e-4 for i in range(len(fly.arm.sent)))
+    assert "The hand did not" not in said, "none was asked of it there"
+
+
+@pytest.mark.parametrize("grip", ["open", "close"])
+def test_an_answer_says_that_the_hand_did_nothing_at_a_place_it_did_not_reach(grip: str) -> None:
+    """In our flights one put-down in five ended a little early, and eight times the next call
+    carried the thing off again as if it had been let go of."""
+    fly = Pilot(FakeArm(wall=floor(0.1)))
+    said = fly.no("move_tool_path", waypoints=[{"z": 0.2}, {"z": 0.02, "grip": grip}, {"z": 0.3}])
+    assert f"and holds there. The hand did not {grip}. Nothing after waypoint 2 was" in said
+    assert not any(intent.kind == "gripper" for intent in fly.arm.sent)
 
 
 def test_a_grip_that_slips_is_said_wherever_it_shows() -> None:

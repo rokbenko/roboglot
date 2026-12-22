@@ -942,11 +942,12 @@ def _slides() -> str:
     """The one number in an answer that nobody measured in the episode."""
     from roboglot_robolab import verbs
 
+    (low, first), (high, more) = verbs.SLIDES
     return (
         "how fast a thing of that weight slides out of this hand while it moves, but for a hand "
         "that leans over one finger. That rate is reckoned and not measured: we fitted it to "
-        f"episodes another entry has published, {1000 * verbs.SLIDE_M_S_N:g} mm a second for each "
-        f"newton over {verbs.SLIDE_FROM_N:g}."
+        f"episodes another entry has published, {1000 * first:g} mm a second for each newton over "
+        f"{low:g} and {1000 * more:g} more for each over {high:g}."
     )
 
 

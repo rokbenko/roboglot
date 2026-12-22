@@ -611,7 +611,7 @@ def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> 
         "within 2 cm and 10 degrees at a waypoint it only passes",
         "makes up for the weight of what the hand holds, up to 3 kg. The answer says about how",
         "That rate is reckoned and not measured: we fitted it to episodes another entry has "
-        "published, 2.1 mm a second for each newton over 2.45.",
+        "published, 0.7 mm a second for each newton over 2.45 and 2 more for each over 4.9.",
         "with the last pixel of the nearer side and the point that lies there",
     ):
         assert words in said
