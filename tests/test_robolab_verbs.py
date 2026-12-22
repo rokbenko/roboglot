@@ -1455,7 +1455,7 @@ def test_a_joint_at_its_limit_is_named_where_a_move_ends_short() -> None:
         ("move_tool", {"x": float("nan")}, "x: Input should be a finite number"),
         ("move_tool", {"x": 0.5, "tilt": 3}, "tilt: Extra inputs are not permitted"),
         ("move_tool_path", {"waypoints": []}, "waypoints: List should have at least 1 item"),
-        ("move_tool_path", {"waypoints": [{"grip": "open"}]}, "waypoints.0: Value error, give at"),
+        ("move_tool_path", {"waypoints": [{"speed": 0.1}]}, "waypoints.0: Value error, give at"),
         ("move_tool_path", {"waypoints": [{"z": 0.2}] * 7}, "at most 6 items"),
         ("gripper", {"action": "shut"}, "action: Input should be 'open' or 'close'"),
         ("wait", {"seconds": 60}, "seconds: Input should be less than or equal to 5"),
