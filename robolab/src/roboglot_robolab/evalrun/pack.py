@@ -34,7 +34,7 @@ import textwrap
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from . import timing
@@ -43,9 +43,9 @@ from .experiment import CHANGES, Code, Experiment, Refusal, groups_of, same_comm
 from .far import NOT_THE_PILOT, read_log
 from .figures import many, percentile, wilson
 from .ledger import CLOSED, HOW, ROW_LOST, Flight, LedgerError, fold, read
-from .pilot import RESUME_PROMPT, ROBOT_TOOLS
+from .pilot import BILLINGS, RESUME_PROMPT, ROBOT_TOOLS
 from .rows import NAME, Row, RowError, rows
-from .stream import is_ours
+from .stream import clean, is_ours
 
 CHUNK = 1024 * 1024
 ROBOLAB, MOCK = "robolab", "world"
@@ -374,30 +374,44 @@ def pack(
     building = out.with_name(out.name + ".building")
     if building.exists():
         raise Refusal(f"{building} is left from a pack that did not finish: delete it first")
-    output = building / "output"
-    output.mkdir(parents=True)
     events = read(experiment.ledger)
     folders = {str(e["task"]): str(e["folder"]) for e in events if e["event"] == "task"}
-    for task in experiment.tasks:
-        source = experiment.root / folders[task] / "output"
-        for name in sorted({row.env_name for flight, row in whole if flight.task == task}):
-            _take(source / name, output / name)
+    taken = {
+        row.env_name: experiment.root / folders[flight.task] / "output" / row.env_name
+        for flight, row in whole
+    }
+    secrets = _secrets(experiment.frozen, os.environ)
+    telling = [str(path) for name in sorted(taken) for path in _telling(taken[name], secrets)]
+    if telling:
+        raise Refusal(
+            "a credential stands in what RoboLab wrote, and nothing was written here. Those files "
+            "are taken as they are, so take it out of them by hand and say so in the form's "
+            "notes:\n  " + "\n  ".join(telling)
+        )
 
+    def write(path: Path, text: str) -> None:
+        with open(path, "wb") as f:
+            f.write(_cleaned(text.encode("utf-8", "backslashreplace"), secrets))
+
+    output = building / "output"
+    output.mkdir(parents=True)
+    for name in sorted(taken):
+        _take(taken[name], output / name)
     ordered = sorted(whole, key=lambda pair: (pair[1].env_name, pair[1].episode))
-    _write(output / NAME, "".join(row.text + "\n" for _flight, row in ordered))
-    _write(output / "results.json", json.dumps(results([row for _f, row in ordered]), indent=2))
-    _write(
+    write(output / NAME, "".join(row.text + "\n" for _flight, row in ordered))
+    write(output / "results.json", json.dumps(results([row for _f, row in ordered]), indent=2))
+    write(
         building / "episodes.jsonl",
         "".join(json.dumps(_account(f, row), ensure_ascii=False) + "\n" for f, row in ordered),
     )
     for text in (experiment.prompt, experiment.contract):
         if text.is_file():
-            _write(building / text.name, text.read_text("utf-8"))
+            write(building / text.name, text.read_text("utf-8"))
     answers = form(experiment, whole, timing.measure(experiment), events, said, apart)
     if checked.practice:
         answers = {"not_to_be_sent": checked.practice, **answers}
-    _write(building / "form.json", json.dumps(answers, indent=2, ensure_ascii=False) + "\n")
-    _write(building / "form.md", markdown(answers))
+    write(building / "form.json", json.dumps(answers, indent=2, ensure_ascii=False) + "\n")
+    write(building / "form.md", markdown(answers))
     files = [
         {
             "path": path.relative_to(building).as_posix(),
@@ -407,13 +421,13 @@ def pack(
         for path in sorted(building.rglob("*"))
         if path.is_file()
     ]
-    _write(
+    write(
         building / "manifest.json",
         json.dumps(
             {
                 **({"not_to_be_sent": checked.practice} if checked.practice else {}),
                 "experiment": experiment.id,
-                "flown_with": experiment.frozen,
+                "flown_with": _published(experiment.frozen),
                 "files": files,
             },
             indent=2,
@@ -453,11 +467,6 @@ def _take(source: Path, target: Path) -> None:
         except OSError:
             shutil.copy2(path, there)
     target.mkdir(parents=True, exist_ok=True)
-
-
-def _write(path: Path, text: str) -> None:
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
 
 
 def digest(path: Path) -> str:
@@ -500,6 +509,70 @@ def _account(flight: Flight, row: Row) -> dict[str, Any]:
         "sessions_that_could_not_act": flight.grounded,
         **told,
     }
+
+
+# ── what is nobody's business ─────────────────────────────────────────────────────────────────
+
+SHAPES = re.compile(
+    rb"sk-ant-[\w-]{8,}|(?i:(?<=bearer ))[\w.~+/=-]{8,}"
+    rb"|\b(?:hf_|nvapi-|gh[pousr]_|github_pat_)[\w-]{8,}"
+)
+"""What a credential looks like, whoever's it is: Anthropic's, what follows `Bearer`, and those of
+the places that a simulator and its scenes are downloaded from."""
+GUARDED = re.compile(r"TOKEN|KEY|SECRET|PASS|CREDENTIAL|AUTH", re.IGNORECASE)
+SHORTEST = 8
+"""A variable with such a name, and a value at least so long, holds what may stand nowhere."""
+TEXTS = (".csv", ".html", ".json", ".jsonl", ".log", ".md", ".txt", ".yaml", ".yml")
+"""The files of RoboLab's that words can stand in. The others are pictures and numbers."""
+
+
+def _published(frozen: Mapping[str, Any]) -> dict[str, Any]:
+    """The settings as the manifest has them. Of what the engine finds set there only the names are
+    told, since a value may be a password, and of a path on this computer only its last part. Where
+    the engine was started is left out."""
+    engine = frozen["engine"]
+    return {
+        **frozen,
+        "engine": {
+            "command": [_last_part(word) for word in engine["command"]],
+            "env": sorted(engine["env"]),
+        },
+    }
+
+
+def _last_part(word: str) -> str:
+    ours = PureWindowsPath(word).is_absolute() or PurePosixPath(word).is_absolute()
+    return PureWindowsPath(word).name if ours else word
+
+
+def _secrets(frozen: Mapping[str, Any], base: Mapping[str, str]) -> list[bytes]:
+    """What must stand in nothing that is published: what this shell signs in with, and what the
+    engine was given under a name that says so. Each as it is, and as JSON writes it. A word of
+    fewer than `SHORTEST` characters would take numbers and other words with it."""
+    given = [base[name] for name in BILLINGS.values() if base.get(name)]
+    given += [value for name, value in frozen["engine"]["env"].items() if GUARDED.search(name)]
+    return [
+        form.encode()
+        for one in given
+        if len(one) >= SHORTEST
+        for form in {one, json.dumps(one, ensure_ascii=False)[1:-1]}
+    ]
+
+
+def _cleaned(data: bytes, secrets: Iterable[bytes]) -> bytes:
+    """`data` without them, and without whatever else has the shape of a credential."""
+    shaped = {found.group() for found in SHAPES.finditer(data)}
+    return clean(data, sorted({*secrets, *shaped}, key=len, reverse=True))
+
+
+def _telling(folder: Path, secrets: Sequence[bytes]) -> list[Path]:
+    """Every text of RoboLab's in this folder that a credential stands in."""
+    texts = (path for path in sorted(folder.rglob("*")) if path.suffix.lower() in TEXTS)
+    return [
+        path
+        for path in texts
+        if path.is_file() and _cleaned(data := path.read_bytes(), secrets) != data
+    ]
 
 
 # ── the form ──────────────────────────────────────────────────────────────────────────────────

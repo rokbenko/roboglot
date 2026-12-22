@@ -945,3 +945,66 @@ def test_other_groups_go_by_their_numbers_alone() -> None:
     assert list(pack.grouped(benchmark, "7:60,60")) == ["1 to 60", "61 to 120"]
     assert pack.grouped(practice, None) == {}
     assert list(pack.grouped(practice, "7:2,1")) == ["1 to 2", "3 to 3"]
+
+
+# ── what is published ─────────────────────────────────────────────────────────────────────────
+
+
+def test_no_credential_is_in_what_is_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """None of these is real. One is this shell's, one the engine's, and two only look like one."""
+    signed, given = "signed-in-with-this", 'a "word" with\\marks'
+    shaped, borne = "sk-ant-" + "looks-like-one", "abcdefgh.ijkl"
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", signed)
+    engine = {
+        "command": ["C:/Users/somebody/venv/python.exe", "/home/somebody/run.py", "--headless"],
+        "env": {"DOWNLOAD_TOKEN": given, "KEYS": "1", "ACCEPT_EULA": "Y"},
+        "cwd": "/home/somebody",
+    }
+    [task] = TASKS[:1]
+    flown = Flown(tmp_path / "run", tasks=[task], episodes=3, engine=engine)
+    flown.fly(task, 0, how="session_failed", why=f"{signed}, {given}, bearer {borne}")
+    flown.fly(task, 1, grounded=[f"exit code 1: {shaped}"])
+    flown.fly(task, 2, why="cut short in the middle of one \ud83d")
+    out = tmp_path / "out"
+    pack.pack(flown.land(), out, {})
+    written = [path for path in out.rglob("*") if path.is_file()]
+    assert len(written) > 5
+    for path in written:
+        data = path.read_bytes()
+        for secret in (signed, given, json.dumps(given)[1:-1], shaped, borne, "somebody"):
+            assert secret.encode() not in data, path
+    first, second, third = (
+        json.loads(line) for line in (out / "episodes.jsonl").read_text("utf-8").splitlines()
+    )
+    assert first["why"] == "<removed>, <removed>, bearer <removed>"
+    assert second["sessions_that_could_not_act"] == ["exit code 1: <removed>"]
+    # half a character, which words that were cut short can end in, stops nothing
+    assert third["why"] == "cut short in the middle of one \ud83d"
+    assert "once exit code 1: <removed>." in (out / "form.md").read_text("utf-8")
+    flown_with = json.loads((out / "manifest.json").read_text("utf-8"))["flown_with"]
+    assert flown_with["engine"] == {
+        "command": ["python.exe", "run.py", "--headless"],
+        "env": ["ACCEPT_EULA", "DOWNLOAD_TOKEN", "KEYS"],
+    }
+    # and one character is no secret, or every 1 would be gone
+    assert flown_with["roboglot"]["version"] == "0.37.0" and first["episode_step"] == 30
+
+
+def test_a_credential_in_robolabs_own_files_stops_the_pack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "signed-in-with-that")
+    flown = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1)
+    experiment, out = flown.land(), tmp_path / "out"
+    log = flown.folder(TASKS[0]) / "output" / "Task000Env" / "log_0.json"
+    write(log, ['{"said": "signed-in-with-that"}'])
+    with pytest.raises(Refusal, match=r"log_0\.json") as refused:
+        pack.pack(experiment, out, {})
+    assert "signed-in-with-that" not in str(refused.value)
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["run"]
+
+    write(log, ["{}"])
+    pack.pack(experiment, out, {})
+    assert (out / "output" / "Task000Env" / "log_0.json").read_text("utf-8") == "{}\n"
