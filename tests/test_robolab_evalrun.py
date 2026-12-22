@@ -19,6 +19,7 @@ import json
 import os
 import random
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -1017,6 +1018,15 @@ def test_status_says_what_is_done_and_what_it_took(sims: Callable[..., Sim]) -> 
     assert "with less to read, as where Claude Code takes the oldest pictures out: A run 0" in text
     assert "--max-sessions 2 have been started" in text
     assert "1 task has not begun" in text
+    # what happened to a thousand episodes is counted, and only a few of them are named
+    many = {f"A run {n}": 1 + (n == 900) for n in range(1000)}
+    said["sent_on"] = said["context"]["compacted"] = said["context"]["cut"] = many
+    said["no_verdict"] = list(many)
+    lines = statuses.table(said)
+    assert max(map(len, lines)) < 300
+    first = "A run 900 (2x), A run 0 (1x), A run 1 (1x), A run 2 (1x), A run 3 (1x), 995 more"
+    assert sum(line.endswith(first) for line in lines) == 3
+    assert f"counts them: {', '.join(list(many)[:5])}, 995 more" in "\n".join(lines)
 
 
 def test_status_tells_the_success_of_a_draw_and_of_each_group(
@@ -1947,7 +1957,7 @@ def test_sessions_fly_from_a_place_of_their_own_where_one_is_named(
 ) -> None:
     """What a runner that died left there is cleared away, and nothing that is not ours."""
     plain = tmp_path / "plain"
-    other, sim = sims(), sims()
+    other, sim = sims(plans=[[None, "win"]]), sims()
     ours = sim.experiment.air(plain)
     for left in (ours / "old" / "work", plain / "somebody" / "else"):
         left.mkdir(parents=True)
@@ -1961,6 +1971,14 @@ def test_sessions_fly_from_a_place_of_their_own_where_one_is_named(
     assert not sim.experiment.air().exists()
     assert (plain / "somebody" / "else").exists()
     assert other.experiment.air(plain) != ours, "two experiments may share the place"
+    # the LLM reads that path, so a later start flies from there without being told, or not at all
+    assert other.fly() == DONE
+    for flown, place, flew in ((sim, plain, str(plain)), (other, None, "the folder itself")):
+        assert cli._air(None, flown.events()) == place
+        with pytest.raises(Refusal, match=re.escape(f"sessions before flew from {flew}. The LLM")):
+            cli._air(tmp_path / "elsewhere", flown.events())
+    assert cli._air(plain / ".." / "plain", sim.events()) == plain
+    assert cli._air(plain, []) == plain
 
 
 def test_a_limit_and_an_outage_are_waited_out_in_the_same_session(
@@ -2205,6 +2223,60 @@ def test_no_more_sessions_are_begun_than_were_asked_for(sims: Callable[..., Sim]
     assert sim.fly(max_sessions=2) == STOPPED
     assert sim.fly(max_sessions=2) == DONE
     assert len(sim.sessions) == 5
+    sim.check()
+
+
+@pytest.mark.parametrize("full", ["experiment", "air"])
+def test_no_session_is_begun_on_a_disk_that_is_nearly_full(
+    sims: Callable[..., Sim], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, full: str
+) -> None:
+    """The experiment's, or the one the sessions fly from, where no folder of theirs is there yet."""
+    sim = sims()
+    free = {"experiment": 5e9, "air": 5e9}
+    kind = type(shutil.disk_usage(tmp_path))
+
+    def usage(path: Path) -> Any:
+        assert path.exists()
+        return kind(0, 0, int(free["experiment" if path == sim.experiment.root else "air"]))
+
+    monkeypatch.setattr(shutil, "disk_usage", usage)
+    settings: dict[str, Any] = {"air": tmp_path / "plain", "keep_free_gb": 5.0}
+    assert sim.fly(max_sessions=1, **settings) == STOPPED
+    free[full] = 4.94e9
+    assert sim.fly(**settings) == WRONG
+    assert len(sim.sessions) == 1
+    [why] = [end["why"] for end in sim.events("runner_end")][1:]
+    assert why.startswith("4.9 GB are left on the disk that has ")
+    assert why.endswith(", and --keep-free-gb is 5. Make room on it")
+    free[full] = 5e9
+    assert sim.fly(**settings) == DONE
+    sim.check()
+
+
+@pytest.mark.parametrize(
+    "error", [OSError(28, "No space left on device"), LedgerError("the ledger is closed")]
+)
+def test_a_disk_that_is_full_at_the_end_is_said_and_is_no_success(
+    sims: Callable[..., Sim], monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    """All that was flown is in the ledger by then, and the next start says so."""
+    sim = sims()
+    say = Ledger.say
+
+    def full(self: Ledger, event: str, **said: Any) -> dict[str, Any]:
+        if event == "runner_end":
+            raise error
+        return say(self, event, **said)
+
+    monkeypatch.setattr(Ledger, "say", full)
+    assert sim.fly(max_sessions=1) == WRONG
+    why = f"--max-sessions 1 have been started; the ledger took no last line: {error}"
+    assert f"stopped with 1 episodes left: {why}" in sim.said[-2]
+    assert sim.fly() == WRONG
+    assert "every episode is flown, and something is wrong: the ledger took no" in sim.said[-1]
+    monkeypatch.setattr(Ledger, "say", say)
+    assert sim.fly() == DONE
+    assert len(sim.sessions) == 2
     sim.check()
 
 
@@ -2900,6 +2972,7 @@ class Field:
         """The flags of a first start."""
         return [
             *("run", str(self.experiment), "--max-sessions", "50", "--poll-s", "0.02"),
+            *("--keep-free-gb", "0"),
             *self.session_flags(),
             *("--engine", json.dumps(self.engine), "--glotfile", str(self.contract)),
             *("--episodes", str(episodes), "--init-pose-noise", "0.05", "10", "--practice"),
@@ -2911,6 +2984,7 @@ class Field:
         """And of every later one."""
         return [
             *("run", str(self.experiment), "--max-sessions", "50", "--poll-s", "0.02"),
+            *("--keep-free-gb", "0"),
             *("--claude", json.dumps(self.claude), "--roboglot", json.dumps(self.robot)),
             *("--roboglot-commit", "a" * 40, *more),
         ]
@@ -3184,13 +3258,16 @@ def test_what_the_system_says_to_a_runner(sims: Callable[..., Sim]) -> None:
 @pytest.mark.parametrize("how", ["killed", "terminated"])
 def test_a_runner_that_goes_in_the_middle_of_an_episode(field: Field, how: str) -> None:
     """Killed for real, or asked to end by the system, with a session, a server and an engine at
-    work. Nothing is left running, the episode has its row, and the next start goes on."""
+    work. Nothing is left running, the episode has its row, and the next start goes on, with its
+    sessions in the place that the first one named."""
     field.plan([MOVE, ["chatter"]], [WIN])
+    plain = (field.folder / "plain").resolve()
     apart: dict[str, Any] = {}
     if sys.platform == "win32":
         apart["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    started = field.first("--tasks", "A", "--air", str(plain))
     process = subprocess.Popen(
-        [sys.executable, "-m", "roboglot_robolab.evalrun.cli", *field.first("--tasks", "A")],
+        [sys.executable, "-m", "roboglot_robolab.evalrun.cli", *started],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -3226,7 +3303,7 @@ def test_a_runner_that_goes_in_the_middle_of_an_episode(field: Field, how: str) 
     assert (first.how, first.success) == ("runner_died" if how == "killed" else "stopped", False)
     assert (second.how, second.success) == ("episode_over", True)
     assert first.told["tool_calls"] == {"robot_run_verb": 1}
-    assert len(field.calls()) == 2
+    assert [Path(call["cwd"]).parents[2] for call in field.calls()] == [plain, plain]
     assert pack.check(Experiment.load(field.experiment)).faults == []
 
 
@@ -3318,6 +3395,28 @@ def test_a_first_start_says_what_it_is_missing(
     assert not field.calls()
     with pytest.raises(SystemExit):  # and nobody starts a thousand by mistake
         cli.main(without("--max-sessions"))
+
+
+def test_a_start_that_fails_on_the_computers_side_says_so_in_words(
+    field: Field, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """And one that goes through hands the runner what it was given."""
+    monkeypatch.setattr(cli, "claude_version", lambda _claude: VERSION)
+    options: list[Options] = []
+    monkeypatch.setattr(Runner, "run", lambda self: options.append(self.options) or DONE)
+    flags = field.first("--tasks", "A")
+
+    def full(_path: Path, _text: str) -> None:
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(experiments, "_write_whole", full)
+        assert cli.main(flags) == REFUSED
+    assert capsys.readouterr().err == "roboglot-robolab: [Errno 28] No space left on device\n"
+    assert cli.main(flags) == DONE
+    assert cli.main(field.again("--keep-free-gb", "7")) == DONE
+    assert [one.keep_free_gb for one in options] == [0.0, 7.0]
+    assert cli.parser().parse_args(["run", "x", "--max-sessions", "1"]).keep_free_gb == 5.0
 
 
 def test_a_dry_run_shows_what_a_session_would_get_and_starts_nothing(

@@ -153,6 +153,9 @@ class Options:
     keep_pictures: bool = False
     air: Path | None = None
     """Where the sessions fly from, where that is not the experiment's own folder."""
+    keep_free_gb: float = 0.0
+    """How much has to be left on the disk for another session to be begun. A disk that is full ends
+    every engine at once, and what they had in the air is lost."""
 
 
 class _Enough(Exception):
@@ -311,6 +314,7 @@ class Runner:
             pid=os.getpid(),
             slots=self.options.slots,
             max_sessions=self.options.max_sessions,
+            air=str(self.options.air or ""),
         )
         for line in self.ledger.all("ended"):
             self.limits.note((line.get("told") or {}).get("limits", {}).get("last") or {})
@@ -348,7 +352,12 @@ class Runner:
         if not left and self.code in (DONE, STOPPED):
             self.code = LOST if lost else DONE
         why = "; ".join(self.reasons)
-        self.ledger.say("runner_end", code=self.code, why=why, left=left, lost=lost)
+        try:
+            self.ledger.say("runner_end", code=self.code, why=why, left=left, lost=lost)
+        except (OSError, LedgerError) as e:
+            # as on a full disk. What was flown is in the ledger already, and that is what counts
+            self.code = WRONG
+            why = "; ".join([*self.reasons, f"the ledger took no last line: {e}"])
         if left:
             self.say(f"stopped with {left} episodes left: {why}")
         else:
@@ -433,9 +442,9 @@ class Runner:
 
     def may_begin(self, slot: int) -> bool:
         """Whether one more session may be started, counted where it may."""
-        changed = self.changed()
-        if changed:
-            self.halt(changed, code=WRONG)
+        wrong = self.changed() or self._no_room()
+        if wrong:
+            self.halt(wrong, code=WRONG)
             return False
         told = False
         while True:
@@ -459,6 +468,18 @@ class Runner:
                 self.say(f"waiting: {why}", slot)
                 told = True
             time.sleep(min(self.options.poll_s, max(0.0, until - time.time()) + 0.01))
+
+    def _no_room(self) -> str:
+        """Why the disks that an episode is written to have no room for another, or nothing."""
+        for folder in (self.experiment.root, self.air):
+            there = next((one for one in (folder, *folder.parents) if one.exists()), folder)
+            free = shutil.disk_usage(there).free / 1e9
+            if free < self.options.keep_free_gb:
+                return (
+                    f"{free:.1f} GB are left on the disk that has {there}, and --keep-free-gb is "
+                    f"{self.options.keep_free_gb:g}. Make room on it"
+                )
+        return ""
 
     def ended(
         self, key: Key, how: str, why: str, told: dict[str, Any], *, slot: int, played: int

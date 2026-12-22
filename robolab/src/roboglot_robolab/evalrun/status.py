@@ -5,7 +5,7 @@ It reads and writes nothing, so it may be asked at any time, while a runner flie
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from itertools import takewhile
 from typing import Any
 
@@ -14,6 +14,8 @@ from .figures import in_words, many, mean, percentile, wilson
 from .ledger import CLOSED, ENDED, FLYING, HOW, Flight, fold, read, stamp
 from .pack import not_for_the_form
 
+NAMED = 5
+"""How many episodes a line names before it counts the rest. `--json` names all of them."""
 SAME_WINDOW_S = 3600.0
 """Two readings of a usage limit are of one window where their resets are this near. A new window
 of the shortest limit there is resets five hours after the last."""
@@ -155,8 +157,18 @@ def _those(which: dict[str, int], of: int, what: str) -> str:
     """How many sessions something happened to, and which, each with how often."""
     if not which:
         return f"no session {what}"
-    named = ", ".join(f"{name} ({times}x)" for name, times in which.items())
-    return f"{len(which)} of {many(of, 'session')} {what}: {named}"
+    return f"{len(which)} of {many(of, 'session')} {what}: {_most(which)}"
+
+
+def _most(which: dict[str, int]) -> str:
+    """The episodes something happened to, each with how often, and the most of it first."""
+    most = sorted(which.items(), key=lambda one: -one[1])
+    return _named([f"{name} ({times}x)" for name, times in most])
+
+
+def _named(which: Sequence[str]) -> str:
+    more = [f"{len(which) - NAMED:,} more"] if len(which) > NAMED else []
+    return ", ".join([*which[:NAMED], *more])
 
 
 def _in_words(tokens: dict[str, Any], written: str) -> str:
@@ -290,10 +302,9 @@ def table(said: dict[str, Any]) -> list[str]:
             + _those(context["cut"], context["sessions"], cut),
         ]
     if said["sent_on"]:
-        named = ", ".join(f"{name} ({times}x)" for name, times in said["sent_on"].items())
         lines.append(
             f"sent on      {many(sum(said['sent_on'].values()), 'time')}, where a pilot stopped "
-            f"while its episode ran: {named}"
+            f"while its episode ran: {_most(said['sent_on'])}"
         )
     for name, limit in sorted(said["limits"].items()):
         ends = f"resets {stamp(limit['resets'])}" if limit["resets"] else "it names no reset"
@@ -314,7 +325,7 @@ def table(said: dict[str, Any]) -> list[str]:
     if said["no_verdict"]:
         lines.append(
             f"no verdict   {many(len(said['no_verdict']), 'row')}, counted as failures as RoboLab "
-            f"counts them: {', '.join(said['no_verdict'])}"
+            f"counts them: {_named(said['no_verdict'])}"
         )
     if said["grounded"]:
         lines.append(f"grounded     {said['grounded']} sessions that could not act, flown again")

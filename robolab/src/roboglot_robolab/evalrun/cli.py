@@ -55,7 +55,7 @@ from .experiment import (
     tasks_from,
     text_hash,
 )
-from .ledger import Ledger, LedgerError
+from .ledger import Ledger, LedgerError, read
 from .pilot import (
     BILLINGS,
     EFFORTS,
@@ -84,6 +84,10 @@ EPISODES = 10
 """How many runs of each task the benchmark asks for: 1,200 episodes over its 120 tasks."""
 SESSION_MINUTES = 90.0
 """How long the robot may stand and wait for one session, its waits for the service left out."""
+KEEP_FREE_GB = 5.0
+"""How much has to be left on the disk for another session. The longest of RoboLab's tasks lasts 300
+simulated seconds. By the rate of two videos that another entry published, such an episode leaves
+some 120 MB, so this has room for all that is in the air and for what else the computer writes."""
 ACTION_SPACE = "joint"
 """How the arm is moved: by RoboLab's own way of controlling it, a target for each joint, which our
 own solver finds. In the other, RoboLab's solver finds the joints for a pose of the hand. Neither
@@ -122,7 +126,8 @@ def _run(args: argparse.Namespace) -> int:
     # a later start is held to the settings there are, whatever they make of it
     practice = [] if there else not_for_the_form(asked)
     if args.dry_run:
-        for line in _shown(recipe, Experiment(root).air(args.air), asked, practice):
+        air = _air(args.air, read(Experiment(root).ledger))
+        for line in _shown(recipe, Experiment(root).air(air), asked, practice):
             _say(line)
         return DONE
     base = dict(os.environ)
@@ -151,6 +156,26 @@ def _run(args: argparse.Namespace) -> int:
             return _fly(args, experiment, ledger, recipe, base)
         finally:
             ledger.close()
+
+
+def _air(given: Path | None, events: Sequence[Mapping[str, Any]]) -> Path | None:
+    """Where the sessions fly from: as `--air` says, or as the last runner of this ledger had it.
+
+    It is held like the settings an experiment freezes, since the LLM reads that path beside every
+    picture. It is in the ledger and not among them, because those are published."""
+    asked = None if given is None else given.resolve()
+    before = next((e for e in reversed(events) if e["event"] == "runner" and "air" in e), None)
+    if before is None:
+        return asked
+    was = Path(before["air"]) if before["air"] else None
+    if asked is not None and asked != was:
+        raise Refusal(
+            f"--air is {asked}, and the sessions before flew from {was or 'the folder itself'}. "
+            "The LLM reads that path beside every picture, so episodes flown from two places are "
+            "not one result. Leave --air out to go on as before, or start another experiment in a "
+            "new folder"
+        )
+    return was
 
 
 def _practice(why: Sequence[str]) -> list[str]:
@@ -212,7 +237,8 @@ def _fly(
             backoff_s=tuple(args.backoff_s),
             poll_s=args.poll_s,
             keep_pictures=args.keep_pictures,
-            air=args.air,
+            air=_air(args.air, ledger.events),
+            keep_free_gb=args.keep_free_gb,
         ),
         new_engine=new_engine,
         new_session=new_session,
@@ -769,6 +795,13 @@ def _frozen_flags(run: argparse.ArgumentParser) -> None:
     )
     asked.add_argument("--seed", type=_whole(0), help="the simulator's (default: 0, as its own)")
     asked.add_argument(
+        "--air",
+        type=Path,
+        metavar="DIR",
+        help="make the sessions' empty folders in here and not in the experiment's. The LLM is "
+        "told the path of its folder beside every picture, so give one whose name tells nothing",
+    )
+    asked.add_argument(
         "--practice",
         action="store_true",
         help="call it practice, which it stays: whatever can be no entry for the leaderboard's "
@@ -821,11 +854,12 @@ def _free_flags(run: argparse.ArgumentParser) -> None:
     )
     asked.add_argument("--keep-pictures", action="store_true", help="keep what the pilot saw")
     asked.add_argument(
-        "--air",
-        type=Path,
-        metavar="DIR",
-        help="make the sessions' empty folders in here and not in the experiment's. The LLM is "
-        "told the path of its folder beside every picture, so give one whose name tells nothing",
+        "--keep-free-gb",
+        type=_not_below_zero,
+        default=KEEP_FREE_GB,
+        metavar="GB",
+        help="begin no session with less than this left on the disk, since a full one ends every "
+        f"engine with its episode in the air (default: {KEEP_FREE_GB:g})",
     )
     clocks = Options(max_sessions=1)
     for name, what in (
@@ -860,7 +894,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser().parse_args(argv)
     try:
         return int(args.do(args))
-    except (Refusal, LedgerError, RowError) as e:
+    except (Refusal, LedgerError, RowError, OSError) as e:  # as where a disk is full
         sys.stderr.write(f"roboglot-robolab: {e}\n")
         return REFUSED
 
