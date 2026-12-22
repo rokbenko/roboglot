@@ -47,8 +47,8 @@ from .figures import in_words, many
 from .keeper import HOLD
 from .ledger import CLOSED, ENDED, FLYING, OPEN, Flight, Key, Ledger, LedgerError, stamp
 from .pilot import Air, Session
-from .rows import Row, RowError, mend, row_of, rows
-from .stream import Ending, Record, is_ours, objections, server_failed
+from .rows import Row, RowError, mend, row_of, rows, sync
+from .stream import Ending, Record, clean, is_ours, objections, server_failed
 
 SESSION_TRIES = 3
 """How often an episode's session is started where the earlier ones could not act. The robot's
@@ -219,6 +219,7 @@ class Runner:
         self.new_engine = new_engine
         self.new_session = new_session
         self.secrets = secrets or []
+        self._hidden = [secret.encode() for secret in self.secrets]
         self.changed = changed
         self.limits = Limits()
         self.level = GO
@@ -343,6 +344,7 @@ class Runner:
 
     def say(self, text: str, slot: int | None = None) -> None:
         where = "" if slot is None else f"slot {slot}  "
+        text = clean(text.encode("utf-8", "backslashreplace"), self._hidden).decode()
         self._out(f"{time.strftime('%H:%M:%S')}  {where}{text}")
 
     # ── what the slots share ─────────────────────────────────────────────────────────────────
@@ -570,6 +572,8 @@ class Slot:
         if cut:
             self.runner.ledger.say("mended", task=task, characters=len(cut))
         there = rows(engine.output)
+        if there:
+            sync(engine.output)
         for row in there:
             flight = self.runner.ledger.flight((task, row.run))
             if flight.state == ENDED:
@@ -734,8 +738,10 @@ class Slot:
                     air.clear()
                 if landed.flown:
                     break
-                ledger.say("grounded", task=key[0], run=key[1], why=landed.why)
+                # The keeper is told first. A runner that died after the line and before the word
+                # would leave it to end an episode for which the ledger knows no flight.
                 engine.land()
+                ledger.say("grounded", task=key[0], run=key[1], why=landed.why)
                 record.forget()
                 self.say(f"{key[0]} run {key[1]}: the session could not act: {landed.why}")
                 if landed.halt or attempt == SESSION_TRIES:
@@ -779,6 +785,7 @@ class Slot:
                 raise failed
             still.look(status)
             time.sleep(runner.options.poll_s)
+        sync(engine.output)
         runner.closed(key, row)
         engine.land()
         self._told(key, row)
@@ -868,6 +875,8 @@ class _Flying:
         self.steps = 0
         self.active_s = self.waited_s = 0.0
         self.outages = self.failures = 0
+        self._calls = 0
+        """How many tools the pilot had called when its session broke off the last time."""
         self.resumed = False
         self._still = _Still(self.options.still_s)
         self._waiting = False
@@ -1020,10 +1029,14 @@ class _Flying:
 
     def _wait_out(self, ending: Ending) -> Landed | None:
         """Waits until the session may go on, or says why it may not. The engine stands still."""
-        if ending.kind == "never_began":
+        if self.record.calls > self._calls:  # it got somewhere since
+            self._calls = self.record.calls
+            self.outages = self.failures = 0
+        if ending.kind == "never_began" or not ending.sure:
             self.failures += 1
             if self.failures >= SESSION_TRIES:
-                return Landed("session_failed", f"it could not be resumed: {ending.why}")
+                why = f"{SESSION_TRIES} times in a row it got nowhere: {ending.why}"
+                return Landed("session_failed", why)
         else:
             self.failures = 0
         if ending.resets > time.time():

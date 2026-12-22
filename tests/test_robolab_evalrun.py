@@ -239,6 +239,29 @@ def test_a_line_is_on_the_disk_before_say_returns(
     assert [line.count(b"\n") for line in synced] == [1, 2]
 
 
+def test_a_line_a_full_disk_cuts_short_is_taken_out_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger = Ledger(tmp_path / "ledger.jsonl")
+    ledger.say("begin", task="A", run=0, session="s")
+    whole = ledger.path.read_bytes()
+    write, room = os.write, [20, 0]
+
+    def full(fd: int, data: Any) -> int:
+        if not (left := room.pop(0)):
+            raise OSError(28, "No space left on device")
+        return write(fd, bytes(data)[:left])
+
+    monkeypatch.setattr(os, "write", full)
+    with pytest.raises(OSError, match="No space"):
+        ledger.say("ended", task="A", run=0, how="pilot_done")
+    monkeypatch.setattr(os, "write", write)
+    assert (ledger.path.read_bytes(), ledger.flight(("A", 0)).state) == (whole, FLYING)
+    ledger.say("runner_end", code=4)
+    ledger.close()
+    assert [e["event"] for e in ledgers.read(ledger.path)] == ["begin", "runner_end"]
+
+
 def test_a_cut_line_is_read_only_where_a_crash_explains_it(tmp_path: Path) -> None:
     path = tmp_path / "ledger.jsonl"
     first = b'{"event":"runner","at":"","time":1.0}\n'
@@ -309,6 +332,68 @@ def test_a_secret_is_written_nowhere(tmp_path: Path) -> None:
     kept = record.path.read_text("utf-8")
     assert TOKEN not in kept
     assert kept.count("<removed>") == 3
+    ledger = Ledger(tmp_path / "ledger.jsonl", secrets=[TOKEN])
+    ledger.say("runner", why=f"{TOKEN} and half a character \ud83d")
+    ledger.close()
+    assert TOKEN not in ledger.path.read_text("utf-8")
+    assert ledgers.read(ledger.path)[0]["why"] == "<removed> and half a character \ud83d"
+
+
+ODD = {
+    "content that is no list": {"type": "assistant", "message": {"content": 5}},
+    "a delay in words": {"type": "system", "subtype": "api_retry", "retry_delay_ms": "soon"},
+    "a date for a time": {
+        "type": "rate_limit_event",
+        "rate_limit_info": {"status": "allowed", "resetsAt": "2026-12-28", "unifiedWindows": 3},
+    },
+    "tokens in words": {
+        "type": "assistant",
+        "message": {"id": "m", "model": LLM, "content": [], "usage": {"input_tokens": "many"}},
+    },
+    "half a character": {"type": "user", "message": {"content": "cut short at \ud83d"}},
+    "lists in lists without end": b'{"type":"user","message":' + b"[" * 3000 + b"]" * 3000 + b"}",
+    "no JSON": b"Killed",
+}
+
+
+@pytest.mark.parametrize("odd", ODD.values(), ids=ODD.keys())
+def test_an_event_of_another_shape_costs_no_more_than_itself(
+    tmp_path: Path, odd: dict[str, Any] | bytes
+) -> None:
+    record = Record(tmp_path / "stream.jsonl")
+    events = Events("s", LLM)
+    for event in (events.init(), odd, events.calls("robot_observe", {}), events.result("Done.")):
+        record.feed(event if isinstance(event, bytes) else event_line(event))
+    record.close()
+    assert record.totals()["tool_calls"] == {"robot_observe": 1}
+    assert ending_of(record, 0).kind == "done"
+    kept = record.path.read_text("utf-8").splitlines()
+    assert len([json.loads(line) for line in kept]) >= 4
+
+
+def test_a_full_disk_costs_the_record_its_lines_and_not_what_they_say(tmp_path: Path) -> None:
+    class Full:
+        closed = False
+
+        def write(self, data: bytes) -> int:
+            raise OSError(28, "No space left on device")
+
+        def close(self) -> None:
+            self.closed = True
+
+    record = Record(tmp_path / "stream.jsonl")
+    events = Events("s", LLM)
+    record.feed(event_line(events.init()))
+    record._file.close()
+    record._file = Full()  # type: ignore[assignment]
+    record.feed(event_line(events.calls("robot_observe", {})))
+    record.feed(event_line(events.result("Done.")))
+    record.close()
+    assert ending_of(record, 0).kind == "done"
+    assert (record.totals()["tool_calls"], record.totals()["lines_not_kept"]) == (
+        {"robot_observe": 1},
+        2,
+    )
 
 
 def test_what_a_session_came_to(tmp_path: Path) -> None:
@@ -397,6 +482,7 @@ def test_why_a_session_ended(tmp_path: Path) -> None:
         ),
         ([events.init(), events.broke(400, "prompt is too long")], 1, "error", "too long"),
         ([events.init()], 3, "error", "exit code 3"),
+        ([events.init(), events.retry(30.0)], 1, "outside", "waited to try again"),
         ([no_result], 1, "never_began", "exit code 1"),
     ]
     for n, (said, code, kind, words) in enumerate(cases):
@@ -408,6 +494,48 @@ def test_why_a_session_ended(tmp_path: Path) -> None:
         record.close()
         assert (ending.kind, words in ending.why) == (kind, True), (n, ending)
         assert ending.resets == (soon if words == "rate_limit" else 0.0)
+
+
+@pytest.mark.parametrize(
+    ("words", "kind"),
+    [
+        # Claude Code's own (code.claude.com/docs/en/errors), and those of what is under it
+        ("Unable to connect to API (ECONNRESET)", "outside"),
+        ("Connection error.", "outside"),
+        ("Request timed out", "outside"),
+        ("The operation timed out.", "outside"),
+        ("Request was aborted.", "outside"),
+        ("terminated", "outside"),
+        ("fetch failed", "outside"),
+        ("getaddrinfo EAI_AGAIN api.example.com", "outside"),
+        ("getaddrinfo ENOTFOUND api.example.com", "outside"),
+        ("The socket connection was closed unexpectedly.", "outside"),
+        ("Stream idle timeout - partial response received", "outside"),
+        ("Connection closed mid-response. The response above may be incomplete.", "outside"),
+        ("Server is temporarily limiting requests (not your usage limit)", "outside"),
+        ("Something nobody has written down", "unsure"),
+        ("400 the request timed out of its range", "error"),
+    ],
+)
+def test_a_lost_connection_is_told_from_an_error_of_the_sessions_own(
+    tmp_path: Path, words: str, kind: str
+) -> None:
+    """Such a session was taken for one that failed by itself, which costs the episode, and two of
+    them stop the run (22 December 2026)."""
+    events = Events("s", LLM)
+    record = Record(tmp_path / "stream.jsonl")
+    status = 400 if words.startswith("400") else None
+    for event in (
+        events.init(),
+        events.failed("invalid_request" if status else "unknown", f"API Error: {words}"),
+        events.broke(status, f"API Error: {words}"),
+    ):
+        record.feed(event_line(event))
+    record.close()
+    ending = ending_of(record, 1)
+    assert ("unsure" if not ending.sure else ending.kind) == kind
+    if not ending.sure:
+        assert ending.kind == "outside"
 
 
 # ── how a session is started ──────────────────────────────────────────────────────────────────
@@ -651,6 +779,19 @@ def test_a_decision_is_the_time_the_robot_waited_less_the_simulators_own() -> No
     assert found.first == pytest.approx(14.5)
     assert found.later == pytest.approx([5.0, 3.0])
     assert found.left_out == 2
+
+
+def test_a_first_decision_that_was_broken_off_is_not_timed_by_its_second_half() -> None:
+    """The session sat down at 10 s and was lost at 40 with nothing moved. The process that went on
+    sat down at 105 and moved at 115, and those 10 s are not what the decision took."""
+    log = [
+        {"kind": "begin", "episode": 1, "wall": 0.0},
+        log_row("act", 115.0, 115.0, seated_s=10.0),
+        log_row("act", 150.0, 30.0),
+    ]
+    found = timing.decisions(log, 1, [(40.0, 100.0)])
+    assert (found.first, found.left_out) == (None, 1)
+    assert found.later == pytest.approx([30.0])
 
 
 def test_the_form_is_told_the_percentiles_of_the_episodes_means(
@@ -924,8 +1065,9 @@ class SimEngine:
 
 class SimSession:
     """A session whose steps are words: `act`, `win`, `think`, `talk` and `silent` for ever,
-    `limit`, `outage`, `error`, `crash`, `cut N`, which is an outage with a move in the air for N
-    more looks that ends the episode, and an end by itself after the last."""
+    `limit`, `outage`, `error`, `odd error`, which names no cause, `crash`, `cut N`, which is an
+    outage with a move in the air for N more looks that ends the episode, and an end by itself after
+    the last."""
 
     def __init__(
         self,
@@ -1020,6 +1162,9 @@ class SimSession:
         elif what == "error":
             self.feed(self.events.failed("invalid_request", "API Error: 400 too long"))
             self.feed(self.events.broke(400, "API Error: 400 too long"))
+        elif what == "odd error":
+            self.feed(self.events.failed("unknown", f"API Error: {TOKEN} is not what it seems"))
+            self.feed(self.events.broke(None, f"API Error: {TOKEN} is not what it seems"))
         elif what == "signed out":
             self.feed(self.events.failed("authentication_failed", "Please run /login"))
             self.feed(self.events.broke(401, "Please run /login"))
@@ -1072,6 +1217,7 @@ class Sim:
         self.quiet_from, self.quiet_for = quiet_from, quiet_for
         self.looks = 0
         self.versions = {"isaac": "1"}
+        self.secrets: list[str] = []
         self.instants = 0
         self.dead = False
         self.engine: SimEngine | None = None
@@ -1155,6 +1301,7 @@ class Sim:
             Options(max_sessions=max_sessions, **settings),
             new_engine=self.new_engine,  # type: ignore[arg-type]
             new_session=lambda **given: SimSession(self, **given),
+            secrets=self.secrets,
             out=self.said.append,
         )
         try:
@@ -1248,12 +1395,14 @@ def test_a_runner_that_dies_at_any_instant_flies_nothing_twice_and_drops_nothing
 ) -> None:
     """Killed at every instant there is, once in each run: with an engine that writes its row
     after the runner's death, and with one that dies with the computer. The first of them also
-    leaves at once after its last row."""
-    undisturbed = sims(leaves=lingers)
+    leaves at once after its last row. A session that could not act is among the sessions, and one
+    that goes on after an outage."""
+    plans = [[DOWN], [None, "act", "outage", "win"], [None, "act"]]
+    undisturbed = sims(plans=[*plans], leaves=lingers)
     assert undisturbed.fly() == DONE
-    assert undisturbed.instants > 50
+    assert undisturbed.instants > 60
     for at in range(1, undisturbed.instants + 1):
-        sim = sims(crash_at=at, lingers=lingers, leaves=lingers)
+        sim = sims(plans=[*plans], crash_at=at, lingers=lingers, leaves=lingers)
         with pytest.raises(Crash):
             sim.fly()
         assert sim.fly() in (DONE, LOST), (at, sim.said)
@@ -1351,6 +1500,28 @@ def test_a_limit_and_an_outage_are_waited_out_in_the_same_session(
     assert flight.tries == 1
     assert [wait["why"].split(":")[0] for wait in flight.waits] == ["rate_limit", "overloaded"]
     assert flight.success
+
+
+def test_an_error_that_names_no_cause_is_tried_again_and_not_for_ever(
+    sims: Callable[..., Sim],
+) -> None:
+    """Each time it gets somewhere in between it has all its tries again. And nothing that it says
+    in its error leaves a secret behind."""
+    odd = "odd error"
+    sim = sims(plans=[[None, "act", odd, odd, "act", odd, odd, "win"], [None, "act", *[odd] * 9]])
+    sim.secrets = [TOKEN]
+    assert sim.fly() == LOST
+    sim.check()
+    first, second = sim.flight(0), sim.flight(1)
+    assert (first.how, first.success, len(first.waits)) == ("episode_over", True, 4)
+    assert (second.how, len(second.waits)) == ("session_failed", 2)
+    assert "3 times in a row it got nowhere: unknown: API Error: <removed> is" in second.why
+    assert [session.starts for session in sim.sessions] == [
+        [False, *[True] * 4],
+        [False, True, True],
+    ]
+    written = [path.read_text("utf-8") for path in sim.experiment.root.rglob("*.jsonl")]
+    assert not [text for text in [*written, *sim.said] if TOKEN in text]
 
 
 def test_a_limit_is_waited_for_until_it_resets(
@@ -1595,6 +1766,23 @@ def test_an_episode_whose_engine_died_is_ended_and_not_flown_again(
     assert len(sim.sessions) == 2
     assert sim.ends == [0]
     assert [e["start"] for e in sim.events("engine")] == [1, 2]
+
+
+def test_a_row_is_on_the_disk_before_its_verdict_is_in_the_ledger(
+    sims: Callable[..., Sim], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RoboLab leaves its rows to the system. A power cut that took one whose verdict the ledger had
+    would have RoboLab fly that run again, and stopped the runner at every start."""
+    sim = sims()
+    synced: list[tuple[str, int]] = []
+
+    def sync(output: Path) -> None:
+        results.sync(output)
+        synced.append((sim.events()[-1]["event"], len(results.rows(output))))
+
+    monkeypatch.setattr(runner, "sync", sync)
+    assert sim.fly() == DONE
+    assert synced == [("ended", 1), ("ended", 2)]
 
 
 def test_an_engine_that_wrote_no_row_is_not_believed_to_have_flown(

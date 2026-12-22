@@ -7,7 +7,7 @@ reads when it starts again after a crash. Three rules make it worth believing:
   and synced before the session's process exists. A runner killed between the two leaves an episode
   that counts as flown and was not, which costs an episode and never flies one twice.
 - **Lines are only added.** A line a crash cut short stays where it is, ended by the next runner,
-  and is read as the end it was.
+  and is read as the end it was. One that found no room on the disk is taken out again.
 - **One (task, run) goes one way.** `open` to `flying` to `ended` to `closed`, and back to `open`
   only from a flight whose session was never able to act (`grounded`). Anything else raises here,
   before it is written, so a mistake elsewhere in the runner stops the run and flies nothing twice.
@@ -23,10 +23,12 @@ import json
 import os
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from .stream import as_line
 
 Key = tuple[str, int]
 """A task and the run within it."""
@@ -201,8 +203,10 @@ def read(path: Path) -> list[dict[str, Any]]:
 class Ledger:
     """The file, open for adding to, and every episode's state as it stands."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, secrets: Sequence[str] = ()) -> None:
+        """`secrets` are never written, whatever a line says."""
         self.path = path
+        self._secrets = [secret.encode() for secret in secrets if secret]
         self.events = read(path)
         self.flights = fold(self.events)
         self._lock = threading.RLock()
@@ -240,19 +244,28 @@ class Ledger:
                 key = (str(said["task"]), int(said["run"]))
                 if (self.flight(key).state, event) not in STEPS:
                     advance(self.flight(key), line)
-            data = json.dumps(line, separators=(",", ":"), ensure_ascii=False).encode() + b"\n"
-            self._write(data)
+            self._write(as_line(line, self._secrets))
             self.events.append(line)
             if "run" in said and "task" in said:
                 advance(self.flight((str(said["task"]), int(said["run"]))), line)
         return line
 
     def _write(self, data: bytes) -> None:
-        """One write and one sync a line: what a crash can cut short is the last line alone."""
+        """One write and one sync a line: what a crash can cut short is the last line alone. One
+        that a full disk cuts short is taken out again, or the next would be added to its end. A
+        ledger that cannot even do that takes no more lines."""
+        size = os.fstat(self._fd).st_size
         view = memoryview(data)
-        while view:
-            view = view[os.write(self._fd, view) :]
-        os.fsync(self._fd)
+        try:
+            while view:
+                view = view[os.write(self._fd, view) :]
+            os.fsync(self._fd)
+        except OSError:
+            try:
+                os.ftruncate(self._fd, size)
+            except OSError:
+                self.close()
+            raise
 
     def last(self, event: str, **match: Any) -> dict[str, Any] | None:
         """The latest line of this kind whose fields are these."""

@@ -64,22 +64,35 @@ OPERATORS = (
 OUTSIDE_STATUS = (408, 429, *range(500, 600))
 """HTTP answers that say the same of the service where the `error` field is `unknown`."""
 NETWORK_WORDS = (
-    "unable to connect to api",
+    "unable to connect",
     "connection refused",
-    "can't reach the api server",
-    "no internet route",
-    "couldn't connect through your proxy",
+    "connection error",
     "connection dropped",
     "connection lost",
     "connection closed",
-    "request timed out",
+    "connection was closed",
+    "can't reach the api server",
+    "no internet route",
+    "couldn't connect through your proxy",
+    "timed out",
+    "idle timeout",
     "response stalled",
-    "the response stopped arriving",
+    "response stopped arriving",
+    "response never arrived",
+    "response above may be incomplete",
+    "before a response was produced",
     "no response from api",
-    "your computer went to sleep",
+    "went to sleep",
+    "was aborted",
+    "terminated",
+    "fetch failed",
+    "getaddrinfo",
+    "econnre",
+    "temporarily limiting requests",
 )
-"""How a lost connection reads, from the errors page: it has no HTTP status, and its `error` field
-is not documented to be any one value."""
+"""How a lost connection or a short throttle reads: the messages of the errors page, and those the
+network library under Claude Code has of its own. There is no HTTP status with them, and the `error`
+field is not documented to be any one value."""
 
 
 def without_pictures(value: Any, found: list[dict[str, Any]], keep: Path | None = None) -> Any:
@@ -139,10 +152,23 @@ def windows_of(info: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
         if isinstance(said, dict) and isinstance(said.get("utilization"), int | float):
             found[str(name)] = {
                 "used": float(said["utilization"]),
-                "resets": float(said.get("resetsAt") or 0),
+                "resets": _number(said.get("resetsAt")),
                 "status": str(said.get("status") or ""),
             }
+    named = str(info.get("rateLimitType") or "limit")
+    if info.get("status") == "rejected" and named not in found:
+        # the one that turned the session away is used up, whether or not a share is said of it
+        resets = _number(info.get("resetsAt"))
+        found[named] = {"used": 1.0, "resets": resets, "status": "rejected"}
     return found
+
+
+def _number(said: Any) -> float:
+    """What a field holds that should be a number, and 0 where it is none."""
+    try:
+        return float(said or 0)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def limits_of(event: Mapping[str, Any]) -> dict[str, Any]:
@@ -152,7 +178,7 @@ def limits_of(event: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "windows": windows_of(info),
         "status": str(info.get("status") or ""),
-        "resets": float(info.get("resetsAt") or 0),
+        "resets": _number(info.get("resetsAt")),
         "overage": bool(info.get("isUsingOverage")),
     }
 
@@ -174,6 +200,7 @@ class Record:
         self._writing = threading.Lock()
         self._secrets = [secret.encode() for secret in secrets if secret]
         self._pictures = pictures
+        self._unkept = 0
 
         self.init: dict[str, Any] | None = None
         """The opening event of the process running now, and `result` its last."""
@@ -185,6 +212,8 @@ class Record:
         """When the last line came."""
         self.waits_until = 0.0
         """Until when, on `time.monotonic`'s clock, Claude Code said it waits before a retry."""
+        self.retrying = ""
+        """The error Claude Code said last that it tries again after, until something else comes."""
         self.waiting_for_limit = False
         self.limit_waits: list[list[float]] = []
         """From when to when Claude Code itself waited for a usage limit, in Unix time."""
@@ -218,7 +247,7 @@ class Record:
     def begin_process(self, **said: Any) -> None:
         """Another process of the session, or of another try at one, speaks from here on."""
         self.init = self.result = None
-        self.error = self.error_words = ""
+        self.error = self.error_words = self.retrying = ""
         self.heard = time.monotonic()
         self.waits_until, self.waiting_for_limit = 0.0, False
         self.mark("start", **said)
@@ -234,20 +263,30 @@ class Record:
         self._write({"type": "runner", "event": event, "received": round(time.time(), 3), **said})
 
     def _write(self, line: Mapping[str, Any]) -> None:
-        data = json.dumps(line, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        data = clean(data, self._secrets)
+        data = as_line(line, self._secrets)
         with self._writing:
-            if not self._file.closed:
-                self._file.write(data + b"\n")
+            if self._file.closed:
+                return
+            try:
+                self._file.write(data)
                 self._file.flush()
+            except OSError:
+                # a full disk: what the line says counts all the same, and the ledger, which has
+                # no room either, is what stops the run
+                self._unkept += 1
 
     def close(self) -> None:
         with self._writing:
             self._file.close()
 
     def feed(self, line: bytes) -> dict[str, Any] | None:
-        """Takes one line of the session's output, keeps it, and answers the event it was."""
+        """Takes one line of the session's output, keeps it, and answers the event it was.
+
+        Whatever a line does here costs no more than what it said. The thread that reads the
+        session reads on, or the pipe would fill and the session stand still for ever."""
         self.heard = time.monotonic()
+        # before anything is made of it: an error's words go to the ledger and the terminal too
+        line = clean(line, self._secrets)
         if not line.strip():
             return None
         try:
@@ -258,25 +297,33 @@ class Record:
             self.mark("not_json", line=line[:2000].decode("utf-8", "replace"))
             return None
         found: list[dict[str, Any]] = []
-        event = without_pictures(event, found, self._pictures)
-        event["received"] = round(time.time(), 3)
-        self._write(event)
-        # a tool's answer may be in an event twice: as the LLM is given it, and as the tool gave it
-        self._pictures_seen += len({picture["sha256"] for picture in found})
-        self._understand(event)
+        try:
+            event = without_pictures(event, found, self._pictures)
+            event["received"] = round(time.time(), 3)
+            self._write(event)
+            # a tool's answer may be in an event twice: as the LLM is given it, and as the tool
+            # gave it
+            self._pictures_seen += len({picture["sha256"] for picture in found})
+            self._understand(event)
+        except Exception as e:
+            words = line[:2000].decode("utf-8", "replace")
+            self.mark("not_understood", why=f"{type(e).__name__}: {e}"[:500], line=words)
         return event
 
     def _understand(self, event: dict[str, Any]) -> None:
         kind, subtype = event.get("type"), event.get("subtype")
         received = float(event.get("received") or time.time())
-        if self.waiting_for_limit and kind in ("assistant", "user", "result"):
-            self.limit_waits[-1][1] = received
-            self.waiting_for_limit = False
+        if kind in ("assistant", "user", "result"):
+            self.retrying = ""
+            if self.waiting_for_limit:
+                self.limit_waits[-1][1] = received
+                self.waiting_for_limit = False
         if kind == "system" and subtype == "init":
             self.init = event
         elif kind == "system" and subtype == "api_retry":
-            self._retries[str(event.get("error") or "unknown")] += 1
-            wait_s = float(event.get("retry_delay_ms") or 0) / 1000
+            self.retrying = str(event.get("error") or "unknown")
+            self._retries[self.retrying] += 1
+            wait_s = _number(event.get("retry_delay_ms")) / 1000
             self.waits_until = time.monotonic() + wait_s
             if isinstance(event.get("usage_limit"), dict):
                 if not self.waiting_for_limit:
@@ -341,11 +388,11 @@ class Record:
         result = self._results
         by_llm = {
             str(name): {
-                "input": int(said.get("inputTokens") or 0),
-                "output": int(said.get("outputTokens") or 0),
-                "cache_read": int(said.get("cacheReadInputTokens") or 0),
-                "cache_write": int(said.get("cacheCreationInputTokens") or 0),
-                "cost_usd": float(said.get("costUSD") or 0),
+                "input": int(_number(said.get("inputTokens"))),
+                "output": int(_number(said.get("outputTokens"))),
+                "cache_read": int(_number(said.get("cacheReadInputTokens"))),
+                "cache_write": int(_number(said.get("cacheCreationInputTokens"))),
+                "cost_usd": _number(said.get("costUSD")),
             }
             for name, said in (result.get("modelUsage") or {}).items()
             if isinstance(said, dict)
@@ -358,28 +405,36 @@ class Record:
         else:
             for answer in self._answers.values():
                 usage = answer["usage"] if isinstance(answer["usage"], dict) else {}
-                tokens["input"] += int(usage.get("input_tokens") or 0)
-                tokens["output"] += int(usage.get("output_tokens") or 0)
-                tokens["cache_read"] += int(usage.get("cache_read_input_tokens") or 0)
-                tokens["cache_write"] += int(usage.get("cache_creation_input_tokens") or 0)
+                tokens["input"] += int(_number(usage.get("input_tokens")))
+                tokens["output"] += int(_number(usage.get("output_tokens")))
+                tokens["cache_read"] += int(_number(usage.get("cache_read_input_tokens")))
+                tokens["cache_write"] += int(_number(usage.get("cache_creation_input_tokens")))
         names = Counter(name.removeprefix("mcp__robot__") for name, _verb in self._calls.values())
         verbs = Counter(verb for _name, verb in self._calls.values() if verb)
         return {
             "whole": whole,
             "counted_by": SESSIONS_OWN if whole else OUR_SUM,
-            "turns": int(result.get("num_turns") or 0) if whole else len(self._answers),
+            "turns": int(_number(result.get("num_turns"))) if whole else len(self._answers),
             "tool_calls": dict(sorted(names.items())),
             "verbs": dict(sorted(verbs.items())),
             "llms": self.llms,
             "tokens": dict(tokens),
             "by_llm": by_llm,
-            "cost_usd": float(result.get("total_cost_usd") or 0) if whole else None,
+            "cost_usd": _number(result.get("total_cost_usd")) if whole else None,
             "pictures": self._pictures_seen,
             "retries": dict(sorted(self._retries.items())),
             "denied": dict(sorted(self._denied.items())),
             "limit_waits": self.limit_waits,
             "limits": {"first": self.first_limits, "last": self.last_limits},
+            **({"lines_not_kept": self._unkept} if self._unkept else {}),
         }
+
+
+def as_line(said: Mapping[str, Any], secrets: Sequence[bytes]) -> bytes:
+    """One line of a file of JSON Lines, without the secrets. Half a character, which an answer that
+    was cut short can end in, is written as the escape it came as."""
+    text = json.dumps(said, ensure_ascii=False, separators=(",", ":"))
+    return clean(text.encode("utf-8", "backslashreplace"), secrets) + b"\n"
 
 
 def clean(data: bytes, secrets: Sequence[bytes]) -> bytes:
@@ -478,27 +533,39 @@ class Ending:
     why: str
     resets: float = 0.0
     """Unix time when the limit it ran into resets, where it said."""
+    sure: bool = True
+    """Whether an `outside` is known for one. Where the error names no cause at all it is taken for
+    a lost connection, but not for ever: the runner gives such a session a few tries."""
 
 
 def ending_of(record: Record, code: int | None, stderr: str = "") -> Ending:
     """Judges a process that has ended, from its last lines and its exit code."""
     result = record.result or {}
+    listed = result.get("errors")
     words = str(result.get("result") or "").strip() or record.error_words
+    if not words and isinstance(listed, list):
+        words = "; ".join(str(one) for one in listed)
     status = result.get("api_error_status")
     failed = bool(result.get("is_error")) or not result
     if not failed:
         return Ending("done", str(result.get("terminal_reason") or result.get("subtype") or ""))
     resets = _reset_of(record)
     error = record.error
+    # an answer of the service's own that it will not have this request, however often it is sent
+    turned_down = isinstance(status, int) and 400 <= status < 500
+    heard = words or ("" if result else stderr.strip()[-500:])
     if error in OPERATORS:
         return Ending("operator", f"{error}: {words}"[:500])
     if error in OUTSIDE or (isinstance(status, int) and status in OUTSIDE_STATUS):
         return Ending("outside", f"{error or status}: {words}"[:500], resets)
-    if any(phrase in words.lower() for phrase in NETWORK_WORDS):
-        return Ending("outside", f"connection: {words}"[:500])
+    if not turned_down and any(phrase in heard.lower() for phrase in NETWORK_WORDS):
+        return Ending("outside", f"connection: {heard}"[:500])
     if record.init is None:
         reason = result.get("startup_failure_reason") or words or stderr.strip()[-500:]
         return Ending("never_began", f"exit code {code}: {reason or 'it said nothing'}")
+    if not turned_down and (error == "unknown" or (not result and record.retrying)):
+        cause = error or f"{record.retrying}, and it ended as it waited to try again"
+        return Ending("outside", f"{cause}: {heard}"[:500], sure=False)
     if not result:
         return Ending("error", f"it ended with exit code {code} and no result {stderr[-300:]}")
     reason = str(result.get("terminal_reason") or result.get("subtype") or "error")
@@ -522,6 +589,7 @@ __all__ = [
     "Ending",
     "Expected",
     "Record",
+    "as_line",
     "clean",
     "ending_of",
     "is_ours",
