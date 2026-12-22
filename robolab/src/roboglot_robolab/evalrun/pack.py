@@ -17,8 +17,9 @@ it, and copied where it does not.
 
 An experiment can be whole and still be no entry for the form: practice, on some of the tasks or on
 layouts that were moved. `not_for_the_form` tells that from the settings alone, so it can be asked
-before they are frozen and not 1,200 episodes later, and what is packed of such a one says it. One
-that was flown in the small world, or with code no commit has, is packed with `--rehearsal` alone.
+before they are frozen and not 1,200 episodes later. It can be packed, to be looked at, and then
+everything here begins with `LABEL` and the reasons. One that was flown in the small world, or with
+code no commit has, is packed with `--rehearsal` alone.
 """
 
 from __future__ import annotations
@@ -66,6 +67,8 @@ COMMIT = re.compile(r"[0-9a-f]{7,40}")
 """What the form takes for a commit (`_SHA` in the `submission_form.py` of its space)."""
 VERSION = re.compile(r"\d+\.\d+\.\d+\S*")
 """What a version of Claude Code looks like."""
+LABEL = "PRACTICE, not for the form"
+"""What stands on top of everything that is written of a run that is no entry for it."""
 
 
 # ── is it one for the form ────────────────────────────────────────────────────────────────────
@@ -400,16 +403,23 @@ def pack(
     ordered = sorted(whole, key=lambda pair: (pair[1].env_name, pair[1].episode))
     write(output / NAME, "".join(row.text + "\n" for _flight, row in ordered))
     write(output / "results.json", json.dumps(results([row for _f, row in ordered]), indent=2))
+    # RoboLab's own formats have no room for it, so in their folder it is a file beside them
+    label: dict[str, Any] = {"label": LABEL} if checked.practice else {}
+    if label:
+        write(output / f"{LABEL}.txt", "\n- ".join([f"{LABEL}:", *checked.practice]) + "\n")
+        reasons = {**label, "not_to_be_sent": checked.practice}
+    else:
+        reasons = {}
+    accounts = ({**label, **_account(flight, row)} for flight, row in ordered)
     write(
         building / "episodes.jsonl",
-        "".join(json.dumps(_account(f, row), ensure_ascii=False) + "\n" for f, row in ordered),
+        "".join(json.dumps(one, ensure_ascii=False) + "\n" for one in accounts),
     )
     for text in (experiment.prompt, experiment.contract):
         if text.is_file():
             write(building / text.name, text.read_text("utf-8"))
     answers = form(experiment, whole, timing.measure(experiment), events, said, apart)
-    if checked.practice:
-        answers = {"not_to_be_sent": checked.practice, **answers}
+    answers = {**reasons, **answers}
     write(building / "form.json", json.dumps(answers, indent=2, ensure_ascii=False) + "\n")
     write(building / "form.md", markdown(answers))
     files = [
@@ -425,7 +435,7 @@ def pack(
         building / "manifest.json",
         json.dumps(
             {
-                **({"not_to_be_sent": checked.practice} if checked.practice else {}),
+                **reasons,
                 "experiment": experiment.id,
                 "flown_with": _published(experiment.frozen),
                 "files": files,
@@ -1536,12 +1546,11 @@ def markdown(told: Mapping[str, Any]) -> str:
     low, high = numbers["wilson_95"]
     unfit = told.get("not_to_be_sent") or []
     titles = {name: title for _section, asked in QUESTIONS for name, title in asked}
-    lines = [
+    lines = [f"# {LABEL}", "", "**A rehearsal, not to be sent:**", ""] if unfit else []
+    lines += [*(f"- {one}" for one in unfit), *([""] if unfit else [])]
+    lines += [
         "# RoboLab submission",
         "",
-        *(["**A rehearsal, not to be sent:**", ""] if unfit else []),
-        *(f"- {one}" for one in unfit),
-        *([""] if unfit else []),
         f"{numbers['successes']} of {numbers['episodes']} episodes succeeded: "
         f"{numbers['success_rate']:.1%} (Wilson 95% interval {low:.1%} to {high:.1%}), in "
         f"{many(numbers['tasks'], 'task')} with {many(numbers['episodes_per_task'], 'run')} each.",

@@ -396,8 +396,18 @@ def test_practice_is_packed_and_says_what_it_is(tmp_path: Path) -> None:
     pack.pack(experiment, tmp_path / "out", {})
     why = pack.not_for_the_form(experiment.frozen)
     assert len(why) == 3
+    # on top of everything that is written, whichever of it somebody opens
+    out, label = tmp_path / "out", "PRACTICE, not for the form"
     for name in ("form.json", "manifest.json"):
-        assert json.loads((tmp_path / "out" / name).read_text("utf-8"))["not_to_be_sent"] == why
+        said = json.loads((out / name).read_text("utf-8"))
+        assert list(said)[:2] == ["label", "not_to_be_sent"]
+        assert (said["label"], said["not_to_be_sent"]) == (label, why)
+    accounts = (out / "episodes.jsonl").read_text("utf-8").splitlines()
+    assert len(accounts) == 6
+    assert all(line.startswith(f'{{"label": "{label}", ') for line in accounts)
+    beside = (out / "output" / f"{label}.txt").read_text("utf-8")
+    assert beside.startswith(f"{label}:\n") and all(f"\n- {one}\n" in beside for one in why)
+    assert (out / "form.md").read_text("utf-8").startswith(f"# {label}\n")
     form = (tmp_path / "out" / "form.md").read_text("utf-8")
     assert all(f"- {line}\n" in form for line in why)
 
@@ -1008,3 +1018,11 @@ def test_a_credential_in_robolabs_own_files_stops_the_pack(
     write(log, ["{}"])
     pack.pack(experiment, out, {})
     assert (out / "output" / "Task000Env" / "log_0.json").read_text("utf-8") == "{}\n"
+
+
+def test_the_scored_run_is_called_nothing_else(scored: SimpleNamespace) -> None:
+    assert "label" not in scored.told and "not_to_be_sent" not in scored.told
+    assert scored.form.startswith("# RoboLab submission\n")
+    for path in scored.out.rglob("*"):
+        assert pack.LABEL not in path.name
+        assert not path.is_file() or pack.LABEL.encode() not in path.read_bytes()
