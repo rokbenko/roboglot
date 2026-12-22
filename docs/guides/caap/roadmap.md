@@ -8,15 +8,17 @@ runs.
 > [!WARNING]
 > Figures for other systems on this page were read from their public pages and papers before
 > 17 December 2026, Robocurve's on 10 December and Midcentury's on 14 December, some of them
-> through summaries. They are targets to check, not results of ours. Check each against its source
-> before quoting it anywhere.
+> through summaries, and RoboLab's leaderboard again on 22 December. They are targets to check,
+> not results of ours. Check each against its source before quoting it anywhere.
 
 ## Status
 
 On 17 December 2026, at the owner's word, the work was cut to one goal: a person writes a Python
 program for a task, and Roboglot runs it on the SO-101 arm. That goal comes over a part at a time,
 and the table says how far each part has got. Everything from "Three levels" to "Engineering that
-waits" is paused, and none of the work it plans is built.
+waits" is paused, and none of the work it plans is built, but for one item of the ladder's:
+RoboLab's arm is a Roboglot robot, in [a package of its own](../robolab/README.md) that is no part
+of CaaP.
 
 | Part | Built in Roboglot | Tested without an arm | Run on the arm |
 |---|---|---|---|
@@ -85,7 +87,7 @@ weeks. The dates are gone with the pause, and the gates stay.
 | Result | Benchmark gate | What it needs in Roboglot |
 |---|---|---|
 | CaaP 0.2 | CaP-Gym robosuite with a program alone: above 44.6%, target 80%. A frozen program as a policy in Inspect Robots, run on our SO-101. On the arm, the cube found by the camera on ten spots that were never taught | the write loop, the comparison with CaaP's simulator, a verb for a program, gate 1 |
-| CaaP 0.4 | RoboDojo-RC Tier 1 above the best learned policy on its board, at $0 per attempt, if Robocurve gives access. Otherwise RoboLab-120 above 42.9% with open LLMs at run time | the three levels in one run, wire version 2, task files at `glot: 5`, the skills as the pilot's tools, gate 2, benchmark robots as Roboglot robots, hunt and repair |
+| CaaP 0.4 | RoboDojo-RC Tier 1 above the best learned policy on its board, at $0 per attempt, if Robocurve gives access. Otherwise RoboLab-120 above 42.9% with open LLMs at run time | the three levels in one run, wire version 2, task files at `glot: 5`, the skills as the pilot's tools, gate 2, benchmark robots as Roboglot robots, as [RoboLab's arm](../robolab/README.md) is now, hunt and repair |
 | CaaP 0.6 | RoboLab-120 above 61.0%. A skill library built by a closed LLM against one built by an open LLM | level 2 joins, real failures replayed over the simulated follower, a learned correction of the arm's error, skills that follow a moving object |
 | CaaP 0.8 | a LoRA adapter for Nemotron, trained on the programs' own successes and repairs, beats stock Nemotron | on the SO-101: three levels against a learned policy alone and a pilot alone, six tasks, ten trials each |
 | CaaP 1 | RoboLab-120 at 80% or more over 3,000 episodes, LIBERO-PRO at 90%, robosuite at 95% | every row reproduces with one command |
@@ -126,14 +128,22 @@ publishes every run with its log and video. Read on 10 December 2026:
 |---|---|---|---|
 | CaP-Gym robosuite, 7 tasks, 700 episodes | AMP1 100%, HarnessPAI 96.3%, RoboAuto 90.6%, ASPIRE 81%, CaAP 65.7%, CaP-Agent0 44.6%. Programs written by people: 82.6% | not reported | CaaP 0.2: above 44.6%, target 80%. CaaP 1: 95% |
 | CaP-Gym LIBERO-PRO, 60 tasks, 3,000 episodes | ASPIRE 99%, HarnessPAI 96.5%, AMP1 95.2%, RoboAuto 89.1%, CaAP 73.1% | pi0.5: 13 to 35%, depending on the paper | CaaP 1: 90% |
-| RoboLab-120 | AMP1 86.0% on the leaderboard. The best open LLM in AMP1's harness: 64.9% | TG-WGI-RSI 61.0%, SenseNova-RoboRSI 57.1%, FLUX 3 Action 42.9%, pi0.5 28.0% | CaaP 0.4: above 42.9%. CaaP 0.6: above 61.0%. CaaP 1: 80% |
+| RoboLab-120 | AMP1 86.0% on the leaderboard. The best open LLM in AMP1's harness: 64.9% | CamUVA-Cosmos3-Nano 66.8%, TG-WGI-RSI 61.0%, FLUX 3 Action 42.9%, pi0.5 28.0% | CaaP 0.4: above 42.9%. CaaP 0.6: above 61.0%. CaaP 1: 80% |
 
 Each paper used its own protocol, so these columns do not compare one to one.
 
 - **CaP-Gym** needs a Linux machine with a 24 GB GPU and CaP-X at a pinned commit, whose programs
   written by people must reproduce on all seven tasks first.
-- **RoboLab-120** needs Isaac Sim on a 48 GB GPU. It calls a policy at about 15 Hz and expects
-  joint targets, which is the shape of Roboglot's policy wire.
+- **RoboLab-120** runs in Isaac Sim, and recommends an NVIDIA RTX card with 48 GB or more. Its
+  arm takes 15 actions a second, as joint targets, which is the shape of Roboglot's policy wire,
+  or as absolute poses of the gripper. This is read in its source, at `364f1b88`.
+- **An LLM can fly RoboLab's arm from Roboglot,** one tool call at a time, through
+  [`roboglot-robolab`](../robolab/README.md). Nothing of it has run on RoboLab's simulator, so it
+  has no score there, and it is not CaaP: a program or a learned policy on that arm is still to
+  build.
+- **RoboLab's board has moved since these gates were set.** On 22 December 2026 its first place
+  was silos-0's, at 89.2%: an LLM that calls tools and writes no program. The gates stay as they
+  were set.
 
 ### RoboDeploy-0, later
 
@@ -226,7 +236,7 @@ it stands on this page.
 | "The supervisor's diagnosis as feedback for the next version of the policy, so the same rescue is never needed twice." | New, and close to Repair in [How a program keeps improving](#how-a-program-keeps-improving) and to "the second time is free" in [Three levels](#three-levels) |
 | "A vision-language-action model as the supervisor." | New. [CaaP's supervisor](results.md#when-a-program-gave-up-caaps-supervisor) took over where a program gave up, and level 2 in [Three levels](#three-levels) is not that role |
 | "A second and a third task, to find out how much of the loop really carries over." | New |
-| "RoboLab-120 with a held-out protocol, once its public leaderboard accepts submissions again." | In [the ladder](#the-ladder) and [How the numbers stay honest](#how-the-numbers-stay-honest) already |
+| "RoboLab-120 with a held-out protocol, once its public leaderboard accepts submissions again." | In [the ladder](#the-ladder) and [How the numbers stay honest](#how-the-numbers-stay-honest) already. The leaderboard's page linked a form for submissions on 22 December 2026 |
 
 ## Picking it up again
 
@@ -247,7 +257,7 @@ it stands on this page.
 
 - AMP1: https://apple-aiml-research.github.io/ml-amp/ , https://arxiv.org/abs/2611.09892
 - RoboLab: https://research.nvidia.com/labs/srl/projects/robolab/leaderboard.html?family=all ,
-  https://github.com/NVlabs/RoboLab
+  read again on 22 December 2026, and https://github.com/NVLabs/RoboLab , read at `364f1b88`
 - CaP-X and CaP-Gym: https://arxiv.org/abs/2603.22435 , https://github.com/capgym/cap-x
 - Systems that write programs: ASPIRE https://arxiv.org/abs/2607.00272 , HarnessPAI
   https://arxiv.org/abs/2609.29166 , RoboAuto https://arxiv.org/abs/2610.36533 , CaAP

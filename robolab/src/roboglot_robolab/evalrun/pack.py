@@ -1,0 +1,452 @@
+"""`roboglot-robolab pack`: a whole experiment as the folder that is submitted, or why it is not.
+
+First everything is held against everything: the tasks and runs that were asked for, the ledger,
+and the rows RoboLab wrote. One thing amiss and nothing is written, and each fault is named with
+its task and run. Then the folder:
+
+    output/           RoboLab's own, as its `analysis/compile_results.py --merge` leaves it: each
+                      task's folder, `episode_results.jsonl` with every row, and `results.json`
+    episodes.jsonl    what the pilot's side says of each episode: how it ended, turns, tokens
+    form.json, form.md    the form's numbers and disclosures, by the ids of its questions
+    manifest.json     the size and sha256 of every file above, and what it was all flown with
+
+The experiment itself is only read. Its files are linked into the new folder where the disk allows
+it, and copied where it does not.
+
+An experiment can be whole and still not be one to send: flown in the small world, or with code no
+commit has. `--rehearsal` packs such a one all the same, and says in every file of its own what it
+is.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+from collections import Counter
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import timing
+from .experiment import Experiment, Refusal
+from .figures import wilson
+from .ledger import CLOSED, HOW, Flight, LedgerError, fold, read
+from .rows import NAME, Row, RowError, rows
+
+CHUNK = 1024 * 1024
+MOCK = "world"
+"""What the small world calls itself as an engine."""
+
+
+@dataclass
+class Checked:
+    """What an experiment comes to when everything in it is held against everything else."""
+
+    faults: list[str] = field(default_factory=list)
+    """Why it is not whole."""
+    unfit: list[str] = field(default_factory=list)
+    """Why it may not be sent though it is."""
+    whole: list[tuple[Flight, Row]] = field(default_factory=list)
+    """Every episode without a fault, with its row, in the order of the tasks."""
+
+
+def check(experiment: Experiment) -> Checked:
+    """An experiment is whole when each run of each task has one row, the ledger closed that run
+    with that very row, one session flew it, and nothing changed underneath while it was flown."""
+    faults: list[str] = []
+    try:
+        events = read(experiment.ledger)
+        flights = fold(events)
+    except LedgerError as e:
+        return Checked([str(e)])
+    if experiment.busy():
+        faults.append("a runner is flying it now")
+    folders = {str(e["task"]): str(e["folder"]) for e in events if e["event"] == "task"}
+    asked = set(experiment.keys)
+    for key in sorted(set(flights) - asked):
+        if flights[key].tries or flights[key].state != "open":
+            faults.append(f"{key[0]} run {key[1]}: it was flown and nobody asked for it")
+
+    whole: list[tuple[Flight, Row]] = []
+    environments: dict[str, str] = {}
+    for task in experiment.tasks:
+        if task not in folders:
+            faults.append(f"{task}: none of its {experiment.episodes} runs was flown")
+            continue
+        output = experiment.root / folders[task] / "output"
+        try:
+            there = rows(output)
+        except RowError as e:
+            faults.append(f"{task}: {e}")
+            continue
+        names = {row.env_name for row in there}
+        if len(names) > 1:
+            faults.append(f"{task}: its rows name {len(names)} environments: {sorted(names)}")
+        for name in names:
+            if environments.setdefault(name, task) != task:
+                faults.append(f"{task}: its rows name {name}, as those of {environments[name]} do")
+            if not (output / name).is_dir():
+                faults.append(f"{task}: {output / name}, with its logs and videos, is not there")
+        times = Counter(row.run for row in there)
+        for run in sorted(set(times) - set(range(experiment.episodes))):
+            faults.append(f"{task} run {run}: it has a row and nobody asked for it")
+        by_run = {row.run: row for row in there}
+        for run in range(experiment.episodes):
+            flight = flights.get((task, run), Flight(task, run))
+            found = _episode_faults(experiment, flight, by_run.get(run), times[run])
+            faults += [f"{task} run {run}: {fault}" for fault in found]
+            if not found:
+                whole.append((flight, by_run[run]))
+    faults += _mixed(experiment, events, flights.values())
+    return Checked(faults, _unfit(experiment, events), whole)
+
+
+def _episode_faults(
+    experiment: Experiment, flight: Flight, row: Row | None, times: int
+) -> list[str]:
+    if row is None and flight.state != CLOSED:
+        return [f"it has no row, and the ledger says it is {flight.state}"]
+    if row is None:
+        return ["the ledger has its verdict and its row is gone"]
+    if times > 1:
+        return [f"it has {times} rows"]
+    if flight.state != CLOSED:
+        return [f"it has a row, and the ledger says it is {flight.state}"]
+    found = []
+    if row.sha256 != flight.row:
+        found.append("its row is not the one the ledger read its verdict from")
+    if row.success != flight.success:
+        found.append(f"its row says success {row.success} and the ledger {flight.success}")
+    if row.said.get("gt_state_enabled"):
+        found.append("it was flown with the simulator's ground truth enabled")
+    others = [
+        name
+        for name in flight.told.get("llms") or []
+        if not name.startswith(experiment.frozen["llm"].removesuffix("[1m]"))
+    ]
+    if others:
+        found.append(f"another LLM answered in it: {', '.join(others)}")
+    return found
+
+
+def _mixed(
+    experiment: Experiment, events: list[dict[str, Any]], flights: Iterable[Flight]
+) -> list[str]:
+    """Whatever could make one result of two systems."""
+    found = []
+    if [e["id"] for e in events if e["event"] == "experiment"] != [experiment.id]:
+        found.append("the ledger is not this experiment.json's")
+    engines = {
+        json.dumps([e["engine"], e["versions"]], sort_keys=True)
+        for e in events
+        if e["event"] == "engine_ready"
+    }
+    if len(engines) != 1:
+        found.append(f"its engines say {len(engines)} sets of versions: {sorted(engines)}")
+    sessions = Counter(f.session for f in flights if f.session)
+    for session, times in sessions.items():
+        if times > 1:
+            found.append(f"session {session} flew {times} episodes")
+    return found
+
+
+def _unfit(experiment: Experiment, events: list[dict[str, Any]]) -> list[str]:
+    """Whatever would make a submission of it untrue."""
+    frozen = experiment.frozen
+    found = []
+    if any(e["engine"] == MOCK for e in events if e["event"] == "engine_ready"):
+        found.append("it was flown in the small world of this package and not in RoboLab")
+    if frozen["session"]["server"] != "roboglot":
+        found.append(f"its robot's server was {frozen['session']['server']}, not Roboglot")
+    for what, commit in (
+        ("Roboglot", frozen["roboglot"]["commit"]),
+        ("RoboLab", frozen["robolab"]["commit"]),
+    ):
+        if not commit:
+            found.append(f"experiment.json does not say {what}'s commit")
+        elif commit.endswith("+changes"):
+            found.append(f"{what} was flown with changes its commit {commit[:12]} does not have")
+    return found
+
+
+# ── the folder ────────────────────────────────────────────────────────────────────────────────
+
+
+def pack(
+    experiment: Experiment, out: Path, said: Mapping[str, str], *, rehearsal: bool = False
+) -> dict[str, Any]:
+    """Writes the submission into `out`, a new folder, and answers what the form is told. `said`
+    is what only a person can know: the simulator's GPU, its versions, the results' link."""
+    checked = check(experiment)
+    whole = checked.whole
+    if checked.faults:
+        count = len(checked.faults)
+        raise Refusal(
+            f"this experiment is not whole, and nothing was written. {count} "
+            f"{'fault' if count == 1 else 'faults'}:\n  " + "\n  ".join(checked.faults)
+        )
+    if checked.unfit and not rehearsal:
+        raise Refusal(
+            "this experiment is whole and may not be sent, and nothing was written:\n  "
+            + "\n  ".join(checked.unfit)
+            + "\n--rehearsal packs it all the same, and says so in it"
+        )
+    if out.exists() and any(out.iterdir()):
+        raise Refusal(f"{out} is not empty: pack writes a new folder and adds to none")
+    building = out.with_name(out.name + ".building")
+    if building.exists():
+        raise Refusal(f"{building} is left from a pack that did not finish: delete it first")
+    output = building / "output"
+    output.mkdir(parents=True)
+    events = read(experiment.ledger)
+    folders = {str(e["task"]): str(e["folder"]) for e in events if e["event"] == "task"}
+    for task in experiment.tasks:
+        source = experiment.root / folders[task] / "output"
+        for name in sorted({row.env_name for flight, row in whole if flight.task == task}):
+            _take(source / name, output / name)
+
+    ordered = sorted(whole, key=lambda pair: (pair[1].env_name, pair[1].episode))
+    _write(output / NAME, "".join(row.text + "\n" for _flight, row in ordered))
+    _write(output / "results.json", json.dumps(results([row for _f, row in ordered]), indent=2))
+    _write(
+        building / "episodes.jsonl",
+        "".join(json.dumps(_account(f, row), ensure_ascii=False) + "\n" for f, row in ordered),
+    )
+    answers = form(experiment, whole, timing.measure(experiment), events, said)
+    if checked.unfit:
+        answers = {"not_to_be_sent": checked.unfit, **answers}
+    _write(building / "form.json", json.dumps(answers, indent=2, ensure_ascii=False) + "\n")
+    _write(building / "form.md", markdown(answers))
+    files = [
+        {
+            "path": path.relative_to(building).as_posix(),
+            "bytes": path.stat().st_size,
+            "sha256": digest(path),
+        }
+        for path in sorted(building.rglob("*"))
+        if path.is_file()
+    ]
+    _write(
+        building / "manifest.json",
+        json.dumps(
+            {
+                **({"not_to_be_sent": checked.unfit} if checked.unfit else {}),
+                "experiment": experiment.id,
+                "flown_with": experiment.frozen,
+                "files": files,
+            },
+            indent=2,
+            ensure_ascii=False,
+        )
+        + "\n",
+    )
+    if out.exists():
+        out.rmdir()
+    os.replace(building, out)
+    return answers
+
+
+def _take(source: Path, target: Path) -> None:
+    """A folder's files, linked where the disk allows it, so that a pack of a terabyte of videos
+    takes no second one."""
+    for path in sorted(source.rglob("*")):
+        there = target / path.relative_to(source)
+        if path.is_dir():
+            there.mkdir(parents=True, exist_ok=True)
+            continue
+        there.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.link(path, there)
+        except OSError:
+            shutil.copy2(path, there)
+    target.mkdir(parents=True, exist_ok=True)
+
+
+def _write(path: Path, text: str) -> None:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def digest(path: Path) -> str:
+    whole = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(CHUNK):
+            whole.update(chunk)
+    return whole.hexdigest()
+
+
+def results(ordered: list[Row]) -> dict[str, Any]:
+    """`results.json` as RoboLab's merge regenerates it (`regenerate_results` in
+    `analysis/compile_results.py` at 364f1b88)."""
+    found: dict[str, Any] = {"success": [], "failure": []}
+    each: dict[str, dict[str, list[int]]] = {}
+    for row in ordered:
+        how = "success" if row.success else "failure"
+        found[how].append(f"{row.env_name}_{row.episode}")
+        each.setdefault(row.env_name, {"success": [], "failure": []})[how].append(row.episode)
+    for name in sorted(each):
+        found[name] = {how: sorted(each[name][how]) for how in ("success", "failure")}
+    return found
+
+
+def _account(flight: Flight, row: Row) -> dict[str, Any]:
+    """One episode as the pilot's side saw it. The account's usage limits are nobody's business
+    and stay out of it."""
+    told = {k: v for k, v in flight.told.items() if k not in ("limits", "limit_waits")}
+    return {
+        "env_name": row.env_name,
+        "episode": row.episode,
+        "success": row.success,
+        "episode_step": row.steps,
+        "ended": flight.how,
+        "why": flight.why,
+        "session": flight.session,
+        "minutes": round((flight.ended - flight.began) / 60, 2),
+        "sessions_that_could_not_act": flight.grounded,
+        **told,
+    }
+
+
+# ── the form ──────────────────────────────────────────────────────────────────────────────────
+
+
+def form(
+    experiment: Experiment,
+    whole: list[tuple[Flight, Row]],
+    times: Mapping[str, Any],
+    events: list[dict[str, Any]],
+    said: Mapping[str, str],
+) -> dict[str, Any]:
+    """The answers that follow from what was flown, by the ids of the form's questions, and below
+    them the numbers they rest on. What nobody told this program says so, for a person to fill."""
+    frozen = experiment.frozen
+    successes = sum(row.success for _flight, row in whole)
+    ready = next(e for e in reversed(events) if e["event"] == "engine_ready")
+    joint = frozen["action_space"] == "joint"
+    billing = (
+        "a Claude subscription, signed in to the unmodified Claude Code"
+        if frozen["session"]["billing"] == "subscription"
+        else "the Claude API, by key"
+    )
+    ask = "TO FILL IN: "
+    pose_noise = " ".join(f"{value:g}" for value in frozen["init_pose_noise"])
+    changes = (
+        "Yes: depth and the intrinsics of the cameras the policy uses were enabled. No camera was "
+        "moved. Tasks, scenes, physics, success checks and time limits were not modified."
+    )
+    if pose_noise:
+        changes += f" Initial poses were randomized with --init-pose-noise {pose_noise}."
+    step_s = float(ready.get("step_s") or 0)
+    return {
+        "answers": {
+            "action_target": "Joint positions" if joint else "End-effector pose",
+            "action_reference": "Absolute",
+            "control_rate": f"{1 / step_s:g} Hz" if step_s else ask + "the control rate",
+            "execution": "Blocking",
+            "lm_model": f"{frozen['llm']}, effort {frozen['effort']}, through {billing}",
+            "lm_size": "Undisclosed",
+            "lm_harness": "Agentic",
+            "lm_harness_name": f"Claude Code {frozen['claude_code']}, headless, with Roboglot "
+            f"{frozen['roboglot']['version']} as its only tools over MCP",
+            "robolab_sha": frozen["robolab"]["commit"],
+            "obs_changes": changes,
+            "variants": "Default",
+            "results_link": said.get("results_link") or ask + "where output/ can be downloaded",
+            "sim_gpu": said.get("sim_gpu") or ask + "the simulator's GPU",
+            "isaac_version": said.get("isaac_version") or ask + "IsaacLab and IsaacSim",
+            "hardware": "API-hosted " + "model" + ": no GPU of your own",
+            "hardware_count": "0: API " + "models" + " only",
+            "hardware_api": "Anthropic",
+            "latency": timing.answer(times["latency"]),
+            "replanning": timing.answer(times["replanning"]),
+            "timing_notes": timing.notes(times),
+        },
+        "numbers": {
+            "tasks": len(experiment.tasks),
+            "episodes_per_task": experiment.episodes,
+            "episodes": len(whole),
+            "successes": successes,
+            "success_rate": successes / len(whole),
+            "wilson_95": wilson(successes, len(whole)),
+            "timing": dict(times),
+            "ended": {
+                how: count
+                for how, count in Counter(flight.how for flight, _row in whole).most_common()
+            },
+            "sessions_that_could_not_act": sum(len(flight.grounded) for flight, _row in whole),
+            "sessions_resumed": sum(bool(flight.waits) for flight, _row in whole),
+        },
+        "disclosures": disclosures(experiment, whole, ready),
+    }
+
+
+def disclosures(
+    experiment: Experiment, whole: list[tuple[Flight, Row]], ready: Mapping[str, Any]
+) -> list[str]:
+    """What a reader has to be told, each from this run's own files."""
+    frozen = experiment.frozen
+    hows = Counter(flight.how for flight, _row in whole)
+    grounded = sum(len(flight.grounded) for flight, _row in whole)
+    said = [
+        f"Every episode is in: {len(experiment.tasks)} tasks, {experiment.episodes} runs each, "
+        "each flown once, none left out.",
+        f"One system for every task: {frozen['llm']} at effort {frozen['effort']}, one system "
+        f"prompt (sha256 {frozen['prompt_sha256']}), one task contract (sha256 "
+        f"{frozen['glotfile_sha256']}), Claude Code {frozen['claude_code']}.",
+        "A new Claude Code session for each episode, with an empty working folder and a new "
+        "configuration folder. Its memory, CLAUDE.md files and connectors are off, so nothing "
+        "carries over.",
+        "Claude Code's system prompt is replaced by ours and its built-in tools are removed. Its "
+        f"only tools are Roboglot's, over MCP. Its flags: {' '.join(frozen['session']['flags'])}",
+        "Its settings: "
+        + ", ".join(f"{k}={v}" for k, v in frozen["session"]["environment"].items()),
+        f"Roboglot {frozen['roboglot']['version']} at {frozen['roboglot']['commit']}.",
+        f"The simulator: {ready['engine']} {json.dumps(ready['versions'], sort_keys=True)}.",
+        "The simulator stands still while the LLM decides.",
+    ]
+    if frozen["init_pose_noise"]:
+        said.append(f"Initial poses were randomized: --init-pose-noise {frozen['init_pose_noise']}")
+    said += [
+        f"{count} of {len(whole)} episodes: {HOW.get(how, how)}. Each counts as RoboLab's row says."
+        for how, count in hows.most_common()
+    ]
+    if grounded:
+        said.append(
+            f"{grounded} sessions never got the robot's tools, because their MCP server did not "
+            "come up. No step had been played, and those episodes were flown by the next session."
+        )
+    return said
+
+
+def markdown(answers: Mapping[str, Any]) -> str:
+    """The same as `form.json`, to read and to paste from."""
+    numbers = answers["numbers"]
+    low, high = numbers["wilson_95"]
+    unfit = answers.get("not_to_be_sent") or []
+    lines = [
+        "# RoboLab submission",
+        "",
+        *(["**A rehearsal, not to be sent:**", ""] if unfit else []),
+        *(f"- {one}" for one in unfit),
+        *([""] if unfit else []),
+        f"{numbers['successes']} of {numbers['episodes']} episodes succeeded: "
+        f"{numbers['success_rate']:.1%} (Wilson 95% interval {low:.1%} to {high:.1%}), over "
+        f"{numbers['tasks']} tasks with {numbers['episodes_per_task']} runs each.",
+        "",
+        "## The form",
+        "",
+        "| Question | Answer |",
+        "|---|---|",
+    ]
+    lines += [
+        f"| `{name}` | {str(said).replace('|', '/')} |" for name, said in answers["answers"].items()
+    ]
+    lines += ["", "## Disclosures", ""]
+    lines += [f"- {said}" for said in answers["disclosures"]]
+    return "\n".join(lines) + "\n"
+
+
+__all__ = ["Checked", "check", "disclosures", "form", "markdown", "pack", "results"]

@@ -12,13 +12,19 @@ from __future__ import annotations
 import ast
 import math
 import re
+import sys
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from roboglot_robolab.farend import geometry as G
-from roboglot_robolab.farend import kinematics as K
+try:
+    from roboglot_robolab.farend import geometry as G
+    from roboglot_robolab.farend import kinematics as K
+except ModuleNotFoundError:  # a simulator's Python, which has `farend` and no Roboglot
+    from farend import geometry as G  # type: ignore[no-redef]
+    from farend import kinematics as K  # type: ignore[no-redef]
 
 LOW, HIGH = K.LIMITS_RAD.T
 STILL = np.zeros(7)
@@ -464,6 +470,61 @@ def test_a_held_pose_holds_every_joint_still():
     assert np.abs(path - q).max() < 1e-6
 
 
+def test_a_move_too_fast_for_a_joint_says_how_much_longer_it_needs():
+    here, there = LINES["across"]
+    start, steps = joints_at(here), 5  # 0.6 m in a third of a second
+    answer = K.follow(G.segment(here, there, steps), start)
+    assert isinstance(answer, K.Unreachable)
+    said = re.search(
+        r"joint (\d) would have to turn at ([\d.]+) rad/s and its limit is ([\d.]+)", answer.why
+    )
+    assert said, answer.why
+    joint, asked, limit = int(said[1]), float(said[2]), float(said[3])
+    assert asked > limit
+    assert limit == pytest.approx(K.SPEED_RAD_S[joint - 1], abs=0.05)
+    assert answer.slower is not None and answer.slower > 1
+    assert f"take {answer.slower:g} times as long" in answer.why
+    poses = G.segment(here, there, math.ceil(answer.slower * steps))
+    assert_follows(K.follow(poses, start), poses, start)
+
+
+def test_a_line_through_a_place_out_of_reach_says_where_and_why():
+    """Straight down close in front of the shoulder: both ends can be held, and the middle not."""
+    here, there = pose(0.15, 0.0, 0.7), pose(0.15, 0.0, 0.05)
+    start = joints_at(here)
+    answer = K.follow(line(here, there), start)
+    assert isinstance(answer, K.Unreachable) and answer.slower is None
+    said = re.match(
+        r"([\d.]+) m along the straight line the point is ([\d.]+) m too close to the arm's base",
+        answer.why,
+    )
+    assert said, answer.why
+    place = here + float(said[1]) / 0.65 * (there - here)
+    assert isinstance(K.inverse(place, start), K.Unreachable)
+    place[0] += float(said[2]) + 0.01
+    assert isinstance(K.inverse(place, start), K.Solved)
+
+
+def test_an_arm_folded_the_wrong_way_is_sent_by_where_it_started():
+    here, there = pose(0.15, -0.3, 0.3), pose(0.15, 0.3, 0.3)
+    start = joints_at(here)
+    answer = K.follow(line(here, there), start)
+    assert isinstance(answer, K.Unreachable) and answer.slower is None
+    assert "m along the straight line the arm runs into a joint's limit" in answer.why
+    assert "go first to where the arm started, 0.36 m in front of its base" in answer.why
+    assert_goes_by_way_of([here, K.forward(K.START_RAD), there], start)
+    # the place itself is not refused: the arm can bend from here into holding it
+    assert K.reach_refusal(there, start) is None
+
+
+def assert_goes_by_way_of(poses, start) -> None:
+    for here, there in pairwise(poses):
+        steps = line(here, there)
+        path = K.follow(steps, start)
+        assert_follows(path, steps, start)
+        start = path[-1]
+
+
 def test_following_costs_a_few_walks_along_the_chain_a_step(monkeypatch):
     """The speed of both, counted and not timed, since the time is the machine's: 60 steps in some
     250 walks are 80 ms on a laptop."""
@@ -576,6 +637,41 @@ def test_taking_the_advice_works_wherever_a_random_pose_is_refused():
     assert refused > 5
 
 
+def test_a_wrist_at_its_stop_is_told_of_the_same_grasp_the_other_way_round():
+    """Joint 7 near its limit, and a turn on the spot that would take it on past it."""
+    q = np.array([*K.START_RAD[:6], 2.6])
+    here = K.forward(q)
+    there = np.concatenate((here[:3], G.multiply(here[3:], G.turned((1.0, 0.0, 0.0), 2.2))))
+    answer = K.follow(line(here, there), q)
+    assert isinstance(answer, K.Unreachable) and answer.slower is None
+    assert re.match(r"\d+ degrees into the turn the wrist runs out of turn: ", answer.why)
+    assert answer.why.endswith(K.TWIN)
+    other = take(there, answer.why)
+    assert G.angle_between(other[3:], there[3:]) == pytest.approx(math.pi, abs=1e-6)
+    poses = line(here, other)
+    assert_follows(K.follow(poses, q), poses, q)
+
+
+@pytest.mark.parametrize("asked", [pose(3.0, 0.0, 0.2), pose(500.0, 100.0, 200.0)])
+def test_a_place_no_arm_this_long_gets_to_says_how_far_it_is(asked):
+    """Millimetres sent for metres, for one."""
+    answer = K.inverse(asked, K.START_RAD)
+    assert isinstance(answer, K.Unreachable)
+    said = re.fullmatch(
+        r"the gripper would be ([\d.]+) m from the arm's shoulder, and the whole arm is 0.87 m "
+        r"long: choose a point 0.3 to 0.6 m in front of the base with the fingers straight down",
+        answer.why,
+    )
+    assert said, answer.why
+    assert float(said[1]) == pytest.approx(math.dist(asked[:3], (0.0, 0.0, 0.333)), abs=0.006)
+
+
+def test_the_place_it_sends_a_lost_pilot_to_can_be_held():
+    for x in (0.3, 0.45, 0.6):
+        for z in (0.0, 0.2, 0.4, 0.55):
+            assert isinstance(K.inverse(pose(x, 0.0, z), K.START_RAD), K.Solved), (x, z)
+
+
 def test_reach_refusal_is_silent_where_the_arm_can_go():
     for asked in over_the_table(30, seed=11, tilt=20, yaw=60):
         found = K.inverse(asked, K.START_RAD)
@@ -599,19 +695,12 @@ def test_it_runs_beside_the_simulator():
     """The far end loads this file in the simulator's own Python 3.11, where there is numpy and no
     Roboglot."""
     source = Path(K.__file__).read_text(encoding="utf-8")
-    needed = set()
     for node in ast.walk(ast.parse(source, feature_version=(3, 11))):
         if isinstance(node, ast.Import):
-            needed |= {name.name for name in node.names}
-        elif isinstance(node, ast.ImportFrom):
-            needed.add("." * node.level + (node.module or ""))
-    assert needed <= {
-        "__future__",
-        "collections.abc",
-        "dataclasses",
-        "math",
-        "numpy",
-        "numpy.typing",
-        "typing",
-        ".geometry",
-    }
+            tops = {name.name.split(".")[0] for name in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            tops = {str(node.module).split(".")[0]}
+        else:
+            assert not isinstance(node, ast.ImportFrom) or node.level == 1
+            continue
+        assert tops <= {*sys.stdlib_module_names, "numpy"}
