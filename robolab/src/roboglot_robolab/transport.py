@@ -664,7 +664,10 @@ class RoboLabTransport:
         until = time.monotonic() + EPISODE_WAIT_S
         while True:
             if status.phase == "closing":
-                raise TransportError(f"robolab: the simulator at {self.where} is shutting down")
+                if self.world is not None and self._link is not None:
+                    await self._link.close()  # which a world on its way out waits for
+                said = f"robolab: the simulator at {self.where} is shutting down"
+                raise TransportError(await self._with_last_words(said))
             # one that a pilot has ended may still count as running while it is held to its end
             if status.phase == "running" and not status.ended_by_pilot:
                 self.episode, self._bound, self._over = status.episode, status, False
