@@ -793,7 +793,7 @@ jobs:
           done
       - name: The tests that read the pages
         if: ${{ !cancelled() }}
-        run: uv run pytest -n auto tests/test_docs.py tests/test_llm_wording.py tests/test_names.py tests/test_docs_commands.py tests/test_project_files.py tests/test_pypi_readme.py tests/test_arm_bench.py --junitxml="${{ runner.temp }}/junit/docs.xml"
+        run: uv run pytest -n auto tests/test_docs.py tests/test_llm_wording.py tests/test_names.py tests/test_docs_commands.py tests/test_docs_robolab.py tests/test_project_files.py tests/test_pypi_readme.py tests/test_arm_bench.py --junitxml="${{ runner.temp }}/junit/docs.xml"
       - name: Failed tests, in the job's summary
         if: ${{ !cancelled() }}
         run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/docs.xml"
