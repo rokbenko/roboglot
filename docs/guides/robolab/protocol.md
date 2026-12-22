@@ -68,6 +68,7 @@ it. How a pilot did there is not a result on RoboLab, and is given as none.
 | 22 December 2026 | Read in others' episodes: grips that had held were lost in 12 of 357 moves at 0.2 to 0.3 m/s and in 7 of 59 at 0.3 to 0.4 | A move that is given no speed goes at 0.3 m/s with something in the hand, and at 0.5 without | `942f708a` |
 | 22 December 2026 | Read in others' episodes: a hand that looked closed on something was empty once the arm had moved, and the rest of the plan was flown with it | A path of several waypoints ends at the first one where what the hand held is gone, and says so | `942f708a` |
 | 22 December 2026 | Read in others' episodes: in 29 of 181 failures the pilot had stopped by itself, half of them before 36% of the time was used | A session whose LLM ends its turn while the episode still runs is told so, in one message that is the same for every task, and goes on | `daeca686` |
+| 22 December 2026 | In our own program, on a flight by hand-written calls: a thing with straight sides, gripped 2.8 cm below its top, was wedged between the links behind the pads. Read in others' episodes then: grips 1 to 3 cm below the top held in 327 of 335 closes, deeper ones in 119 of 137 | The prompt asks for 2 cm below the top and not for 2 to 3, and says how a thing that is held too deep reads. The card of `move_tool` gives the room behind the tool point | `af1bf525` |
 
 No practice flight has been flown on RoboLab's simulator yet.
 

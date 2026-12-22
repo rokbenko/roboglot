@@ -2230,7 +2230,7 @@ def test_no_more_sessions_are_begun_than_were_asked_for(sims: Callable[..., Sim]
 def test_no_session_is_begun_on_a_disk_that_is_nearly_full(
     sims: Callable[..., Sim], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, full: str
 ) -> None:
-    """The experiment's, or the one the sessions fly from, where no folder of theirs is there yet."""
+    """The experiment's, or the one the sessions fly from, where no folder of theirs is yet."""
     sim = sims()
     free = {"experiment": 5e9, "air": 5e9}
     kind = type(shutil.disk_usage(tmp_path))
