@@ -135,16 +135,22 @@ RAM of each, the steps per second of each and of all together, whether Kit's rat
 and what each camera drew. Both cameras draw colour and depth, as the pilot needs them, and every
 picture is copied off the card.
 
-Two more runs show what depth costs and what Kit's rate limiter costs:
+Three more runs show what depth costs, what Kit's rate limiter costs, and what a third camera
+would cost:
 
 ```bash
 # not run yet on a machine with a card
 bash setup_box.sh measure 1 --colour-only
 bash setup_box.sh measure 1 --stock-rate-limit
+bash setup_box.sh measure 1 --views wrist,left,right
 ```
 
 * **A wrist camera that drew only `rgb`** in the first runs means that depth did not reach it, and
   the numbers are too good. A rate limiter that says `True` there means that they are too low.
+* **The third camera** is the right over-shoulder one, from RoboLab's own preset for the three. As
+  RoboLab's source reads, every camera is drawn at every step, whether the pilot looks through it
+  or not. So its whole cost shows here, but for the wider video. Measure it once more with as many
+  processes as the run will have.
 * **A real episode costs more than this.** It writes video as well, and it waits for the LLM.
 * **RoboLab takes 15 steps for each second of an episode.** 60 steps per second in all are four
   seconds of episode for each second of the clock.
@@ -210,6 +216,9 @@ one engine per task, and ends it.
 * **It commands the arm in one of two ways.** `--action-space joint`, the default, gives RoboLab
   joint positions, which is what RoboLab does by default too. `abs_ik` gives it absolute poses,
   through RoboLab's own registration for them, and RoboLab solves them for the joints.
+* **It gives the pilot two views or three.** `--views wrist,left`, the default, is RoboLab's own:
+  the left over-shoulder camera and the wrist's. `wrist,left,right` adds the right over-shoulder
+  one.
 * **It serves practice layouts or the scored ones.** `--init-pose-noise X [YAW_DEG]` moves the
   objects by up to so much, and is for practice, which flies 0.1. Without it they stand where the
   benchmark scores them. No LLM sees those layouts before the one scored run, which is declared
