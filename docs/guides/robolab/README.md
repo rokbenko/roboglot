@@ -43,7 +43,8 @@ RoboLab                              15 control steps a second, while a move pla
   stands and what lens it has, the arm's own reading and the time left.
 - **The simulator's ground truth and the task's name never cross it.** No verdict, score or progress
   is sent. RoboLab ends an episode the moment its success check passes, so whether it is over or
-  still running is visible to the pilot, as it is to every policy on RoboLab.
+  still running is visible to the pilot, as it is to every policy on RoboLab. The prompt tells it
+  what that means: while the episode runs, something is not yet as it was meant.
 - **The wire has no password,** so both of its ends keep to one computer: the far end listens on the
   loopback and nowhere else, and Roboglot connects to nothing but that
   ([SECURITY.md](../../../SECURITY.md#robolabs-far-end)).
