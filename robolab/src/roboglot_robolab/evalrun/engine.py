@@ -4,6 +4,7 @@ The package's docstring lists the flags every engine takes and how it says it is
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -12,7 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from .far import Gone, Line
+from .far import Gone, Line, read_log
 from .keeper import LOCKED, rows_in, take_lock
 from .kept import Kept
 from .rows import NAME
@@ -31,6 +32,7 @@ then, so one that does not is ended."""
 
 UNKNOWN = "unknown"
 """What an engine says of a version it could not find out."""
+TRACEBACK = "Traceback (most recent call last):"
 
 
 class EngineFailed(Exception):
@@ -46,6 +48,13 @@ def differ(one: Mapping[str, Any], other: Mapping[str, Any]) -> list[str]:
         if one.get(name) != other.get(name)
         and not any(str(said.get(name, "")).startswith(UNKNOWN) for said in (one, other))
     ]
+
+
+def error_of(said: str) -> str:
+    """The error that the last traceback in a program's words ends with, or nothing."""
+    _, found, after = said.rpartition(TRACEBACK)
+    lines = after.splitlines()[1:] if found else []
+    return next((line for line in lines if line.strip() and not line[0].isspace()), "").strip()
 
 
 def world() -> tuple[list[str], dict[str, str]]:
@@ -148,17 +157,30 @@ class Engine:
             return
         if code == LOCKED:
             raise EngineFailed("another engine is still at work in its folder")
-        raise EngineFailed(f"it ended with exit code {code}: {self.last_words()}")
+        raise EngineFailed(f"it ended with exit code {code}: {self.last_words(code)}")
 
-    def last_words(self) -> str:
-        """The end of its log, in one line."""
+    def last_words(self, code: int | None = None) -> str:
+        """What it said last, in one line: the error, where its exit code says that Python ended it
+        by one, and the end of its log where not. A traceback further up may be of something that
+        it went on after."""
         try:
             with open(self.log, "rb") as log:
-                log.seek(max(0, self.log.stat().st_size - 2000))
+                log.seek(max(0, self.log.stat().st_size - 20_000))
                 said = log.read().decode("utf-8", "replace")
         except OSError:
             said = ""
+        if code == 1 and (error := error_of(said)):
+            return error[:600]
         return " / ".join(line.strip() for line in said.splitlines()[-4:] if line.strip())[-400:]
+
+    def blind(self) -> bool:
+        """Whether the last look anyone took in it got no picture, which the far end's log says. An
+        engine that has none to give ends itself (`farend/server.py`), and that is no crash."""
+        with contextlib.suppress(OSError, ValueError):
+            for row in reversed(read_log(self.farend_log)):
+                if row.get("kind") == "observe" and (row.get("failed") or row.get("cameras")):
+                    return bool(row.get("failed"))
+        return False
 
     def wait_ready(self, given_up: Callable[[], bool], poll_s: float) -> Line:
         """Waits until it listens and answers a watcher connected to it."""
@@ -198,4 +220,12 @@ class Engine:
         return None if self._kept is None else self._kept.stop()
 
 
-__all__ = ["UNKNOWN", "Engine", "EngineFailed", "differ", "engine_environment", "world"]
+__all__ = [
+    "UNKNOWN",
+    "Engine",
+    "EngineFailed",
+    "differ",
+    "engine_environment",
+    "error_of",
+    "world",
+]

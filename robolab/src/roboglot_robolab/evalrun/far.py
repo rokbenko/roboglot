@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import socket
 import time
+from pathlib import Path
 from typing import Any
 
 from roboglot_robolab.farend.wirecodec import (
@@ -134,4 +136,17 @@ def say_end(port: int, episode: int, why: str, *, seat_s: float = SEAT_S) -> boo
             time.sleep(0.2)
 
 
-__all__ = ["NOT_THE_PILOT", "WHO", "Gone", "Line", "say_end"]
+def read_log(path: Path) -> list[dict[str, Any]]:
+    """The far end's log, less a line its engine was killed in the middle of."""
+    try:
+        lines = path.read_bytes().split(b"\n")
+    except FileNotFoundError:
+        return []
+    found = []
+    for line in lines[:-1]:
+        if line.strip():
+            found.append(json.loads(line))
+    return found
+
+
+__all__ = ["NOT_THE_PILOT", "WHO", "Gone", "Line", "read_log", "say_end"]

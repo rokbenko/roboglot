@@ -36,7 +36,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import takewhile
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, NoReturn, Protocol
 
 from roboglot_robolab.farend.wirecodec import Refused, Status
 
@@ -61,7 +61,7 @@ LOST_IN_A_ROW = 3
 that is set aside counts as one."""
 LOST_IN_A_SLOT = 2
 """And within one slot. The good flights of the others would hide that this one burns its task."""
-LOSES = ("engine_died", "session_failed", "outage", "refused")
+LOSES = ("engine_died", "no_picture", "session_failed", "outage", "refused")
 """The ends that count as such a loss. One whose pilot never played a step does too, however it
 ended: then the pilot could not act, or nothing it was told made it."""
 WELL = ("pilot_done", "episode_over")
@@ -636,7 +636,7 @@ class Slot:
                 still = _Still(runner.options.still_s)
                 continue
             if status is not None and status.phase == "closing":
-                raise EngineFailed("it closed with runs left to fly")
+                _went(engine)
             still.look(status)
             time.sleep(runner.options.poll_s)
         engine.leave()
@@ -729,7 +729,8 @@ class Slot:
                 except (EngineFailed, Refused) as e:
                     session.stop()
                     ends["played"] = flying.steps
-                    runner.ended(key, "engine_died", str(e), record.totals(), **ends)
+                    how = "no_picture" if engine.blind() else "engine_died"
+                    runner.ended(key, how, str(e), record.totals(), **ends)
                     raise
                 finally:
                     session.stop()
@@ -776,13 +777,16 @@ class Slot:
                 status = _status(engine, line)
             except (EngineFailed, Refused) as e:
                 failed = e
-            if status is not None and (status.episode != episode or status.phase == "closing"):
+            closing = status is not None and status.phase == "closing"
+            if status is not None and status.episode != episode:
                 failed = EngineFailed(f"it went on and wrote no row for run {key[1]}")
-            if failed is not None:
+            if failed is not None or closing:
                 # RoboLab writes the row before it goes on, so by now it is there or never will be
                 if (row := row_of(engine.output, key[1])) is not None:
                     break
-                raise failed
+                if failed is not None:
+                    raise failed
+                _went(engine)
             still.look(status)
             time.sleep(runner.options.poll_s)
         sync(engine.output)
@@ -813,6 +817,17 @@ def _status(engine: Engine, line: Line) -> Status | None:
         return line.status()
     except Gone:
         return None
+
+
+def _went(engine: Engine) -> NoReturn:
+    """An engine whose far end closes with a row still owed is on its way out, by an error more
+    often than not. It is waited for, since its last words say by which."""
+    engine.leave()
+    try:
+        engine.check()
+    except EngineFailed as e:
+        raise EngineFailed(f"it closed with a row still to write: {e}") from e
+    raise EngineFailed("it closed with a row still to write")
 
 
 class _Still:
@@ -928,6 +943,8 @@ class _Flying:
             self.over = self.over or row_of(self.engine.output, self.key[1]) is not None
             return
         self.status = status
+        if status.phase == "closing" and row_of(self.engine.output, self.key[1]) is None:
+            _went(self.engine)
         if status.episode == self.episode:
             self.seated = self.seated or status.pilot
             self.steps = max(self.steps, status.steps)

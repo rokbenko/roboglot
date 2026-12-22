@@ -733,8 +733,8 @@ def robot(argv: Sequence[str]) -> int:
 def engine(argv: Sequence[str]) -> int:
     """`--steps N` is an episode's length. `--fault KIND@RUN` happens once in each output folder:
     `die` as the pilot's first move is played, `mute` keeps Python's lock to itself for a second
-    there, `tear` ends in the middle of the row's line, `hang` once the episode is over and before
-    its row, `skip` leaves the row out."""
+    there, `blind` has no picture to give in that run, `tear` ends in the middle of the row's line,
+    `hang` once the episode is over and before its row, `skip` leaves the row out."""
     import argparse
     import ctypes
     import itertools
@@ -792,7 +792,11 @@ def engine(argv: Sequence[str]) -> int:
         tool = np.array([0.4, 0.0, 0.3, 0.0, 1.0, 0.0, 0.0])
         return State(t=steps / 15, steps=steps, tool=tool, q=np.zeros(7), gripper=0.0)
 
+    blind = False
+
     def look(names: Sequence[str] | None) -> list[Any]:
+        if blind:
+            raise RuntimeError("the renderer has nothing")
         rgb = np.full((6, 8, 3), next(shades) % 256, dtype=np.uint8)
         depth = np.ones((6, 8), dtype=np.float32)
         return [Camera("front", rgb, depth, np.eye(3), np.eye(4))]
@@ -801,6 +805,7 @@ def engine(argv: Sequence[str]) -> int:
         for run in range(args.run_index_offset, args.run_index_offset + args.num_runs):
             if run in done:
                 continue
+            blind = fault("blind", run)
             instruction = f"Do what the test asks, run {run}."
             far.begin(instruction, args.steps / 15, run=run)
             steps, success, trace = 0, False, None

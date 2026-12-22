@@ -956,6 +956,9 @@ class SimEngine:
         if not self.running:
             raise engine.EngineFailed("it ended with exit code 9")
 
+    def blind(self) -> bool:
+        return False
+
     def fly(self, episode: int) -> None:
         self.sim.instant()
         self.flying = episode
@@ -2516,6 +2519,42 @@ def test_an_engine_that_dies_with_a_pilot_in_the_air(field: Field, fault: str) -
     assert (first.success, second.success) == (False, True)
     assert len(field.calls()) == 2
     assert pack.check(Experiment.load(field.experiment)).faults == []
+
+
+@pytest.mark.parametrize("gives_up", [False, True], ids=["and looks on", "and gives up"])
+def test_an_engine_with_no_picture_to_give_is_told_from_a_crash(
+    field: Field, capsys: pytest.CaptureFixture[str], gives_up: bool
+) -> None:
+    """The far end ends its engine then, with no row. That run is not flown a second time either:
+    the next engine begins it, and the runner ends it at once."""
+    field.engine += ["--fault", "blind@0"]
+    field.plan([LOOK] if gives_up else [LOOK, LOOK, LOOK, ["chatter"]], [WIN])
+    assert cli.main(field.first("--tasks", "A")) == LOST
+    first, second = field.flights()
+    said = ledgers.read(field.experiment / "ledger.jsonl")
+    if gives_up:
+        assert (first.how, first.fault) == ("pilot_done", "row_lost")
+        [why] = [e["why"] for e in said if e["event"] == "row_lost"]
+        assert "RuntimeError: the pilot ended the episode after a look the simulator had no" in why
+    else:
+        assert (first.how, first.fault) == ("no_picture", "no_picture")
+        assert "exit code 1: RuntimeError: the simulator gave no picture at 3 looks" in first.why
+        assert first.why.endswith("RuntimeError: the renderer has nothing")
+    assert (first.success, second.success) == (False, True)
+    assert [call["session"] for call in field.calls()] == [first.session, second.session]
+    if not gives_up:
+        capsys.readouterr()
+        assert cli.main(["status", str(field.experiment)]) == DONE
+        assert "the simulator had no picture to give any more" in capsys.readouterr().out
+
+
+def test_the_error_an_engine_ended_by_is_found_in_its_words() -> None:
+    first = "Traceback (most recent call last):\n  File x\n    y()\nOSError: went on after\n"
+    last = (
+        "Traceback (most recent call last):\n  File x\n    ~~^^\nValueError: a: b\n  of two lines"
+    )
+    assert engine.error_of(f"{first}more\n{last}\nbye\n") == "ValueError: a: b"
+    assert engine.error_of("Killed\n") == ""
 
 
 # ── a start that is refused ───────────────────────────────────────────────────────────────────

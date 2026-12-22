@@ -43,14 +43,13 @@ inference. The ledger knows when each was. Their number is told beside the times
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from .experiment import Experiment
-from .far import NOT_THE_PILOT
+from .far import NOT_THE_PILOT, read_log
 from .figures import many, mean, percentile
 from .ledger import CLOSED, ENDED, Flight, fold, read
 
@@ -114,19 +113,6 @@ def waits_of(flight: Flight) -> list[tuple[float, float]]:
     inside = [(float(a), float(b)) for a, b in flight.told.get("limit_waits") or [] if b > a]
     between = [(float(w["since"]), float(w["since"]) + float(w["s"])) for w in flight.waits]
     return sorted(inside + between)
-
-
-def read_log(path: Path) -> list[dict[str, Any]]:
-    """The far end's log, less a line its engine was killed in the middle of."""
-    try:
-        lines = path.read_bytes().split(b"\n")
-    except FileNotFoundError:
-        return []
-    found = []
-    for line in lines[:-1]:
-        if line.strip():
-            found.append(json.loads(line))
-    return found
 
 
 def measure(experiment: Experiment) -> dict[str, Any]:

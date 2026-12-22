@@ -57,10 +57,19 @@ HOW = {
     "refused": "the service or this run's rules refused the session after it had acted",
     "stopped": "it was stopped by hand",
     "engine_died": "the simulator ended or hung with it in the air",
+    "no_picture": "the simulator had no picture to give any more, and was given up",
     "runner_died": "the runner died with it in the air",
 }
 """How a flight can end, and the words for it."""
-FAULTS = ("session_failed", "outage", "refused", "stopped", "engine_died", "runner_died")
+FAULTS = (
+    "session_failed",
+    "outage",
+    "refused",
+    "stopped",
+    "engine_died",
+    "no_picture",
+    "runner_died",
+)
 """The ends that are no doing of the pilot's. Such an episode counts as its row says, like every
 other, and whoever reads the result is told how many there were."""
 ROW_LOST = "row_lost"
