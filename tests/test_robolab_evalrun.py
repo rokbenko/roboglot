@@ -145,6 +145,49 @@ def test_a_draw_is_the_seeds_alone_and_two_draws_share_no_task() -> None:
         experiments.draw(tasks, 7, 90, skip=40)
 
 
+def test_the_hash_of_what_flies_leaves_out_what_does_not(tmp_path: Path) -> None:
+    """Between two starts of one experiment the runner may be mended, and nothing that a pilot, its
+    session or the simulator runs."""
+    package, bridge = tmp_path / "package", tmp_path / "bridge"
+    files = {
+        package / "verbs.py": True,
+        package / "pilot.md": True,
+        package / "tasks" / "tabletop.glot": True,
+        package / "evalrun" / "pilot.py": True,
+        package / "evalrun" / "runner.py": False,
+        package / "__pycache__" / "verbs.py": False,
+        package / "notes.txt": False,
+        bridge / "run.py": True,
+        bridge / "setup_box.sh": True,
+        bridge / "README.md": False,
+    }
+    for path in files:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"one\ntwo\n")
+    code = experiments.Code()
+    assert set(code._roots) == {"roboglot", "roboglot_robolab", "bridge/robolab"}
+    code._roots = {"roboglot_robolab": str(package), "bridge/robolab": str(bridge)}
+    was = code.hash()
+    for path, counts in files.items():
+        path.write_bytes(b"one\r\ntwo\r\n")
+        assert code.hash() == was, "the same text as Windows has it"
+        path.write_bytes(b"one\nthree\n")
+        assert (code.hash() != was) == counts, path
+        path.write_bytes(b"one\ntwo\n")
+        assert code.hash() == was
+
+
+def test_every_package_that_flies_with_us_is_named_by_its_version() -> None:
+    from importlib.metadata import version
+
+    found = experiments.installed()
+    # ours, theirs, and none that only works on this code
+    assert found["mcp"] == version("mcp")
+    assert found["pydantic-core"] == version("pydantic-core")
+    assert not {"roboglot", "roboglot-robolab", "pytest", "ruff"} & set(found)
+    assert list(found) == sorted(found)
+
+
 def test_tasks_come_from_a_file_with_its_comments(tmp_path: Path) -> None:
     file = tmp_path / "tasks.txt"
     file.write_text("# the first\nOne\n\n  Two  # a remark\n", "utf-8")
@@ -2393,7 +2436,7 @@ def test_the_small_world_is_flown_through_the_real_server(
         *("run", str(field.experiment), "--max-sessions", "1", "--poll-s", "0.05"),
         *("--llm", LLM, "--effort", "high", "--claude", json.dumps(field.claude)),
         *("--engine", "world --time-limit 3", "--tasks", "one-in-the-tray"),
-        *("--episodes", "1", "--default-layouts"),
+        *("--episodes", "1", "--default-layouts", "--practice"),
     ]
     code = cli.main(flags)
     said = capsys.readouterr()
@@ -2677,6 +2720,10 @@ def test_a_later_start_with_other_settings_is_refused(
     with monkeypatch.context() as patch:
         patch.setattr(experiments.Code, "hash", lambda _self: "f" * 64)
         assert "roboglot.code_sha256: it has" in refused()
+    with monkeypatch.context() as patch:
+        patch.setattr(cli, "installed", lambda: {**experiments.installed(), "mcp": "9.9.9"})
+        assert 'and this start has "9.9.9"' in (said := refused())
+        assert "python.packages.mcp: it has" in said
     # one runner at a time, and none past a stop file somebody left
     with Experiment(field.experiment).held():
         assert "another runner is flying" in refused()
