@@ -136,6 +136,12 @@ ARRIVED_RAD = math.radians(3.0)
 """Reached: the measured tool point is this near the one asked for, and the hand turned as asked to
 this. silos-0 holds its moves to the same 5 mm and to 2.9 degrees. The arm is still closing in
 then, so by the next picture it is nearer."""
+SAG_M = 0.02
+"""Reached too, with something in the hand: this far off by its weight alone. The drives are springs
+of 400 N m a radian, and RoboLab takes the weight off the arm itself and not off what it holds
+(`robolab/robots/droid.py`), so a thing bends the arm by `J J^T F / 400` for as long as it is held:
+13 to 17 mm a kilogram over the table, down and a little back. In a private MuJoCo run 0.7 kg did so
+in eight places, to within 2.2 mm of that direction."""
 PASSED_M = 0.02
 PASSED_RAD = math.radians(10.0)
 """The same for a waypoint that is only passed. From 0.5 m/s it saves a quarter of a second."""
@@ -438,10 +444,35 @@ class Arm:
         return 1000.0 * pad_gap(self.closure)
 
     @property
+    def holds(self) -> bool:
+        """Whether something is between the pads, as far as their reading tells."""
+        return self.closed and self.gap_mm > NOTHING_MM
+
+    def hangs(self, at: np.ndarray) -> bool:
+        """Whether nothing but the weight of what it holds keeps it from there: it is off by up to
+        `SAG_M` along the way a weight bends the arm as it stands, and beside that by no more than
+        an arrival allows. What holds the hand up from below, or back from in front or beside,
+        moves it another way."""
+        if self.q is None or not self.holds:
+            return False
+        columns = kinematics.jacobian(self.q)
+        reach = pad_forward(self.closure) * matrix(self.turn)[:, :1]
+        moves = columns[:3] + np.cross(columns[3:], reach, axis=0)
+        down = -(moves @ moves[2])
+        down /= np.linalg.norm(down)
+        off = self.at - at
+        along = float(off @ down)
+        return 0 < along <= SAG_M and float(np.linalg.norm(off - along * down)) <= ARRIVED_M
+
+    def there(self, at: np.ndarray, turn: np.ndarray) -> bool:
+        """Whether an arm that has come to rest here has arrived there."""
+        far, askew = self.off(at, turn)
+        return askew <= ARRIVED_RAD and (far <= ARRIVED_M or self.hangs(at))
+
+    @property
     def as_sent(self) -> bool:
         """Whether the arm has got to where it was sent."""
-        far, askew = self.off(self.sent_at, self.sent_turn)
-        return far <= ARRIVED_M and askew <= ARRIVED_RAD
+        return self.there(self.sent_at, self.sent_turn)
 
     def leaves(self) -> tuple[np.ndarray, np.ndarray, Any]:
         """Where a line begins, and the joints there: where the arm was sent if it has got there,
@@ -452,10 +483,11 @@ class Arm:
 
     def keeps(self, like: Angles | None) -> tuple[np.ndarray, np.ndarray]:
         """What a call keeps of the numbers it leaves out. The tool point as last sent, and as it
-        reads along any axis on which the arm is not there, so that lifting straight up does not
-        copy a millimetre the arm was still short of. And the turn of the hand that the pilot asked
-        for last (`like`), unless it is further than `TWIST_RAD` from that."""
-        there = np.abs(self.at - self.sent_at) <= ARRIVED_M
+        reads along any axis on which the arm is not there. So lifting straight up does not copy a
+        millimetre the arm was still short of, and moves with a weight in the hand do not go down by
+        what it bends the arm, each from the last. And the turn of the hand that the pilot asked for
+        last (`like`), unless it is further than `TWIST_RAD` from that."""
+        there = (np.abs(self.at - self.sent_at) <= ARRIVED_M) | self.hangs(self.sent_at)
         told = self.sent_turn if like is None else rotation_of(*like)
         near = angle_between(self.turn, told) <= TWIST_RAD
         return np.where(there, self.sent_at, self.at), told if near else self.turn
@@ -1120,9 +1152,10 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
     goal, step = leg.goal, _step_s(ctx)
     due = None if leg.joints is None else np.array(arm.q)
     catches_up = 1.0 - math.exp(-step / LAG_S)
+    stalls = (STALL_M + (SAG_M if arm.holds else 0.0), STALL_RAD)
     may_trail = [
         more + (one / step * LAG_S if due is None else 0.0)
-        for one, more in zip(leg.stride, (STALL_M, STALL_RAD), strict=True)
+        for one, more in zip(leg.stride, stalls, strict=True)
     ]
     share, sent = 0.0, 0
     trailed = arm.off(leg.from_at, leg.from_turn) if due is None else (0.0, 0.0)
@@ -1149,9 +1182,12 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
     off = arm.off(goal.at, goal.turn)
     while off[0] > near[0] or off[1] > near[1]:
         if still >= STILL_STEPS or arm.t >= until:
-            return arm, False
+            return arm, arm.there(goal.at, goal.turn)
         last, arm = arm, await _played(ctx, _pose_intent(goal.at, goal.turn, arm, 1))
         before, off = off, arm.off(goal.at, goal.turn)
+        slow = float(np.linalg.norm(arm.at - last.at)) <= ARRIVED_M * catches_up
+        if slow and arm.there(goal.at, goal.turn):  # as slow as one without a load that is there
+            return arm, True
         closing = before[0] - off[0] >= CREEP_M or before[1] - off[1] >= CREEP_RAD
         still = 0 if closing or _hurried(last, arm) else still + 1
     return arm, True
@@ -1210,6 +1246,9 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
                     arm = await _let_off(ctx)
                     said = _not_reached(goals, i, arm, began, done, path=path, joint=joint)
                     return await _failed(ctx, said)
+                if goal.to_rest and arm.off(goal.at, goal.turn)[0] > ARRIVED_M:
+                    hangs = f"with its load it stands {_apart(arm.at, arm.turn, goal)}"
+                    done.append(f"at {i + 1} {hangs}" if path else hangs)
                 if goal.grip is not None:
                     where = f" at waypoint {i + 1}"
                     arm = grip = await _grip(ctx, arm, opened=goal.grip == "open")
@@ -1678,7 +1717,9 @@ MOVE_TOOL = (
     "A turn of 90 degrees takes about a second, so turn on the way and not on the spot.\n"
     "Nothing avoids obstacles for you: hand, arm and what it holds sweep straight there. "
     f"Reached means measured, within {1000 * ARRIVED_M:.0f} mm and "
-    f"{math.degrees(ARRIVED_RAD):.0f} degrees. NOT reached says where it stopped against the point "
+    f"{math.degrees(ARRIVED_RAD):.0f} degrees. A weight in the hand bends the arm by up to "
+    f"{100 * SAG_M:.0f} cm, mostly down: that is reached too, and the answer says by how much. "
+    "NOT reached says where it stopped against the point "
     "you asked for: it holds there and tries nothing further. A pose the arm cannot hold, or not "
     "get to in a straight line, is refused before anything moves, and the answer says what goes "
     f"instead. The start pose, {_named(START)}, always goes, on a curve where no straight line "
