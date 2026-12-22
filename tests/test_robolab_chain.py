@@ -38,19 +38,10 @@ from roboglot.mcp_server import build_server
 from roboglot_robolab import RoboLabAdapter, gate0
 from roboglot_robolab.mock import WORLD, FakeWorld
 from roboglot_robolab.transport import RoboLabTransport
+from roboglot_robolab.verbs import robolab_verbs
 
 CONTRACT = Path(roboglot_robolab.__file__).parent / "tasks" / "tabletop.glot"
-TOOLS = [
-    "observe",
-    "locate",
-    "zoom",
-    "report_state",
-    "move_tool",
-    "move_tool_path",
-    "gripper",
-    "wait",
-    "stop",
-]
+TOOLS = [*robolab_verbs(), "stop"]
 SHOULDER, WRIST = "over_shoulder_left_camera", "wrist_cam"
 OVER = "the episode is over"
 
