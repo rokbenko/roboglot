@@ -125,15 +125,29 @@ def _tokens(told: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _context(flown: list[Flight]) -> dict[str, Any]:
-    """How full the sessions' contexts got, and which of them Claude Code summed up on their way."""
+    """How full the sessions' contexts got, by tokens and by pictures, and from which of them Claude
+    Code took something on their way: all of it but a summary, or something older."""
     counted = [f for f in flown if "compactions" in f.told]
+
+    def those(name: str) -> dict[str, int]:
+        return {f"{f.task} run {f.run}": f.told[name] for f in counted if f.told.get(name)}
+
     return {
         "sessions": len(counted),
         "largest": max((f.told["largest_context"] for f in counted), default=0),
-        "compacted": {
-            f"{f.task} run {f.run}": f.told["compactions"] for f in counted if f.told["compactions"]
-        },
+        "compacted": those("compactions"),
+        "pictures": mean([float(f.told["pictures"]) for f in counted]),
+        "most_picture_bytes": max((f.told.get("picture_bytes", 0) for f in counted), default=0),
+        "cut": those("context_cuts"),
     }
+
+
+def _those(which: dict[str, int], of: int, what: str) -> str:
+    """How many sessions something happened to, and which, each with how often."""
+    if not which:
+        return f"no session {what}"
+    named = ", ".join(f"{name} ({times}x)" for name, times in which.items())
+    return f"{len(which)} of {many(of, 'session')} {what}: {named}"
 
 
 def _in_words(tokens: dict[str, Any], written: str) -> str:
@@ -253,13 +267,15 @@ def table(said: dict[str, Any]) -> list[str]:
         )
     context = said["context"]
     if context["sessions"]:
-        which = [f"{name} ({times}x)" for name, times in context["compacted"].items()]
-        lines.append(
+        summed_up = "summed up by Claude Code on its way"
+        cut = "went on with less to read, as where Claude Code takes the oldest pictures out"
+        lines += [
             f"context      {context['largest']:,} tokens at the most, and "
-            + (f"{len(which)} of {many(context['sessions'], 'session')}" if which else "no session")
-            + " summed up by Claude Code on its way"
-            + (f": {', '.join(which)}" if which else "")
-        )
+            + _those(context["compacted"], context["sessions"], summed_up),
+            f"pictures     {context['pictures']:.1f} an episode, "
+            f"{context['most_picture_bytes'] / 1e6:.1f} MB at the most, and "
+            + _those(context["cut"], context["sessions"], cut),
+        ]
     for name, limit in sorted(said["limits"].items()):
         lines.append(
             f"limit        {name}: {limit['used']:.1%} used, {limit['first']:.1%} at the first "
