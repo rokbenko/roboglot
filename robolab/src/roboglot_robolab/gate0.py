@@ -235,7 +235,7 @@ def lag(commanded: np.ndarray, measured: np.ndarray, step_s: float) -> float:
         moved = np.stack([np.interp(at - shift, at, commanded[:, i]) for i in range(3)], axis=1)
         error = float(np.sum((moved - measured) ** 2))
         if error < best:
-            best, found = error, shift
+            best, found = error, float(shift)
     return found * step_s
 
 

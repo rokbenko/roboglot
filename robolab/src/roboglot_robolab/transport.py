@@ -301,15 +301,15 @@ def _cameras_in_welcome(listed: Any) -> tuple[CameraSpec, ...]:
     found: list[CameraSpec] = []
     for entry in listed:
         entry = entry if isinstance(entry, dict) else {}
-        name, width, height = entry.get("name"), entry.get("width"), entry.get("height")
+        name = entry.get("name")
+        sides: list[Any] = [entry.get("width"), entry.get("height")]
         if not isinstance(name, str) or not 0 < len(name) <= 64 or not name.isprintable():
             raise WireError("a welcome with a camera of no name")
         if name == CLOSE_UP or any(name == known.name for known in found):
             raise WireError(f"a welcome with two cameras called {name}")
-        for side in (width, height):
-            if not _count(side) or not 0 < side <= MAX_CAMERA_PX:
-                raise WireError(f"a welcome whose camera {name} has no size")
-        found.append(CameraSpec(name, width, height))
+        if not all(_count(side) and 0 < side <= MAX_CAMERA_PX for side in sides):
+            raise WireError(f"a welcome whose camera {name} has no size")
+        found.append(CameraSpec(name, *sides))
     return tuple(found)
 
 
@@ -331,7 +331,7 @@ def _welcome_in(message: Message) -> _Welcome:
         )
     if step_s is None or not _finite(step_s) or not 0 < step_s <= 1:
         raise WireError("a welcome whose control step is no length of time")
-    if not _count(most) or most < MAX_SEGMENT_STEPS:
+    if most is None or not _count(most) or most < MAX_SEGMENT_STEPS:
         raise Refused(
             "wire",
             f"it plays {_said(most, 20)} steps at a time at most, and a segment is up to "
