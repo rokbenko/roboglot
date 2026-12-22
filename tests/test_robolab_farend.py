@@ -1255,6 +1255,8 @@ def test_the_log_says_how_long_the_pilot_thought(
 
     def think() -> None:
         assert pilot.read().kind == "observation"
+        # The far end looks at its clock once more after it has answered, so that comes first.
+        until(lambda: far._free_since == clock.now, HANG_S, what="the look was never noted")
         clock.now += 2.0
         pilot.send("act", {"targets": rows(9)}, episode=1)
         asked.set()

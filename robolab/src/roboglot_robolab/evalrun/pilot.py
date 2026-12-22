@@ -17,8 +17,10 @@ process, and the robot's server, its seat at the robot and all that it was told 
 next turn. `--no-send-on` starts a session with its one prompt on the command line instead, and its
 first turn is its last.
 
-Every flag is in `claude --help` of 2.1.353 and ran in real sessions of 21 and 22 December 2026, but
-for `--resume`, which is in the help and the cli-reference page alone.
+Every flag is in `claude --help` of 2.1.353 and ran in real sessions of 21 and 22 December 2026.
+`--resume` did so after the session's process had been killed in the middle of an episode: the LLM
+went on from all it had seen, and the server, which was a new process, asked it for its verdict on
+the task once more.
 """
 
 from __future__ import annotations

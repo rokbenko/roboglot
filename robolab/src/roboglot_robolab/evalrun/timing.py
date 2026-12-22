@@ -184,7 +184,8 @@ def notes(said: Mapping[str, Any]) -> str:
         "connected; replan delay counts all but the first. An episode's value is the mean over "
         f"its decisions. {many(said['decisions'], 'decision')} in "
         f"{many(said['latency']['episodes'], 'episode')}. {said['left_out']} more are left out "
-        "because a usage limit, an outage or a lost connection fell in them, and "
+        "because a usage limit, an outage, a lost connection or a crash of Claude Code fell in "
+        "them, and "
         f"{many(said['episodes_without'], 'episode')} had none to measure."
     )
 
@@ -194,8 +195,8 @@ def table(said: Mapping[str, Any]) -> list[str]:
     return [
         f"inference time  {answer(first)}  ({many(first['episodes'], 'episode')})",
         f"replan delay    {answer(later)}  ({many(later['episodes'], 'episode')})",
-        f"decisions       {said['decisions']}, and {said['left_out']} left out for a limit or an "
-        "outage in them",
+        f"decisions       {said['decisions']}, and {said['left_out']} left out for a limit, an "
+        "outage or a crash in them",
         f"without any     {many(said['episodes_without'], 'episode')}",
         "",
         "timing_notes    " + notes(said),

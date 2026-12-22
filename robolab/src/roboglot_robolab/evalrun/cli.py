@@ -713,7 +713,7 @@ def _session_flags(asked: argparse._ActionsContainer) -> None:
         "--no-send-on",
         action="store_true",
         help="let a pilot that stops while its episode runs end there. By default it is told that "
-        "the episode runs on, up to three times in a row without a move in between",
+        "the episode runs on, up to three times in a row without a move or a wait in between",
     )
 
 
