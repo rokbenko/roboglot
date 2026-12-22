@@ -130,6 +130,12 @@ STALL_RAD = math.radians(10.0)
 STALL_SHARE = 0.25
 """Blocked: the arm trails its target by this much more than its lag explains, by more than one
 segment ago, and has covered less than this share of the last segment."""
+HURRY_SHARE = 0.9
+"""And no joint ran at this share of its top speed meanwhile. One that does is what holds the hand
+back, and the arm is catching up."""
+TWIST_RAD = math.radians(15.0)
+"""A hand this near to the turn it was told is held off it by what it touches, and the next move
+takes it back there. One further off never got there, and the next move begins with it as it is."""
 LIMIT_RAD = 0.03
 """A joint this near to a limit stands at it: 1.7 degrees, more than a reading strays from a hard
 stop."""
@@ -348,7 +354,7 @@ class Arm:
         copy a millimetre the arm was still short of, and an arm that something stopped goes on
         from where it is and not from where it was sent."""
         there = np.abs(self.at - self.sent_at) <= ARRIVED_M
-        as_sent = angle_between(self.turn, self.sent_turn) <= ARRIVED_RAD
+        as_sent = angle_between(self.turn, self.sent_turn) <= TWIST_RAD
         return np.where(there, self.sent_at, self.at), self.sent_turn if as_sent else self.turn
 
     def off(self, at: np.ndarray, turn: np.ndarray) -> tuple[float, float]:
@@ -590,11 +596,12 @@ def _leg(
     leg = _laid_out(at, turn, goal, step)
     if q is None or not leg.parts:
         return replace(leg, q=q)
-    times = 1.0
+    times, why = 1.0, ""
     for _ in range(1 + STRETCHES):
         way = kinematics.follow(leg.rows(closure), q)
         if not isinstance(way, kinematics.Unreachable):
             return replace(leg, joints=way if joint else None, q=way[-1])
+        why = way.why
         if way.slower is None:
             break
         if not joint:
@@ -602,7 +609,7 @@ def _leg(
             return replace(leg, q=getattr(kinematics.inverse(end, q), "q", q))
         times *= way.slower
         leg = _laid_out(at, turn, goal, step, times=times)
-    raise _No(way.why)
+    raise _No(why)
 
 
 def _legs(
@@ -659,6 +666,14 @@ async def _let_off(
         return arm
 
 
+def _hurried(before: Arm, after: Arm) -> bool:
+    """Whether a joint ran about as fast as it can from one reading to the next."""
+    if before.q is None or after.q is None or after.t <= before.t:
+        return False
+    speeds = np.abs(np.subtract(after.q, before.q)) / (after.t - before.t)
+    return bool((speeds >= HURRY_SHARE * kinematics.SPEED_RAD_S).any())
+
+
 async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
     """Send a leg's segments, and say whether the arm got there: near enough to stop at, or to pass
     where the path goes on."""
@@ -670,13 +685,13 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
     share, trailed, sent = 0.0, arm.off(leg.from_at, leg.from_turn), 0
     for upto, steps in leg.parts:
         at, turn = leg.where(upto)
-        before = arm.off(goal.at, goal.turn)
+        last, before = arm, arm.off(goal.at, goal.turn)
         joints = None if leg.joints is None else leg.joints[sent : sent + steps]
         arm = await _played(ctx, _pose_intent(at, turn, arm, steps, joints))
         sent += steps
         now, trails = arm.off(goal.at, goal.turn), arm.off(at, turn)
         told = ((upto - share) * leg.metres, (upto - share) * leg.radians)
-        if any(
+        if not _hurried(last, arm) and any(
             trails[i] > max(may_trail[i], trailed[i]) and before[i] - now[i] < STALL_SHARE * told[i]
             for i in (0, 1)
         ):
@@ -688,10 +703,10 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
     while off[0] > near[0] or off[1] > near[1]:
         if still >= STILL_STEPS or arm.t >= until:
             return arm, False
-        arm = await _played(ctx, _pose_intent(goal.at, goal.turn, arm, 1))
+        last, arm = arm, await _played(ctx, _pose_intent(goal.at, goal.turn, arm, 1))
         before, off = off, arm.off(goal.at, goal.turn)
         closing = before[0] - off[0] >= CREEP_M or before[1] - off[1] >= CREEP_RAD
-        still = 0 if closing else still + 1
+        still = 0 if closing or _hurried(last, arm) else still + 1
     return arm, True
 
 

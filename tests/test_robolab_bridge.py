@@ -511,7 +511,7 @@ class Env:
 
     def _start(self) -> None:
         self.steps = 0
-        self.tool, self.q, self.closure = START, START_Q, 0.0
+        self.tool, self.q, self.closure = START, START_Q, self.world.closure
 
     def _card(self, name: str, values: Any) -> OnTheCard:
         batch = np.asarray(values)[None]
@@ -604,6 +604,8 @@ class RoboLab:
         """The step at which the simulator raises."""
         self.blind: Sequence[int] = ()
         """The steps after which no reading is a number."""
+        self.closure = 0.0
+        """How far the gripper is closed as an episode begins."""
         self.root = np.array([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
         self.origin = np.zeros(3)
         self.refuses: Exception | None = None
@@ -1053,18 +1055,22 @@ def test_after_the_pilots_end_its_last_command_is_held_to_robolabs_own_end(world
     assert (over["steps"], over["ended_by_pilot"]) == (7, True)
 
 
-@pytest.mark.parametrize("action_space, stood", [("abs_ik", START), ("joint", START_Q)])
+@pytest.mark.parametrize(
+    "action_space, stood, closure, closed",
+    [("abs_ik", START, 0.2, 0.0), ("joint", START_Q, 0.7, 1.0)],
+    ids=["abs_ik, open", "joint, closed"],
+)
 def test_a_pilot_that_never_moved_leaves_the_arm_where_it_stood(
-    world: RoboLab, action_space: str, stood: np.ndarray
+    world: RoboLab, action_space: str, stood: np.ndarray, closure: float, closed: float
 ) -> None:
     """Held at the reading the episode began with, and not at each new one: the arm stops short of
     every command, so that would be a slow slide."""
-    world.lasts = 6
+    world.lasts, world.closure = 6, closure
     flight = world.fly(action_space=action_space)
     flight.pilot.sees(1)
     flight.pilot.end(1)
     flight.done()
-    held = np.tile([*stood, 0.0], (6, 1))
+    held = np.tile([*stood, closed], (6, 1))
     np.testing.assert_allclose(flight.env.commanded, held, atol=1e-6)
 
 
@@ -1116,16 +1122,20 @@ def test_a_reading_that_is_no_number_crosses_and_is_never_commanded(world: RoboL
     np.testing.assert_array_equal(flight.env.commanded[3:], held)
 
 
-@pytest.mark.parametrize("blind", [(0,), range(9)], ids=["at first", "ever"])
-def test_an_arm_that_cannot_be_read_is_still_commanded_numbers(
-    world: RoboLab, blind: Sequence[int]
+@pytest.mark.parametrize(
+    "blind, then", [((0,), [SHORT_Q] * 7), (range(9), [0.0] * 7)], ids=["at first", "ever"]
+)
+def test_an_arm_that_cannot_be_read_is_commanded_zeros_until_it_can(
+    world: RoboLab, blind: Sequence[int], then: list[float]
 ) -> None:
+    """And is held where that reading has it, not sent on to zero."""
     world.lasts, world.blind = 4, blind
     flight = world.fly(action_space="joint")
     flight.pilot.sees(1)
     flight.pilot.end(1)
     flight.done()
-    assert len(flight.env.commanded) == 4 and np.isfinite(flight.env.commanded).all()
+    expected = [[0.0] * 8, *[[*then, 0.0]] * 3]
+    np.testing.assert_allclose(flight.env.commanded, expected, atol=1e-6)
 
 
 # ── the cameras ──────────────────────────────────────────────────────────────────────────────
@@ -1243,6 +1253,7 @@ def test_a_camera_the_far_end_cannot_offer_is_refused(
 ) -> None:
     fields = {}
     if change is not None:
+        change = dict(change)
         one = fields["cam"] = camera("{ENV_REGEX_NS}/cam")
         one.data_types = ["rgb", "depth"]
         one.offset.convention = change.pop("convention", "opengl")
@@ -1282,8 +1293,10 @@ def test_an_environment_that_is_not_what_was_promised_is_refused_before_it_is_fl
         cfg.scene.lazy_sensor_update = value
     else:
         setattr(other, where, value)
+    # on a thread of its own, since an environment that was taken would stand waiting for a pilot
+    asked = Running(lambda: world.run.fly(env=other, env_cfg=cfg, episode=0, client=flight.client))
     with pytest.raises(ValueError, match=why):
-        world.run.fly(env=other, env_cfg=cfg, episode=0, client=flight.client)
+        asked.done()
     assert other.resets == 0
 
 
@@ -1490,9 +1503,54 @@ def test_a_python_without_robolab_is_told_where_to_find_one(
     for name in [name for name in sys.modules if name.split(".")[0] == "robolab"]:
         monkeypatch.delitem(sys.modules, name)
     monkeypatch.setattr(sys, "path", path)
-    with pytest.raises(SystemExit, match=r"there is no RoboLab for .* put its checkout on PYTHON"):
+    with pytest.raises(SystemExit, match=r"there is no RoboLab for .* its checkout with --robolab"):
         world.run.main(list(PLAIN))
     assert world.launched == []
+
+
+ERRANDS = [f"Errand{n:03}Task" for n in range(120, 0, -1)]
+"""As many made-up tasks as the benchmark has, in an order that no sorting would give."""
+
+
+def list_tasks(checkout: Path, names: Sequence[str], aside: Sequence[str] = ()) -> None:
+    """Writes RoboLab's list of its tasks as far as it is read: these are the benchmark's, and
+    those `aside` lie in another folder."""
+    listed = [
+        {"task_name": name, "filename": f"{folder}/{name.lower()}.py"}
+        for folder, some in (("test_tasks", aside), ("benchmark", names))
+        for name in some
+    ]
+    path = checkout / "robolab" / "tasks" / "_metadata" / "task_metadata.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(listed), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "names, found",
+    [
+        (ERRANDS[1:], r"names 119 tasks of the benchmark, and it has 120\. RoboLab at"),
+        (
+            [*ERRANDS, "ErrandTask"],
+            r"names 121 tasks of the benchmark, and it has 120\. RoboLab at",
+        ),
+        ([*ERRANDS[1:], ERRANDS[1]], f"names 120 .*; more than once: {ERRANDS[1]}\\. RoboLab at"),
+    ],
+    ids=["one short", "one over", "one twice"],
+)
+def test_a_list_of_tasks_that_is_not_the_benchmarks_is_refused(
+    world: RoboLab, capsys: pytest.CaptureFixture[str], names: list[str], found: str
+) -> None:
+    list_tasks(world.folder / "RoboLab", names, aside=["ErrandAsideTask"])
+    with pytest.raises(SystemExit, match=found):
+        world.run.main(["--list-tasks"])
+    assert capsys.readouterr().out == "", "a part would be taken for the whole"
+
+
+def test_a_robolab_whose_list_of_tasks_cannot_be_read_is_refused(world: RoboLab) -> None:
+    with pytest.raises(SystemExit, match=r"cannot be read, .*task_metadata\.json: FileNotFound"):
+        world.run.main(["--list-tasks"])
+    with pytest.raises(SystemExit, match=r"no checkout of RoboLab: it has no robolab/__init__\.py"):
+        world.run.main(["--list-tasks", "--robolab", str(world.folder)])
 
 
 def test_every_setting_that_differs_is_told_in_the_programs_docstring(world: RoboLab) -> None:
@@ -1554,6 +1612,22 @@ def checkout(tmp_path: Path) -> Path:
     return root
 
 
+def test_the_benchmarks_tasks_are_listed_with_nothing_installed_or_imported(tmp_path: Path) -> None:
+    list_tasks(tmp_path, ERRANDS, aside=["ErrandAsideTask"])
+    package = tmp_path / "robolab" / "__init__.py"
+    package.write_text("raise SystemExit('RoboLab was imported')", encoding="utf-8")
+    asked = [sys.executable, "-I", "-S", str(BRIDGE / "run.py"), "--list-tasks"]
+    ran = subprocess.run(
+        [*asked, "--robolab", str(tmp_path)],
+        capture_output=True,
+        text=True,
+        timeout=HANG_S,
+        check=False,
+    )
+    assert (ran.returncode, ran.stderr) == (0, "")
+    assert ran.stdout.splitlines() == ERRANDS
+
+
 def test_a_dry_run_prints_what_would_run_and_starts_nothing(checkout: Path, tmp_path: Path) -> None:
     """In a process of its own that has no Isaac Lab at all, so a start would show."""
     ran = subprocess.run(
@@ -1562,9 +1636,9 @@ def test_a_dry_run_prints_what_would_run_and_starts_nothing(checkout: Path, tmp_
             str(BRIDGE / "run.py"),
             *("--task", TASK, "--num-runs", "10", "--output-dir", str(tmp_path / "out")),
             *("--port", "4100", "--device", "cuda:1", "--dry-run-config"),
+            *("--robolab", str(checkout)),
         ],
         cwd=REPO,
-        env={**os.environ, "PYTHONPATH": str(checkout)},
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -1684,6 +1758,20 @@ def _flags(function: ast.FunctionDef) -> list[tuple[list[str], dict[str, str]]]:
         )
         for call in _calls(function, "parser")
     ]
+
+
+@pytest.mark.skipif(not os.environ.get("ROBOLAB_SRC"), reason="ROBOLAB_SRC names no RoboLab")
+def test_robolabs_list_of_its_tasks_names_what_its_benchmarks_files_define(world: RoboLab) -> None:
+    """`--task` is matched with the name of a task's class, and a checkout may hold a list that is
+    older than its files."""
+    checkout = Path(os.environ["ROBOLAB_SRC"])
+    defined = [
+        node.name
+        for path in (checkout / "robolab" / "tasks" / "benchmark").rglob("*.py")
+        for node in ast.parse(path.read_text(encoding="utf-8")).body
+        if isinstance(node, ast.ClassDef) and "Task" in map(ast.unparse, node.bases)
+    ]
+    assert sorted(world.run.benchmark_tasks(checkout)) == sorted(defined)
 
 
 @pytest.mark.skipif(not os.environ.get("ROBOLAB_SRC"), reason="ROBOLAB_SRC names no RoboLab")
