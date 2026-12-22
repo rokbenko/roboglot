@@ -115,10 +115,11 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   arm only while a move plays, so a run's seconds are the simulator's. `robolab:mock` is the same
   tools over the same wire to a small tabletop of the package's own, with no simulator and no GPU.
   The far end of that wire runs on the simulator's Python, 3.11 with numpy alone, where a CI job of
-  its own, `farend`, runs its tests. The package's own command, `roboglot-robolab`, flies the
-  benchmark, one session of Claude Code an episode. It is found by its entry point and is none of
-  the eight robots Roboglot publishes: `roboglot[robots]` leaves it out, and RoboLab and Isaac Sim
-  are installed apart. Nothing has run on RoboLab's simulator yet, and there is no score
+  its own, `farend`, runs its tests, and `bridge/robolab/`, which no wheel holds, puts it into
+  RoboLab's own evaluation. The package's own command, `roboglot-robolab`, flies the benchmark, one
+  session of Claude Code an episode. It is found by its entry point and is none of the eight robots
+  Roboglot publishes: `roboglot[robots]` leaves it out, and RoboLab and Isaac Sim are installed
+  apart. Nothing has run on RoboLab's simulator yet, and there is no score
   ([docs/guides/robolab/README.md](docs/guides/robolab/README.md),
   [ADR-0085](docs/adr/0085-a-benchmarks-simulated-arm-joins-outside-the-catalogue.md)).
 

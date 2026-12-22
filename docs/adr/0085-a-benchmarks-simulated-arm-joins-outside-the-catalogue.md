@@ -41,10 +41,19 @@ server's. So the allow-list, the budgets, the brake and the record of every call
 LLM and this arm as they do on a real one, and nothing new was written for them.
 
 **The tools are thin.** Each of the nine does one thing the pilot asked for, or refuses it and says
-why. None tries again, aims elsewhere or adds a step nobody asked for, and none knows of a task, an
-object or a scene. What the simulator knows and a camera does not show stays out of the pilot's
-reach, because it never crosses the wire: the ground truth, the task's name and RoboLab's verdict.
-An episode that ended says that it ended and not how.
+why. None tries again, aims elsewhere or adds a waypoint, and none knows of a task, an object or a
+scene. Two things happen that nobody asked for:
+
+- Where a move was blocked, the next one first sets the arm's command back to where the arm stands.
+  That is one control step where RoboLab takes poses, its action space `abs_ik`, and up to eight
+  where it takes joint angles, `joint`.
+- In `joint` a move runs slower than asked where one of the arm's joints would have to turn faster
+  than it can.
+
+**What the pilot is not sent.** What the simulator knows and a camera does not show stays out of its
+reach, because it never crosses the wire: the ground truth and the task's name. No verdict, score or
+progress is sent. RoboLab ends an episode the moment its success check passes, so whether it is over
+or still running is visible to the pilot, as it is to every policy on RoboLab.
 
 **The far end lives in the package and runs in the simulator's own Python.** Isaac Sim 5.0 is Python
 3.11 and Roboglot starts at 3.12, so one process cannot hold both. `farend/` is the half that runs

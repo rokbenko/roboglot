@@ -402,7 +402,7 @@ def test_a_pull_request_of_pages_alone_runs_the_page_checks_and_nothing_else() -
     docs = " ".join(_runs("docs"))
     for name in ("test_docs", "test_llm_wording", "test_names", "test_docs_commands"):
         assert f"tests/{name}.py" in docs, name
-    for name in ("test_project_files", "test_pypi_readme", "test_arm_bench"):
+    for name in ("test_docs_robolab", "test_project_files", "test_pypi_readme", "test_arm_bench"):
         assert f"tests/{name}.py" in docs, name
     assert "for script in scripts/*_docs.py" in docs and '"$script" --check' in docs
 

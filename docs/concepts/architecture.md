@@ -120,6 +120,11 @@ and is no robot's side. Nothing on the board becomes the robot's control loop
 ([guides/jetson.md](../guides/jetson.md),
 [ADR-0046](../adr/0046-the-jetson-is-reached-not-run-on.md)).
 
+**In RoboLab's simulator, the far end of its arm.** `robolab:sim` connects to a simulator whose
+process runs `bridge/robolab/`, which is RoboLab's own evaluation with Roboglot's far end as the
+policy it asks ([guides/robolab](../guides/robolab/README.md),
+[ADR-0085](../adr/0085-a-benchmarks-simulated-arm-joins-outside-the-catalogue.md)).
+
 **The one exception is Robot Passport.** `roboglot onboard` runs on a robot's own computer, an
 NVIDIA Jetson first, because a robot's identity belongs to its body
 ([passport/roboglot.md](../passport/roboglot.md),
@@ -263,6 +268,7 @@ For people who read the code. The larger parts are opened up
 | `bridge/alohamini/` | Roboglot's own AlohaMini host: upstream's host loop with the arm torque its own `configure()` disables and never re-enables, plus three fields in every observation so Roboglot can tell this host from a stock one. Never imports Roboglot ([ADR-0027](../adr/0027-alohamini.md)). |
 | `bridge/open_duck/` | Two daemons for an Open Duck Mini v2's Raspberry Pi: the bridge, which is upstream's own walk loop with the gamepad it reads replaced by a socket, and the camera server, which serves one JPEG over HTTP. **The first robot side Roboglot shipped**, and one of the three in this table, [none of which has run on its robot](#what-has-run-on-hardware). Standard library plus numpy, never imported by Roboglot ([ADR-0024](../adr/0024-open-duck-mini.md)). |
 | `bridge/jetson/` | Roboglot's host daemon for an NVIDIA Jetson, the far end of `--host` and the one daemon here that is not a robot side. It has no control path. Nothing in it has been run on a Jetson by this project ([calls](#bridgejetson), [guides/jetson.md](../guides/jetson.md), [ADR-0046](../adr/0046-the-jetson-is-reached-not-run-on.md)). |
+| `bridge/robolab/` | What puts the far end of `robolab:sim` into RoboLab's own process, on the simulator's Python 3.11. `run.py` is RoboLab's own evaluation, and `roboglot_robolab_client.py` is the policy it asks: it loads `farend/` from the checkout by its path and waits there for the pilot. `setup_box.sh` sets a rented machine up for them. None of it imports Roboglot, and none of it has run beside RoboLab yet ([guide](../guides/robolab/README.md), [ADR-0085](../adr/0085-a-benchmarks-simulated-arm-joins-outside-the-catalogue.md)). |
 | `roboglot/lan/` | LAN discovery over zeroconf (`_roboglot._tcp.local.`): a pure TXT wire format, `announce`, `discover`; behind `roboglot[lan]` ([guides/lan.md](../guides/lan.md)). |
 | `roboglot/passport/` | Robot Passport, the protocol for a robot meeting one it does not know ([files](#roboglotpassport), [passport/](../passport/README.md), [ADR-0057](../adr/0057-a-robot-can-introduce-itself-to-one-it-does-not-know.md), [ADR-0073](../adr/0073-a-robot-carries-its-own-passport-and-its-owner-signs-it.md)). It imports nothing else from Roboglot, held to that by `tests/test_passport_isolation.py`, because the protocol is written to leave Roboglot whole. |
 | `roboglot/adapters/passport.py` | A manifest turned into a passport's members, which `roboglot onboard` builds a robot's passport through: the manifest's model, body, datasheet figures with their confidence and source, verbs, `cannot` lines and deadman. |
