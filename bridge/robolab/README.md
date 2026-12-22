@@ -163,7 +163,8 @@ episode in one terminal:
 ```bash
 # not run yet on a machine with a card
 bash setup_box.sh python /workspace/roboglot/bridge/robolab/run.py --port 8795 --task TASK \
-  --num-runs 1 --init-pose-noise 0.02 --output-dir ~/robolab-run/output/gate0-abs_ik
+  --num-runs 1 --init-pose-noise 0.1 --action-space joint \
+  --output-dir ~/robolab-run/output/gate0-joint
 ```
 
 Once that says it is listening, a program with no LLM in it moves the arm and measures, in another:
@@ -172,10 +173,12 @@ Once that says it is listening, a program with no LLM in it moves the arm and me
 # not run yet on a machine with a card
 cd ~/robolab-run/roboglot
 ~/.local/bin/uv run --no-sync python -m roboglot_robolab.gate0 --address 127.0.0.1:8795 \
-  --out ~/robolab-run/gate0/abs_ik
+  --out ~/robolab-run/gate0/joint
 ```
 
-Then both again with `--action-space joint` on the first, and folders of their own.
+The arm is flown in joint positions, which is RoboLab's own default for it, so this measurement
+decides. The same two with `--action-space abs_ik` on the first, and folders of their own, only
+compare, and can wait.
 
 A submission has to say what it ran on. These four lines say it:
 
@@ -204,12 +207,14 @@ one engine per task, and ends it.
 * **It goes on where it stopped.** A run that has its row in `episode_results.jsonl`, in the folder
   of `--output-dir`, is skipped, so an engine that died is started again with the same words. It
   ends with 0 once every run has a row, and with 1 on any error.
-* **It commands the arm in one of two ways.** `--action-space abs_ik`, the default, gives RoboLab
-  absolute poses, through RoboLab's own registration for them. `joint` gives it joint positions,
-  which is what RoboLab does by default.
+* **It commands the arm in one of two ways.** `--action-space joint`, the default, gives RoboLab
+  joint positions, which is what RoboLab does by default too. `abs_ik` gives it absolute poses,
+  through RoboLab's own registration for them, and RoboLab solves them for the joints.
 * **It serves practice layouts or the scored ones.** `--init-pose-noise X [YAW_DEG]` moves the
-  objects by up to so much, and is for practice. Without it they stand where the benchmark scores
-  them. Those layouts are flown once, in the official run, so until then nobody leaves it out.
+  objects by up to so much, and is for practice, which flies 0.1. Without it they stand where the
+  benchmark scores them. No LLM sees those layouts before the one scored run, which is declared
+  before it starts and flies each task ten times
+  ([the rules](../../docs/guides/robolab/protocol.md)). So until then nobody leaves the flag out.
 * **It lists the 120 tasks**, one name a line, in the order of RoboLab's own list. That starts
   nothing, and any Python from 3.11 on can do it:
 

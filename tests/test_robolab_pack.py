@@ -18,7 +18,8 @@ import pytest
 pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab.evalrun import engine, pack
-from roboglot_robolab.evalrun.experiment import Experiment
+from roboglot_robolab.evalrun.experiment import Experiment, Refusal, draw
+from roboglot_robolab.evalrun.figures import wilson
 from roboglot_robolab.evalrun.rows import NAME
 
 LLM = "claude-opus-5-6"
@@ -46,6 +47,7 @@ def settings(**changes: Any) -> dict[str, Any]:
         "tasks": TASKS,
         "draw": None,
         "episodes": pack.RUNS,
+        "practice": False,
         "roboglot": {"version": "0.37.0", "commit": ROBOGLOT, "code_sha256": "2" * 64},
         "robolab": {"commit": ROBOLAB},
         "engine": {"command": ["python", "run.py"], "env": {}, "cwd": ""},
@@ -235,6 +237,42 @@ def test_what_an_engine_said_of_itself_counts_as_well(
     assert sorted(checked.practice) == sorted([*size, *words])
 
 
+def test_a_run_that_was_called_practice_stays_it(tmp_path: Path) -> None:
+    assert pack.not_for_the_form(settings(practice=True)) == []
+    flown = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1, practice=True)
+    checked = pack.check(flown.land())
+    assert checked.practice[-1] == "it was called practice as it began, by --practice"
+    assert checked.unfit == []
+
+
+@pytest.mark.parametrize(
+    ("named", "words"),
+    [
+        ("robolab", ""),
+        ("world", "it was flown in the small world of this package and not in RoboLab"),
+        ("another", "it was flown in an engine named 'another' and not in RoboLab"),
+    ],
+)
+def test_only_robolab_leaves_a_folder_for_its_environment(
+    tmp_path: Path, named: str, words: str
+) -> None:
+    """The small world never did, and none of its flights could be packed, not even to look at."""
+    flown = Flown(tmp_path / "run", named=named, tasks=TASKS[:1], episodes=1)
+    experiment = flown.land()
+    (flown.folder(TASKS[0]) / "output" / f"{TASKS[0]}Env").rmdir()
+    checked = pack.check(experiment)
+    if not words:
+        [fault] = checked.faults
+        assert "with its logs and videos, is not there" in fault
+        return
+    assert checked.faults == []
+    assert checked.unfit == [words]
+    with pytest.raises(Refusal, match="may not be sent"):
+        pack.pack(experiment, tmp_path / "out", {})
+    pack.pack(experiment, tmp_path / "out", {}, rehearsal=True)
+    assert "A rehearsal, not to be sent" in (tmp_path / "out" / "form.md").read_text("utf-8")
+
+
 def test_robolabs_commit_may_be_its_engines_word(tmp_path: Path) -> None:
     flown = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1, robolab={"commit": ""})
     assert any(
@@ -243,6 +281,45 @@ def test_robolabs_commit_may_be_its_engines_word(tmp_path: Path) -> None:
     checked = pack.check(flown.land())
     assert not any("RoboLab's commit" in line for line in checked.practice)
     assert checked.unfit == []
+
+
+def test_success_is_told_for_each_group_of_the_tasks_apart(tmp_path: Path) -> None:
+    """The groups are cut as `experiment.draw` drew the practice, whatever order they flew in."""
+    tasks = TASKS[:6]
+    flown = Flown(tmp_path / "run", tasks=tasks, episodes=4)
+    first, second, third = draw(tasks, 7, 3), draw(tasks, 7, 2, 3), draw(tasks, 7, 1, 5)
+    wins = {first[0]: 4, first[2]: 1, second[1]: 2}
+    for task in tasks:
+        for run in range(4):
+            flown.fly(task, run, success=run < wins.get(task, 0))
+    experiment = flown.land()
+
+    numbers = pack.pack(experiment, tmp_path / "out", {}, groups="7:3,2,1")["numbers"]
+    assert (numbers["successes"], numbers["episodes"]) == (7, 24)
+    assert numbers["groups"] == {
+        name: {
+            "tasks": len(members),
+            "names_sha256": pack.names_hash(members),
+            "episodes": 4 * len(members),
+            "successes": successes,
+            "success_rate": successes / (4 * len(members)),
+            "wilson_95": wilson(successes, 4 * len(members)),
+        }
+        for name, members, successes in (
+            ("1 to 3", first, 5),
+            ("4 to 5", second, 2),
+            ("6 to 6", third, 0),
+        )
+    }
+    form = (tmp_path / "out" / "form.md").read_text("utf-8")
+    assert "| 1 to 3 | 3 | 5 of 12, 41.7% | 19.3% to 68.0% |" in form
+    assert "| 6 to 6 | 1 | 0 of 4, 0.0% | 0.0% to 49.0% |" in form
+
+    assert pack.pack(experiment, tmp_path / "whole", {})["numbers"]["groups"] == {}
+    assert "| 1 to 3 |" not in (tmp_path / "whole" / "form.md").read_text("utf-8")
+    with pytest.raises(Refusal, match="each of its tasks has to be in one of them"):
+        pack.pack(experiment, tmp_path / "nowhere", {}, groups="7:3,2")
+    assert not (tmp_path / "nowhere").exists()
 
 
 def test_practice_is_packed_and_says_what_it_is(tmp_path: Path) -> None:

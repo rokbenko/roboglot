@@ -26,7 +26,7 @@ The pictures are taken from other sides, so do not judge a place or a direction 
 
 # When a move ends short
 
-Either something was in the way, or the arm had folded as far as it goes: where a joint is at its limit, the answer says so. Look, and work out which it was. Then change one thing for a reason: the height, the side, the angle or the way there. The same call gives the same result. A move that is refused has cost nothing, and its answer says what would work instead.
+Something stopped it: at a fingertip, a side of the hand or the palm, or at what it holds. Look, and work out what it was. Then change one thing for a reason: the height, the side, the angle or the way there. The same call gives the same result. A move that is refused has cost nothing, and its answer says what goes instead.
 
 # The end
 

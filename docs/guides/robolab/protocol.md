@@ -13,6 +13,10 @@ what changed in it since.
   out of the prompt and the tools
   ([`tests/test_robolab_task_words.py`](../../../tests/test_robolab_task_words.py)). So a task that
   is "held out" below is one that no pilot of ours has flown, and not one that nobody has seen.
+- **The authors have read what other entries published,** the records of their episodes over the
+  whole benchmark among it, for how the simulated hand behaves when it closes, holds and lets go.
+  Only what holds for any object was taken from there, and the log below names each change that came
+  of it.
 
 ## Three groups, drawn by a seed
 
