@@ -45,9 +45,18 @@ from roboglot_robolab import (
     robolab_verbs,
 )
 from roboglot_robolab import transport as end
-from roboglot_robolab.farend import kinematics, play, server
+from roboglot_robolab.farend import kinematics, play, server, tabletop
 from roboglot_robolab.farend import wirecodec as wire
-from roboglot_robolab.farend.geometry import Window, multiply, segment, slerp, turned
+from roboglot_robolab.farend.geometry import (
+    Window,
+    base_for_point,
+    multiply,
+    pad_forward,
+    point_ahead,
+    segment,
+    slerp,
+    turned,
+)
 from roboglot_robolab.mock import FakeWorld
 from roboglot_robolab.transport import (
     CLOSE_UP,
@@ -168,6 +177,21 @@ class Trailing(Arm):
             at, turn = self.tool[:3], self.tool[3:]
             there = np.append(at + share * (row[:3] - at), slerp(turn, row[3:7], share))
         return super().step(np.append(there, row[7]))
+
+
+class Tabletop(Arm):
+    """The arm of the small world the mock runs, begun at these joints. Its drives trail."""
+
+    def __init__(self, q: np.ndarray) -> None:
+        super().__init__("joint")
+        self.world = play.World(next(iter(tabletop.TASKS)), action_space="joint")
+        self.q, self.tool = q.copy(), kinematics.forward(q)
+        self.world.q, self.world.tool = self.q, self.tool
+
+    def step(self, row: np.ndarray) -> np.ndarray:
+        now = self.world.step(row)
+        self.steps, self.q, self.tool, self.gripper = now.steps, now.q, now.tool, now.gripper
+        return self.state().row()
 
 
 class Far:
@@ -339,10 +363,11 @@ async def flown(
             await arm.close()
 
 
-def pose(tool: Any = ASIDE, *, steps: Any = 5, closed: Any = False, joints: Any = None) -> Intent:
+def pose(tool: Any = ASIDE, *, steps: Any = 5, closed: Any = False, **along: Any) -> Intent:
+    """`along` is what may come with it, `joints` or `speeds`: arrays, or None for none."""
     said = {"tool": [float(v) for v in tool], "closed": closed, "steps": steps}
-    along = {} if joints is None else {"joints": np.asarray(joints).tolist()}
-    return Intent(kind="pose", params={**said, **along})
+    given = {name: np.asarray(v).tolist() for name, v in along.items() if v is not None}
+    return Intent(kind="pose", params={**said, **given})
 
 
 def jaws(*, opened: bool, steps: int = 4) -> Intent:
@@ -442,6 +467,7 @@ async def test_connecting_is_a_hello_and_one_reading_and_moves_nothing() -> None
             "gripper": 0.0,
             "q": START_Q.tolist(),
             "q_sent": None,
+            "lead_s": 0.2,
             "time_limit_s": 60.0,
             "seconds_left": 60.0,
             "step_s": STEP_S,
@@ -943,12 +969,142 @@ async def test_in_joints_a_move_may_bring_its_own_and_the_next_goes_on_from_them
         assert far.acts[2][:, :7] == pytest.approx(solved(segment(ASIDE, HOME, 12), given[-1]))
 
 
+def speeds_on(joints: np.ndarray, start: np.ndarray) -> np.ndarray:
+    """How fast each joint turns at every row, by the ways into it and out of it, and not at
+    all at the last."""
+    ways = np.diff(joints, axis=0, prepend=start[None]) / STEP_S
+    return np.vstack(((ways[:-1] + ways[1:]) / 2, np.zeros((1, 7))))
+
+
+async def test_joints_are_sent_ahead_by_what_they_trail_and_the_line_stays_the_line() -> None:
+    """What is held next, and what the next move starts from, is the line and not the lead. A
+    speed at the last row is sent as it came: only the verb knows that the arm rests there."""
+    given = solved(segment(HOME, ASIDE, 12), START_Q)
+    speeds = speeds_on(given, START_Q)
+    speeds[-1] = 0.1
+    async with flown() as (far, arm):
+        assert (await arm.send_intent(pose(steps=12, joints=given, speeds=speeds))).accepted
+        assert far.acts[0][:, :7] == pytest.approx(given + 0.2 * speeds)
+        extras = await read(arm)
+        assert extras["commanded"] == pytest.approx(ASIDE.tolist())
+        assert extras["q_sent"] == pytest.approx(given[-1].tolist())
+        await arm.sleep(STEP_S)
+        assert far.acts[1][0, :7] == pytest.approx(given[-1])
+        await arm.send_intent(pose(HOME, steps=12))
+        assert far.acts[2][:, :7] == pytest.approx(solved(segment(ASIDE, HOME, 12), given[-1]))
+
+
+@pytest.mark.parametrize(
+    "wrong", ["no number", "too fast", "too few", "no rows", "no joints", "joints that do not fit"]
+)
+async def test_speeds_that_are_of_no_use_are_left_out(wrong: str) -> None:
+    """And the arm goes where it was sent without them."""
+    line = solved(segment(HOME, ASIDE, 12), START_Q)
+    joints: np.ndarray | None = line
+    speeds = np.zeros((12, 7))
+    if wrong == "no number":
+        speeds[3, 2] = math.nan
+    elif wrong == "too fast":
+        speeds[3] = -1.001 * kinematics.SPEED_RAD_S
+    elif wrong == "too few":
+        speeds = speeds[1:] + 0.1
+    elif wrong == "no rows":
+        speeds = np.array("fast")
+    else:  # they are of no line that is solved here
+        joints = None if wrong == "no joints" else line + 0.3 * SIDEWAYS
+        speeds = speeds + 0.1
+    async with flown() as (far, arm):
+        assert (await arm.send_intent(pose(steps=12, joints=joints, speeds=speeds))).accepted
+        assert far.acts[0][:, :7] == pytest.approx(line)
+
+
+async def test_no_joint_is_sent_past_its_limit_and_no_move_refused_for_the_lead() -> None:
+    low, high = kinematics.LIMITS_RAD.T
+    start = np.array([*START_Q[:6], 2.35])
+    given = np.tile(start, (5, 1))
+    given[:, 6] = np.linspace(2.45, 2.85, 5)
+    speeds = speeds_on(given, start)
+    assert (given + 0.2 * speeds)[:, 6].max() > high[6] + 0.03
+    far = Far()
+    far.arm = Tabletop(start)
+    async with flown(far) as (_, arm):
+        end = kinematics.forward(given[-1])
+        assert (await arm.send_intent(pose(end, joints=given, speeds=speeds))).accepted
+        [rows] = far.acts
+        assert rows[:, :7] == pytest.approx(np.clip(given + 0.2 * speeds, low, high))
+        await arm.sleep(1.0)
+        extras = await read(arm)
+        assert extras["q"] == pytest.approx(given[-1].tolist(), abs=2e-3)
+        assert extras["q_sent"] == pytest.approx(given[-1].tolist())
+
+
+AHEAD_M = pad_forward(0.0)
+
+
+async def flown_along(start: np.ndarray, poses: np.ndarray, *, led: bool) -> np.ndarray:
+    """Fly a line of poses in the small world, three steps at a time, and hold its end for a
+    second: the tool's pose after each step."""
+    line = solved(poses, start)
+    speeds = speeds_on(line, start)
+    far = Far()
+    far.arm = Tabletop(start)
+    read_: list[np.ndarray] = []
+    async with flown(far) as (_, arm):
+        for i in range(0, len(poses), 3):
+            now = slice(i, i + 3)
+            along = {"joints": line[now], "speeds": speeds[now] if led else None}
+            sent = pose(poses[now][-1], steps=len(poses[now]), **along)
+            assert (await arm.send_intent(sent)).accepted
+            assert arm.last_trace is not None
+            read_.append(arm.last_trace)
+        lead = 0.2 * speeds if led else 0.0
+        assert np.concatenate(far.acts)[:, :7] == pytest.approx(line + lead)
+        await arm.sleep(1.0)
+        assert arm.last_trace is not None
+        read_.append(arm.last_trace)
+    return np.concatenate(read_)[:, 2:9]
+
+
+async def test_a_tilt_on_the_spot_swings_less_when_the_joints_are_sent_ahead() -> None:
+    out = solved(segment(HOME, off(x=0.24, z=-0.16), 30), START_Q)[-1]
+    here = kinematics.forward(out)
+    point, turn = point_ahead(here, AHEAD_M), multiply(here[3:], turned([0.0, 0.0, 1.0], 0.9))
+    ways = [slerp(here[3:], turn, i / 12) for i in range(1, 13)]
+    poses = np.array([base_for_point(point, way, AHEAD_M) for way in ways])
+
+    async def swing(*, led: bool) -> float:
+        tools = await flown_along(out, poses, led=led)
+        off_it = [math.dist(point_ahead(tool, AHEAD_M), point) for tool in tools]
+        assert off_it[-1] < 1e-3
+        return max(off_it)
+
+    without, with_them = await swing(led=False), await swing(led=True)
+    assert without > 0.005 and with_them < 0.0015, (without, with_them)
+
+
+async def test_a_move_whose_joints_are_sent_ahead_ends_sooner_and_never_past_its_end() -> None:
+    poses = segment(HOME, off(x=0.15, y=0.13), 12)
+    way = poses[-1, :3] - HOME[:3]
+    long = float(np.linalg.norm(way))
+
+    async def left(*, led: bool) -> np.ndarray:
+        tools = await flown_along(START_Q, poses, led=led)
+        return long - (tools[:, :3] - HOME[:3]) @ way / long
+
+    without, with_them = await left(led=False), await left(led=True)
+    assert with_them.min() > -1e-4
+    assert int(np.argmax(with_them < 0.004)) + 4 <= int(np.argmax(without < 0.004))
+
+
 async def test_joints_are_left_out_where_the_simulator_solves_for_itself() -> None:
     async with flown(Far(space="abs_ik")) as (far, arm):
         given = np.tile(START_Q, (3, 1))
-        assert (await arm.send_intent(pose(ASIDE, steps=3, joints=given))).accepted
+        along = pose(ASIDE, steps=3, joints=given, speeds=0.1 + 0.0 * given)
+        assert (await arm.send_intent(along)).accepted
         assert far.acts[0][:, :7] == pytest.approx(segment(HOME, ASIDE, 3))
-        assert (await read(arm))["q_sent"] is None, "since none ever was"
+        extras = await read(arm)
+        assert extras["q_sent"] is None, "since none ever was"
+        assert extras["lead_s"] == 0.0
 
 
 def unfit(fault: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
