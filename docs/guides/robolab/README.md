@@ -56,9 +56,9 @@ The arm has nine verbs, which the pilot calls through the MCP server's `robot_ru
 
 | Verb | What it does | Moves the arm |
 |---|---|---|
-| `observe` | a picture from every camera, and the simulated seconds left | no |
+| `observe` | a picture from every camera, or a sentence where nothing has moved since the last, and the simulated seconds left | no |
 | `locate` | turns pixels of a camera into points in the robot's frame, from that camera's depth | no |
-| `zoom` | sets a close-up that the next `observe` adds as one more picture | no |
+| `zoom` | sets a close-up that the next `observe` brings, that one alone | no |
 | `report_state` | where the gripper's tip is and how it is turned, and what the gripper reads | no |
 | `move_tool` | one move of the tip, in a straight line, to a pose the pilot chose | yes |
 | `move_tool_path` | up to six such poses in turn, opening or closing the gripper on arrival | yes |

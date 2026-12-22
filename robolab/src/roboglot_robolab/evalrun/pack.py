@@ -938,6 +938,18 @@ def _most_held_up() -> str:
     return f"{kinematics.LOAD_MAX_N / 10:.0f} kg"
 
 
+def _slides() -> str:
+    """The one number in an answer that nobody measured in the episode."""
+    from roboglot_robolab import verbs
+
+    return (
+        "how fast a thing of that weight slides out of this hand while it moves, but for a hand "
+        "that leans over one finger. That rate is reckoned and not measured: we fitted it to "
+        f"episodes another entry has published, {1000 * verbs.SLIDE_M_S_N:g} mm a second for each "
+        f"newton over {verbs.SLIDE_FROM_N:g}."
+    )
+
+
 HOME = (
     "One way is not a straight line, and it is our code's: to the pose the arm started at, where "
     "no straight line leads there, every joint turns back to where it began."
@@ -951,8 +963,8 @@ def _whats_new(by_joints: bool) -> str:
     stops, passes, hangs = _arrivals()
     arrived = (
         f"within {stops} where the arm stops, and within {passes} at a waypoint it only passes. "
-        f"The arm makes up for the weight of what the hand holds, up to {_most_held_up()}, and the "
-        "answer says about how much that is."
+        f"The arm makes up for the weight of what the hand holds, up to {_most_held_up()}. The "
+        f"answer says about how much that is, and {_slides()}"
         if by_joints
         else f"within {stops} where the arm stops, within {passes} at a waypoint it only passes, "
         f"and within {hangs} where nothing but the weight in the hand bends the arm off its "
@@ -967,8 +979,8 @@ def _whats_new(by_joints: bool) -> str:
         f"{count} verbs on RoboLab's arm, and none of them picks an object, a grasp or a "
         "place.\n\n"
         "Looking: pixels the LLM picks become 3D points by that camera's own depth. A pixel on an "
-        "edge is reported as one, with the nearest pixel that is clear of it. A pixel can be "
-        "picked in a close-up as well as in the whole picture.\n\n"
+        "edge is reported as one, with the last pixel of the nearer side and the point that lies "
+        "there. A pixel can be picked in a close-up as well as in the whole picture.\n\n"
         "Moving: one straight move of the gripper's tool point to a pose the LLM gave, or up to "
         f"{waypoints} in a row with the gripper opened or closed on arrival. A move counts as "
         f"reached by measurement alone: {arrived} One that is not reached is answered with how far "
@@ -1100,7 +1112,8 @@ def _context(
 
     stops, _passes, hangs = _arrivals()
     arrived = (
-        f"within {stops}; about how much the hand carries"
+        f"within {stops}; about how much the hand carries, and how fast that slides out in "
+        "motion, reckoned and not measured"
         if _by_joints(frozen)
         else f"within {stops}, or within {hangs} where only the weight in the hand bends the arm, "
         "and by how much it then does"
@@ -1116,7 +1129,8 @@ def _context(
     return (
         "One session flies one episode. It starts with one fixed system prompt, the tools and the "
         "task's instruction, and knows of no other episode.\n\n"
-        "Observation history: pictures come only when the LLM asks for them, from "
+        "Observation history: pictures come only when the LLM asks for them, and words in their "
+        "place where nothing has moved since it last looked. They come from "
         f"{pictures}, with close-ups cut from them where it asks for one, and are sent as "
         f"{picture_format_of(RoboLabTransport).upper()}. With each come the pixel where the tool "
         "point is and which way x and y run there, by the camera's calibration, and the path of "

@@ -609,7 +609,10 @@ def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> 
         "up to twelve at a time",
         "within 5 mm and 3 degrees where the arm stops",
         "within 2 cm and 10 degrees at a waypoint it only passes",
-        "makes up for the weight of what the hand holds, up to 3 kg, and the answer says about",
+        "makes up for the weight of what the hand holds, up to 3 kg. The answer says about how",
+        "That rate is reckoned and not measured: we fitted it to episodes another entry has "
+        "published, 2.1 mm a second for each newton over 2.45.",
+        "with the last pixel of the nearer side and the point that lies there",
     ):
         assert words in said
     said = scored.told["answers"]["lm_action_gen_name"]
@@ -623,7 +626,12 @@ def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> 
     ):
         assert words in said
     said = scored.told["answers"]["lm_context"]
-    assert "within 5 mm and 3 degrees; about how much the hand carries; how far short" in said
+    for words in (
+        "within 5 mm and 3 degrees; about how much the hand carries, and how fast that slides out "
+        "in motion, reckoned and not measured; how far short",
+        "and words in their place where nothing has moved since it last looked",
+    ):
+        assert words in said
 
 
 def test_a_move_is_what_one_decision_brings_about() -> None:
