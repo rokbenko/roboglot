@@ -1850,7 +1850,7 @@ def build_team_server(
 
     @mcp.tool(
         description="The observe verb on one robot, through its executor: the camera frame "
-        "as a PNG plus a detection summary, then a log block of what happened.",
+        "as a picture plus a detection summary, then a log block of what happened.",
         structured_output=False,
     )
     async def robot_observe(robot: str | None = None) -> list[str | Image]:
