@@ -79,6 +79,7 @@ it. How a pilot did there is not a result on RoboLab, and is given as none.
 | 22 December 2026 | In our own program, in 30 of 76 flights: moves were refused, 12 of the 76 for lying past the arm's reach and 27 with the hand nearly level | The card of `move_tool` says how far the arm reaches, and that a nearly level hand has to face 40 to 90 degrees off the line from the base | `158e43e7` |
 | 22 December 2026 | In our own program, three times: the hand was told to close, stood as wide as open and was called empty, and held something as wide as itself | The answer names that among what may keep the fingers open, and asks for a look after a lift of 2 cm | `158e43e7` |
 | 22 December 2026 | In our own program: 118 of 1,889 pictures were the same again with nothing moved in between, 112 of 280 calls of `zoom` only ended a close-up, and a path that began with a grip on the spot was refused in 4 of 63 flights | A look with nothing moved since the last answers in words, a close-up comes with one look, and a waypoint may hold a grip alone | `70218d34` |
+| 22 December 2026 | In our own program: 11 of 142 moves that ended short were stopped by the arm behind the hand, and in 7 of the 11 the forearm hung lower than the point the pilot steers by, which no picture shows it | The card of `move_tool` says how low the forearm can hang behind a level hand, and from which pitch on it does not | `fbb9dfc5` |
 
 No practice flight has been flown on RoboLab's simulator yet.
 
