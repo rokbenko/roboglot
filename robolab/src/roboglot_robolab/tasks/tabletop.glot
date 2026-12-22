@@ -22,11 +22,10 @@ budgets:
   max_minutes: 60
   max_llm_calls: 2000
 success:
-  - A tool says that the episode is over.
+  - Every part of what the first message asks for holds in a fresh picture.
 learned_verbs: []
 ---
 
 # Task
 
-Do what the first message of this session says, with the arm in front of you. The simulator
-decides when it is done, and ends the episode by itself.
+Do what the first message of this session says, with the arm in front of you.
