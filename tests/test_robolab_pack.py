@@ -21,9 +21,10 @@ pytest.importorskip("roboglot_robolab")
 
 import roboglot_robolab
 from roboglot_robolab import verbs
-from roboglot_robolab.evalrun import engine, far, pack
+from roboglot_robolab.evalrun import engine, far, pack, pilot
 from roboglot_robolab.evalrun.experiment import Experiment, Refusal, draw, text_hash
 from roboglot_robolab.evalrun.figures import wilson
+from roboglot_robolab.evalrun.ledger import HOW
 from roboglot_robolab.evalrun.pilot import ROBOT_TOOLS
 from roboglot_robolab.evalrun.rows import NAME
 
@@ -590,10 +591,13 @@ def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> 
     ):
         assert words in said
     said = scored.told["answers"]["lm_action_gen_name"]
-    assert verbs.MoveToolParams.model_fields["speed"].default == 0.5
+    # a default that is no number depends on something, and the form has to say on what
+    default = verbs.MoveToolParams.model_fields["speed"].default
+    assert ("with something in the hand" in said) == (default is None)
     for words in (
-        "a speed, which is 0.5 m/s where it gives none",
+        "a speed, which is 0.5 m/s",
         "with how far short it stopped, and the arm holds there",
+        'Of a path of several moves its tool says: "It ends at the first waypoint not reached',
         "until the fingers have stopped, 2 s at most",
     ):
         assert words in said
@@ -817,13 +821,9 @@ def test_what_went_wrong_is_told_in_sentences(tmp_path: Path) -> None:
     told = pack.pack(flown.land(), tmp_path / "out", {})
     said = told_of(told, "How the episodes ended.")
     assert "In 4 of 7 episodes it did so while the session still ran. " in said
-    for one in (
-        "Once the pilot ended its session with the episode still running.",
-        "Once the session passed its limit of wall time.",
-        "Once the simulator ended or hung with it in the air.",
-    ):
-        assert one in said
-    assert "1 of 7 sessions met that limit" in told_of(told, "Time.")
+    for how in ("pilot_done", "out_of_time", "engine_died"):
+        assert f" Once {HOW[how]}." in said
+    assert told_of(told, "Time.").endswith(" 1 of 7 sessions used them up.")
     assert (
         "1 episode of these had ended when the simulator failed, before it wrote the row, and "
         "1 episode had been cut off in the air."
@@ -1072,8 +1072,9 @@ def test_the_scored_run_is_called_nothing_else(scored: SimpleNamespace) -> None:
 
 
 def test_what_the_runner_says_to_a_pilot_that_stops_too_early_is_told_word_for_word(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(pilot, "SENT_IN_A_ROW", 3, raising=False)
     words = "It still runs, N s are left. Go on."
     flown = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=4, session={"send_on": words})
     flown.fly(TASKS[0], 0, sent_on=2)
@@ -1082,7 +1083,10 @@ def test_what_the_runner_says_to_a_pilot_that_stops_too_early_is_told_word_for_w
     told = pack.pack(flown.land(), tmp_path / "out", {})
     said = told["answers"]["lm_harness_name"]
     assert 'It is the same for every task and every episode: "It still runs, N s are left.' in said
-    assert said.endswith("The simulated seconds left are the only thing in it that changes.")
+    assert said.endswith(
+        "The simulated seconds left are the only thing in it that changes. After three times in a "
+        "row without a move the session ends."
+    )
     said = told_of(told, "Turns that ended too early.")
     assert words in said
     assert said.endswith(
@@ -1120,3 +1124,11 @@ def test_a_joint_that_is_sent_ahead_of_the_line_is_told_where_the_verbs_have_it_
         "make it trail: by its speed there times 0.2 s, and never past its limits."
     )
     assert (words in said) == told
+
+
+def test_how_fast_a_move_goes_that_was_given_no_speed(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delattr(verbs, "HOLDING_M_S", raising=False)
+    assert pack._how_it_moves(True).count("a speed, which is 0.5 m/s where it gives none,") == 1
+    monkeypatch.setattr(verbs, "HOLDING_M_S", 0.3, raising=False)
+    words = "a speed, which is 0.5 m/s, or 0.3 with something in the hand, where it gives none, and"
+    assert words in pack._how_it_moves(True)

@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
-from . import timing
+from . import pilot, timing
 from .engine import UNKNOWN, differ, world
 from .experiment import CHANGES, Code, Experiment, Refusal, groups_of, same_commit, text_hash
 from .far import NOT_THE_PILOT, read_log
@@ -1006,10 +1006,12 @@ def _sent_on(frozen: Mapping[str, Any]) -> str:
     words = frozen["session"].get("send_on")
     if not words:
         return ""
+    most = getattr(pilot, "SENT_IN_A_ROW", 0)
+    ends = f" After {_word(most)} times in a row without a move the session ends." if most else ""
     return (
         " A session whose LLM ends its turn while the episode still runs is told one sentence and "
         f'goes on. It is the same for every task and every episode: "{words}" The simulated '
-        "seconds left are the only thing in it that changes."
+        f"seconds left are the only thing in it that changes.{ends}"
     )
 
 
@@ -1038,6 +1040,24 @@ def _led() -> str:
     )
 
 
+def _where_none_is_given() -> str:
+    """How fast a move goes that the LLM gave no speed."""
+    from roboglot_robolab import verbs
+
+    holding = getattr(verbs, "HOLDING_M_S", None)
+    slower = f", or {holding:g} with something in the hand," if holding else ""
+    return f"{verbs.SPEED_M_S:g} m/s{slower} where it gives none"
+
+
+def _path_ends() -> str:
+    """When a path of several moves ends before its last, in the words that its tool has for the
+    LLM."""
+    from roboglot_robolab import verbs
+
+    said = re.search(r"\bIt ends at [^.]+\.", verbs.MOVE_TOOL_PATH)
+    return f' Of a path of several moves its tool says: "{said.group()}"' if said else ""
+
+
 def _how_it_moves(by_joints: bool) -> str:
     """From the LLM's words to the arm, with everything that stands between them. It is one
     paragraph, since the form has a single line for it."""
@@ -1059,18 +1079,19 @@ def _how_it_moves(by_joints: bool) -> str:
     )
     return (
         "The LLM itself. Each call carries the targets it chose: an absolute position and angles "
-        f"of the gripper's tool point, a speed, which is {verbs.SPEED_M_S:g} m/s where it gives "
-        f"none, and open or close, one to {_word(verbs.MAX_WAYPOINTS)} of them. Our code lays the "
-        f"straight line to each out in control steps{follow} No tool picks an object, a grasp or a "
-        "place. There is no planner, nothing avoids an obstacle, and nothing changes the pose that "
-        f"was asked for. A line that the arm cannot follow, by {by}, is refused before anything "
-        f"moves.{slower} The refusal says what would go instead, where something was found that "
-        "does: the hand turned otherwise, a place near it, or the way by the pose the arm started "
-        "at. Each of these went through the same check, and the LLM may ask for one or not. "
+        f"of the gripper's tool point, a speed, which is {_where_none_is_given()}, and open or "
+        f"close, one to {_word(verbs.MAX_WAYPOINTS)} of them. Our code lays the straight line to "
+        f"each out in control steps{follow} No tool picks an object, a grasp or a place. There is "
+        "no planner, nothing avoids an obstacle, and nothing changes the pose that was asked for. "
+        f"A line that the arm cannot follow, by {by}, is refused before anything moves.{slower} "
+        "The refusal says what would go instead, where something was found that does: the hand "
+        "turned otherwise, a place near it, or the way by the pose the arm started at. Each of "
+        "these went through the same check, and the LLM may ask for one or not. "
         f"{HOME} A move ends early where the arm stops making progress. It is reported as not "
-        "reached, with how far short it stopped, and the arm holds there. Opening and closing hold "
-        f"the arm where it is until the fingers have stopped, {verbs.GRIP_MAX_S:g} s at most. "
-        "Nothing retries, and the next move starts from where the arm measurably stands."
+        f"reached, with how far short it stopped, and the arm holds there.{_path_ends()} Opening "
+        "and closing hold the arm where it is until the fingers have stopped, "
+        f"{verbs.GRIP_MAX_S:g} s at most. Nothing retries, and the next move starts from where the "
+        "arm measurably stands."
     )
 
 
@@ -1531,9 +1552,9 @@ def _how_it_went(frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]])
         f"In {first} of {total} it did so while the session still ran."
         + "".join(f" {_times(n)} {HOW.get(how, how)}." for how, n in hows.most_common())
         + " Whichever ended first, an episode counts as RoboLab's row says.",
-        f"Time. A session may take {frozen['session_minutes']:g} minutes of wall time, its waits "
-        f"for the service left out. {hows['out_of_time']} of {many(len(flights), 'session')} met "
-        "that limit.",
+        f"Time. A session has {frozen['session_minutes']:g} minutes for its episode, and its waits "
+        f"for the service are not counted in them. {hows['out_of_time']} of "
+        f"{many(len(flights), 'session')} used them up.",
         *_stopped_early(frozen, whole),
         "Second starts. RoboLab begins a run again whose row it never wrote. "
         + (
