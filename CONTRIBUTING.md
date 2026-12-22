@@ -184,7 +184,7 @@ The core holds nothing that is one robot's, and each robot is a package of its o
 | `adapters/<name>/` | one robot, one distribution: `pyproject.toml`, `README.md`, and the code in `src/roboglot_<name>/` |
 | `caap/` | `roboglot-caap`, Python programs that drive the SO-101 arm through Roboglot's real backend, with CaaP's skills, planner and sandbox, and a dry run before the arm: `pyproject.toml`, `README.md`, and the code in `src/roboglot_caap/`. It is no adapter. The core imports it only inside the commands of `roboglot caap`, and `roboglot-lerobot` only to serve programs, with `roboglot policy serve --policy program:PATH`. `results/` and `policies/` are CaaP 0.1's evidence, kept byte for byte as CaaP measured it: never edit them |
 | `robolab/` | `roboglot-robolab`, the simulated DROID Franka of NVIDIA's RoboLab-120 as a robot that Claude Code flies through Roboglot's MCP server, and the runner that flies the benchmark on it: `pyproject.toml`, `README.md`, and the code in `src/roboglot_robolab/`. It is found by its entry point, and no module of the core names it. `farend/` runs inside a simulator's process as well, on its Python 3.11 with numpy alone, so it imports nothing of Roboglot, and CI's `farend` job runs its tests on exactly that |
-| `bridge/<name>/` | the daemons that run across the network from Roboglot and never import it: on the robot itself (`open_duck`, `alohamini`, `toddlerbot`), and on an NVIDIA Jetson that `--host` names (`jetson`) |
+| `bridge/<name>/` | the code that runs across the network from Roboglot and never imports it: the daemons on the robot itself (`open_duck`, `alohamini`, `toddlerbot`), the one on an NVIDIA Jetson that `--host` names (`jetson`), and RoboLab's own evaluation with Roboglot's far end in it (`robolab`) |
 | `roboglot/onboard/`, `roboglot/boards/`, `roboglot/radio/` | Robot Passport on a robot's own computer, the one part of Roboglot that runs there: `roboglot onboard`, its robot file, keys, service and wizard, the boards it runs on (a Jetson, and `sim` for a laptop and the tests), and Bluetooth LE with the simulated air two robots on one computer share. The protocol itself is `roboglot/passport/`, which imports nothing else from Roboglot |
 | `roboglot/host.py` | the laptop half of the Jetson daemon's protocol: what `--host` accepts, which board a run uses, and the one client every request to it goes through. The board's camera joins a body in `roboglot/adapters/host_camera.py`, and its detector is `roboglot/perception/host.py` |
 | `tasks/`, `docs/`, `tests/`, `scripts/` | the starter task files, the documentation, the whole suite, and `set_version.py` beside the `*_docs.py` scripts |
@@ -245,14 +245,17 @@ passes.
 
 ### Touching anything under `bridge/`?
 
-That is the code that runs on a robot, or on the board `--host` names, and there are four lots
-of it now (`open_duck/`, `alohamini/`, `toddlerbot/`, `jetson/`). It plays by
-different rules:
+That is the code that runs on a robot, on the board `--host` names or inside RoboLab's
+simulator, and there are five lots of it now (`open_duck/`, `alohamini/`, `toddlerbot/`,
+`jetson/`, `robolab/`). It plays by different rules:
 
-- It must never import `roboglot`, whose dependencies do not belong on a 512 MB Raspberry Pi.
+- It must never import `roboglot`, whose dependencies do not belong on a 512 MB Raspberry Pi,
+  and whose Python is newer than the simulator's.
 - It ships in the sdist and never in the wheel.
 - It stays testable with no hardware, through a fake mode of its own and a pure core the tests
-  drive directly.
+  drive directly. `bridge/robolab/` has no fake mode: `tests/test_robolab_bridge.py` holds it to
+  stand-ins for RoboLab, and with `ROBOLAB_SRC` naming a checkout of RoboLab it holds those to
+  its source.
 
 The ToddlerBot daemon carries the most of its own safety machinery, because it owns that
 robot's control loop rather than feeding one.
