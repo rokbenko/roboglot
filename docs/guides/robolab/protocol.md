@@ -59,7 +59,7 @@ an order that the seed 20261222 alone decides, and takes them from the front:
 | 22 December 2026 | Read in others' episodes: a grip tried again a centimetre or two from where it missed held in one case of four | The prompt says to find the cause first, and to change a grip that failed by centimetres | `693851dc` |
 | 22 December 2026 | Read in others' episodes: grips that had held were lost in 12 of 357 moves at 0.2 to 0.3 m/s and in 7 of 59 at 0.3 to 0.4 | A move that is given no speed goes at 0.3 m/s with something in the hand, and at 0.5 without | `942f708a` |
 | 22 December 2026 | Read in others' episodes: a hand that looked closed on something was empty once the arm had moved, and the rest of the plan was flown with it | A path of several waypoints ends at the first one where what the hand held is gone, and says so | `942f708a` |
-| 22 December 2026 | Read in others' episodes: in 29 of 181 failures the pilot had stopped by itself, half of them before 36% of the time was used | A session whose LLM ends its turn while the episode still runs is told so, in one sentence that is the same for every task, and goes on | `daeca686` |
+| 22 December 2026 | Read in others' episodes: in 29 of 181 failures the pilot had stopped by itself, half of them before 36% of the time was used | A session whose LLM ends its turn while the episode still runs is told so, in one message that is the same for every task, and goes on | `daeca686` |
 
 No practice flight has been flown on RoboLab's simulator yet.
 
