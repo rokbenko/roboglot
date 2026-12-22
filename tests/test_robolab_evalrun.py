@@ -862,6 +862,19 @@ def test_a_first_decision_that_was_broken_off_is_not_timed_by_its_second_half() 
     assert found.later == pytest.approx([30.0])
 
 
+def test_a_wait_of_the_same_tick_as_a_move_is_in_the_next_decision() -> None:
+    """Windows' clock stood still for 16 ms under Python 3.12, so a quick move and the wait after it
+    were written with one time, and the wait's was rounded."""
+    log = [
+        {"kind": "begin", "episode": 1, "wall": 0.0},
+        log_row("act", 35.0004, 9.0, seated_s=9.0),
+        log_row("act", 36.0, 0.9),
+        log_row("act", 40.0, 3.0),
+    ]
+    found = timing.decisions(log, 1, [(round(35.0004, 3), 35.4)])
+    assert (found.first, found.later, found.left_out) == (9.0, [3.0], 1)
+
+
 def test_the_form_is_told_the_percentiles_of_the_episodes_means(
     sims: Callable[..., Sim],
 ) -> None:
