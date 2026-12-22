@@ -32,7 +32,7 @@ import time
 import traceback
 import uuid
 from collections import Counter, deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from itertools import takewhile
 from pathlib import Path
@@ -41,7 +41,7 @@ from typing import Any, NoReturn, Protocol
 from roboglot_robolab.farend.wirecodec import Refused, Status
 
 from .engine import UNKNOWN, Engine, EngineFailed, differ
-from .experiment import Experiment, Refusal
+from .experiment import CHANGES, Experiment, Refusal, same_commit
 from .far import Gone, Line, say_end
 from .figures import in_words, many
 from .keeper import HOLD
@@ -232,6 +232,7 @@ class Runner:
         self._queue: deque[str] = deque()
         self._outcomes: list[Outcome] = []
         self._braked = False
+        self._warned: set[str] = set()
 
     # ── the run ──────────────────────────────────────────────────────────────────────────────
 
@@ -346,6 +347,14 @@ class Runner:
         where = "" if slot is None else f"slot {slot}  "
         text = clean(text.encode("utf-8", "backslashreplace"), self._hidden).decode()
         self._out(f"{time.strftime('%H:%M:%S')}  {where}{text}")
+
+    def warn(self, text: str, slot: int) -> None:
+        """Says once what every engine of the run would have said."""
+        with self._lock:
+            if text in self._warned:
+                return
+            self._warned.add(text)
+            self.say(text, slot)
 
     # ── what the slots share ─────────────────────────────────────────────────────────────────
 
@@ -598,6 +607,10 @@ class Slot:
         has = str(versions.get("robolab") or UNKNOWN).partition(" ")[0]
         if asked and has != UNKNOWN and not (has.startswith(asked) or asked.startswith(has)):
             self._wrong(f"the engine flies RoboLab at {has}, and the experiment says {asked}")
+        for doubt in _doubts(versions, str(frozen["roboglot"]["commit"])):
+            if not frozen.get("practice"):
+                self._wrong(f"{doubt}. That can be no entry for the leaderboard's form")
+            self.runner.warn(f"practice, since {doubt}", self.number)
         before = self.runner.ledger.last("engine_ready")
         name = str(said.get("engine") or "")
         if before is not None and (
@@ -817,6 +830,24 @@ def _status(engine: Engine, line: Line) -> Status | None:
         return line.status()
     except Gone:
         return None
+
+
+def _doubts(versions: Mapping[str, Any], commit: str) -> list[str]:
+    """What an engine says of the two checkouts it runs from that no entry for the form could have.
+    `commit` is Roboglot's here. An engine that does not know says nothing against itself."""
+    robolab, roboglot = (
+        str(versions.get(name) or UNKNOWN).replace(" with changes", CHANGES)
+        for name in ("robolab", "roboglot")
+    )
+    found = []
+    if robolab.endswith(CHANGES):
+        found.append(f"the engine's RoboLab is at {robolab}, and no commit has those changes")
+    if not roboglot.startswith(UNKNOWN) and not same_commit(roboglot, commit):
+        found.append(
+            f"the engine has Roboglot at {roboglot}, and this runner is at "
+            f"{commit or 'a commit nobody knows'}"
+        )
+    return found
 
 
 def _went(engine: Engine) -> NoReturn:
