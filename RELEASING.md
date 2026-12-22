@@ -276,7 +276,8 @@ v=0.16.1 last=0.16.0 out="$(mktemp -d)"
      ADR-0037
    - the version in the `policy` line of the two `roboglot policy check` outputs quoted in
      docs/adapters/lerobot/README.md, which a check run on the release has to print
-   - on a minor, the `Version X.Y` line under the README's Status.
+   - on a minor, the `Version X.Y` line under the README's Status, and with it each sentence
+     of the README that says something is in no release yet, once this release has it.
 4. **The changelog.**
    - **The heading.** `## [Unreleased]` becomes `## [X.Y.Z] — YYYY-MM-DD`, dated the day it
      ships, so a release that is held is dated again.

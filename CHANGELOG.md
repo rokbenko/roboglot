@@ -204,6 +204,22 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   `uv.lock` holds 1.33.0 alone, where LeRobot installs, since the 2.7.0 it held on the other
   Pythons left with laya in 0.37.0, and it stays there, as diffusers 0.39.0 keeps the hub below 2.
   CI's policy job, where nothing holds the hub below 2, installs 2.8.0 already.
+- **The README names the three systems that can drive the arm.** System 0 is Code as a Policy, a
+  Python program, System 1 a learned policy such as a VLA, and System 2 the pilot LLM: Kahneman's
+  two systems, and a third that does no thinking while it runs. A new section,
+  [The three systems](README.md#the-three-systems), has them side by side, with what each costs,
+  how a run names it and how far it has got, and the top of the page, Which models work,
+  Architecture, Limitations and the Roadmap point to it. It says what was true before it: only
+  the LLM has driven the real arm, a run holds two of the three at most, and programs are in no
+  release yet, which the Status line now says beside the version. RELEASING.md's step for that
+  line names such sentences, so a release takes them out.
+  [The CaaP roadmap](docs/guides/caap/roadmap.md#three-systems) called the same three levels 1
+  to 3, and calls them systems 0 to 2 now.
+- **The README says Code as a Policy where it said CaaP,** which a newcomer cannot read. Its
+  section is "Code as a Policy: Python programs for the arm" now, at the anchor
+  `#code-as-a-policy-python-programs-for-the-arm`, and the project the programs came from is
+  called that project there. The commands, the package `roboglot-caap` and the pages under
+  `docs/guides/caap/` keep their names.
 
 ### Known limitations
 
