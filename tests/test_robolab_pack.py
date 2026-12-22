@@ -1121,7 +1121,7 @@ def test_a_joint_that_is_sent_ahead_of_the_line_is_told_where_the_verbs_have_it_
     said = answers_of(tmp_path, action_space=space)["lm_action_gen_name"]
     words = (
         "each joint is commanded ahead of it by what RoboLab's own drives, with their damping, "
-        "make it trail: by its speed there times 0.2 s, and never past its limits."
+        "make it trail: by its speed there times 0.17 s, and never past its limits."
     )
     assert (words in said) == told
 

@@ -57,8 +57,8 @@ follow a line, and it flies that line. In `abs_ik` Isaac Lab's solver folds the 
 tool has to work out beforehand what that solver will do, from its source, or the arm can stand in
 the middle of a line so that the rest of it is out of reach.
 
-Each joint is sent the angle of its line plus 0.2 s of its speed, which is what the drives' damping
-makes it trail by. The line itself is what is checked.
+Each joint is sent the angle of its line plus 0.17 s of its speed, which is what the drives' damping
+makes it trail by when a control step ends. The line itself is what is checked.
 
 On 22 December 2026 the same 40 moves to a leaning hand, drawn by a seed, were asked for both ways.
 They were asked of a stand-in for the simulator that moves the arm as Isaac Lab's source says it

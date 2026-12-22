@@ -1035,8 +1035,8 @@ def _led() -> str:
     return (
         " So that the arm itself keeps to the line, each joint is commanded ahead of it by what "
         "RoboLab's own drives, with their damping, make it trail: by its speed there times "
-        f"{kinematics.LAG_S:g} s, and never past its limits. That is reckoned, and nothing that is "
-        "measured goes into it."
+        f"{kinematics.LEAD_S:.2g} s, and never past its limits. That is reckoned, and nothing "
+        "that is measured goes into it."
     )
 
 
