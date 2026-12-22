@@ -3,7 +3,7 @@
 This is the second wow-demo — "I asked Claude to make the robot patrol my desk" — and it
 goes through the *same* `Executor` as `.glot` runs, so allowlists, confirm gates, budgets
 and the heartbeat apply to an interactive session too. Since 0.4 one server can front
-several robots (`--robots duck=microduck:mock,arm=lerobot:mock`): eight `robot_*`
+several robots (`--robots duck=microduck:mock,arm=lerobot:mock`): ten `robot_*`
 tools take a robot name and every robot has its own executor, budget, heartbeat and
 contract. stdout is the wire, and every log line goes to stderr.
 
@@ -30,13 +30,13 @@ import typing
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import anyio
 import yaml
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Image
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from roboglot import __version__
 from roboglot.adapters.base import RestResult, adapter_name, backend_name, go_to_rest_if_any
@@ -91,6 +91,7 @@ from roboglot.verbs.core import WentOut, stop_fate, stop_word
 from roboglot.verbs.places import view_record
 from roboglot.verbs.registry import (
     Verb,
+    VerbNotFound,
     VerbRegistry,
     VerbResult,
     default_registry,
@@ -160,6 +161,7 @@ TOOL_NAMES = (
     "robot_list_verbs",
     "robot_assess_task",
     "robot_run_verb",
+    "robot_run_verbs",
     "robot_observe",
     "robot_say",
     "robot_load_glotfile",
@@ -167,6 +169,24 @@ TOOL_NAMES = (
     "robot_remember",
 )
 """Every tool the server registers, in this order; `docs/guides/mcp.md` must list each one."""
+
+CHAIN_MAX = 12
+"""The most steps one `robot_run_verbs` takes. An LLM writes a chain from what it knows at that
+moment, and each step rests on the ones before it having gone as planned, so a longer plan is two
+chains with a look between them."""
+
+
+class ChainStep(BaseModel):
+    """A verb and its params, as robot_run_verb takes them."""
+
+    # The docstring is the client's, in the tool's schema. A key beside the two is refused and not
+    # dropped: a number written next to `params`, and not in it, would be left out in silence,
+    # and the verb would run on its default.
+    model_config = ConfigDict(extra="forbid")
+
+    verb: str
+    params: dict[str, Any] | None = None
+
 
 INSTRUCTIONS = """You are piloting one robot through Roboglot: {names}, which is {blurb}.
 This body: {datasheet}
@@ -888,7 +908,100 @@ class RobotSession:
             lambda: self._run(name, params),
         )
 
-    async def _run(self, name: str, params: dict[str, Any] | None) -> dict[str, Any]:
+    async def run_chain(self, steps: Sequence[ChainStep]) -> list[dict[str, Any] | str | Image]:
+        """`robot_run_verbs`: several verbs in one call, with one log. The report on the steps, then
+        the pictures where the last of them was an `observe`."""
+        captured: list[CameraFrame] = []
+        report = await self._call(
+            "robot_run_verbs",
+            {"steps": [step.model_dump() for step in steps]},
+            lambda: self._run_chain(steps, captured),
+        )
+        if not (report["ok"] and captured):
+            return [report]
+        return [report, *await self._with_pictures(report["steps"][-1], captured)]
+
+    async def _run_chain(
+        self, steps: Sequence[ChainStep], captured: list[CameraFrame]
+    ) -> dict[str, Any]:
+        """The steps in order, each through the executor as a call of its own, up to the first that
+        does not do what it was asked.
+
+        No step is retried, changed, moved or left out here. The LLM wrote each on the ones before
+        it having gone as planned, and where one did not, the rest was planned for a body that
+        is not where it is."""
+        # A stop asked for from beside the chain is the brake pulled on the whole of it, between two
+        # of its steps too, as it is on a composite's calls (`Executor.context`).
+        stops = self.executor.stops
+        if (refusal := await self._chain_refusal(steps)) is not None:
+            return {"ok": False, "summary": f"nothing was run: {refusal}", "steps": []}
+        ran: list[dict[str, Any]] = []
+        for number, step in enumerate(steps, 1):
+            try:
+                if self.registry.canonical(step.verb) == "observe":
+                    result = await self._look(step.params, captured)
+                else:
+                    result = await self._run(step.verb, step.params, outer_stops=stops)
+            except Exception as e:
+                # An error of a transport's own, out of a read of the body's state. Left to the
+                # SDK, as `robot_run_verb` leaves it, the answer would be the error alone, and
+                # nothing in it would say which steps had moved the body by then.
+                result = _result(VerbResult.fail(f"{type(e).__name__}: {e}"))
+            ran.append(
+                {
+                    "step": number,
+                    "verb": step.verb,
+                    "ok": result["ok"],
+                    "summary": result["summary"],
+                }
+            )
+            if not result["ok"]:
+                break
+        summary = _how_far(ran, len(steps))
+        if self.executor.dry_run:
+            summary = f"[dry-run] {summary}"
+        return {"ok": ran[-1]["ok"], "summary": summary, "steps": ran}
+
+    async def _chain_refusal(self, steps: Sequence[ChainStep]) -> str | None:
+        """Why a chain does not begin, naming the step, or None. Every step is read before the first
+        one runs: a verb this robot has not got, or a number left out, at the end of a chain would
+        otherwise be found with the body half way through it."""
+        for number, step in enumerate(steps, 1):
+            canonical = self.registry.canonical(step.verb)
+            if canonical == "stop":
+                return (
+                    f"step {number} is stop, which would wait in a chain for the steps before it: "
+                    "send it on its own, with robot_run_verb"
+                )
+            if canonical == "observe" and number < len(steps):
+                return (
+                    f"step {number} is observe, which can only be the last step, since its "
+                    "pictures come back with the answer, once the chain has ended"
+                )
+            if not self._fits(step):
+                # Refused by the executor itself, so the words, the gate in the log and the count
+                # `abort_when` keeps of failures are those of any call. It gets no further than
+                # what `_fits` read, so nothing is charged and nothing moves.
+                refused = await self._run(step.verb, step.params)
+                return f"step {number}, {step.verb}, was refused: {refused['summary']}"
+        return None
+
+    def _fits(self, step: ChainStep) -> bool:
+        """Whether the executor would take this step's verb and params, read as its gates read them
+        (`Executor._before_the_question`)."""
+        if not self.executor.is_allowed(step.verb):
+            return False
+        try:
+            self.registry.get(step.verb).params.model_validate(step.params or {})
+        except (VerbNotFound, ValidationError):
+            return False
+        return True
+
+    async def _run(
+        self, name: str, params: dict[str, Any] | None, *, outer_stops: int | None = None
+    ) -> dict[str, Any]:
+        """One verb through the executor, whatever ends it as a result. `outer_stops` is a chain's
+        count of stops, which each of its steps answers to (`_run_chain`)."""
         self.calls += 1
         # `stop` is exempt on purpose, the same way the Executor exempts it. An aborted
         # session is exactly the situation the pilot reaches for the brake in — the heartbeat
@@ -907,7 +1020,9 @@ class RobotSession:
             self._gate(name, "session_aborted", reason)
             return _result(VerbResult.fail(reason))
         try:
-            result = await self.executor.run_verb(name, params or {}, source="mcp")
+            result = await self.executor.run_verb(
+                name, params or {}, source="mcp", outer_stops=outer_stops
+            )
         except VerdictRequired as e:
             result = VerbResult.fail(
                 f"{e}: call robot_assess_task(robot={self.name!r}, verdict=...) first"
@@ -1076,15 +1191,30 @@ class RobotSession:
 
     async def observe(self) -> list[str | Image]:
         """The `observe` verb through the executor, then the frames it captured, then the
-        log as one text block (this tool returns content, not a dict). The frames are this
-        call's own (`_OBSERVED`), whatever another call on this robot captures meanwhile."""
-        self.last_frames = []
+        log as one text block (this tool returns content, not a dict)."""
         captured: list[CameraFrame] = []
+        result = await self._call("robot_observe", {}, lambda: self._look({}, captured))
+        content = await self._with_pictures(result, captured)
+        if result.get("log"):
+            content.append("log:\n" + "\n".join(result["log"]))
+        return content
+
+    async def _look(
+        self, params: dict[str, Any] | None, captured: list[CameraFrame]
+    ) -> dict[str, Any]:
+        """The `observe` verb through the executor, its frames into `captured`: this call's own
+        (`_OBSERVED`), whatever another call on this robot captures meanwhile."""
+        self.last_frames = []
         mine = _OBSERVED.set(captured)
         try:
-            result = await self._call("robot_observe", {}, lambda: self._run("observe", {}))
+            return await self._run("observe", params)
         finally:
             _OBSERVED.reset(mine)
+
+    async def _with_pictures(
+        self, result: Mapping[str, Any], captured: Sequence[CameraFrame]
+    ) -> list[str | Image]:
+        """An `observe` as content: its summary, then what it captured."""
         shape = picture_format_of(self.transport)
         pictures: list[bytes] = []
         if result["ok"] and captured:
@@ -1131,8 +1261,6 @@ class RobotSession:
             for frame, picture in zip(captured, pictures, strict=True):
                 content.append(f"camera {frame.name}:")
                 content.append(Image(data=picture, format=shape))
-        if result.get("log"):
-            content.append("log:\n" + "\n".join(result["log"]))
         return content
 
     async def say(self, text: str) -> dict[str, Any]:
@@ -1279,6 +1407,23 @@ class RobotSession:
 
 def _result(r: VerbResult) -> dict[str, Any]:
     return {"ok": r.ok, "summary": r.summary, "data": r.data}
+
+
+def _how_far(ran: Sequence[Mapping[str, Any]], total: int) -> str:
+    """How far a chain of `total` steps came, in words: `3 of 5 done; 4, move, did not do what was
+    asked: ...; 5 was not tried`."""
+    done = sum(1 for step in ran if step["ok"])
+    said = f"{done} of {total} done"
+    if done == total:
+        return said
+    last = ran[-1]
+    why = str(last["summary"]).rstrip(".")
+    said += f"; {last['step']}, {last['verb']}, did not do what was asked: {why}"
+    if (left := total - len(ran)) == 1:
+        said += f"; {total} was not tried"
+    elif left:
+        said += f"; {len(ran) + 1} to {total} were not tried"
+    return said
 
 
 def _set_going(send: Callable[[], Awaitable[Any]]) -> asyncio.Future[Any]:
@@ -1847,6 +1992,25 @@ def build_team_server(
     ) -> dict[str, Any]:
         session = team.get(robot)
         return await session.run(verb, params) if session else team.unknown(robot)
+
+    @mcp.tool(
+        description="Run several verbs on one robot in one call, in order, for moves you can "
+        f"plan from what you know now. steps is a list of up to {CHAIN_MAX}, each a verb and "
+        "its params as robot_run_verb takes them. Each step meets every gate and costs a step "
+        "of the budget, as a call of its own does. The chain ends at the first step that does "
+        "not do what it was asked, and nothing is retried: the answer gives the result of each "
+        "step that ran, and says which one ended the chain and which were not tried. Every "
+        "step is read before the first one runs, and a verb the robot lacks or may not run, or "
+        "a wrong param, refuses the whole chain. observe can only be the last step, and its "
+        "pictures come with the answer. stop cannot be a step: send it with robot_run_verb.",
+        structured_output=False,
+    )
+    async def robot_run_verbs(
+        steps: Annotated[list[ChainStep], Field(min_length=1, max_length=CHAIN_MAX)],
+        robot: str | None = None,
+    ) -> list[dict[str, Any] | str | Image]:
+        session = team.get(robot)
+        return await session.run_chain(steps) if session else [team.unknown(robot)]
 
     @mcp.tool(
         description="The observe verb on one robot, through its executor: the camera frame "

@@ -117,7 +117,7 @@ From nothing to Claude following a task file, on the mock:
 
 ## Tools
 
-The client gets nine `robot_*` tools.
+The client gets ten `robot_*` tools.
 
 `robot` is the name from `--robots name=<adapter>:<backend>`, or a registered robot's name when
 the team came from `--team NAME`. Omit it, or pass `null`, to address the default robot. That is
@@ -130,6 +130,7 @@ else the first declared.
 | `robot_list_verbs(robot?)` | That robot's verbs from its own manifest: params, safety class, `canonical` name and `aliases`, whether it is `core`, whether it is `before_verdict` (it looks, speaks or brakes, so it runs before the pilot has judged the task), and whether its current contract allows it. |
 | `robot_assess_task(robot?, verdict, reason, limits_consulted?, estimates?, needs?)` | Your verdict on whether that body can do the task, judged against the datasheet in its `robot_list` row: `feasible`, `infeasible` or `uncertain`. Moves nothing and costs no step. See [the verdict](#the-verdict). |
 | `robot_run_verb(robot?, verb, params?)` | Run any verb through that robot's executor (`search_scan`, `go_to` or its alias `walk_to`, `kick`, `gaze`, `express`, …). Refusals come back as `ok: false`, and a verb the manifest does not list is a refusal too. The result carries a `log` list of [what happened behind it](#what-the-log-shows). |
+| `robot_run_verbs(robot?, steps)` | Run up to 12 verbs in one call, in order, each through the executor as a `robot_run_verb` of its own, ending at the first that does not do what it was asked. See [several verbs in one call](#several-verbs-in-one-call). |
 | `robot_observe(robot?)` | The `observe` verb through the executor, which counts against the budget. Returns the camera frame as a PNG image, or as a JPEG where the robot's adapter asks for that, a one-line detection summary, and the log. See [several cameras](#several-cameras). |
 | `robot_say(robot?, text)` | The `say` verb, with a `log` like `robot_run_verb`. No robot here has text to speech, so it degrades: one of seven tones on a Microduck and one of the duck's own sounds on an Open Duck. A robot without a `sound` intent refuses with `ok: false`. |
 | `robot_load_glotfile(robot?, path)` | Adopt a `.glot` contract on one robot. `path` is a task file, whose name ends in `.glot`, `.task` or `.brief`, or a bundled task's name, as `roboglot run` takes one. The body is returned as instructions. Team tasks are refused. See [loading a task file](#loading-a-task-file). |
@@ -169,6 +170,46 @@ assess again`.
 * A body that publishes no terrain, or does not move, meets `indoor_flat`.
 * A `work_height_m` is not held against a robot's own verdict when its sheet publishes no
   working height band. Such a robot is still left out of `could` for a task that names one.
+
+### Several verbs in one call
+
+`robot_run_verbs` takes `steps`, a list of up to 12, each a `verb` and its `params`:
+
+```json
+[
+  {"verb": "move", "params": {"vx": 0.15, "duration_s": 1}},
+  {"verb": "go_to", "params": {"target": "unicorn"}},
+  {"verb": "kick"},
+  {"verb": "quack"}
+]
+```
+
+It is for moves the LLM can plan from what it knows now. Each step is a call of its own to the
+executor: it meets every gate, costs a step of the budget and has its own lines in the `log`.
+
+**The chain ends at the first step that does not do what it was asked.** Nothing is retried,
+reordered or changed. What comes after is not tried, because it was planned for a body that is
+where the plan has it. `steps` in the answer holds the `verb`, `ok` and `summary` of each step
+that ran, and the answer's own `summary` says how far the chain came. For the chain above, with no
+unicorn in sight:
+
+```
+1 of 4 done; 2, go_to, did not do what was asked: lost the unicorn; try search_scan; 3 to 4 were not tried
+```
+
+An LLM that sends the same four as calls of their own, all in one turn, has the kick played too.
+
+* **Every step is read before the first one runs.** A verb the robot lacks, one its contract does
+  not allow, or a wrong param refuses the whole chain. The refusal names the step, and nothing
+  moves.
+* **`observe` can only be the last step.** Its pictures come with the answer, after the report on the
+  steps, as `robot_observe` gives them.
+* **`stop` cannot be a step,** since it would wait for the steps before it. Send it with
+  `robot_run_verb`. Sent while a chain runs, it ends the chain: no later step moves the body.
+* **A step's `data` is not in the answer.** Send a verb whose `data` you need with
+  `robot_run_verb`.
+* **A chain is one call.** A client that gives up on a call after so many seconds gives up on all
+  of it: the step that is running is stopped, and no other starts.
 
 ### Several cameras
 
@@ -238,8 +279,8 @@ value applied to all of them. Each keeps its memory under its registered name
 ## What the log shows
 
 Every call that can touch a robot comes back with a `log`: a short list of plain lines saying
-what happened behind it. Those are `robot_run_verb`, `robot_observe`, `robot_say` and
-`robot_assess_task`.
+what happened behind it. Those are `robot_run_verb`, `robot_run_verbs`, `robot_observe`,
+`robot_say` and `robot_assess_task`.
 
 * A call the session refused still says why it was refused, whether or not it ever reached the
   executor.
@@ -283,8 +324,8 @@ Two more belong to the server itself:
 
 ### Where the rest of the log goes
 
-The list is capped at thirty lines per call, so a long approach does not fill the LLM's context.
-The uncapped version goes to the server's stderr, which is
+The list is capped at thirty lines per call, so a long approach or a long chain does not fill the
+LLM's context. The uncapped version goes to the server's stderr, which is
 `%APPDATA%\Claude\logs\mcp-server-roboglot.log` on Windows and `~/Library/Logs/Claude/` on
 macOS.
 
@@ -294,7 +335,7 @@ macOS.
 
 **To turn it all off,** pass `--no-log`, or set `ROBOGLOT_LOG=0` in the server's environment.
 The variable suits a desktop config, because it needs no change to the command line. Either
-drops the `log` key from the four results that carry one and the blocks from stderr. What is
+drops the `log` key from the five results that carry one and the blocks from stderr. What is
 left is the executor's own two lines per verb, the call and what came back.
 
 Under `roboglot run` the same flag only decides what you watch, because the run directory gets

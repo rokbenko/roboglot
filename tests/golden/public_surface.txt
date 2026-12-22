@@ -437,6 +437,9 @@ mcp tool  robot_run_verb
 mcp tool  robot_run_verb(verb: string) (required)
 mcp tool  robot_run_verb(params: object or null)
 mcp tool  robot_run_verb(robot: string or null)
+mcp tool  robot_run_verbs
+mcp tool  robot_run_verbs(steps: array) (required)
+mcp tool  robot_run_verbs(robot: string or null)
 mcp tool  robot_say
 mcp tool  robot_say(text: string) (required)
 mcp tool  robot_say(robot: string or null)

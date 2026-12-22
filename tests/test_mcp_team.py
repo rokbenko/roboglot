@@ -1,4 +1,4 @@
-"""A team over MCP: nine robot_* tools, one executor, budget and heartbeat per robot.
+"""A team over MCP: ten robot_* tools, one executor, budget and heartbeat per robot.
 
 Driven in-process by the SDK's own client over memory streams, exactly like the one-robot
 tests.
