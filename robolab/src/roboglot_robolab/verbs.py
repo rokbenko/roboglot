@@ -49,8 +49,9 @@ thing it names has been through the very function that refused the call. And one
 from nowhere: to the start pose, where no straight line leads there, the arm goes on a curve, by
 every joint turning back to where it began (`_by_joints`).
 
-**One thing is kept from call to call** (`_Memory`): the angles the pilot gave last. Every turn of
-the hand has two names, and the answers use the one the pilot does.
+**Two things are kept from call to call** (`_Memory`): the angles the pilot gave last, since every
+turn of the hand has two names and the answers use the one the pilot does; and the last look whose
+pictures it was given, since the pixels it speaks of are in those.
 
 The numbers below are from reading, some of them tried on an arm made of the same reading, and all
 wait for the simulator (Gate 0).
@@ -61,6 +62,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import math
+import sys
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from itertools import pairwise
@@ -549,6 +551,8 @@ class _Memory:
 
     angles: Angles | None = None
     """Yaw, pitch and roll as the pilot gave them last, which is the name a turn then goes by."""
+    shown: Any = None
+    """The last look whose pictures the pilot was given (`transport.Seen`)."""
 
 
 _MEMORIES: WeakKeyDictionary[asyncio.Lock, _Memory] = WeakKeyDictionary()
@@ -574,6 +578,14 @@ def _episode_running(state: RobotState) -> str | None:
     from roboglot_robolab.transport import EPISODE_OVER
 
     return EPISODE_OVER if state.extras.get("over") else None
+
+
+ENDED = (
+    "the episode is over: it ended during this call. Write one closing sentence and call no more "
+    "tools"
+)
+"""What a tool says that was running when the episode ended. What every later call is told, that
+nothing sent does anything, would read here as if the move had not been played."""
 
 
 def conditions() -> dict[str, Precondition]:
@@ -622,7 +634,7 @@ async def _played(ctx: VerbContext, intent: Intent) -> Arm:
     ack = await ctx.transport.send_intent(intent)
     state = await ctx.transport.get_state()
     if (over := _episode_running(state)) is not None:
-        raise _Cut(over)
+        raise _Cut(ENDED if ack.accepted else over)
     if not ack.accepted:
         raise _Cut(ack.reason or "the move was refused, and no reason came with it")
     arm = Arm.of(state)
@@ -1367,6 +1379,8 @@ async def _stopped(ctx: VerbContext, cut: _Cut, said: str) -> VerbResult:
     """What a tool answers that ended on the way. The arm is told to stay where it is first, and
     where that is comes after: it trails what it was sent by up to 16 cm, and the next
     tool to pass time would let it run on there."""
+    if cut.why == ENDED:
+        return VerbResult.fail(ENDED)
     if not (await ctx.transport.get_state()).extras.get("over"):
         with contextlib.suppress(_Cut):
             await _let_off(ctx)
@@ -1569,6 +1583,15 @@ def _window_words(w: Window) -> str:
     )
 
 
+def _placed(camera: Camera) -> bool:
+    """Whether the simulator said where this camera stood and how it looks, in numbers. Without that
+    its pixels are nowhere."""
+    return bool(np.isfinite(camera.pose).all() and np.isfinite(camera.k).all())
+
+
+NO_PLACE = "the simulator gave no numbers for where this camera is, so its pixels cannot be located"
+
+
 def _picture_words(seen: Any, names: Sequence[str], window: Window | None) -> str:
     """For each picture: where the tool point falls in it, and which way x and y run."""
     point = None
@@ -1581,6 +1604,9 @@ def _picture_words(seen: Any, names: Sequence[str], window: Window | None) -> st
         if camera is None:
             continue
         said = [_window_words(close)] if close is not None else []
+        if not _placed(camera):
+            words.append(f"{name}: {', '.join([*said, NO_PLACE])}.")
+            continue
         if point is not None:
             u, v, deep = pixel_of(camera, point)
             wide, high = _size(camera, close)
@@ -1602,42 +1628,53 @@ def _size(camera: Camera, window: Window | None) -> tuple[int, int]:
     return width, height
 
 
+def _nobody_sees(ctx: VerbContext) -> bool:
+    """Whether the pictures of this call would reach no one. Over MCP they go out with
+    `robot_observe` alone, which waits for them in `_OBSERVED` of its module; `robot_run_verb`
+    returns a verb's words. The pilot would then name pixels of the pictures it had before."""
+    server = sys.modules.get(str(getattr(ctx.on_frames, "__module__", "")))
+    waits = getattr(server, "_OBSERVED", None)
+    return waits is not None and waits.get() is None
+
+
 async def observe(ctx: VerbContext, _: NoParams) -> VerbResult:
     transport: Any = ctx.transport
     if ctx.dry_run:  # which hands out pictures and states, and nothing that is not plain data
         frames = await frames_of(transport)
-        return _shown(ctx, frames, _line(ctx, await transport.get_state()))
+        line = _line(ctx, await transport.get_state())
+        return _shown(ctx, frames, line) if frames else VerbResult.fail(f"No picture came. {line}")
+    if _nobody_sees(ctx):
+        return VerbResult.fail(
+            "No picture was taken: run as a verb, observe cannot bring any. Call robot_observe."
+        )
     async with transport.move_lock:  # a look asked for beside a move is of its end
-        before, window = transport.last_look, transport.window
+        memory, window = _memory(ctx), transport.window
         frames = await frames_of(transport)
-        state = await transport.get_state()
+        state, missing = await transport.get_state(), getattr(transport, "camera_error", None)
         if (over := _episode_running(state)) is not None:
             return VerbResult.fail(over)
-        seen = transport.last_look
-        if window is not None and not isinstance(window, ShownWindow):
-            alone = [frame for frame in frames if frame.name == CLOSE_UP]
-            if alone and before is not None and before.state.steps == seen.state.steps:
-                # the simulator has stood still since the pilot saw the others
-                frames = [CameraFrame(CLOSE_UP, alone[0].image, primary=True)]
-            transport.set_window(
-                ShownWindow(
-                    window.camera,
-                    window.left,
-                    window.top,
-                    window.width,
-                    window.height,
-                    window.scale,
-                )
+        if not frames:
+            why = f": {missing}" if missing else ""
+            return VerbResult.fail(
+                f"No picture came{why}. Nothing has moved, so look again. {_line(ctx, state)}"
             )
+        seen, before = transport.last_look, memory.shown
+        closer = [frame for frame in frames if frame.name == CLOSE_UP]
+        new = window is not None and bool(closer) and not isinstance(window, ShownWindow)
+        if new and before is not None and before.state.steps == seen.state.steps:
+            # the simulator has stood still since the pilot saw the others
+            frames = [CameraFrame(CLOSE_UP, closer[0].image, primary=True)]
         words = _picture_words(seen, [frame.name for frame in frames], window)
-        return _shown(ctx, frames, f"{_line(ctx, state)} {words}")
+        said = f"{_line(ctx, state)} {words}" + (f" {_capital(missing)}." if missing else "")
+        result, memory.shown = _shown(ctx, frames, said), seen
+        if new:
+            transport.set_window(ShownWindow(**vars(window)))
+        return result
 
 
 def _shown(ctx: VerbContext, frames: Sequence[CameraFrame], words: str) -> VerbResult:
     """The pictures handed on, and the line about them, which starts as the core's `observe` does:
     the MCP server takes that start off and names the pictures itself."""
-    if not frames:
-        return VerbResult.fail(f"No camera gave a picture. {words}")
     primary = next((frame for frame in frames if frame.primary), frames[0])
     ctx.on_frame(primary.image, "observe")
     ctx.on_frames(list(frames), "observe")
@@ -1727,7 +1764,7 @@ NO_PICTURE = "There is no picture yet: observe first."
 
 async def locate(ctx: VerbContext, p: LocateParams) -> VerbResult:
     transport: Any = ctx.transport
-    seen = transport.last_look
+    seen = _memory(ctx).shown
     if seen is None:
         return VerbResult.fail(NO_PICTURE)
     name, window = p.camera, None
@@ -1741,6 +1778,8 @@ async def locate(ctx: VerbContext, p: LocateParams) -> VerbResult:
     camera = seen.cameras.get(name)
     if camera is None:
         return _no_camera(p.camera, seen)
+    if not _placed(camera):
+        return VerbResult.fail(f"{_capital(NO_PLACE)}. Look again, or use another camera.")
     found = [_point_words(camera, window, u, v) for u, v in p.points]
     state = await transport.get_state()
     said = [words for words, _ in found]
@@ -1755,7 +1794,7 @@ async def zoom(ctx: VerbContext, p: ZoomParams) -> VerbResult:
     if p.camera is None or p.u is None or p.v is None:
         transport.set_window(None)
         return VerbResult.success(f"No {CLOSE_UP} from here on.")
-    seen, name, u, v = transport.last_look, p.camera, p.u, p.v
+    seen, name, u, v = _memory(ctx).shown, p.camera, p.u, p.v
     if seen is None:
         return VerbResult.fail(NO_PICTURE)
     if name == CLOSE_UP and isinstance(transport.window, ShownWindow):
@@ -1780,8 +1819,8 @@ async def zoom(ctx: VerbContext, p: ZoomParams) -> VerbResult:
 # ── the cards ────────────────────────────────────────────────────────────────────────────────
 
 OBSERVE = (
-    "Take a picture with every camera. Takes no simulated time. Call it as robot_observe: run as a "
-    "verb it returns the words without the pictures. For each picture it says at which pixel the "
+    "Take a picture with every camera. Takes no simulated time. Call it as robot_observe: a verb "
+    "cannot bring pictures. For each picture it says at which pixel the "
     "tool point falls and which way +x and +y run in it. Right after zoom, with nothing moved "
     f"since your last look, only {CLOSE_UP} comes: the others have not changed."
 )

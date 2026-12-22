@@ -98,6 +98,8 @@ class FakeArm:
             "side": looking("side", (0.05, 0.57, 0.66), (0.5, 0.0, 0.0)),
             "top": looking("top", (0.5, 0.1, 0.6), (0.5, 0.1, 0.0)),
         }
+        self.camera_error: str | None = None
+        """Why no picture comes, for as long as none does."""
         self.beside: Callable[[], Any] | None = None
         """Run after each intent, as something that happens beside the tool."""
         self.q = self.joints_at(self.tool, kinematics.START_RAD) if self.space else None
@@ -247,13 +249,16 @@ class FakeArm:
         )
 
     async def look(self) -> Seen:
-        state = State(self.t, self.steps, self.tool.copy(), np.zeros(7), self.closure)
+        tool = self.tool if self.readable else np.full(7, np.nan)
+        state = State(self.t, self.steps, tool.copy(), np.zeros(7), self.closure)
         self.last_look = Seen(state, dict(self.cameras))
         return self.last_look
 
     async def get_frames(self) -> list[CameraFrame]:
         from PIL import Image
 
+        if self.camera_error is not None:
+            return []
         seen = await self.look()
         frames = [
             CameraFrame(name, Image.fromarray(camera.rgb), primary=i == 0)
@@ -339,12 +344,10 @@ class Pilot:
         for verb in (*verbs.robolab_verbs().values(), CORE["stop"]):
             registry.register(verb)
         self.pictures: list[list[str]] = []
-        self.executor = Executor(
-            registry=registry,
-            transport=self.arm,  # type: ignore[arg-type]
-            on_frames=lambda frames, _: self.pictures.append([f.name for f in frames]),
-            **options,
+        options.setdefault(
+            "on_frames", lambda frames, _: self.pictures.append([f.name for f in frames])
         )
+        self.executor = Executor(registry=registry, transport=self.arm, **options)  # type: ignore[arg-type]
 
     def __call__(self, verb: str, /, **params: Any) -> VerbResult:
         return self.run(self.executor.run_verb(verb, params))
@@ -1314,7 +1317,8 @@ def test_the_end_of_the_episode_ends_a_tool_and_nothing_is_sent_after_it(
     verb: str, params: dict[str, Any]
 ) -> None:
     fly = Pilot(FakeArm(limit=0.4))
-    assert fly.no(verb, **params) == EPISODE_OVER
+    said = fly.no(verb, **params)
+    assert said == verbs.ENDED and "it ended during this call. Write one closing sentence" in said
     sent = len(fly.arm.sent)
     looks: list[tuple[str, dict[str, Any]]] = [
         ("observe", {}),
@@ -1365,6 +1369,78 @@ def test_a_look_names_the_pictures_and_says_where_the_tool_point_is_in_each() ->
     fly.ok("move_tool", x=0.5, y=0.1)
     said = fly.ok("observe")
     assert re.search(r"top: tool point at \[\d+, \d+\], \+x runs up, \+y left\.", said), said
+
+
+def test_a_look_that_fails_says_why_and_what_to_do() -> None:
+    fly = Pilot()
+    fly.arm.camera_error = "the simulator would not show it"
+    for _ in range(2):  # the first of a session, and one after a look that worked
+        said = fly.no("observe")
+        assert said.startswith(
+            "No picture came: the simulator would not show it. Nothing has moved, so look again. "
+            "Tool point (0.450, 0.000, 0.300), pitch 90"
+        ), said
+        fly.arm.camera_error = None
+        assert "side: tool point at" in fly.ok("observe")
+        fly.arm.camera_error = "the simulator would not show it"
+
+
+def test_readings_that_are_no_numbers_are_called_unknown() -> None:
+    fly = Pilot()
+    fly.arm.readable = False
+    said = fly.ok("observe")
+    assert "The arm's reading is not a number now; 60.0 of 60 s left." in said
+    assert "side: +x runs up-left, +y down-left." in said and "tool point" not in said
+    fly = Pilot()
+    lost = fly.arm.cameras["top"]
+    fly.arm.cameras["top"] = replace(lost, pose=np.full((4, 4), np.nan))
+    said = fly.ok("observe")
+    assert "side: tool point at" in said
+    assert (
+        "top: the simulator gave no numbers for where this camera is, so its pixels cannot" in said
+    )
+    said = fly.no("locate", camera="top", points=[[100, 100]])
+    assert said.startswith("The simulator gave no numbers for where this camera is")
+    assert said.endswith("Look again, or use another camera.")
+    assert "nan" not in fly.ok("locate", camera="side", points=[[100, 100]])
+
+
+def test_pixels_are_read_in_the_picture_the_pilot_was_given() -> None:
+    """And not in one that was taken since and never reached it."""
+    fly = Pilot()
+    fly.ok("observe")
+    at = pixel(fly.arm.cameras["top"], (0.50, 0.10, 0.05))
+    fly.ok("move_tool", y=0.2)
+    fly.arm.cameras["top"] = looking("top", (0.4, 0.0, 0.8), (0.4, 0.0, 0.0))  # it stands elsewhere
+    fly.run(fly.arm.look())
+    said = fly.ok("locate", camera="top", points=[at])
+    assert point_in(said) == pytest.approx((0.50, 0.10, 0.05), abs=0.004)
+    assert "s old: what moved since is no longer there." in said
+
+
+def test_observe_run_as_a_verb_over_mcp_takes_no_picture_that_nobody_sees() -> None:
+    from types import SimpleNamespace
+
+    from roboglot import mcp_server
+
+    session: Any = SimpleNamespace(last_frames=[])
+    fly = Pilot(on_frames=mcp_server._stash_frames(session))
+    said = fly.no("observe")
+    assert said == (
+        "No picture was taken: run as a verb, observe cannot bring any. Call robot_observe."
+    )
+    assert fly.arm.last_look is None and not session.last_frames
+    given: list[CameraFrame] = []
+
+    async def robot_observe() -> VerbResult:
+        mine = mcp_server._OBSERVED.set(given)
+        try:
+            return await fly.executor.run_verb("observe", {})
+        finally:
+            mcp_server._OBSERVED.reset(mine)
+
+    assert fly.run(robot_observe()).ok and [frame.name for frame in given] == ["side", "top"]
+    assert "table" not in fly.ok("locate", camera="top", points=[[100, 100]])
 
 
 def test_an_axis_along_the_line_of_sight_runs_away_or_nearer() -> None:
