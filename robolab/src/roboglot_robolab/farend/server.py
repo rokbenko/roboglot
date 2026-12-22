@@ -13,12 +13,19 @@ for the next targets and stands still until they come:
         if targets is None:                      # the pilot has ended: hold still from here on
             break
         ...                                      # play every row, one control step each
+        far.stepped(state)                       # after each of them, and after each step held
     far.over(state, trace)                       # the engine ended the episode, mid-play or not
     far.close()
 
 `next_targets` first answers the `act` whose targets were just played, with `state` and `trace`,
 and then blocks for as long as the pilot thinks, serving each `observe` by calling `look` on this
 same thread. `over` answers an `act` still being played with what was played of it.
+
+`stepped` is for whoever watches. An engine asks for nothing while it plays an `act`, nor while it
+holds still from the pilot's `end` to its own time limit, which can be an hour of a slow
+simulator's time. `status` is answered all the while, by a thread that knows nothing of the
+engine, so its `steps` and `t` are what tells one at work from one that hangs: they count each step
+the engine tells of here, and stand still when it does.
 
 **Who does what.** One thread accepts connections and each connection has a thread that reads it,
 so `hello` and `status` are answered at once, whatever the engine is doing. `observe`, `act` and
@@ -64,9 +71,10 @@ and `who`, what that pilot called itself, and `dropped`, whether it had gone bef
 ready. An `act` also has `asked` and `played`, the rows it carried and the rows that were played,
 and `over`, whether the episode ended during it. An `observe` has `cameras`, the names it showed,
 and `failed`, in words, where the engine could not take them. An `end` has `why`, in the pilot's
-words. `begin` has `instruction`, `time_limit_s` and `pid`, and `over` has `ended_by_pilot`. Both
-have `stalled_s`: the longest that this end's threads were kept from their turn since the last row
-of these two. How an episode ended is not known here and is in no row.
+words. `begin` has `instruction`, `time_limit_s` and `pid`. `over` has `ended_by_pilot` and `held`,
+the control steps the engine played after that `end`. Both have `stalled_s`: the longest that this
+end's threads were kept from their turn since the last row of these two. How an episode ended is
+not known here and is in no row.
 """
 
 from __future__ import annotations
@@ -259,6 +267,8 @@ class FarEnd:
         self._steps = 0
         self._waiting = False
         self._ended_by_pilot = False
+        self._ended_at = 0
+        """The steps there were when the pilot ended the episode: what `held` counts from."""
         self._turn = math.inf
         """When the thread that accepts last had its turn, which it asks for every tick."""
         self._stalled_s = 0.0
@@ -368,6 +378,15 @@ class FarEnd:
             with self._changed:
                 self._waiting = False
 
+    def stepped(self, state: State) -> None:
+        """The engine has played a control step and asks for nothing: one of an `act`, or one that
+        it held still for after the pilot's `end`. `status` counts it, and that is all: nothing is
+        answered, nothing is waited for, and the episode and the pilot's seat stay as they are."""
+        with self._changed:
+            if self._phase not in ("running", "closing"):
+                raise RuntimeError("no episode is running: call begin() before stepped()")
+            self._read_clock(state.row())
+
     def over(self, state: State | None = None, trace: np.ndarray | None = None) -> None:
         """The engine ended the episode. How is not asked and not said.
 
@@ -390,6 +409,7 @@ class FarEnd:
             left = self._forget_requests()
             ended_by_pilot = self._ended_by_pilot
             episode, steps = self._episode, self._steps
+            held = steps - self._ended_at if ended_by_pilot else 0
             self._changed.notify_all()
         if flying is not None:
             assert flying.targets is not None
@@ -398,7 +418,13 @@ class FarEnd:
             self._landed(flying, here, reading, rows, played, over=True)
         for request in left:
             self._refuse_later(request, "episode_over", _over_words(episode))
-        self._note("over", time.time(), ended_by_pilot=ended_by_pilot, stalled_s=self._stalled())
+        self._note(
+            "over",
+            time.time(),
+            ended_by_pilot=ended_by_pilot,
+            held=held,
+            stalled_s=self._stalled(),
+        )
 
     def status(self) -> Status:
         """What a watcher may know, now. Any thread may ask."""
@@ -501,6 +527,7 @@ class FarEnd:
     def _end(self, request: _Request) -> None:
         with self._changed:
             self._ended_by_pilot = True
+            self._ended_at = self._steps
             self._waiting = False
             left = self._forget_requests()
         dropped = self._post(request.peer, encode("ended", request.id))

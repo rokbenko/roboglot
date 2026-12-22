@@ -531,6 +531,8 @@ class Env:
 
     def step(self, action: np.ndarray) -> tuple[Any, None, None, None, dict]:
         assert action.shape == (1, 8) and action.dtype == np.float32
+        if self.world.given is not None:
+            assert self.world.given.acquire(timeout=HANG_S), "it hung for as long as a test may"
         if self.steps + 1 == self.world.breaks_at:
             raise RuntimeError("the physics is gone")
         self.commanded.append(action[0].copy())
@@ -561,7 +563,7 @@ class Env:
         image: dict[str, Any] = {}
         for name, config in self.observed.items():
             shape = (config.height, config.width)
-            image[name] = np.full((*shape, 3), self.steps, dtype=np.uint8)
+            image[name] = np.full((*shape, 3), self.steps % 256, dtype=np.uint8)
             if "depth" not in config.data_types:
                 continue
             depth = np.full((*shape, 1), 0.5 + 0.01 * self.steps if name in self.has_depth else 0.0)
@@ -617,6 +619,8 @@ class RoboLab:
         """The step, 1 or 2, whose end of the episode RoboLab takes for a slip of the physics."""
         self.blind: Sequence[int] = ()
         """The steps after which no reading is a number."""
+        self.given: threading.Semaphore | None = None
+        """The steps the simulator has left before it hangs, where a test gives it them."""
         self.closure = 0.0
         """How far the gripper is closed as an episode begins."""
         self.root = np.array([0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0])
@@ -811,11 +815,11 @@ class Running(threading.Thread):
 class Pilot:
     """The other end of the wire, a request at a time."""
 
-    def __init__(self, wire: Any, port: int) -> None:
+    def __init__(self, wire: Any, port: int, role: str = "pilot") -> None:
         self.wire = wire
         self.sock = socket.create_connection(("127.0.0.1", port), timeout=HANG_S)
         self.id = 0
-        self.welcome = self.ask("hello", wire=wire.WIRE, role="pilot", who="a test")
+        self.welcome = self.ask("hello", wire=wire.WIRE, role=role, who="a test")
 
     def ask(self, kind: str, arrays: Any = None, **header: Any) -> Any:
         self.id += 1
@@ -907,6 +911,8 @@ class Flight:
 
     def stop(self) -> None:
         self.env.lasts = 0
+        if self.world.given is not None:
+            self.world.given.release(self.world.limit)
         self.pilot.close()
         self.far.close()
         self.engine.join(HANG_S)
@@ -948,8 +954,15 @@ class Program:
     def connect(self) -> Pilot:
         # the file an engine before this one left is gone before Isaac Sim is started
         until(lambda: self.world.launched or not self.engine.is_alive(), HANG_S)
-        until(lambda: self.ready.exists() or not self.engine.is_alive(), HANG_S)
-        said = json.loads(self.ready.read_text(encoding="utf-8"))
+        said: dict[str, Any] = {}
+
+        def told() -> bool:
+            # Windows may refuse to open the file for the moment in which it is put in its place
+            with contextlib.suppress(OSError):
+                said.update(json.loads(self.ready.read_text(encoding="utf-8")))
+            return bool(said) or not self.engine.is_alive()
+
+        until(told, HANG_S, what="it never said that it listens")
         assert said["pid"] == os.getpid()
         self.pilot = Pilot(self.world.wire, said["port"])
         return self.pilot
@@ -1027,7 +1040,9 @@ def test_an_episode_begins_once_though_robolab_resets_twice(world: RoboLab) -> N
         assert flight.pilot.act(number, rows(9)).over
     flight.done()
     assert flight.env.resets == 4
-    assert [row["kind"] for row in flight.logged("begin", "over")] == ["begin", "over"] * 2
+    logged = flight.logged("begin", "over")
+    assert [row["kind"] for row in logged] == ["begin", "over"] * 2
+    assert [(row["steps"], row["held"]) for row in logged[1::2]] == [(3, 0)] * 2
 
 
 def test_nothing_is_commanded_before_the_pilots_first_move_and_then_exactly_that(
@@ -1071,6 +1086,50 @@ def test_after_the_pilots_end_its_last_command_is_held_to_robolabs_own_end(world
     np.testing.assert_array_equal(flight.env.commanded, expected)
     (over,) = flight.logged("over")
     assert (over["steps"], over["ended_by_pilot"]) == (7, True)
+
+
+def test_a_hold_is_counted_step_by_step(world: RoboLab) -> None:
+    """RoboLab plays an episode its pilot has ended to the time limit, which may take it an hour,
+    and `status` is all that a watcher can tell that from a simulator that hangs by."""
+    world.lasts, world.given = 350, threading.Semaphore(2)
+    flight = world.fly()
+    flight.pilot.sees(1)
+    flight.pilot.act(1, rows(2))
+    flight.pilot.end(1)
+    for steps in (102, 202, 302):
+        world.given.release(100)
+        until(lambda now=steps: flight.pilot.status().steps == now, HANG_S, what="it stood still")
+        status = flight.pilot.status()
+        assert status.t == pytest.approx(steps * STEP_S)
+        assert (status.phase, status.ended_by_pilot, status.waiting) == ("running", True, False)
+        assert status.pilot, "the seat is the pilot's for as long as it stays"
+    world.given.release(48)
+    flight.done()
+    (over,) = flight.logged("over")
+    assert (over["steps"], over["ended_by_pilot"], over["held"]) == (350, True, 348)
+
+
+def test_a_simulator_that_hangs_stands_still_in_the_status(world: RoboLab) -> None:
+    """In the middle of a move, and in the hold after the pilot's end."""
+    world.given = threading.Semaphore(4)
+    flight = world.fly()
+    with contextlib.closing(Pilot(world.wire, flight.far.port, "watch")) as watcher:
+
+        def stands_at(steps: int) -> None:
+            until(lambda: watcher.status().steps == steps, HANG_S, what=f"it never got to {steps}")
+            stood = watcher.status()
+            assert not stood.waiting, "nobody keeps it but the simulator"
+            assert [watcher.status() for _ in range(20)] == [stood] * 20
+
+        flight.pilot.sees(1)
+        move = Running(lambda: flight.pilot.act(1, rows(9)))
+        stands_at(4)
+        world.given.release(5)
+        assert move.done().count == 9
+        flight.pilot.end(1)
+        stands_at(9)
+        world.given.release(1)
+        stands_at(10)
 
 
 @pytest.mark.parametrize(
@@ -1542,6 +1601,15 @@ def test_what_it_does_not_take_is_refused_before_anything_starts(
     assert world.launched == []
 
 
+def test_a_run_has_to_be_told_its_task_and_its_folder(
+    world: RoboLab, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(SystemExit) as refused:
+        world.run.main([])
+    assert refused.value.code == 2
+    assert "are required: --task, --output-dir" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("path", [[], [str(REPO)]], ids=["none", "this repository's own folder"])
 def test_a_python_without_robolab_is_told_where_to_find_one(
     world: RoboLab, monkeypatch: pytest.MonkeyPatch, path: list[str]
@@ -1677,7 +1745,11 @@ def test_the_benchmarks_tasks_are_listed_with_nothing_installed_or_imported(tmp_
 
 
 def test_a_dry_run_prints_what_would_run_and_starts_nothing(checkout: Path, tmp_path: Path) -> None:
-    """In a process of its own that has no Isaac Lab at all, so a start would show."""
+    """In a process of its own that has no Isaac Lab at all, so a start would show, and has another
+    RoboLab than the one that is named."""
+    another = tmp_path / "another"
+    (another / "robolab").mkdir(parents=True)
+    (another / "robolab" / "__init__.py").write_text("raise SystemExit('the other one')", "utf-8")
     ran = subprocess.run(
         [
             sys.executable,
@@ -1687,6 +1759,7 @@ def test_a_dry_run_prints_what_would_run_and_starts_nothing(checkout: Path, tmp_
             *("--robolab", str(checkout)),
         ],
         cwd=REPO,
+        env={**os.environ, "PYTHONPATH": str(another)},
         capture_output=True,
         text=True,
         encoding="utf-8",

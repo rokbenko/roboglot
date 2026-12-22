@@ -13,6 +13,13 @@ own loop ends the episode. A pilot that ended without a move has the arm held at
 episode began with, which is where it already stands. Where that reading is no number it is zeros
 until one is, which is what RoboLab's loop commands an environment without a policy.
 
+**What a watcher can tell.** The far end is told of every step, also of those at which there is
+nothing to ask it: the rows of a move, and the hold after the pilot's `end`. RoboLab's docs speak
+of 1 to 2 steps a second (`docs/environment_run.md`), at which holding a long task out takes the
+better part of an hour. The far end's `status` counts on through both, and stands still when the
+simulator does. No step passes while RoboLab loads a task, resets an episode or writes one down,
+and the far end's phase is `idle` or `over` then.
+
 **When an episode begins.** At the first action asked for once the one before is over, which
 `fly` in `run.py` says. RoboLab's resets are neither: it resets the environment twice before it asks
 for anything, and this client while the reading after the last step is still to be told
@@ -246,6 +253,8 @@ class RoboglotClient(InferenceClient):
             episode.trace.append(state.row())
         if not episode.ended and episode.at == len(episode.targets):
             self._ask(episode, obs, state)
+        else:
+            self.far.stepped(state)
         row = self._next_row(episode, state)
         episode.steps += 1
         return {"action": row.astype(np.float32), "viz": None}
