@@ -183,10 +183,11 @@ def _pictures_in(kept: Any) -> list[dict[str, Any]]:
 
 
 def limits_of(event: Mapping[str, Any]) -> dict[str, Any]:
-    """What a `rate_limit_event` says that a run is steered by."""
+    """What a `rate_limit_event` says that a run is steered by, and when it said so."""
     info = event.get("rate_limit_info")
     info = info if isinstance(info, dict) else {}
     return {
+        "at": _number(event.get("received")),
         "windows": windows_of(info),
         "status": str(info.get("status") or ""),
         "resets": _number(info.get("resetsAt")),

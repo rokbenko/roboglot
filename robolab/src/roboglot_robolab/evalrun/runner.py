@@ -24,6 +24,7 @@ run stops there and says what repeated (`Runner._brake`). What was lost stays lo
 from __future__ import annotations
 
 import contextlib
+import math
 import os
 import shutil
 import sys
@@ -66,6 +67,8 @@ LOSES = ("engine_died", "no_picture", "session_failed", "outage", "refused")
 ended: then the pilot could not act, or nothing it was told made it."""
 WELL = ("pilot_done", "episode_over")
 """And those that say all is well again."""
+CREDITS = "usage credits"
+"""The name `Limits` keeps it under that the account pays beyond its plan."""
 ASK_S = 10.0
 """How long a session may take to end its turn when it is asked to, and say its last account."""
 RESET_MARGIN_S = 30.0
@@ -165,34 +168,49 @@ class Outcome:
 
 
 class Limits:
-    """The account's usage limits as the sessions last reported them."""
+    """The account's usage limits as its sessions last reported them.
+
+    Sessions side by side speak of one account, each about once and as it begins, and each is asked
+    for its word again at every look. So a word counts by when it was said: one that is read again
+    never takes the place of a newer one."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._windows: dict[str, dict[str, Any]] = {}
-        self._overage = False
+        self._said: dict[str, tuple[float, float, float]] = {}
+        """Of each window by its name: when it was spoken of last, the share used, its reset."""
 
-    def note(self, said: dict[str, Any]) -> None:
+    def note(self, said: Mapping[str, Any]) -> None:
         if not said:
             return
+        at, resets = float(said.get("at") or 0.0), float(said.get("resets") or 0.0)
+        told = {name: (w["used"], w["resets"]) for name, w in (said.get("windows") or {}).items()}
+        # no share of the plan excuses this, and it ends as the window does that is used up
+        told[CREDITS] = (math.inf if said.get("overage") else 0.0, resets)
         with self._lock:
-            self._windows.update(said.get("windows") or {})
-            self._overage = bool(said.get("overage"))
+            for name, (used, ends) in told.items():
+                if at >= self._said.get(name, (0.0, 0.0, 0.0))[0]:
+                    self._said[name] = (at, used, ends)
+
+    def forget_endless(self) -> None:
+        """Leaves out what names no reset. What an earlier runner heard of it would never end, and
+        no session could be begun to hear how it is now."""
+        with self._lock:
+            self._said = {name: said for name, said in self._said.items() if said[2]}
 
     def objection(self, stop_at: float, now: float) -> tuple[str, float]:
         """Why no further session should be begun, and when that ends where a reset ends it."""
         with self._lock:
-            if self._overage:
-                return "the account is paying for this in usage credits, beyond its plan", 0.0
-            for name, window in sorted(self._windows.items()):
-                if window["resets"] and window["resets"] <= now:
-                    continue  # it has begun anew since, and nothing has been said of it yet
-                if window["used"] >= stop_at:
-                    return (
-                        f"{window['used']:.0%} of the {name} limit is used, and --stop-at-"
-                        f"utilization is {stop_at:.0%}. It resets at {stamp(window['resets'])}",
-                        float(window["resets"]),
-                    )
+            for name, (_at, used, resets) in sorted(self._said.items()):
+                if used < stop_at or 0 < resets <= now:
+                    continue  # or it has begun anew since, and nothing has been said of it yet
+                why = (
+                    "the account is paying for this in usage credits, beyond its plan"
+                    if name == CREDITS
+                    else f"{used:.0%} of the {name} limit is used, and --stop-at-utilization is "
+                    f"{stop_at:.0%}"
+                )
+                until = f"It resets at {stamp(resets)}" if resets else "It names no reset"
+                return f"{why}. {until}", resets
         return "", 0.0
 
 
@@ -275,6 +293,7 @@ class Runner:
         )
         for line in self.ledger.all("ended"):
             self.limits.note((line.get("told") or {}).get("limits", {}).get("last") or {})
+        self.limits.forget_endless()
         for flight in list(self.ledger.flights.values()):
             if flight.state == FLYING:
                 # its session died with the runner that watched it, whatever it was doing
