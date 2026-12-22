@@ -1029,6 +1029,16 @@ def test_a_window_that_began_anew_does_not_take_away_what_was_used() -> None:
     assert found["used"] == 0.4
 
 
+def test_the_share_used_is_the_one_that_was_said_last() -> None:
+    """Two slots: the flight that ended last had heard its number before the other one began."""
+
+    def flight(began: float, ended: float, share: float) -> Flight:
+        said = {"at": began, "windows": {"seven_day": {"used": share, "resets": 1e6}}}
+        return Flight("A", 0, began=began, ended=ended, told={"limits": {"last": said}})
+
+    assert statuses.limits([flight(10, 90, 0.2), flight(50, 60, 0.4)])["seven_day"]["used"] == 0.4
+
+
 # ── everything outside the runner, in memory and in step ──────────────────────────────────────
 
 
@@ -1896,6 +1906,55 @@ def test_no_session_is_begun_once_a_limit_is_used_up_to_the_mark(
         assert sim.fly() == STOPPED
         assert len(sim.sessions) == 1
         assert sim.fly(stop_at=1.0) == (STOPPED if windows[1] else DONE)
+        time.sleep(86400.0)  # and once its window has begun anew, nothing is held against it
+        assert sim.fly() == DONE
+
+
+@pytest.mark.parametrize("windows", [({"five_hour": 1.0}, False), ({"seven_day": 0.2}, True)])
+def test_a_limit_that_names_no_reset_stops_one_run_and_not_the_folder(
+    sims: Callable[..., Sim], monkeypatch: pytest.MonkeyPatch, windows: Any
+) -> None:
+    """Every start after it was refused for ever, and each of them began an engine for nothing."""
+    plain = Events.limits
+
+    def limits(self: Events, shares: Any, **given: Any) -> dict[str, Any]:
+        return plain(self, shares, **{**given, "resets": 0})
+
+    monkeypatch.setattr(Events, "limits", limits)
+    sim = sims(plans=[[None, windows, "act", "win"], [None, "act", "win"]])
+    assert sim.fly(when_limited="wait") == STOPPED
+    assert sim.events("runner_end")[0]["why"].endswith("It names no reset")
+    assert any(
+        "; it names no reset" in line for line in statuses.table(statuses.survey(sim.experiment))
+    )
+    assert sim.fly() == DONE
+    assert len(sim.sessions) == 2
+
+
+def test_the_newest_word_on_a_limit_counts_whoever_is_asked_last() -> None:
+    """The session of one slot had heard 20% as it began, and said so at every look for as long as
+    it flew. The other slot heard 95%, and began four sessions more."""
+    events = Events("s", LLM)
+
+    def said(at: float, share: float, overage: bool = False) -> dict[str, Any]:
+        event = events.limits({"seven_day": share}, overage=overage, resets=1000)
+        return stream.limits_of({**event, "received": at})
+
+    old, new, paid, after = said(10, 0.2), said(20, 0.95), said(30, 0.3, True), said(40, 0.3)
+    limits = runner.Limits()
+    for word in (old, new, old):
+        limits.note(word)
+    why, until = limits.objection(0.9, 50.0)
+    assert why.startswith("95% of the seven_day limit is used") and until == 1000
+    for word in (paid, new, old):
+        limits.note(word)
+    assert "usage credits" in limits.objection(1.0, 50.0)[0]
+    limits.forget_endless()
+    assert "usage credits" in limits.objection(1.0, 50.0)[0], "its end is known"
+    assert limits.objection(0.9, 1000.0) == ("", 0.0)
+    for word in (after, paid):
+        limits.note(word)
+    assert limits.objection(0.9, 50.0) == ("", 0.0)
 
 
 def test_a_run_may_wait_for_the_limit_to_reset(

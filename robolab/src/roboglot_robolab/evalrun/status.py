@@ -186,8 +186,9 @@ def limits(flown: Iterable[Flight]) -> dict[str, dict[str, Any]]:
         said = flight.told.get("limits") or {}
         count += bool(said.get("last"))
         for when, which in ((flight.began, "first"), (flight.ended, "last")):
-            for name, window in ((said.get(which) or {}).get("windows") or {}).items():
-                readings.setdefault(name, []).append((when, window))
+            reading = said.get(which) or {}
+            for name, window in (reading.get("windows") or {}).items():
+                readings.setdefault(name, []).append((float(reading.get("at") or when), window))
     found: dict[str, dict[str, Any]] = {}
     for name, seen in readings.items():
         seen.sort(key=lambda reading: reading[0])
@@ -277,10 +278,10 @@ def table(said: dict[str, Any]) -> list[str]:
             + _those(context["cut"], context["sessions"], cut),
         ]
     for name, limit in sorted(said["limits"].items()):
+        ends = f"resets {stamp(limit['resets'])}" if limit["resets"] else "it names no reset"
         lines.append(
             f"limit        {name}: {limit['used']:.1%} used, {limit['first']:.1%} at the first "
-            f"episode, {limit['each'] * 100:.2f} points an episode; resets "
-            f"{stamp(limit['resets'])}"
+            f"episode, {limit['each'] * 100:.2f} points an episode; {ends}"
         )
     if said["hours_left"] is not None and episodes["left"]:
         lines.append(f"time left    about {said['hours_left']:.1f} h at the last runner's pace")
