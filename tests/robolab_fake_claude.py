@@ -249,6 +249,16 @@ class Events:
             }
         )
 
+    def compacted(self, tokens: int = 967_000) -> dict[str, Any]:
+        """The conversation was summed up to make room (agent-sdk/typescript)."""
+        return self._with_ids(
+            {
+                "type": "system",
+                "subtype": "compact_boundary",
+                "compact_metadata": {"trigger": "auto", "pre_tokens": tokens},
+            }
+        )
+
     def failed(self, error: str, words: str) -> dict[str, Any]:
         """An error in the LLM's place, which Claude Code writes itself."""
         event = self.answer({"type": "text", "text": words})

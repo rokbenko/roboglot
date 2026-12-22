@@ -58,6 +58,15 @@ December 2026)."""
 TOOL_CALL_MS = 1_800_000
 """How long one tool call may take. A verb ends itself within 600 seconds of wall time."""
 
+COMPACT_WINDOW = 1_000_000
+"""How full a session's context may get, in tokens, before Claude Code sums it up and goes on from
+the summary: as full as the LLM's own window lets it, which takes no more than there is. Left alone
+it is a number Anthropic tunes, 400,000 when this was read (model-config page, 21 December 2026), so
+it could change within an experiment, and a summary takes every picture from the pilot in the middle
+of its work. The first real sessions grew by 3,300 to 3,900 tokens an answer (22 December 2026). So
+400,000 come after some 100 answers, and this after some 250. How often it happens all the same is
+counted (`stream.Record.totals`)."""
+
 SETTINGS: tuple[tuple[str, str, str], ...] = (
     ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1", "no CLAUDE.md of anybody's is read"),
     ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1", "nothing is remembered from one episode to the next"),
@@ -73,6 +82,7 @@ SETTINGS: tuple[tuple[str, str, str], ...] = (
     ("CLAUDE_CODE_MAX_TOOL_USE_CONCURRENCY", "1", "calls made together run one after another"),
     ("MAX_MCP_OUTPUT_TOKENS", "200000", "pictures count against this, and none is cut"),
     ("CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH", "65536", "the server's instructions arrive whole"),
+    ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", str(COMPACT_WINDOW), "no session is summed up early"),
     ("CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK", "1", "no other LLM takes over where one refuses"),
     ("CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK", "1", "nor where one is not to be had"),
     ("CLAUDE_CODE_RETRY_WATCHDOG", "1", "a limit or a busy service is waited out"),
@@ -471,6 +481,7 @@ def too_long(recipe: Recipe) -> str | None:
 
 __all__ = [
     "BILLINGS",
+    "COMPACT_WINDOW",
     "EFFORTS",
     "RESUME_PROMPT",
     "ROBOGLOT",

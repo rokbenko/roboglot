@@ -415,6 +415,7 @@ def test_what_a_session_came_to(tmp_path: Path) -> None:
     record.feed(event_line(events.broke(529, "529")))
     record.begin_process(session="s", resume=True)
     record.feed(event_line(events.init()))
+    record.feed(event_line(events.compacted()))
     record.feed(event_line(events.calls("robot_run_verb", {"verb": "grip"})))
     record.feed(event_line(events.limits({"seven_day": 0.18, "five_hour": 0.5})))
     record.feed(event_line(events.result("Done.")))
@@ -425,12 +426,16 @@ def test_what_a_session_came_to(tmp_path: Path) -> None:
     assert whole["tool_calls"] == {"robot_observe": 1, "robot_run_verb": 2}
     assert whole["verbs"] == {"grip": 1, "move": 1}
     assert whole["tokens"]["output"] == 120
+    assert (whole["largest_context"], whole["compactions"]) == (10 + 200 + 1000, 1)
+    assert halfway["compactions"] == 0
     assert whole["llms"] == [LLM]
     assert whole["cost_usd"] == pytest.approx(0.03)
     assert whole["limits"]["first"]["windows"]["five_hour"]["used"] == 0.4
     assert whole["limits"]["last"]["windows"]["seven_day"]["used"] == 0.18
     # and a runner that was not there reads the same from the file
     assert Record.reread(record.path, "s").totals() == whole
+    record.forget()
+    assert (record.totals()["largest_context"], record.totals()["compactions"]) == (0, 0)
 
 
 def test_why_a_session_ended(tmp_path: Path) -> None:
@@ -671,6 +676,7 @@ def test_a_session_has_one_credential_and_none_of_anybodys_settings(
         "CLAUDE_CODE_OAUTH_TOKEN": TOKEN,
     }
     assert env["MCP_TIMEOUT"] == "180000"
+    assert env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "1000000"
 
     by_key = dataclasses.replace(recipe, billing="api")
     env = by_key.environment(air, base)
@@ -821,7 +827,7 @@ def test_status_says_what_is_done_and_what_it_took(sims: Callable[..., Sim]) -> 
         tasks=["A", "B"],
         plans=[
             [None, ({"seven_day": 0.20}, False), "act", ({"seven_day": 0.22}, False), "win"],
-            [None, ({"seven_day": 0.22}, False), "act", ({"seven_day": 0.26}, False)],
+            [None, ({"seven_day": 0.22}, False), "act", "full", ({"seven_day": 0.26}, False)],
         ],
     )
     before = "\n".join(statuses.table(statuses.survey(sim.experiment)))
@@ -846,6 +852,8 @@ def test_status_says_what_is_done_and_what_it_took(sims: Callable[..., Sim]) -> 
     text = "\n".join(statuses.table(said))
     assert "1 of 2, 50.0% (Wilson 95%: 9.5% to 90.5%)" in text
     assert "3.00 points an episode" in text
+    assert said["context"] == {"sessions": 2, "largest": 1210, "compacted": {"A run 1": 1}}
+    assert "1 of 2 sessions summed up by Claude Code on its way: A run 1 (1x)" in text
     assert "--max-sessions 2 have been started" in text
     assert "1 task has not begun" in text
 
@@ -1067,7 +1075,8 @@ class SimEngine:
 
 
 class SimSession:
-    """A session whose steps are words: `act`, `win`, `think`, `talk` and `silent` for ever,
+    """A session whose steps are words: `act`, `win`, `think`, `full`, which has its context
+    summed up, `talk` and `silent` for ever,
     `limit`, `outage`, `error`, `odd error`, which names no cause, `crash`, `cut N`, which is an
     outage with a move in the air for N more looks that ends the episode, and an end by itself after
     the last."""
@@ -1136,6 +1145,8 @@ class SimSession:
         elif what in ("think", "talk"):
             self.plan[:0] = ["talk"] if what == "talk" else []
             self.feed(self.events.thinking())
+        elif what == "full":
+            self.feed(self.events.compacted())
         elif what == "silent":
             self.plan.insert(0, "silent")
         elif isinstance(what, tuple):

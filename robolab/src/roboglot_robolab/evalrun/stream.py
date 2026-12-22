@@ -223,7 +223,7 @@ class Record:
         self._results: dict[str, Any] = {}
         self._answers: dict[str, dict[str, Any]] = {}
         self._calls: dict[str, tuple[str, str]] = {}
-        self._pictures_seen = 0
+        self._pictures_seen = self._compactions = 0
         self._retries: Counter[str] = Counter()
         self._denied: Counter[str] = Counter()
 
@@ -255,7 +255,8 @@ class Record:
     def forget(self) -> None:
         """What a session that never could act added up to is not the episode's."""
         self._results, self._answers, self._calls = {}, {}, {}
-        self._pictures_seen, self._retries, self._denied = 0, Counter(), Counter()
+        self._pictures_seen = self._compactions = 0
+        self._retries, self._denied = Counter(), Counter()
         self.limit_waits = []
 
     def mark(self, event: str, **said: Any) -> None:
@@ -330,6 +331,8 @@ class Record:
                     self.limit_waits.append([received, received])
                 self.waiting_for_limit = True
                 self.limit_waits[-1][1] = received + wait_s
+        elif kind == "system" and subtype == "compact_boundary":
+            self._compactions += 1
         elif kind == "system" and subtype == "permission_denied":
             self._denied[str(event.get("tool_name") or "")] += 1
         elif kind == "rate_limit_event":
@@ -398,17 +401,10 @@ class Record:
             if isinstance(said, dict)
         }
         whole = bool(by_llm) and self.result is not None
-        tokens: Counter[str] = Counter({"input": 0, "output": 0, "cache_read": 0, "cache_write": 0})
-        if whole:
-            for said in by_llm.values():
-                tokens.update({name: said[name] for name in tokens})
-        else:
-            for answer in self._answers.values():
-                usage = answer["usage"] if isinstance(answer["usage"], dict) else {}
-                tokens["input"] += int(_number(usage.get("input_tokens")))
-                tokens["output"] += int(_number(usage.get("output_tokens")))
-                tokens["cache_read"] += int(_number(usage.get("cache_read_input_tokens")))
-                tokens["cache_write"] += int(_number(usage.get("cache_creation_input_tokens")))
+        each = [_tokens(answer["usage"]) for answer in self._answers.values()]
+        tokens: Counter[str] = Counter({name: 0 for name in USAGE})
+        for part in by_llm.values() if whole else each:
+            tokens.update({name: part[name] for name in tokens})
         names = Counter(name.removeprefix("mcp__robot__") for name, _verb in self._calls.values())
         verbs = Counter(verb for _name, verb in self._calls.values() if verb)
         return {
@@ -422,12 +418,30 @@ class Record:
             "by_llm": by_llm,
             "cost_usd": _number(result.get("total_cost_usd")) if whole else None,
             "pictures": self._pictures_seen,
+            # how full its context got, and how often it was summed up to make room
+            "largest_context": max((sum(t.values()) - t["output"] for t in each), default=0),
+            "compactions": self._compactions,
             "retries": dict(sorted(self._retries.items())),
             "denied": dict(sorted(self._denied.items())),
             "limit_waits": self.limit_waits,
             "limits": {"first": self.first_limits, "last": self.last_limits},
             **({"lines_not_kept": self._unkept} if self._unkept else {}),
         }
+
+
+USAGE = {
+    "input": "input_tokens",
+    "output": "output_tokens",
+    "cache_read": "cache_read_input_tokens",
+    "cache_write": "cache_creation_input_tokens",
+}
+"""Our names for the four counts of an answer's `usage`, and the Messages API's. All but the output
+are what the LLM was given to read for it."""
+
+
+def _tokens(usage: Any) -> dict[str, int]:
+    said = usage if isinstance(usage, dict) else {}
+    return {ours: int(_number(said.get(theirs))) for ours, theirs in USAGE.items()}
 
 
 def as_line(said: Mapping[str, Any], secrets: Sequence[bytes]) -> bytes:

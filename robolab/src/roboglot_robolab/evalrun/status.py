@@ -77,6 +77,7 @@ def survey(experiment: Experiment) -> dict[str, Any]:
         "tokens": _tokens(told),
         "tokens_summed": _tokens(summed),
         "turns": mean([float(t["turns"]) for t in told]),
+        "context": _context(flown),
         "cost_usd": sum(float(t["cost_usd"] or 0) for t in told),
         "limits": limits(flown),
         "ended": dict(Counter(f.how for f in flown).most_common()),
@@ -94,6 +95,18 @@ def _tokens(told: list[dict[str, Any]]) -> dict[str, Any]:
         for name in ("input", "cache_read", "cache_write", "output")
     }
     return {**each, "episodes": len(told)}
+
+
+def _context(flown: list[Flight]) -> dict[str, Any]:
+    """How full the sessions' contexts got, and which of them Claude Code summed up on their way."""
+    counted = [f for f in flown if "compactions" in f.told]
+    return {
+        "sessions": len(counted),
+        "largest": max((f.told["largest_context"] for f in counted), default=0),
+        "compacted": {
+            f"{f.task} run {f.run}": f.told["compactions"] for f in counted if f.told["compactions"]
+        },
+    }
 
 
 def _in_words(tokens: dict[str, Any], written: str) -> str:
@@ -203,6 +216,15 @@ def table(said: dict[str, Any]) -> list[str]:
         lines.append(
             f"tokens       {_in_words(summed, 'at least')}, by our own sum over the answers of "
             f"{many(summed['episodes'], 'session')} that gave no account"
+        )
+    context = said["context"]
+    if context["sessions"]:
+        which = [f"{name} ({times}x)" for name, times in context["compacted"].items()]
+        lines.append(
+            f"context      {context['largest']:,} tokens at the most, and "
+            + (f"{len(which)} of {many(context['sessions'], 'session')}" if which else "no session")
+            + " summed up by Claude Code on its way"
+            + (f": {', '.join(which)}" if which else "")
         )
     for name, limit in sorted(said["limits"].items()):
         lines.append(
