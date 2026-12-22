@@ -17,7 +17,7 @@ The pictures are taken from other sides, so do not judge a place or a direction 
 # Handling
 
 - Know first which thing is meant, what is to become of it, and what stands in the way.
-- Choose where to hold it: square across a side under 75 mm. Where the thing is wider, take a narrower part, its rim or its handle. Where it has none, take it over its upper edge: from outside, 45 degrees down towards its middle (pitch 45, roll 90), one finger over its top and the other beside its side, the tool point 1 cm in from the edge and 1 cm below it. Anywhere else the pads squeeze it away. Hold what is tall or heavy near its heavy part, and what is long over its middle: held near one end it turns between the pads as it comes up, and its free end sweeps what stands beside it.
+- Choose where to hold it: square across a side under 75 mm. Where the thing is wider, take a narrower part, its rim or its handle. Hold what is tall or heavy near its heavy part, and what is long over its middle: held near one end it turns between the pads as it comes up, and its free end sweeps what stands beside it.
 - Turn the hand while it is still in clear space, then go straight in, the way the fingers point, each finger about a centimetre beside the thing.
 - Have its middle within 8 mm of the middle between the pads, and within 2 cm of it along them. Work that out from both its edges, by `locate` and not by eye.
 - Grip with the whole pad: from above, the tool point 2 cm below its top, but no lower than 2.5 cm above what it stands on, where the tips would press on that. Nearer to its top it slips off. Deeper than 2.5 cm the links behind the pads meet it first, unless it is thinner than 2 cm: it is wedged and not held, and the gap reads some millimetres more than it is wide.
