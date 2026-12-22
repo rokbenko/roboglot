@@ -31,10 +31,12 @@ from pathlib import Path
 from typing import Any
 
 from . import timing
-from .experiment import Experiment, Refusal
-from .figures import wilson
+from .engine import UNKNOWN, differ
+from .experiment import CHANGES, Experiment, Refusal
+from .figures import many, wilson
 from .ledger import CLOSED, HOW, Flight, LedgerError, fold, read
 from .rows import NAME, Row, RowError, rows
+from .stream import is_ours
 
 CHUNK = 1024 * 1024
 MOCK = "world"
@@ -122,11 +124,8 @@ def _episode_faults(
         found.append(f"its row says success {row.success} and the ledger {flight.success}")
     if row.said.get("gt_state_enabled"):
         found.append("it was flown with the simulator's ground truth enabled")
-    others = [
-        name
-        for name in flight.told.get("llms") or []
-        if not name.startswith(experiment.frozen["llm"].removesuffix("[1m]"))
-    ]
+    asked = experiment.frozen["llm"]
+    others = [name for name in flight.told.get("llms") or [] if not is_ours(name, asked)]
     if others:
         found.append(f"another LLM answered in it: {', '.join(others)}")
     return found
@@ -139,13 +138,18 @@ def _mixed(
     found = []
     if [e["id"] for e in events if e["event"] == "experiment"] != [experiment.id]:
         found.append("the ledger is not this experiment.json's")
-    engines = {
-        json.dumps([e["engine"], e["versions"]], sort_keys=True)
-        for e in events
-        if e["event"] == "engine_ready"
-    }
-    if len(engines) != 1:
-        found.append(f"its engines say {len(engines)} sets of versions: {sorted(engines)}")
+    kinds: list[dict[str, Any]] = []
+    for one in _engines(events):
+        if not any(
+            one["engine"] == kind["engine"] and not differ(one["versions"], kind["versions"])
+            for kind in kinds
+        ):
+            kinds.append(one)
+    if len(kinds) != 1:
+        said = [
+            f"{kind['engine']} {json.dumps(kind['versions'], sort_keys=True)}" for kind in kinds
+        ]
+        found.append(f"its engines say {len(kinds)} sets of versions: {'; '.join(said)}")
     sessions = Counter(f.session for f in flights if f.session)
     for session, times in sessions.items():
         if times > 1:
@@ -153,21 +157,33 @@ def _mixed(
     return found
 
 
+def _engines(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """What each engine said of itself as it started."""
+    return [event for event in events if event["event"] == "engine_ready"]
+
+
+def robolab_at(experiment: Experiment, events: list[dict[str, Any]]) -> str:
+    """RoboLab's commit: the one the experiment froze, or else the one its engine named."""
+    said = [str(e["versions"].get("robolab") or UNKNOWN) for e in _engines(events)]
+    known = [one.replace(" with changes", CHANGES) for one in said if not one.startswith(UNKNOWN)]
+    return str(experiment.frozen["robolab"]["commit"]) or next(iter(known), "")
+
+
 def _unfit(experiment: Experiment, events: list[dict[str, Any]]) -> list[str]:
     """Whatever would make a submission of it untrue."""
     frozen = experiment.frozen
     found = []
-    if any(e["engine"] == MOCK for e in events if e["event"] == "engine_ready"):
+    if any(e["engine"] == MOCK for e in _engines(events)):
         found.append("it was flown in the small world of this package and not in RoboLab")
     if frozen["session"]["server"] != "roboglot":
         found.append(f"its robot's server was {frozen['session']['server']}, not Roboglot")
     for what, commit in (
         ("Roboglot", frozen["roboglot"]["commit"]),
-        ("RoboLab", frozen["robolab"]["commit"]),
+        ("RoboLab", robolab_at(experiment, events)),
     ):
         if not commit:
             found.append(f"experiment.json does not say {what}'s commit")
-        elif commit.endswith("+changes"):
+        elif commit.endswith(CHANGES):
             found.append(f"{what} was flown with changes its commit {commit[:12]} does not have")
     return found
 
@@ -351,7 +367,7 @@ def form(
             "lm_harness": "Agentic",
             "lm_harness_name": f"Claude Code {frozen['claude_code']}, headless, with Roboglot "
             f"{frozen['roboglot']['version']} as its only tools over MCP",
-            "robolab_sha": frozen["robolab"]["commit"],
+            "robolab_sha": robolab_at(experiment, events),
             "obs_changes": changes,
             "variants": "Default",
             "results_link": said.get("results_link") or ask + "where output/ can be downloaded",
@@ -391,8 +407,8 @@ def disclosures(
     hows = Counter(flight.how for flight, _row in whole)
     grounded = sum(len(flight.grounded) for flight, _row in whole)
     said = [
-        f"Every episode is in: {len(experiment.tasks)} tasks, {experiment.episodes} runs each, "
-        "each flown once, none left out.",
+        f"Every episode is in: {many(len(experiment.tasks), 'task')} with "
+        f"{many(experiment.episodes, 'run')} each, flown once, none left out.",
         f"One system for every task: {frozen['llm']} at effort {frozen['effort']}, one system "
         f"prompt (sha256 {frozen['prompt_sha256']}), one task contract (sha256 "
         f"{frozen['glotfile_sha256']}), Claude Code {frozen['claude_code']}.",
@@ -434,7 +450,7 @@ def markdown(answers: Mapping[str, Any]) -> str:
         *([""] if unfit else []),
         f"{numbers['successes']} of {numbers['episodes']} episodes succeeded: "
         f"{numbers['success_rate']:.1%} (Wilson 95% interval {low:.1%} to {high:.1%}), over "
-        f"{numbers['tasks']} tasks with {numbers['episodes_per_task']} runs each.",
+        f"{many(numbers['tasks'], 'task')} with {many(numbers['episodes_per_task'], 'run')} each.",
         "",
         "## The form",
         "",

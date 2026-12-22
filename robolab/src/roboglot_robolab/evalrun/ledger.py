@@ -42,6 +42,8 @@ STEPS: dict[tuple[str, str], str] = {
     (ENDED, "closed"): CLOSED,
 }
 """Every step an episode may take. One that is not here is refused."""
+FIRST = ("runner", "experiment")
+"""What a runner says before anything else: that it runs, or in a new folder what it flies."""
 
 HOW = {
     "pilot_done": "the pilot ended its session with the episode still running",
@@ -147,7 +149,7 @@ def advance(flight: Flight, event: Mapping[str, Any]) -> None:
 
 def read(path: Path) -> list[dict[str, Any]]:
     """Every line, in order. A line a crash cut short is passed over where a runner's death explains
-    it: at the end of the file, or before the line a new runner begins with."""
+    it: at the end of the file, or before the first line of the next runner."""
     try:
         text = path.read_bytes().decode("utf-8", "replace")
     except FileNotFoundError:
@@ -163,7 +165,7 @@ def read(path: Path) -> list[dict[str, Any]]:
             event = None
         if not isinstance(event, dict) or "event" not in event:
             cut = cut or number
-        elif cut and event["event"] != "runner":
+        elif cut and event["event"] not in FIRST:
             raise LedgerError(
                 f"{path} is damaged at line {cut}: it is not JSON, and no runner's start follows "
                 "it. Restore the file from a copy, since nothing else says what was flown"

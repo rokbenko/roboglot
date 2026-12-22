@@ -347,20 +347,72 @@ def test_what_is_left_out_stays_as_it_was_asked_for_and_not_as_it_reads() -> Non
     assert (yaw, pitch, roll) == pytest.approx((30, 90, 0), abs=0.01)
 
 
-def test_after_a_blocked_move_the_next_begins_where_the_arm_stands() -> None:
+@pytest.mark.parametrize("space", ["abs_ik", "joint"])
+def test_after_a_blocked_move_the_next_begins_where_the_arm_stands(space: str) -> None:
     """And not from the place it did not get to: what is left out stays as the state line gives it,
     the pressing ends first, and the line is straight from there."""
-    fly = Pilot(FakeArm(wall=floor(0.1)))
+    fly = Pilot(FakeArm(wall=floor(0.1), space=space))
     fly.no("move_tool", z=0.0)
     stood, sent = fly.arm.point.copy(), len(fly.arm.sent)
     assert stood[2] == pytest.approx(0.1) and fly.arm.told(-1)[2] < 0.08
     said = fly.ok("move_tool", x=0.6)
     told = [fly.arm.told(i) for i in range(sent, len(fly.arm.sent))]
     assert told[0] == pytest.approx(stood, abs=1e-4), "it lets go of what it pressed on"
-    assert fly.arm.sent[sent].params["steps"] == 1, "and is there already"
+    # it is there already, so one step does it, but joints sent from here may not jump
+    assert (fly.arm.sent[sent].params["steps"] == 1) is (space == "abs_ik")
     assert told[-1] == pytest.approx([0.6, stood[1], stood[2]], abs=1e-4)
     assert all(point[2] == pytest.approx(0.1, abs=1e-4) for point in told)
     assert "0.100), pitch 90" in said
+
+
+def test_a_hand_that_was_pushed_askew_goes_back_to_the_turn_it_was_told() -> None:
+    """Eight degrees off is something it leans on, and the pilot thinks in the angles it asked for.
+    Fifty is a turn that never got there, and to go on from there needs the hand as it is."""
+
+    class Pushed(FakeArm):
+        askew = 8.0
+
+        def _step(self, target: np.ndarray) -> None:
+            super()._step(target)
+            if self.point[2] < 0.2:
+                turn = verbs.rotation_of(0, 90 + self.askew, 0)
+                self.tool = g.base_for_point(self.point, turn, g.pad_forward(self.closure))
+
+    def after(askew: float) -> float:
+        fly = Pilot(Pushed())
+        fly.arm.askew = askew  # type: ignore[attr-defined]
+        assert f"turned {askew:.0f} degrees from there" in fly.no("move_tool", z=0.1)
+        fly("move_tool", y=0.1, z=0.3)
+        return verbs.angles_of(np.array(fly.arm.sent[-1].params["tool"][3:]))[1]
+
+    assert after(8) == pytest.approx(90, abs=0.1)
+    assert after(50) == pytest.approx(140, abs=0.1)
+
+
+def test_an_arm_that_runs_as_fast_as_it_can_is_not_called_blocked() -> None:
+    """Where the line asks more of a joint than it has, the hand falls behind and even strays, and
+    that ends by itself. Only the joints tell it from something in the way."""
+
+    class Slow(FakeArm):
+        speed, known = 0.18, True  # metres a second, less than a quarter of what is asked
+
+        def _step(self, target: np.ndarray) -> None:
+            was = self.tool.copy()
+            super()._step(target)
+            far = float(np.linalg.norm(self.tool[:3] - was[:3]))
+            share = min(1.0, self.speed * STEP / max(far, 1e-9))
+            self.tool = np.concatenate((was[:3] + share * (self.tool[:3] - was[:3]), was[3:]))
+
+        async def get_state(self) -> RobotState:
+            state = await super().get_state()
+            ran = kinematics.SPEED_RAD_S[0] * self.t if self.known else 0.0
+            q = [(ran + 1) % 2 - 1, *kinematics.START_RAD[1:]] if self.steps else None
+            return state.model_copy(update={"extras": {**state.extras, "q": q}})
+
+    assert "Reached" in Pilot(Slow()).ok("move_tool", y=0.3, speed=0.8)
+    stopped = Slow()
+    stopped.known = False
+    assert "NOT reached" in Pilot(stopped).no("move_tool", y=0.3, speed=0.8)
 
 
 def test_letting_go_is_no_reason_to_be_stuck() -> None:

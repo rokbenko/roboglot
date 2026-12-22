@@ -22,7 +22,8 @@ use, where RoboLab has them, with its names and lenses.
   With nothing under its middle it tips off the edge, once for each edge.
 - Only the hand touches: the arm's links pass through everything.
 - Sent out of its reach, the hand stops where its way there leaves it. RoboLab's own `abs_ik` would
-  stretch on, and lean the hand to do it.
+  stretch on, and lean the hand to do it. Sent to a turn its wrist has not got, it stays short of
+  the turn and goes on to the place, where the rest of the arm can.
 
 Its numbers for speed, lag and the gripper are from reading and wait for the simulator (Gate 0).
 Standard library and numpy, Python 3.11 on.
@@ -404,13 +405,15 @@ class World:
             self._arrive(tool, self.closure if self._held else closure)
 
     def _on_the_way(self, pose: np.ndarray, low: np.ndarray, high: np.ndarray) -> np.ndarray:
-        """Joints that take the hand towards `pose`, as much of the way as they can follow."""
-        share = 1.0
-        while share >= LEAST_SHARE:
-            joints, held = joints_near(_part_way(self.tool, pose, share), self.q, low, high)
-            if held:
-                return joints
-            share /= 2
+        """Joints that take the hand towards `pose`, as much of the way as they can follow, or
+        where that is nothing, as much of the way there without its turn."""
+        for goal in (pose, np.concatenate((pose[:3], self.tool[3:]))):
+            share = 1.0
+            while share >= LEAST_SHARE:
+                joints, held = joints_near(_part_way(self.tool, goal, share), self.q, low, high)
+                if held:
+                    return joints
+                share /= 2
         return self.q
 
     def _arrive(self, pose: np.ndarray, closure: float) -> None:

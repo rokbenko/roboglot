@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .pilot import Air, Recipe, Session
-from .stream import Record, objections
+from .stream import Record, objections, signed_in_by
 
 ASK = "Reply with the one word: ready. Call no tool."
 LONGEST_S = 600.0
@@ -106,7 +106,7 @@ def table(said: Mapping[str, Any]) -> list[str]:
         f"{said['ended']}, {said['why']}",
         f"claude code  {init.get('claude_code_version')}",
         f"llm          {init.get('model')}, answered by {', '.join(totals['llms']) or 'nobody'}",
-        f"signed in by {init.get('apiKeySource')}",
+        f"signed in by {signed_in_by(init)}",
         f"servers      {', '.join(servers) or 'none'}",
         f"tools        {', '.join(init.get('tools') or []) or 'none'}",
         f"beside them  {len(init.get('slash_commands') or [])} slash commands, "

@@ -36,9 +36,9 @@ from typing import Any
 
 from .engine import START_S, Engine, engine_environment, world
 from .experiment import (
+    Code,
     Experiment,
     Refusal,
-    code_hash,
     commit_of,
     draw,
     tasks_from,
@@ -49,11 +49,13 @@ from .pilot import (
     BILLINGS,
     EFFORTS,
     ROBOGLOT,
+    SIGN_IN_NAMES,
     Air,
     Recipe,
     Session,
     claude_version,
     full_name,
+    passed_on,
     too_long,
 )
 from .rows import RowError
@@ -62,12 +64,22 @@ from .runner import DONE, REFUSED, WRONG, Options, Runner
 PACKAGE = Path(__file__).resolve().parents[1]
 PROMPT = PACKAGE / "pilot.md"
 CONTRACT = PACKAGE / "tasks" / "tabletop.glot"
-"""The one system prompt and the one task contract, for every task there is."""
+"""The one system prompt, less the tools it names (`default_prompt`), and the one task contract, for
+every task there is."""
 
 EPISODES = 10
 """How many runs of each task the benchmark asks for: 1,200 episodes over its 120 tasks."""
 SESSION_MINUTES = 90.0
 """How long one session may take, its waits for the service left out."""
+
+
+def default_prompt() -> str:
+    """The system prompt a pilot flies by unless `--pilot-prompt` names another: `pilot.md`, which
+    speaks of the tools "described below", and below them the arm's own cards."""
+    from roboglot_robolab.verbs import cards
+
+    said = _text(PROMPT, "the pilot's prompt", "--pilot-prompt")
+    return f"{said.rstrip()}\n\n# Tools\n\n{cards()}"
 
 
 def _say(line: str) -> None:
@@ -138,8 +150,10 @@ def _fly(
     def new_session(**given: Any) -> Session:
         return Session(recipe, base=base, **given)
 
+    code = Code()
+
     def changed() -> str:
-        if code_hash() == frozen["roboglot"]["code_sha256"]:
+        if code.hash() == frozen["roboglot"]["code_sha256"]:
             return ""
         return "Roboglot's code was changed while this experiment flies: put it back as it was"
 
@@ -196,13 +210,16 @@ def _recipe(args: argparse.Namespace, root: Path, there: Mapping[str, Any]) -> R
     """How this start would fly: what is given, or what the folder has, or the default."""
     session = there.get("session", {})
     kept = Experiment(root)
-    contract = args.glotfile or (kept.contract if kept.contract.exists() else CONTRACT)
+    # A runner killed in its first second may have frozen the settings and not kept these two yet.
+    # What stands in for them then has to have the frozen hash, like any other.
+    prompt = kept.prompt if there and kept.prompt.exists() else None
+    contract = kept.contract if there and kept.contract.exists() else CONTRACT
     return _session_recipe(
         args,
         llm=args.llm or there.get("llm"),
         effort=args.effort or there.get("effort"),
-        prompt=args.pilot_prompt or (kept.prompt if kept.prompt.exists() else PROMPT),
-        glotfile=contract.resolve(),
+        prompt=args.pilot_prompt or prompt,
+        glotfile=(args.glotfile or contract).resolve(),
         robot=args.robot or session.get("robot", "robolab:sim"),
         billing=args.billing or session.get("billing", "subscription"),
         own_sign_in=args.own_sign_in or bool(session.get("own_sign_in")),
@@ -215,7 +232,7 @@ def _session_recipe(
     *,
     llm: str | None,
     effort: str | None,
-    prompt: Path,
+    prompt: Path | None,
     glotfile: Path | None,
     robot: str,
     billing: str,
@@ -241,7 +258,9 @@ def _session_recipe(
         claude_code=version,
         llm=llm,
         effort=effort,
-        prompt=_text(prompt, "the pilot's prompt", "--pilot-prompt"),
+        prompt=default_prompt()
+        if prompt is None
+        else _text(prompt, "the pilot's prompt", "--pilot-prompt"),
         glotfile=glotfile,
         robot=robot,
         server=tuple(command_of(args.roboglot, "--roboglot")) if args.roboglot else ROBOGLOT,
@@ -336,7 +355,7 @@ def _roboglot(args: argparse.Namespace) -> dict[str, str]:
     return {
         "version": roboglot.__version__,
         "commit": args.roboglot_commit or commit_of(where),
-        "code_sha256": code_hash(),
+        "code_sha256": Code().hash(),
     }
 
 
@@ -411,12 +430,13 @@ def _text(path: Path | None, what: str, flag: str) -> str:
 
 
 def _shown(recipe: Recipe, root: Path, asked: Mapping[str, Any]) -> list[str]:
-    """One episode's session as it would be started, with nothing secret in it."""
+    """One episode's session as it would be started. The environment is told by its names, and no
+    value of this shell's own is looked at, so there is nothing secret in it."""
     air = Air(root / "air" / "ID")
-    credential = BILLINGS[recipe.billing]
-    env = recipe.environment(air, {**os.environ, credential: "<this shell's>"})
-    settings = recipe.settings()
-    ours = [name for name in ("CLAUDE_CONFIG_DIR", credential) if name in env]
+    signs_in = SIGN_IN_NAMES[0 if recipe.billing == "subscription" else 1]
+    ours = {"CLAUDE_CONFIG_DIR": str(air.config), signs_in: "<this shell's>"}
+    given = {**({} if recipe.own_sign_in else ours), **recipe.settings()}
+    kept = sorted(name for name in passed_on(os.environ) if name not in given)
     command = recipe.command(air, "<the task's instruction>", "<a new id>", resume=False)
     command[command.index("--system-prompt") + 1] = f"<the {len(recipe.prompt)} characters of it>"
     missing = recipe.sign_in_missing(os.environ)
@@ -430,9 +450,8 @@ def _shown(recipe: Recipe, root: Path, asked: Mapping[str, Any]) -> list[str]:
         "robot.json   " + json.dumps(recipe.servers(air, 0), indent=2).replace(":0", ":PORT"),
         "",
         "environment",
-        *(f"  {name}={env[name]}" for name in (*ours, *settings)),
-        "  and of this shell's own: "
-        + ", ".join(sorted(name for name in env if name not in settings and name not in ours)),
+        *(f"  {name}={value}" for name, value in given.items()),
+        f"  and of this shell's own: {', '.join(kept)}",
         *([] if missing is None else ["", f"it would not start: {missing}"]),
     ]
 
@@ -481,7 +500,7 @@ def _probe(args: argparse.Namespace) -> int:
         args,
         llm=args.llm,
         effort=args.effort,
-        prompt=args.pilot_prompt or PROMPT,
+        prompt=args.pilot_prompt,
         glotfile=None,
         robot=args.robot,
         billing=args.billing or "subscription",
@@ -605,7 +624,7 @@ def _session_flags(asked: argparse._ActionsContainer) -> None:
         "--billing",
         choices=tuple(BILLINGS),
         help="who pays: subscription signs in with CLAUDE_CODE_OAUTH_TOKEN (the default), "
-        "api-key with ANTHROPIC_API_KEY, each from this shell's environment",
+        "api with ANTHROPIC_API_KEY, each from this shell's environment",
     )
     asked.add_argument(
         "--own-sign-in",
