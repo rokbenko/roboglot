@@ -412,14 +412,13 @@ def test_what_is_left_out_stays_as_it_was_asked_for_and_not_as_it_reads() -> Non
 @pytest.mark.parametrize("space", ["abs_ik", "joint"])
 def test_after_a_blocked_move_the_next_begins_where_the_arm_stands(space: str) -> None:
     """And not from the place it did not get to: what is left out stays as the state line gives it,
-    the pressing ends first, and the line is straight from there."""
+    and the line is straight from there."""
     fly = Pilot(FakeArm(wall=floor(0.1), space=space))
     fly.no("move_tool", z=0.0)
     stood, sent = fly.arm.point.copy(), len(fly.arm.sent)
     assert stood[2] == pytest.approx(0.1) and fly.arm.told(-1)[2] < 0.08
-    assert not fly.arm.let_go, "until then it presses on, as the answer says"
+    assert fly.arm.let_go == 1, "it holds there, as the answer says"
     said = fly.ok("move_tool", x=0.6)
-    assert fly.arm.let_go == 1
     told = [fly.arm.told(i) for i in range(sent, len(fly.arm.sent))]
     assert told[-1] == pytest.approx([0.6, stood[1], stood[2]], abs=1e-4)
     assert all(point[2] == pytest.approx(0.1, abs=1e-4) for point in told)
@@ -443,7 +442,7 @@ def test_a_hand_that_was_pushed_askew_goes_back_to_the_turn_it_was_told() -> Non
         fly = Pilot(Pushed())
         fly.arm.askew = askew  # type: ignore[attr-defined]
         said = fly.no("move_tool", z=0.1)
-        assert f"turned {askew:.0f} degrees from there" in said
+        assert f", turned {askew:.0f} degrees off, and holds there." in said
         assert ("give pitch, yaw and roll with the next move" in said) is (askew > 15)
         fly("move_tool", y=0.1, z=0.3)
         return verbs.angles_of(np.array(fly.arm.sent[-1].params["tool"][3:]))[1]
@@ -551,22 +550,66 @@ def test_a_blocked_move_ends_there_and_says_how_far_short_and_which_way() -> Non
     assert not result.ok
     said = result.summary
     assert re.match(r"NOT reached, took \d\.\d s: the arm stopped .*100 mm up from there", said)
-    assert "presses on toward it until you send it elsewhere" in said
-    assert "Tool point (0.450, 0.0" in said and "0.100), pitch 90" in said
+    assert "from there, and holds there. Tool point (0.450, 0.0" in said
+    assert "0.100), pitch 90" in said
+    assert fly.arm.commanded == pytest.approx(fly.arm.tool), "and presses on nothing"
     # it did not run on into what stopped it: the last target is within the arm's own trailing, the
     # margin and one segment of where it stands
     past = fly.arm.point[2] - fly.arm.told(-1)[2]
     assert past <= 0.2 * verbs.LAG_S + verbs.STALL_M + verbs.SEGMENT_M
-    # and what it was told last is what it was told last: nothing was corrected behind the pilot
-    sent = len(fly.arm.sent)
-    fly.ok("report_state")
-    assert len(fly.arm.sent) == sent
+
+
+def test_a_close_after_a_move_that_ended_short_finds_an_arm_that_is_let_off() -> None:
+    """Fingers that are pressed onto something do not close, and an arm that goes on pressing tips
+    over what stopped it."""
+    fly = Pilot(FakeArm(wall=floor(0.1)))
+    fly.no("move_tool", z=0.0)
+    fly.ok("gripper", action="close")
+    [first] = [i for i in fly.arm.sent if i.kind == "gripper"][:1]
+    assert first.params["steps"] == 1
+    assert fly.arm.let_go == 1 and fly.arm.commanded[:3] == pytest.approx(
+        fly.arm.tool[:3], abs=0.015
+    )
+
+
+@pytest.mark.parametrize("stuck", [None, 3, 5])
+def test_a_turn_on_the_spot_is_held_against_where_the_joints_would_be_by_now(
+    stuck: int | None,
+) -> None:
+    """Each joint trails what it is sent on its own, so on the way the tool point leaves its place
+    by two or three centimetres, and that is no reason to say that the arm stopped. A joint that
+    something holds is one, and soon."""
+
+    class Held(SolvedArm):
+        def _step(self, target: np.ndarray) -> None:
+            was = self.q
+            super()._step(target)
+            if stuck is not None and self.steps > held_from:
+                self.q[stuck] = was[stuck]
+                self.tool = kinematics.forward(self.q)
+
+    held_from = 10**9
+    fly = Pilot(Held("joint"))
+    fly.ok("move_tool", x=0.69, y=0.02, z=0.13, yaw=60)
+    held_from = fly.arm.steps
+    off: list[float] = []
+
+    async def beside() -> None:
+        off.append(float(np.linalg.norm(fly.arm.point - (0.69, 0.02, 0.13))))
+
+    fly.arm.beside = beside
+    result = fly("move_tool", pitch=30, yaw=22)
+    if stuck is None:
+        assert result.ok, result.summary
+        assert max(off) > verbs.STALL_M, "or this shows nothing"
+    else:
+        assert not result.ok and cost_in(result.summary) < 0.7, result.summary
 
 
 def test_a_move_away_from_what_blocked_it_is_not_called_blocked() -> None:
     fly = Pilot(FakeArm(wall=floor(0.1)))
     fly.no("move_tool", z=-0.3, speed=0.8)
-    assert fly.arm.point[2] - fly.arm.told(-1)[2] > 0.15, "it presses hard"
+    assert fly.arm.point[2] - fly.arm.told(-1)[2] > 0.15, "it was sent far past it"
     assert "Reached" in fly.ok("move_tool", z=0.3)
 
 
@@ -585,7 +628,7 @@ def test_a_hand_that_cannot_turn_is_blocked_too() -> None:
             self.tool = g.base_for_point(self.point, g.DOWN, g.pad_forward(self.closure))
 
     said = Pilot(Stuck()).no("move_tool", yaw=90)
-    assert "turned 90 degrees from there" in said
+    assert "the arm stopped at the point, turned 90 degrees off, and holds there." in said
     assert "give pitch, yaw and roll with the next move, or it keeps the ones it has" in said
 
 
