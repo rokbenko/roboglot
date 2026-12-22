@@ -34,7 +34,7 @@ from typing import Any
 
 from . import timing
 from .engine import UNKNOWN, differ, world
-from .experiment import CHANGES, Experiment, Refusal, text_hash
+from .experiment import CHANGES, Experiment, Refusal, same_commit, text_hash
 from .figures import many, wilson
 from .ledger import CLOSED, HOW, ROW_LOST, Flight, LedgerError, fold, read
 from .rows import NAME, Row, RowError, rows
@@ -149,6 +149,7 @@ def check(experiment: Experiment) -> Checked:
         flights = fold(events)
     except LedgerError as e:
         return Checked([str(e)])
+    strangers = _strangers(events)
     if experiment.busy():
         faults.append("a runner is flying it now")
     folders = {str(e["task"]): str(e["folder"]) for e in events if e["event"] == "task"}
@@ -175,7 +176,8 @@ def check(experiment: Experiment) -> Checked:
         for name in names:
             if environments.setdefault(name, task) != task:
                 faults.append(f"{task}: its rows name {name}, as those of {environments[name]} do")
-            if not (output / name).is_dir():
+            # RoboLab keeps one for each environment, and the engines that stand in for it none
+            if not strangers and not (output / name).is_dir():
                 faults.append(f"{task}: {output / name}, with its logs and videos, is not there")
         times = Counter(row.run for row in there)
         for run in sorted(set(times) - set(range(experiment.episodes))):
@@ -247,6 +249,11 @@ def _engines(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [event for event in events if event["event"] == "engine_ready"]
 
 
+def _strangers(events: list[dict[str, Any]]) -> list[str]:
+    """What the engines called themselves that were not RoboLab."""
+    return sorted({str(e["engine"]) for e in _engines(events)} - {ROBOLAB})
+
+
 def _checkouts(events: list[dict[str, Any]], of: str) -> list[str]:
     """What the engines said their checkout of `of` was at, each once, as `commit_of` would say it.
     One that did not know is left out."""
@@ -269,8 +276,9 @@ def _unfit(experiment: Experiment, events: list[dict[str, Any]]) -> list[str]:
     """Whatever would make a submission of it untrue."""
     frozen = experiment.frozen
     found = []
-    if any(e["engine"] == MOCK for e in _engines(events)):
-        found.append("it was flown in the small world of this package and not in RoboLab")
+    for name in _strangers(events):
+        where = "the small world of this package" if name == MOCK else f"an engine named {name!r}"
+        found.append(f"it was flown in {where} and not in RoboLab")
     if frozen["session"]["server"] != "roboglot":
         found.append(f"its robot's server was {frozen['session']['server']}, not Roboglot")
     for what, commit in (
@@ -285,29 +293,24 @@ def _unfit(experiment: Experiment, events: list[dict[str, Any]]) -> list[str]:
 
 
 def _practice(experiment: Experiment, events: list[dict[str, Any]]) -> list[str]:
-    """Why it is no entry for the form, from its settings and from what its engines said that the
-    settings did not know."""
+    """Why it is no entry for the form: by its settings, by what its engines said that the settings
+    did not know, and by what it was called as it began."""
     frozen = experiment.frozen
     found = not_for_the_form({**frozen, "robolab": {"commit": robolab_at(experiment, events)}})
-    for name in sorted({str(e["engine"]) for e in _engines(events)} - {ROBOLAB}):
+    for name in _strangers(events):
         said = NO_ROBOLAB if name == MOCK else f"its engine calls itself {name!r}, not RoboLab"
         if said not in found:
             found.insert(0, said)
     commit = str(frozen["roboglot"]["commit"])
     for other in _checkouts(events, "roboglot"):
-        if commit and not _same(commit, other):
+        if commit and not same_commit(commit, other):
             found.append(
                 f"its engine had Roboglot's end of the wire at {other}, and the experiment froze "
                 f"Roboglot at {commit}"
             )
+    if frozen.get("practice"):
+        found.append("it was called practice as it began, by --practice")
     return found
-
-
-def _same(one: str, other: str) -> bool:
-    """Whether two words for a commit, either of which may be short, stand for the same files."""
-    a, b = one.removesuffix(CHANGES), other.removesuffix(CHANGES)
-    alike = a.startswith(b) or b.startswith(a)
-    return alike and one.endswith(CHANGES) == other.endswith(CHANGES)
 
 
 # ── the folder ────────────────────────────────────────────────────────────────────────────────
