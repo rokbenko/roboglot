@@ -43,6 +43,7 @@ from roboglot_robolab.verbs import (
     GRIP_STILL,
     GRIP_STILL_STEPS,
     NOTHING_MM,
+    OPEN_MM,
     SLIPPED_MM,
 )
 
@@ -531,14 +532,19 @@ async def _poses(arm: Arm, report: Report, targets: list[np.ndarray], hold_chain
 
 
 async def _gripper(arm: Arm, report: Report) -> None:
+    """Whether a hand with nothing in it reads as the tools take an empty hand to read. One that
+    stops wider on nothing would be told as a grip each time it missed."""
     steps = round(1.5 / arm.step_s)
-    for opened, name, wanted in ((False, "closes", 1.0), (True, "opens", 0.0)):
+    for opened, name in ((False, "closes"), (True, "opens")):
         rows = await arm.grip(opened=opened, steps=steps)
         closure = rows[:, 16]
         end = float(closure[-1])
         took = settled_after(np.abs(closure - end), 0.02, arm.step_s)
         report.raw[f"gripper_{name}"] = closure.round(4).tolist()
-        report.add(f"the gripper {name} on nothing, reading", end, "", f"{wanted:g}", None)
+        gap = 1000 * geo.pad_gap(end)
+        good = gap >= OPEN_MM if opened else gap <= NOTHING_MM
+        bound = f"at least {OPEN_MM:g}" if opened else f"at most {NOTHING_MM:g}"
+        report.add(f"the gripper {name} on nothing, gap", gap, "mm", bound, good)
         report.add(f"the gripper {name}, time", took, "s", "", None)
 
 

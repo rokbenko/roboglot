@@ -125,6 +125,30 @@ async def test_a_lag_that_the_tools_lead_does_not_fit_is_one_to_look_at(
     assert checks["arrival after a second, worst"].ok
 
 
+@pytest.mark.parametrize(
+    "shut, wide, good",
+    [(1.0, 0.0, (True, True)), (0.993, 0.04, (True, True)), (0.985, 0.1, (False, False))],
+)
+async def test_an_empty_hand_that_reads_as_a_full_one_is_one_to_look_at(
+    shut: float, wide: float, good: tuple[bool, bool]
+) -> None:
+    """The tools go by the gap alone: at 2.5 mm or less nothing is between the pads, and under
+    80 mm something keeps them from opening. A hand that stops at 3 mm on nothing would be told as
+    a grip each time it missed, and a path would go on with it."""
+
+    async def grip(*, opened: bool, steps: int) -> np.ndarray:
+        rows = np.zeros((steps, 17))
+        rows[:, 16] = wide if opened else shut
+        return rows
+
+    report = gate0.Report()
+    arm: Any = SimpleNamespace(grip=grip, step_s=STEP)
+    await gate0._gripper(arm, report)
+    said = {check.name: check.ok for check in report.checks}
+    found = said["the gripper closes on nothing, gap"], said["the gripper opens on nothing, gap"]
+    assert found == good, report.lines()
+
+
 def test_settled_is_from_the_last_reading_that_was_not() -> None:
     errors = np.array([9, 6, 3, 6, 4, 2, 1]) / 1000
     assert gate0.settled_after(errors, 0.005, STEP) == pytest.approx(4 * STEP)
