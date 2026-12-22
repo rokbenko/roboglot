@@ -13,9 +13,10 @@ its task and run. Then the folder:
 The experiment itself is only read. Its files are linked into the new folder where the disk allows
 it, and copied where it does not.
 
-An experiment can be whole and still not be one to send: flown in the small world, or with code no
-commit has. `--rehearsal` packs such a one all the same, and says in every file of its own what it
-is.
+An experiment can be whole and still be no entry for the form: practice, on some of the tasks or on
+layouts that were moved. `not_for_the_form` tells that from the settings alone, so it can be asked
+before they are frozen and not 1,200 episodes later, and what is packed of such a one says it. One
+that was flown in the small world, or with code no commit has, is packed with `--rehearsal` alone.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 from collections import Counter
 from collections.abc import Iterable, Mapping
@@ -31,16 +33,96 @@ from pathlib import Path
 from typing import Any
 
 from . import timing
-from .engine import UNKNOWN, differ
-from .experiment import CHANGES, Experiment, Refusal
+from .engine import UNKNOWN, differ, world
+from .experiment import CHANGES, Experiment, Refusal, text_hash
 from .figures import many, wilson
 from .ledger import CLOSED, HOW, ROW_LOST, Flight, LedgerError, fold, read
 from .rows import NAME, Row, RowError, rows
 from .stream import is_ours
 
 CHUNK = 1024 * 1024
-MOCK = "world"
-"""What the small world calls itself as an engine."""
+ROBOLAB, MOCK = "robolab", "world"
+"""What RoboLab and the small world call themselves as engines (`run.py`, `farend/world.py`)."""
+SMALL_WORLD = world()[0][-1]
+"""The word of an engine's command that only the small world's has."""
+ROBOT = "robolab:sim"
+"""RoboLab's arm by the name Roboglot has for it. `robolab:mock` brings a world of its own."""
+
+TASKS = 120
+TASKS_SHA256 = "fe2ac32adad20660c3bfa3bd580b029eaaa450941fa4f9e11932cd5ca1c05752"
+"""The benchmark's tasks: how many there are, and `names_hash` of their names, sorted, as
+`bridge/robolab/run.py --list-tasks` prints them at RoboLab 364f1b88. The names themselves stand
+nowhere in this package."""
+RUNS = 10
+"""How many runs of each task every entry on the leaderboard had on 21 December 2026."""
+COMMIT = re.compile(r"[0-9a-f]{7,40}")
+"""What the form takes for a commit (`_SHA` in the `submission_form.py` of its space)."""
+VERSION = re.compile(r"\d+\.\d+\.\d+\S*")
+"""What a version of Claude Code looks like."""
+
+
+# ── is it one for the form ────────────────────────────────────────────────────────────────────
+
+NO_ROBOLAB = "its engine is the small world of this package and not RoboLab"
+
+
+def not_for_the_form(frozen: Mapping[str, Any]) -> list[str]:
+    """Why an experiment with these settings is practice and no entry for the form, a line each, and
+    nothing where it can be one.
+
+    It reads the settings alone, as `run` freezes them, so it can be asked before the first episode.
+    After the last it is too late, since none of them can be changed any more."""
+    session, tasks, runs = frozen["session"], frozen["tasks"], frozen["episodes"]
+    found = []
+    if SMALL_WORLD in frozen["engine"]["command"]:
+        found.append(NO_ROBOLAB)
+    if session["server"] != "roboglot":
+        found.append("its robot's server is a stand-in and not Roboglot")
+    if session["robot"] != ROBOT:
+        found.append(f"its robot is {session['robot']}, and RoboLab's arm is {ROBOT}")
+    if len(tasks) != TASKS:
+        found.append(f"it flies {many(len(tasks), 'task')}, and the benchmark has {TASKS}")
+    elif names_hash(sorted(tasks)) != TASKS_SHA256:
+        found.append(f"its {TASKS} tasks are not the {TASKS} that RoboLab lists at 364f1b88")
+    if runs < RUNS:
+        found.append(f"it flies {many(runs, 'run')} of each task, and an entry has {RUNS}")
+    if frozen["init_pose_noise"]:
+        moved = " ".join(f"{value:g}" for value in frozen["init_pose_noise"])
+        found.append(f"its layouts are not RoboLab's own but moved, by --init-pose-noise {moved}")
+    if frozen["seed"] != 0:
+        found.append(f"its simulator's seed is {frozen['seed']}, and RoboLab's own runs take 0")
+    for what, commit, do in (
+        ("Roboglot", frozen["roboglot"]["commit"], "run a checkout, or give --roboglot-commit"),
+        ("RoboLab", frozen["robolab"]["commit"], "give --robolab or --robolab-commit"),
+    ):
+        if not commit:
+            found.append(f"{what}'s commit is not known: {do}")
+        elif commit.endswith(CHANGES):
+            found.append(
+                f"{what} has changes that its commit {commit[:12]} does not have: fly a clean "
+                "checkout"
+            )
+        elif not COMMIT.fullmatch(commit):
+            found.append(f"{what}'s commit is given as {commit!r}, which is no commit's hash")
+    if session["own_sign_in"]:
+        found.append(
+            "its sessions sign in as Claude Code does on this computer, and find whatever else is "
+            "set up for it there: fly with a token and not with --own-sign-in"
+        )
+    if not VERSION.fullmatch(frozen["claude_code"]):
+        found.append(
+            f"Claude Code's version is not known: it is given as {frozen['claude_code']!r}"
+        )
+    return found
+
+
+def names_hash(names: Iterable[str]) -> str:
+    """The sha256 of tasks' names, one a line, as `docs/guides/robolab/protocol.md` has it for each
+    of the groups that practice and the scored run are told apart by."""
+    return text_hash("".join(f"{name}\n" for name in names))
+
+
+# ── is it whole ───────────────────────────────────────────────────────────────────────────────
 
 
 @dataclass
@@ -50,7 +132,10 @@ class Checked:
     faults: list[str] = field(default_factory=list)
     """Why it is not whole."""
     unfit: list[str] = field(default_factory=list)
-    """Why it may not be sent though it is."""
+    """Why it may not be sent though it is: not RoboLab, not Roboglot, or nothing a commit has."""
+    practice: list[str] = field(default_factory=list)
+    """Why it is no entry for the form: `not_for_the_form`, and what its engines said besides. What
+    is in `unfit` is in here too, in the words of the other."""
     whole: list[tuple[Flight, Row]] = field(default_factory=list)
     """Every episode without a fault, with its row, in the order of the tasks."""
 
@@ -103,7 +188,7 @@ def check(experiment: Experiment) -> Checked:
             if not found:
                 whole.append((flight, by_run[run]))
     faults += _mixed(experiment, events, flights.values())
-    return Checked(faults, _unfit(experiment, events), whole)
+    return Checked(faults, _unfit(experiment, events), _practice(experiment, events), whole)
 
 
 def _episode_faults(
@@ -162,11 +247,22 @@ def _engines(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [event for event in events if event["event"] == "engine_ready"]
 
 
+def _checkouts(events: list[dict[str, Any]], of: str) -> list[str]:
+    """What the engines said their checkout of `of` was at, each once, as `commit_of` would say it.
+    One that did not know is left out."""
+    said = {str(e["versions"].get(of) or UNKNOWN) for e in _engines(events)}
+    return sorted(
+        one.replace(" with changes", CHANGES) for one in said if not one.startswith(UNKNOWN)
+    )
+
+
 def robolab_at(experiment: Experiment, events: list[dict[str, Any]]) -> str:
-    """RoboLab's commit: the one the experiment froze, or else the one its engine named."""
-    said = [str(e["versions"].get("robolab") or UNKNOWN) for e in _engines(events)]
-    known = [one.replace(" with changes", CHANGES) for one in said if not one.startswith(UNKNOWN)]
-    return str(experiment.frozen["robolab"]["commit"]) or next(iter(known), "")
+    """RoboLab's commit: the one the experiment froze, or else the one its engines named. Changes
+    that an engine found in its checkout are told, whatever was frozen."""
+    known = _checkouts(events, "robolab")
+    commit = str(experiment.frozen["robolab"]["commit"]) or next(iter(known), "")
+    changed = any(one.endswith(CHANGES) for one in known)
+    return commit + CHANGES if changed and not commit.endswith(CHANGES) else commit
 
 
 def _unfit(experiment: Experiment, events: list[dict[str, Any]]) -> list[str]:
@@ -186,6 +282,32 @@ def _unfit(experiment: Experiment, events: list[dict[str, Any]]) -> list[str]:
         elif commit.endswith(CHANGES):
             found.append(f"{what} was flown with changes its commit {commit[:12]} does not have")
     return found
+
+
+def _practice(experiment: Experiment, events: list[dict[str, Any]]) -> list[str]:
+    """Why it is no entry for the form, from its settings and from what its engines said that the
+    settings did not know."""
+    frozen = experiment.frozen
+    found = not_for_the_form({**frozen, "robolab": {"commit": robolab_at(experiment, events)}})
+    for name in sorted({str(e["engine"]) for e in _engines(events)} - {ROBOLAB}):
+        said = NO_ROBOLAB if name == MOCK else f"its engine calls itself {name!r}, not RoboLab"
+        if said not in found:
+            found.insert(0, said)
+    commit = str(frozen["roboglot"]["commit"])
+    for other in _checkouts(events, "roboglot"):
+        if commit and not _same(commit, other):
+            found.append(
+                f"its engine had Roboglot's end of the wire at {other}, and the experiment froze "
+                f"Roboglot at {commit}"
+            )
+    return found
+
+
+def _same(one: str, other: str) -> bool:
+    """Whether two words for a commit, either of which may be short, stand for the same files."""
+    a, b = one.removesuffix(CHANGES), other.removesuffix(CHANGES)
+    alike = a.startswith(b) or b.startswith(a)
+    return alike and one.endswith(CHANGES) == other.endswith(CHANGES)
 
 
 # ── the folder ────────────────────────────────────────────────────────────────────────────────
@@ -232,8 +354,8 @@ def pack(
         "".join(json.dumps(_account(f, row), ensure_ascii=False) + "\n" for f, row in ordered),
     )
     answers = form(experiment, whole, timing.measure(experiment), events, said)
-    if checked.unfit:
-        answers = {"not_to_be_sent": checked.unfit, **answers}
+    if checked.practice:
+        answers = {"not_to_be_sent": checked.practice, **answers}
     _write(building / "form.json", json.dumps(answers, indent=2, ensure_ascii=False) + "\n")
     _write(building / "form.md", markdown(answers))
     files = [
@@ -249,7 +371,7 @@ def pack(
         building / "manifest.json",
         json.dumps(
             {
-                **({"not_to_be_sent": checked.unfit} if checked.unfit else {}),
+                **({"not_to_be_sent": checked.practice} if checked.practice else {}),
                 "experiment": experiment.id,
                 "flown_with": experiment.frozen,
                 "files": files,
@@ -486,4 +608,14 @@ def markdown(answers: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-__all__ = ["Checked", "check", "disclosures", "form", "markdown", "pack", "results"]
+__all__ = [
+    "Checked",
+    "check",
+    "disclosures",
+    "form",
+    "markdown",
+    "names_hash",
+    "not_for_the_form",
+    "pack",
+    "results",
+]
