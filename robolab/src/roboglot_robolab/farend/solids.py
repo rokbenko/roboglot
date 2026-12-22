@@ -242,7 +242,11 @@ def outline_of(points: np.ndarray) -> np.ndarray:
     return np.array(half(order) + half(reversed(order)), dtype=np.float64)
 
 
-def _turn(a: Sequence[float], b: Sequence[float], c: Sequence[float]) -> float:
+def _turn(
+    a: Sequence[float] | np.ndarray,
+    b: Sequence[float] | np.ndarray,
+    c: Sequence[float] | np.ndarray,
+) -> float:
     return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 
 
@@ -283,7 +287,7 @@ def area(outline: np.ndarray) -> float:
     return 0.5 * float(np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
 
 
-def beyond(outline: np.ndarray, point: Sequence[float]) -> tuple[float, np.ndarray]:
+def beyond(outline: np.ndarray, point: Sequence[float] | np.ndarray) -> tuple[float, np.ndarray]:
     """How far `point` lies outside a convex counterclockwise outline, negative inside it, and
     the point of its rim nearest to it."""
     p = np.asarray(point, dtype=np.float64)[:2]

@@ -34,14 +34,14 @@ PACKAGE = Path(__file__).resolve().parent
 Roboglot imported on the way."""
 WORLD = ("-m", "farend.world", "--port", "0")
 """What the child runs, on a port the system picks."""
-START_S = 60.0
-"""How long the world has to print its first line: patient, for a machine that is busy with a test
-suite."""
+START_S = 180.0
+"""How long the world has to print its first line. Only for one that hangs, since one that dies is
+noticed at once: importing numpy alone took half a minute on a laptop with every core busy."""
 END_S = 5.0
 """How long it has to end by itself once its stdin is closed, before it is killed."""
 KILL_S = 5.0
 """How long the system has to take a killed one away."""
-WORDS_S = 1.0
+WORDS_S = 3.0
 """How long a world whose connection has just dropped has to be gone, for its last words to be read
 as last ones: a process that is ending closes its sockets before it is over."""
 POLL_S = 0.02
@@ -53,7 +53,7 @@ class FakeWorld:
     """One world as a child process. `command` is what to run in place of this Python and
     `farend.world`, for a test's stand-in."""
 
-    close_bound_s = END_S + KILL_S
+    close_bound_s = END_S + KILL_S + 2 * WORDS_S
 
     def __init__(self, command: Sequence[str] | None = None) -> None:
         # -P keeps the folder Roboglot was started in off the child's path, where a file of the
@@ -119,7 +119,7 @@ class FakeWorld:
     def _read_out(self, stream: IO[bytes]) -> None:
         """Its first line, and then everything after it, so its stdout never fills up."""
         with contextlib.suppress(OSError, ValueError):  # closed while this read
-            self._first = stream.readline()
+            self._first = stream.readline(4096)
             while stream.read(65536):
                 pass
         self._first = self._first or b""

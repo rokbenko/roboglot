@@ -16,6 +16,7 @@ episode is still running.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -35,7 +36,7 @@ from roboglot.adapters.manifest import (
 )
 from roboglot.transport.base import Ack, CameraFrame, Intent, RobotState, TransportError
 from roboglot.verbs.core import CORE
-from roboglot.verbs.registry import Precondition, Verb
+from roboglot.verbs.registry import NoParams, Precondition, Verb, VerbContext, VerbResult
 from roboglot_robolab.verbs import conditions as _conditions
 from roboglot_robolab.verbs import robolab_verbs
 
@@ -87,6 +88,11 @@ STOP_SAYS = (
     "most, and stands still."
 )
 """The `stop` verb's description, since the core's speaks of a body that has to be told."""
+STOPPED = (
+    "stopped: no more of a move is sent, and the arm stands still as soon as the part it is in has "
+    "played"
+)
+"""What `stop` answers. The core's words are that a velocity was zeroed, which nothing here has."""
 
 NOT_OFFERED = {
     **dict.fromkeys(
@@ -105,8 +111,8 @@ what a detector measures through where one is asked for; the tools here use the 
 every picture."""
 
 BLURB = (
-    "a simulated Franka arm with a two-finger gripper, fixed at a table and seen by cameras beside "
-    "it and one on its wrist. Simulated time passes only while a move plays, so looking and "
+    "a simulated Franka arm with a two-finger gripper, fixed at a table and seen from over its "
+    "shoulder and from its wrist. Simulated time passes only while a move plays, so looking and "
     "thinking cost none of the episode"
 )
 """What the pilot is told it flies, after the words "which is"."""
@@ -150,14 +156,20 @@ def _datasheet() -> Datasheet:
     )
 
 
+async def _stop(ctx: VerbContext, _: NoParams) -> VerbResult:
+    await ctx.transport.stop()
+    return VerbResult.success(STOPPED)
+
+
+STOP = dataclasses.replace(CORE["stop"], description=STOP_SAYS, execute=_stop)
+"""The core's `stop`, always allowed and never waiting, in words that are true of this arm."""
+
+
 def _verb_specs() -> list[VerbSpec]:
-    """Every verb `verbs.py` has, the core's under the core's names, and `stop` last."""
-    own = robolab_verbs()
+    """Every verb there is, the core's under the core's names, and `stop` last."""
+    own = implementations()
     specs = [verb_spec(verb, core=name in CORE) for name, verb in own.items() if name != "stop"]
-    stop = own.get("stop")
-    if stop is None:
-        return [*specs, verb_spec(CORE["stop"], core=True, description=STOP_SAYS)]
-    return [*specs, verb_spec(stop, core=True)]
+    return [*specs, verb_spec(own["stop"], core=True)]
 
 
 def robolab_manifest(
@@ -219,10 +231,10 @@ class RoboLabAdapter:
             "versions": dict(self.transport.versions),
             "action_space": self.transport.action_space,
             "step_s": self.transport.step_s,
-            "cameras": [
-                {"name": camera.name, "width": camera.width, "height": camera.height}
-                for camera in self.transport.cameras
-            ],
+            "cameras": [camera.name for camera in self.transport.cameras],
+            "camera_sizes": {
+                camera.name: [camera.width, camera.height] for camera in self.transport.cameras
+            },
         }
 
     async def disconnect(self) -> None:
@@ -343,7 +355,7 @@ def describe(backend: str, robot_id: str | None = None) -> RobotManifest:
 
 
 def implementations() -> dict[str, Verb]:
-    return robolab_verbs()
+    return {"stop": STOP, **robolab_verbs()}
 
 
 def conditions() -> dict[str, Precondition]:

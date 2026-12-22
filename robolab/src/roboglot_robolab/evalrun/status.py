@@ -1,0 +1,213 @@
+"""`roboglot-robolab status`: where an experiment stands, from its ledger alone.
+
+It reads and writes nothing, so it may be asked at any time, while a runner flies too."""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Iterable
+from typing import Any
+
+from .experiment import Experiment
+from .figures import mean, percentile, wilson
+from .ledger import CLOSED, ENDED, FLYING, HOW, Flight, fold, read, stamp
+
+SAME_WINDOW_S = 3600.0
+"""Two readings of a usage limit are of one window where their resets are this near. A new window
+of the shortest limit there is resets five hours after the last."""
+
+
+def survey(experiment: Experiment) -> dict[str, Any]:
+    """Everything `status` tells, as numbers."""
+    events = read(experiment.ledger)
+    flights = fold(events)
+    tasks: list[dict[str, Any]] = []
+    for task in experiment.tasks:
+        of = [flights.get((task, run), Flight(task, run)) for run in range(experiment.episodes)]
+        done = [f for f in of if f.state == CLOSED]
+        tasks.append(
+            {
+                "task": task,
+                "done": len(done),
+                "successes": sum(bool(f.success) for f in done),
+                "in_the_air": sum(f.state in (FLYING, ENDED) for f in of),
+                "left": len(of) - len(done),
+            }
+        )
+    closed = [f for f in flights.values() if f.state == CLOSED]
+    successes = sum(bool(f.success) for f in closed)
+    flown = [f for f in flights.values() if f.state in (ENDED, CLOSED)]
+    minutes = [(f.ended - f.began) / 60 for f in flown if f.how != "runner_died"]
+    told = [f.told for f in flown if f.told.get("whole")]
+    runner = next((e for e in reversed(events) if e["event"] == "runner"), None)
+    finished = next((e for e in reversed(events) if e["event"] in ("runner", "runner_end")), None)
+    left = sum(t["left"] for t in tasks)
+    return {
+        "experiment": str(experiment.root),
+        "llm": experiment.frozen["llm"],
+        "effort": experiment.frozen["effort"],
+        "action_space": experiment.frozen["action_space"],
+        "init_pose_noise": experiment.frozen["init_pose_noise"],
+        "runner": {
+            "flying": experiment.busy(),
+            "pid": runner["pid"] if runner else None,
+            "slots": runner["slots"] if runner else 0,
+            "since": runner["at"] if runner else None,
+            "stopped_because": (
+                finished.get("why", "") if finished and finished["event"] == "runner_end" else None
+            ),
+        },
+        "episodes": {
+            "asked": len(experiment.keys),
+            "done": len(closed),
+            "in_the_air": sum(t["in_the_air"] for t in tasks),
+            "left": left,
+            "successes": successes,
+            "rate": successes / len(closed) if closed else None,
+            "wilson_95": wilson(successes, len(closed)),
+        },
+        "tasks": tasks,
+        "minutes": {
+            "mean": mean(minutes),
+            "p50": percentile(minutes, 0.5) if minutes else None,
+            "p90": percentile(minutes, 0.9) if minutes else None,
+            "waited_mean": mean([_waited(f) / 60 for f in flown]),
+        },
+        "tokens": {
+            name: mean([float(t["tokens"][name]) for t in told])
+            for name in ("input", "cache_read", "cache_write", "output")
+        }
+        | {"episodes": len(told)},
+        "turns": mean([float(t["turns"]) for t in told]),
+        "cost_usd": sum(float(t["cost_usd"] or 0) for t in told),
+        "limits": limits(flown),
+        "ended": dict(Counter(f.how for f in flown).most_common()),
+        "grounded": sum(len(f.grounded) for f in flights.values()),
+        "hours_left": _hours_left(events, left),
+    }
+
+
+def _waited(flight: Flight) -> float:
+    inside = sum(max(0.0, b - a) for a, b in flight.told.get("limit_waits") or [])
+    return inside + sum(float(wait["s"]) for wait in flight.waits)
+
+
+def _hours_left(events: list[dict[str, Any]], left: int) -> float | None:
+    """At the pace of the last runner that finished an episode, its engines' starts included."""
+    begun = [i for i, event in enumerate(events) if event["event"] == "runner"]
+    for i, at in reversed(list(enumerate(begun))):
+        until = begun[i + 1] if i + 1 < len(begun) else len(events)
+        closed = [e for e in events[at:until] if e["event"] == "closed"]
+        if closed:
+            took = float(closed[-1]["time"]) - float(events[at]["time"])
+            return left * took / len(closed) / 3600
+    return None
+
+
+def limits(flown: Iterable[Flight]) -> dict[str, dict[str, Any]]:
+    """Each usage limit by name: the share used at the last reading, and what these episodes took.
+
+    What they took is how far the share rose within each window, over all the windows there were.
+    Whatever else the account did meanwhile is in it."""
+    readings: dict[str, list[tuple[float, dict[str, Any]]]] = {}
+    count = 0
+    for flight in sorted(flown, key=lambda f: f.began):
+        said = flight.told.get("limits") or {}
+        count += bool(said.get("last"))
+        for when, which in ((flight.began, "first"), (flight.ended, "last")):
+            for name, window in ((said.get(which) or {}).get("windows") or {}).items():
+                readings.setdefault(name, []).append((when, window))
+    found: dict[str, dict[str, Any]] = {}
+    for name, seen in readings.items():
+        seen.sort(key=lambda reading: reading[0])
+        spans: list[list[float]] = []  # each window's reset, first share and highest share
+        for _when, window in seen:
+            if not spans or abs(window["resets"] - spans[-1][0]) > SAME_WINDOW_S:
+                spans.append([window["resets"], window["used"], window["used"]])
+            spans[-1][2] = max(spans[-1][2], window["used"])
+        last = seen[-1][1]
+        rose = sum(highest - first for _resets, first, highest in spans)
+        found[name] = {
+            "used": last["used"],
+            "resets": last["resets"],
+            "first": seen[0][1]["used"],
+            "rose": rose,
+            "each": rose / count if count else 0.0,
+        }
+    return found
+
+
+def table(said: dict[str, Any]) -> list[str]:
+    """The survey as lines that read as well in a log as on a screen."""
+    episodes, runner, minutes = said["episodes"], said["runner"], said["minutes"]
+    noise = " ".join(f"{value:g}" for value in said["init_pose_noise"]) or "none"
+    lines = [
+        f"experiment   {said['experiment']}",
+        f"flown by     {said['llm']}, effort {said['effort']}, {said['action_space']}, "
+        f"pose noise {noise}",
+    ]
+    if runner["flying"]:
+        lines.append(
+            f"runner       flying, pid {runner['pid']}, {runner['slots']} slots, since "
+            f"{runner['since']}"
+        )
+    elif runner["pid"] is None:
+        lines.append("runner       none has been started")
+    elif runner["stopped_because"] is None:
+        lines.append(f"runner       none: the last, of {runner['since']}, died")
+    else:
+        lines.append(f"runner       none: {runner['stopped_because'] or 'the last one finished'}")
+    lines += [
+        f"episodes     {episodes['done']} of {episodes['asked']} done, "
+        f"{episodes['in_the_air']} in the air, {episodes['left']} left",
+    ]
+    if episodes["done"]:
+        low, high = episodes["wilson_95"]
+        lines.append(
+            f"successes    {episodes['successes']} of {episodes['done']}, "
+            f"{episodes['rate']:.1%} (Wilson 95%: {low:.1%} to {high:.1%})"
+        )
+    if minutes["p50"] is not None:
+        lines.append(
+            f"minutes      {minutes['mean']:.1f} an episode (P50 {minutes['p50']:.1f}, "
+            f"P90 {minutes['p90']:.1f}), of them {minutes['waited_mean']:.1f} waiting for a limit "
+            "or an outage"
+        )
+    tokens = said["tokens"]
+    if tokens["episodes"]:
+        lines += [
+            f"tokens       {tokens['output']:,.0f} written, {tokens['input']:,.0f} read new, "
+            f"{tokens['cache_write']:,.0f} read into the cache, {tokens['cache_read']:,.0f} read "
+            "from it, an episode",
+            f"turns        {said['turns']:.1f} an episode, and ${said['cost_usd']:.2f} in all at "
+            "list price, as Claude Code reckons it",
+        ]
+    for name, limit in sorted(said["limits"].items()):
+        lines.append(
+            f"limit        {name}: {limit['used']:.1%} used, {limit['first']:.1%} at the first "
+            f"episode, {limit['each'] * 100:.2f} points an episode; resets "
+            f"{stamp(limit['resets'])}"
+        )
+    if said["hours_left"] is not None and episodes["left"]:
+        lines.append(f"time left    about {said['hours_left']:.1f} h at the last runner's pace")
+    total = sum(said["ended"].values())
+    for how, count in said["ended"].items():
+        lines.append(f"ended        {count / total:4.0%}  {count:4d}  {HOW.get(how, how)}")
+    if said["grounded"]:
+        lines.append(f"grounded     {said['grounded']} sessions that could not act, flown again")
+    begun = [t for t in said["tasks"] if t["done"] or t["in_the_air"]]
+    if begun:
+        wide = max(len(t["task"]) for t in begun)
+        lines += ["", f"{'task':<{wide}}  done  success  in the air  left"]
+        lines += [
+            f"{t['task']:<{wide}}  {t['done']:4d}  {t['successes']:7d}  {t['in_the_air']:10d}  "
+            f"{t['left']:4d}"
+            for t in begun
+        ]
+    untouched = len(said["tasks"]) - len(begun)
+    if untouched:
+        lines.append(f"{untouched} {'task has' if untouched == 1 else 'tasks have'} not begun")
+    return lines
+
+
+__all__ = ["limits", "survey", "table"]

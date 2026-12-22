@@ -211,6 +211,8 @@ dev = [
   # CaaP's programs for the arm, so their tests run. Bare, as the adapters are: it has no extra,
   # and its tests need no simulator
   "roboglot-caap",
+  # RoboLab-120's arm and its runner, whose tests fly the package's own tabletop. It has no extra
+  # either, and brings no simulator
   "roboglot-robolab",
   # The one robot SDK dev carries, because it is the only way the xlerobot wire protocol is
   # exercised for real: tests/test_xlerobot_host.py runs Roboglot's client against a fake host
@@ -226,6 +228,8 @@ dev = [
 # One repository, several distributions. The adapters are their own packages so that
 # `uv pip install roboglot` brings no robot and you choose the one you own, and `caap/` is
 # roboglot-caap, which is no robot and which the core imports only inside `roboglot caap`.
+# `robolab/` is roboglot-robolab, a benchmark's simulated arm: found by its entry point, as an
+# adapter is, and none of the robots Roboglot publishes (ADR-0085).
 [tool.uv.workspace]
 members = ["adapters/*", "caap", "robolab"]
 
@@ -286,8 +290,8 @@ target-version = "py312"
 # there would change what was measured.
 extend-exclude = ["runs", "caap/results", "caap/policies"]
 
-# The adapter packages and roboglot-caap are Roboglot's own code in their own distributions, so
-# they sort with the core rather than with somebody else's library.
+# The adapter packages, roboglot-caap and roboglot-robolab are Roboglot's own code in their own
+# distributions, so they sort with the core rather than with somebody else's library.
 [tool.ruff.lint.isort]
 known-first-party = [
   "roboglot",
@@ -340,9 +344,10 @@ line-ending = "lf"
 # `bridge/` is the code that runs on the robot, and it was the only Python here that nothing
 # type-checked. mypy takes packages OR files, not both, so both are listed as paths. roboglot-caap
 # is its source alone: `caap/results` and `caap/policies` are evidence kept as it ran, and its
-# `hatch_build.py` is a copy of the root's, as each adapter's is. The three CaaP checks are run by
-# hand, one against MuJoCo and two against a CaaP checkout, so CI never runs them and only reads
-# them, here and in ruff. A MuJoCo that is not installed reads as `Any` (ignore_missing_imports).
+# `hatch_build.py` is a copy of the root's, as each adapter's is. roboglot-robolab is its source
+# alone too, for that last reason. The three CaaP checks are run by hand, one against MuJoCo and
+# two against a CaaP checkout, so CI never runs them and only reads them, here and in ruff. A
+# MuJoCo that is not installed reads as `Any` (ignore_missing_imports).
 files = [
     "roboglot",
     "adapters",
@@ -385,11 +390,12 @@ testpaths = ["tests"]
 # `dev` group has it, and ci.yml's jobs sync that; fresh-install.yml names its packages.
 addopts = "-q --strict-markers --strict-config"
 # Another package's deprecation, raised inside its own code, is its maintainers' to mend and stays
-# quiet. One raised at a line of this project's, in the core, an adapter, roboglot-caap or a bridge
-# (each loaded as `roboglot*`) or in a test, is an error: a library or the standard library
-# attributes its deprecation to the caller, so the line that has to change is ours. The module is
-# a regex matched at the start of the module's name, and the last entry that matches wins. Scripts
-# loaded under a bare name (`upstream_drift`, `example_log`) are not covered.
+# quiet. One raised at a line of this project's, in the core, an adapter, roboglot-caap,
+# roboglot-robolab or a bridge (each loaded as `roboglot*`) or in a test, is an error: a library
+# or the standard library attributes its deprecation to the caller, so the line that has to change
+# is ours. The module is a regex matched at the start of the module's name, and the last entry
+# that matches wins. Scripts loaded under a bare name (`upstream_drift`, `example_log`) are not
+# covered.
 filterwarnings = [
     "ignore::DeprecationWarning",
     "error::DeprecationWarning:roboglot.*",

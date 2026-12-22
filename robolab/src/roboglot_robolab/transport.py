@@ -63,7 +63,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import dataclasses
-import importlib
 import itertools
 import math
 import time
@@ -82,6 +81,7 @@ from roboglot.transport.base import (
     RobotState,
     TransportError,
 )
+from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import Window, as_pose, segment
 from roboglot_robolab.farend.wirecodec import (
     ACTION_SPACES,
@@ -155,8 +155,6 @@ MAX_CLOSE_UP_PX = 4096
 """The longest side of an enlarged close-up: three times a whole 1280 by 720 picture."""
 MAX_CAMERAS = 16
 MAX_CAMERA_PX = 8192
-KINEMATICS = "roboglot_robolab.farend.kinematics"
-"""Where poses become joints. Imported when it is first needed."""
 
 EPISODE_OVER = (
     "the episode is over: nothing sent from here does anything. Write one closing sentence and "
@@ -303,15 +301,15 @@ def _cameras_in_welcome(listed: Any) -> tuple[CameraSpec, ...]:
     found: list[CameraSpec] = []
     for entry in listed:
         entry = entry if isinstance(entry, dict) else {}
-        name, width, height = entry.get("name"), entry.get("width"), entry.get("height")
+        name = entry.get("name")
+        sides: list[Any] = [entry.get("width"), entry.get("height")]
         if not isinstance(name, str) or not 0 < len(name) <= 64 or not name.isprintable():
             raise WireError("a welcome with a camera of no name")
         if name == CLOSE_UP or any(name == known.name for known in found):
             raise WireError(f"a welcome with two cameras called {name}")
-        for side in (width, height):
-            if not _count(side) or not 0 < side <= MAX_CAMERA_PX:
-                raise WireError(f"a welcome whose camera {name} has no size")
-        found.append(CameraSpec(name, width, height))
+        if not all(_count(side) and 0 < side <= MAX_CAMERA_PX for side in sides):
+            raise WireError(f"a welcome whose camera {name} has no size")
+        found.append(CameraSpec(name, *sides))
     return tuple(found)
 
 
@@ -333,7 +331,7 @@ def _welcome_in(message: Message) -> _Welcome:
         )
     if step_s is None or not _finite(step_s) or not 0 < step_s <= 1:
         raise WireError("a welcome whose control step is no length of time")
-    if not _count(most) or most < MAX_SEGMENT_STEPS:
+    if most is None or not _count(most) or most < MAX_SEGMENT_STEPS:
         raise Refused(
             "wire",
             f"it plays {_said(most, 20)} steps at a time at most, and a segment is up to "
@@ -666,7 +664,10 @@ class RoboLabTransport:
         until = time.monotonic() + EPISODE_WAIT_S
         while True:
             if status.phase == "closing":
-                raise TransportError(f"robolab: the simulator at {self.where} is shutting down")
+                if self.world is not None and self._link is not None:
+                    await self._link.close()  # which a world on its way out waits for
+                said = f"robolab: the simulator at {self.where} is shutting down"
+                raise TransportError(await self._with_last_words(said))
             # one that a pilot has ended may still count as running while it is held to its end
             if status.phase == "running" and not status.ended_by_pilot:
                 self.episode, self._bound, self._over = status.episode, status, False
@@ -804,9 +805,11 @@ class RoboLabTransport:
             self._over = True
 
     async def _observe(self, cameras: Sequence[str] | None) -> Seen:
-        """The arm's reading with these cameras' pictures, or all of them. `_turn` is held."""
+        """The arm's reading with these cameras' pictures, or all of them. `_turn` is held. An
+        arm with fewer steps behind it than before is another episode's, whose number happens to
+        be the same: a simulator that was started again."""
         try:
-            return await self._talk(
+            seen = await self._talk(
                 "observe",
                 {"episode": self.episode, "cameras": None if cameras is None else list(cameras)},
                 answer="observation",
@@ -818,6 +821,10 @@ class RoboLabTransport:
                 self._over = True
                 raise EpisodeOver() from e
             raise TransportError(f"robolab: {e.why}") from e
+        if self._reading is not None and seen.state.steps < self._reading.steps:
+            self._over = True
+            raise EpisodeOver()
+        return seen
 
     def _seen_in(self, message: Message) -> Seen:
         state = State.from_row(message.array("state", (STATE_WIDTH,)))
@@ -868,14 +875,9 @@ class RoboLabTransport:
     async def _settle(self) -> int:
         """Read the arm after an answer that never came or a connection opened again, and enter
         what was played of the segment sent last, by the arm's own step count: how many steps
-        that was. `_turn` is held. An arm with fewer steps behind it than before is another
-        episode's, whose number happens to be the same."""
-        sent, before = self._sent, self._reading
-        state = (await self._observe([])).state
+        that was. `_turn` is held."""
+        sent, state = self._sent, (await self._observe([])).state
         self._sent, self._unsure = None, False
-        if before is not None and state.steps < before.steps:
-            self._over = True
-            raise EpisodeOver()
         if sent is None:
             self._read_off(state)
             return 0
@@ -1035,16 +1037,9 @@ class RoboLabTransport:
         wanted.poses, wanted.rows = poses, rows
 
     def _out_of_reach(self, pose: np.ndarray) -> str | None:
-        """Why the arm cannot take this pose, or None where it can or nothing here can tell: the
-        simulator's own solver is then the first to find out, by chasing it."""
-        if self._q is None:
-            return None
-        try:
-            kinematics = importlib.import_module(KINEMATICS)
-        except ImportError:
-            return None
-        why = kinematics.reach_refusal(pose, self._q)
-        return str(why) if why else None
+        """Why the arm cannot take this pose, or None where it can, or where no joints have been
+        read to ask it from. The simulator's own solver would chase it and stop short."""
+        return None if self._q is None else kinematics.reach_refusal(pose, self._q)
 
     def _joints_through(self, poses: np.ndarray, *, still: bool) -> np.ndarray:
         """Joint targets through `poses`, from the joints last sent, or the ones read before any
@@ -1054,15 +1049,10 @@ class RoboLabTransport:
             raise _No(UNREADABLE)
         if still:
             return np.tile(seed, (len(poses), 1))
-        try:
-            kinematics = importlib.import_module(KINEMATICS)
-        except ImportError as e:
-            raise _No(f"this simulator takes joints, and nothing here solves for them: {e}") from e
-        try:
-            found = np.asarray(kinematics.follow(poses, seed), dtype=np.float64)
-        except kinematics.Unreachable as e:
-            raise _No(str(e)) from e
-        return found.reshape(len(poses), 7)
+        found = kinematics.follow(poses, seed)
+        if isinstance(found, kinematics.Unreachable):
+            raise _No(found.why)
+        return np.asarray(found, dtype=np.float64).reshape(len(poses), 7)
 
     async def sleep(self, seconds: float) -> None:
         """Let `seconds` of simulated time pass, at least, with the arm held where it was last

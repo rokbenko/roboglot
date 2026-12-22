@@ -26,6 +26,7 @@ from roboglot.safety import AfterTheClose
 from roboglot_lerobot.verbs import GRIPPER_CLOSED, GRIPPER_OPEN
 from roboglot_lerobot.verbs import JOINTS as JOINT_NAMES
 
+from .adapter_layout import published_alone
 from .conftest import TASKS
 from .conftest import help_text as _help
 
@@ -1821,6 +1822,7 @@ def test_an_infeasible_run_exits_3_and_says_what_could(
 ) -> None:
     """1 means the run happened and did not succeed. A run that never moved because the body
     could not is a different answer, and a script trying one body after another reads it."""
+    published_alone(monkeypatch)
     from roboglot.agent.providers import factory
     from roboglot.agent.providers.base import ToolCall
     from roboglot.agent.providers.fake import FakeProvider

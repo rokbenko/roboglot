@@ -1,0 +1,41 @@
+"""The two statistics everything here is told in."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+
+Z95 = 1.959963984540054
+"""The normal distribution's 97.5% point, for an interval that holds 95%."""
+
+
+def wilson(successes: int, total: int, z: float = Z95) -> tuple[float, float]:
+    """The Wilson score interval of a share. Of nothing it is everything, 0 to 1."""
+    if total <= 0:
+        return 0.0, 1.0
+    if not 0 <= successes <= total:
+        raise ValueError(f"{successes} of {total} is no share")
+    p = successes / total
+    spread = z * math.sqrt(p * (1 - p) / total + z * z / (4 * total * total))
+    middle = p + z * z / (2 * total)
+    scale = 1 + z * z / total
+    return max(0.0, (middle - spread) / scale), min(1.0, (middle + spread) / scale)
+
+
+def percentile(values: Sequence[float], share: float) -> float:
+    """The value below which `share` of them lie, on the straight line between the two nearest
+    ranks, as numpy's `percentile` gives it."""
+    if not values:
+        raise ValueError("no values")
+    ranked = sorted(values)
+    at = share * (len(ranked) - 1)
+    low = math.floor(at)
+    high = min(low + 1, len(ranked) - 1)
+    return ranked[low] + (ranked[high] - ranked[low]) * (at - low)
+
+
+def mean(values: Sequence[float]) -> float:
+    return math.fsum(values) / len(values) if values else 0.0
+
+
+__all__ = ["mean", "percentile", "wilson"]

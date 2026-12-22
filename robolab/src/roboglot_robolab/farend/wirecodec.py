@@ -60,7 +60,11 @@ MAX_PAYLOAD = 64 * 1024 * 1024
 """The largest payload either end reads: three cameras at 1280 by 720, colour and depth, are
 19.4 MB."""
 MAX_ARRAYS = 64
-DTYPES = {"u1": np.dtype("u1"), "f4": np.dtype("<f4"), "f8": np.dtype("<f8")}
+DTYPES: dict[str, np.dtype[Any]] = {
+    "u1": np.dtype("u1"),
+    "f4": np.dtype("<f4"),
+    "f8": np.dtype("<f8"),
+}
 """What an array may hold: pictures, depth, and every other number."""
 
 ACTION_SPACES = ("abs_ik", "joint")
