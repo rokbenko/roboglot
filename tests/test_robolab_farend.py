@@ -21,6 +21,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -138,11 +139,25 @@ class Engine(threading.Thread):
             raise self.failed
 
 
+def connection(port: int) -> socket.socket:
+    """One, asked for again where it is refused. Windows refuses it once the listener's queue is
+    full, and a crowd fills that on a machine too busy to take it up as fast as it comes."""
+    made: list[socket.socket] = []
+
+    def taken() -> bool:
+        with contextlib.suppress(ConnectionRefusedError):
+            made.append(socket.create_connection(("127.0.0.1", port), HANG_S))
+        return bool(made)
+
+    until(taken, HANG_S, what="the far end took nobody up")
+    return made[0]
+
+
 class Client:
     """The other end, a request at a time over a blocking socket."""
 
     def __init__(self, port: int, role: str | None = "pilot", who: str = "a test") -> None:
-        self.sock = socket.create_connection(("127.0.0.1", port), timeout=HANG_S)
+        self.sock = connection(port)
         self.ids = itertools.count(1)
         if role is not None:
             self.welcome = self.ask("hello", wire=wire.WIRE, role=role, who=who)
@@ -423,6 +438,86 @@ def test_after_the_pilots_end_the_engine_never_waits_again(far: Any, clients: An
     assert (status.phase, status.ended_by_pilot) == ("over", True)
 
 
+def test_a_step_nothing_is_asked_at_is_counted_and_changes_nothing_else(
+    far: Any, clients: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Inside a move, and in a hold of 300 steps after the pilot's end. Whoever watches knows by it
+    that the engine is at work, and to the pilot the episode is as over as it was."""
+    monkeypatch.setattr(server, "SEAT_S", 0.05)
+    pilot, watcher = clients(far.port), clients(far.port, "watch")
+
+    def at(steps: int) -> Any:
+        return wire.State(steps / 15, steps, np.array([0.4, 0, 0.3, *DOWN]), np.zeros(7), 0.0)
+
+    def status() -> Any:
+        return wire.Status.from_header(watcher.ask("status").header)
+
+    far.begin("do the thing", 60.0, run=0)
+    act = pilot.send("act", {"targets": rows(3)}, episode=1)
+    assert len(far.next_targets(at(0), lambda names: ())) == 3
+    asked = status()
+    assert (asked.steps, asked.phase, asked.pilot, asked.waiting) == (0, "running", True, False)
+    for steps in (1, 2, 3):
+        far.stepped(at(steps))
+        assert status() == replace(asked, steps=steps, t=steps / 15)
+
+    pilot.send("end", episode=1, why="finished")
+    trace = np.array([at(steps).row() for steps in (1, 2, 3)])
+    assert far.next_targets(at(3), lambda names: (), trace) is None
+    played, ended = pilot.read(), pilot.read()
+    assert (played.id, played.header["played"], ended.kind) == (act, 3, "ended")
+    ended = status()
+    assert (ended.steps, ended.phase, ended.ended_by_pilot) == (3, "running", True)
+    for steps in range(4, 304):
+        far.stepped(at(steps))
+        if steps % 50 == 0:
+            assert status() == replace(ended, steps=steps, t=steps / 15)
+    assert "ended this episode" in refused(pilot.act(1, rows(1)), "episode_over")
+    assert "ended this episode" in refused(
+        pilot.ask("observe", episode=1, cameras=None), "episode_over"
+    )
+    assert "a test" in refused(clients(far.port).welcome, "busy")
+
+    far.over(at(304))
+
+    over = log_of(tmp_path)[-1]
+    assert (over["kind"], over["steps"], over["held"]) == ("over", 304, 301)
+
+
+def test_the_status_of_an_engine_that_hangs_stands_still_however_long(
+    far: Any, clients: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = Clock(monkeypatch)
+    watcher = clients(far.port, "watch")
+    state = wire.State(0.0, 0, np.array([0.4, 0, 0.3, *DOWN]), np.zeros(7), 0.0)
+    far.begin("do the thing", 60.0, run=0)
+    pilot = clients(far.port)
+    pilot.send("end", episode=1)
+    assert far.next_targets(state, lambda names: ()) is None
+    far.stepped(replace(state, t=1 / 15, steps=1))
+    before = watcher.ask("status").header
+
+    clock.now += 3600.0
+    clock.looked_at_by("farend accept")
+
+    assert (before["steps"], before["waiting"]) == (1, False)
+    assert watcher.ask("status").header == before
+
+
+def test_a_step_outside_an_episode_is_refused_and_one_as_it_closes_is_not(far: Any) -> None:
+    state = wire.State(0.1, 1, np.array([0.4, 0, 0.3, *DOWN]), np.zeros(7), 0.0)
+    with pytest.raises(RuntimeError, match="no episode is running"):
+        far.stepped(state)
+    far.begin("do the thing", 60.0, run=0)
+    far.over()
+    with pytest.raises(RuntimeError, match="no episode is running"):
+        far.stepped(state)
+    far.begin("do the thing", 60.0, run=1)
+    far.close()
+    far.stepped(state)
+    assert (far.status().phase, far.status().steps) == ("closing", 1)
+
+
 def test_an_end_said_twice_is_an_end(far: Any, clients: Any) -> None:
     pilot = clients(far.port)
     far.begin("do the thing", 60.0, run=0)
@@ -658,25 +753,86 @@ def test_a_request_that_is_half_a_request_is_refused_in_words(
     assert pilot.act(1, rows(1)).kind == "played"
 
 
+class Eyes:
+    """An engine's `look` that has a picture to give while `open` is true."""
+
+    def __init__(self) -> None:
+        self.open = False
+
+    def __call__(self, names: Any) -> list[Any]:
+        if not self.open:
+            raise RuntimeError("the renderer has nothing")
+        return [picture(spec) for spec in CAMERAS]
+
+
 def test_a_picture_that_cannot_be_taken_costs_the_look_and_not_the_episode(
     far: Any, clients: Any, tmp_path: Path
 ) -> None:
-    def broken(names: Any) -> list[Any]:
-        raise RuntimeError("the renderer has nothing")
-
-    engine = Engine(far, look=broken)
+    eyes = Eyes()
+    engine = Engine(far, look=eyes)
     pilot = clients(far.port)
     engine.start()
     running(far)
 
-    why = refused(pilot.ask("observe", episode=1, cameras=None), "bad_request")
+    def look(*, opened: bool) -> Any:
+        eyes.open = opened
+        return pilot.ask("observe", episode=1, cameras=None)
 
-    assert "the renderer has nothing" in why
-    assert pilot.act(1, rows(1)).header["played"] == 1
+    for _ in range(2):
+        for _ in range(server.FAILED_LOOKS - 1):
+            why = refused(look(opened=False), "bad_request")
+            assert why.startswith("no picture: ") and "the renderer has nothing" in why
+        assert pilot.act(1, rows(1)).header["played"] == 1
+        assert look(opened=True).kind == "observation", "and one that is there is one again"
+    pilot.send("end", episode=1)
+    assert pilot.read().kind == "ended"
     far.close()
     engine.done()
     looks = [r for r in log_of(tmp_path) if r["kind"] == "observe"]
     assert "the renderer has nothing" in looks[0]["failed"]
+    assert "failed" not in looks[2]
+
+
+@pytest.mark.parametrize("in_one_episode", [True, False], ids=["in one", "over two"])
+def test_an_engine_with_no_picture_to_give_is_told_to_end(
+    far: Any, clients: Any, tmp_path: Path, in_one_episode: bool
+) -> None:
+    """It could step on for ever, and every episode in it would be judged as if it had been seen.
+    To ask for the arm's reading alone is no look, and neither helps nor harms."""
+    engine = Engine(far, look=Eyes(), lasts=1, episodes=2)
+    pilot = clients(far.port)
+    engine.start()
+    running(far)
+    refused(pilot.ask("observe", episode=1, cameras=None), "bad_request")
+    episode = 1
+    if not in_one_episode:
+        assert pilot.act(1, rows(1)).header["over"] is True
+        until(lambda: far.status().episode == 2, HANG_S, what="the second episode never began")
+        episode = 2
+    refused(pilot.ask("observe", episode=episode, cameras=["wrist"]), "bad_request")
+    assert pilot.ask("observe", episode=episode, cameras=[]).kind == "observation"
+    assert engine.is_alive()
+
+    last = refused(pilot.ask("observe", episode=episode, cameras=None), "bad_request")
+
+    assert "the renderer has nothing" in last, "the pilot is told that one failed too"
+    with pytest.raises(RuntimeError, match=r"no picture at 3 looks in a row.*nothing"):
+        engine.done()
+    assert len([r for r in log_of(tmp_path) if "failed" in r]) == server.FAILED_LOOKS
+
+
+def test_an_episode_its_pilot_ended_blind_is_not_one_to_judge(far: Any, clients: Any) -> None:
+    """A pilot that sees nothing gives up sooner than the looks run out."""
+    engine = Engine(far, look=Eyes())
+    pilot = clients(far.port)
+    engine.start()
+    running(far)
+    refused(pilot.ask("observe", episode=1, cameras=None), "bad_request")
+
+    assert pilot.ask("end", episode=1, why="I see nothing").kind == "ended"
+
+    with pytest.raises(RuntimeError, match="not one to judge"):
+        engine.done()
 
 
 # ── peers that are none ──────────────────────────────────────────────────────────────────────
@@ -915,7 +1071,7 @@ def test_two_hundred_connections_and_the_pilot_still_flies(
 ) -> None:
     engine.start()
     running(far)
-    crowd = [socket.create_connection(("127.0.0.1", far.port), HANG_S) for _ in range(200)]
+    crowd = [connection(far.port) for _ in range(200)]
     try:
         for i, sock in enumerate(crowd):
             with contextlib.suppress(OSError):
@@ -1142,6 +1298,7 @@ def test_the_log_says_how_long_the_pilot_thought(
 
     assert (end["waited_s"], end["stood_s"], end["why"]) == (5.0, 5.0, "it is done")
     assert (over["steps"], over["t"], over["ended_by_pilot"]) == (30, 2.0, True)
+    assert over["held"] == 21, "from the step the pilot ended it at"
     assert over["wall"] == pytest.approx(1_700_001_032.1)
 
 
