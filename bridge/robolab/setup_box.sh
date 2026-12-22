@@ -41,8 +41,8 @@ ROBOGLOT_URL=https://github.com/rokbenko/roboglot.git
 # The uv release this repository's CI runs, and the Claude Code the pilot was written against.
 UV_URL=https://github.com/astral-sh/uv/releases/download/0.13.15/uv-x86_64-unknown-linux-gnu.tar.gz
 UV_SHA256=0bfe1e1319fcf977189b2cae1e39de6525f9412714a580b5c6d209d03e7dceab
-CLAUDE_VERSION=2.1.353
-CLAUDE_SHA256=6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399
+CLAUDE_VERSION=2.1.354
+CLAUDE_SHA256=90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5
 
 # The least NVIDIA's image runs on. The board's second entry reports 580.159.03.
 DRIVER_LEAST=535.129.03

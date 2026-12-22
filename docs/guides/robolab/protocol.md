@@ -14,9 +14,10 @@ what changed in it since.
   ([`tests/test_robolab_task_words.py`](../../../tests/test_robolab_task_words.py)). So a task that
   is "held out" below is one that no pilot of ours has flown, and not one that nobody has seen.
 - **The authors have read what other entries published,** the records of their episodes over the
-  whole benchmark among it, for how the simulated hand behaves when it closes, holds and lets go.
-  Only what holds for any object was taken from there, and the log below names each change that came
-  of it.
+  whole benchmark among it, for how the simulated hand behaves when it closes, holds and lets go,
+  and for what made their pilots fail. So counts over the same 120 tasks have shaped the prompt's
+  advice on gripping and some of the tools' defaults. Only what holds for any object was taken from
+  there, and the log below names each change that came of it.
 
 ## Three groups, drawn by a seed
 
@@ -53,7 +54,11 @@ an order that the seed 20261222 alone decides, and takes them from the front:
 
 | Date | What went wrong | What was changed | Commit |
 |---|---|---|---|
-| | No practice flight has been flown yet | | |
+| 22 December 2026 | Read in others' episodes: with RoboLab's own hand, a third of the closes that looked finished were shut on nothing once the arm had moved | The gripper's answer says where the fingers stopped and not why, and that a short lift tells. It waits for four still readings and not for two | `693851dc` |
+| 22 December 2026 | Read in others' episodes: grips held in 94% of the closes that were deep, centred and square across a side that fits, and in 58% of the others | The prompt gives numbers for how wide, how centred and how deep to grip. The height over a table is from 173 closes in a small world of our own on MuJoCo | `693851dc` |
+| 22 December 2026 | Read in others' episodes: a grip tried again a centimetre or two from where it missed held in one case of four | The prompt says to find the cause first, and to change a grip that failed by centimetres | `693851dc` |
+
+No practice flight has been flown on RoboLab's simulator yet.
 
 ## The scored run
 
