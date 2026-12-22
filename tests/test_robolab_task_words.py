@@ -86,11 +86,10 @@ NOT_THEIRS = {
     "farend/tabletop.py": {"orange", "plate"},
     "evalrun/stream.py": {"bin"},
     "gate0.py": {"bins"},
-    "setup_box.sh": {"bin", "container a", "keyboard"},
 }
 """Words of these files that mean something else: a colour of the mock's own things and an outline
-taken as a flat plate, the kind of a file that is no picture, what numpy's histogram calls its
-intervals, and a folder of programs, a container they run in and the keyboard they are typed on."""
+taken as a flat plate, the kind of a file that is no picture, and what numpy's histogram calls its
+intervals."""
 
 
 def words(text: str) -> list[str]:
