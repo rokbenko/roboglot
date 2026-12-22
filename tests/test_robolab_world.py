@@ -513,6 +513,7 @@ class Seat:
     def __init__(self, *acts: np.ndarray) -> None:
         self.acts = list(acts)
         self.traces: list[Any] = []
+        self.counted: list[int] = []
         self.last: Any = None
 
     def begin(self, instruction: str, time_limit_s: float, *, run: int) -> int:
@@ -521,6 +522,9 @@ class Seat:
     def next_targets(self, state: Any, look: Any, trace: Any = None) -> np.ndarray | None:
         self.traces.append(trace)
         return self.acts.pop(0) if self.acts else None
+
+    def stepped(self, state: Any) -> None:
+        self.counted.append(state.steps)
 
     def over(self, state: Any = None, trace: Any = None) -> None:
         self.last = (state, trace)
@@ -544,6 +548,7 @@ def test_an_episode_its_pilot_ended_is_held_to_the_time_limit_and_no_picture_is_
     seat = Seat(still(world, 4))
     row = Engine(seat, faults=Faults()).fly(world, 6)
     assert row is not None and seat.last[0].steps == 450
+    assert seat.counted == list(range(1, 451)), "a watcher sees it at work, in the hold too"
     assert row["episode"] == 6 and row["episode_step"] == 450 and row["duration"] == 30.0
     assert row["success"] is False and row["score"] == 0.0
     assert world.tool == pytest.approx(kinematics.forward(kinematics.START_RAD), abs=1e-6)
