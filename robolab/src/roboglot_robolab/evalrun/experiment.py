@@ -8,7 +8,8 @@
     slots/<n>/<task>/   the engine's: `output/` is RoboLab's own, with a log and the far end's log
                         for each time the engine was started
     episodes/<task>/<run>/   the pilot's: the session's stream, its stderr and how it was started
-    air/<id>/           where a session flies from, deleted once it has landed
+    air/<id>/           where a session flies from, unless `--air` names another place, deleted
+                        once it has landed
 
 A run is worth reporting only if every episode of it was flown the same way. So the first start
 writes down everything that could make two episodes differ, and a later start that would fly with
@@ -64,9 +65,13 @@ class Experiment:
     def ledger(self) -> Path:
         return self.root / "ledger.jsonl"
 
-    @property
-    def air(self) -> Path:
-        return self.root / "air"
+    def air(self, elsewhere: Path | None = None) -> Path:
+        """Where the folders are that the sessions fly from, and nothing else: in here, or in one
+        that is this experiment's alone in the place that `--air` names. The LLM is told that path
+        beside every picture it gets, and the name of the experiment is in the first."""
+        if elsewhere is None:
+            return self.root / "air"
+        return elsewhere.resolve() / hashlib.sha256(str(self.root).encode()).hexdigest()[:8]
 
     @property
     def stop_file(self) -> Path:
