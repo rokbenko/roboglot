@@ -49,7 +49,8 @@ kind of surface. All of it is in scope in its own right:
 
 * **Everything under `bridge/`:** two daemons for an Open Duck Mini v2's Raspberry Pi, a host
   wrapper for an AlohaMini, a daemon that walks a ToddlerBot, and a daemon for an NVIDIA Jetson that `--host`
-  reaches.
+  reaches. `bridge/robolab/` runs in a simulator's process and moves no real robot, and it listens
+  too.
 * **`roboglot policy serve`,** the first network service whose answers move an arm. It serves
   a learned policy's goals to a LeRobot arm, from a checkpoint that is code.
 * **`roboglot onboard`,** the one part of Roboglot that runs on a robot's own computer. It is Robot
@@ -93,6 +94,10 @@ Each of these is a security issue:
 
 A key that leaks into a transcript, a log, a run directory or a robot's memory file is a security
 issue.
+
+The sign-in that `roboglot-robolab run` hands to Claude Code, `CLAUDE_CODE_OAUTH_TOKEN` or
+`ANTHROPIC_API_KEY`, is such a key. It has no place on a command line or in an experiment's folder,
+and neither the simulator's process nor the robot's server is given it.
 
 ### What a pilot built on OpenAI's SDK sends besides the request
 
@@ -422,10 +427,11 @@ access to the robot's directory alone. The sudo lines that install it are printe
 
 ### The daemons at a glance
 
-Five of the six listen on loopback by default, and all but the camera daemon and the AlohaMini's
-host compare a token with `hmac.compare_digest`. The AlohaMini's host is upstream's own, which binds
-every address the robot has and has no token, so Roboglot's wrapper refuses to start it unless
-`--bind 127.0.0.1` keeps it to the robot or `--allow-no-token` says that is on purpose.
+Six of the seven listen on loopback by default, and all but the camera daemon, the AlohaMini's host
+and RoboLab's far end compare a token with `hmac.compare_digest`. The AlohaMini's host is upstream's
+own, which binds every address the robot has and has no token, so Roboglot's wrapper refuses to
+start it unless `--bind 127.0.0.1` keeps it to the robot or `--allow-no-token` says that is on
+purpose.
 
 | Daemon | Port | On a wider address |
 |---|---|---|
@@ -435,6 +441,7 @@ every address the robot has and has no token, so Roboglot's wrapper refuses to s
 | ToddlerBot | 9873 | with no token, refuses to start unless it is given `--allow-no-token` |
 | Jetson host | 9874 | with no token, refuses to start unless `--allow-no-token` says that is on purpose, when it warns instead |
 | Policy server | 9875 | refuses any address but `127.0.0.1` and `::1`, the rest of 127/8 included, unless `--behind-tls` says a TLS proxy stands in front of it. Always requires a token |
+| RoboLab's far end, which moves a simulated arm | the one `--port` names, or a free one | has no token, and refuses any address that is not loopback |
 
 * **A named token file that is missing, unreadable or empty** stops a daemon that takes one from
   starting, rather than run with authentication off. The Open Duck's bridge refuses any token file
@@ -448,6 +455,7 @@ every address the robot has and has no token, so Roboglot's wrapper refuses to s
 
 * `ssh -L 9871:127.0.0.1:9871 -L 9872:127.0.0.1:9872 -L 9873:127.0.0.1:9873 -L 9874:127.0.0.1:9874`
 * `-L 9875:127.0.0.1:9875` for a policy server on another machine
+* `-L 8795:127.0.0.1:8795` for a RoboLab on another machine whose far end was given `--port 8795`
 * `-L 5555:127.0.0.1:5555 -L 5556:127.0.0.1:5556` for an AlohaMini whose host has
   `--bind 127.0.0.1`
 * `-L 9090:127.0.0.1:9090` for a rosbridge server.
@@ -456,6 +464,8 @@ every address the robot has and has no token, so Roboglot's wrapper refuses to s
 and a page can POST there.
 
 * **The two line daemons** close a connection that opens with an HTTP request or an oversized line.
+* **RoboLab's far end** closes one that opens with anything but its own wire's first bytes, an HTTP
+  request among them.
 * **The two HTTP daemons under `bridge/`** refuse a request carrying `Origin`, which no client of
   theirs sends, and which a browser sends on every POST and on any fetch across origins whose
   answer a script means to read.
@@ -796,6 +806,27 @@ methods the protocol exposes.
 * **A token given with `--token` can be read by every account on the robot,** and it warns so. It
   also reads one from `--token-file`.
 
+### RoboLab's far end
+
+`roboglot_robolab/farend/server.py` is a TCP listener in a simulator's process: RoboLab's, under
+`bridge/robolab/run.py`, or the small tabletop that `robolab:mock` starts. Whoever connects as the
+pilot moves the simulated arm, sees what its cameras see, reads the episode's instruction and can
+end the episode ([docs/guides/robolab/README.md](docs/guides/robolab/README.md)).
+
+**It has no token, so it listens on loopback alone,** and neither program has a flag for another
+address. Every account of that computer can reach it there. From another computer it is reached
+through an ssh tunnel.
+
+**What would be a security issue:**
+
+* the far end listening on an address that is not loopback
+* a peer that has the simulator's process run what it sent, or read a file
+* a peer that ends that process, or makes it keep more than the bounds below.
+
+**What any peer can make it hold is bounded:** 64 connections at once, a header of 256 KB and a
+payload of 1 MB for a request, and 10 seconds for a hello or for a message to arrive whole. One
+pilot is seated at a time, and a second is refused.
+
 ### A rosbridge server
 
 **It is not Roboglot's code, and the one Roboglot drives through authenticates nobody.** Roboglot
@@ -822,7 +853,7 @@ months ago is a daemon that has not had your fixes.**
   every observation, and Roboglot does not read it yet.
 
 The two robot daemons' handshakes carry a protocol version and refuse a mismatch rather than
-guessing, and so does the host daemon's `/hello`.
+guessing, and so do the host daemon's `/hello` and the first message to RoboLab's far end.
 
 `roboglot doctor --robot <adapter>:<backend> --address ...` connects and shows what the robot
 reports about itself, though none of the robot side's version strings is in that table yet.

@@ -122,6 +122,11 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   apart. Nothing has run on RoboLab's simulator yet, and there is no score
   ([docs/guides/robolab/README.md](docs/guides/robolab/README.md),
   [ADR-0085](docs/adr/0085-a-benchmarks-simulated-arm-joins-outside-the-catalogue.md)).
+- **A robot's adapter can ask that its pictures go out as JPEG over MCP,** with
+  `picture_format = "jpeg"`. Claude Code sends all of a session's pictures again with each answer,
+  and a 1280 by 720 one with a renderer's noise is a fifth of the size that way. RoboLab's arm asks
+  for it. Every robot Roboglot publishes keeps its PNG, byte for byte
+  ([docs/adapters/writing-an-adapter.md](docs/adapters/writing-an-adapter.md)).
 
 ### Changed
 
