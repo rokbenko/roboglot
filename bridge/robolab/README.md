@@ -4,9 +4,11 @@
 What Roboglot needs on the machine that runs it is in this folder.
 
 > [!WARNING]
-> No command on this page has been run on a machine with an NVIDIA card. As of 22 December 2026
-> `setup_box.sh` has been read by `bash -n` and `shellcheck`, and run on a Windows PC against
-> stand-ins for the commands it calls. Each block says so again, until somebody has run it.
+> Nothing here has met an NVIDIA card, its driver, NVIDIA's image or an episode yet, and each block
+> says so until somebody has run it there. What has met a real Ubuntu, 22.04 and 24.04 on GitHub's
+> machines on 22 December 2026, is `check`, `claude`, `roboglot`, `docker` up to where a card is
+> needed, and `python` with a small image in the place of RoboLab's. The rest of `setup_box.sh` has
+> run on a Windows PC alone, against stand-ins for the commands it calls.
 
 ## Why it exists
 
@@ -153,18 +155,13 @@ bash setup_box.sh measure 1 --stock-rate-limit
 > relating to the Software" to others without NVIDIA's written permission.
 
 The other half of Gate 0 is whether the arm, the cameras and depth are what the adapter takes them
-to be. RoboLab knows a task by the name of its class, and this lists all 120:
-
-```bash
-sed -nE 's/^class (\w+)\(Task\).*/\1/p' ~/robolab-run/RoboLab/robolab/tasks/benchmark/*.py | sort
-```
-
-With one of them as TASK, RoboLab serves one practice episode in one terminal:
+to be. With one of the names `run.py --list-tasks` prints as TASK, RoboLab serves one practice
+episode in one terminal:
 
 ```bash
 # not run yet on a machine with a card
 bash setup_box.sh python /workspace/roboglot/bridge/robolab/run.py --port 8795 --task TASK \
-  --num-runs 1 --init-pose-noise 0.02 --output-dir ~/robolab-run/output/gate0
+  --num-runs 1 --init-pose-noise 0.02 --output-dir ~/robolab-run/output/gate0-abs_ik
 ```
 
 Once that says it is listening, a program with no LLM in it moves the arm and measures, in another:
@@ -173,8 +170,10 @@ Once that says it is listening, a program with no LLM in it moves the arm and me
 # not run yet on a machine with a card
 cd ~/robolab-run/roboglot
 ~/.local/bin/uv run --no-sync python -m roboglot_robolab.gate0 --address 127.0.0.1:8795 \
-  --out ~/robolab-run/gate0/arm
+  --out ~/robolab-run/gate0/abs_ik
 ```
+
+Then both again with `--action-space joint` on the first, and folders of their own.
 
 A submission has to say what it ran on. These four lines say it:
 
@@ -188,7 +187,37 @@ git -C ~/robolab-run/roboglot rev-parse HEAD
 
 ## The runner
 
-`run.py` gets its own section here when it lands.
+`run.py` is RoboLab's own evaluation with Roboglot in the policy's place. It starts Isaac Sim,
+registers the tasks as RoboLab's own runners do, opens the far end of the wire, and hands over to
+RoboLab, which makes the environments, plays the episodes, judges them and writes every record. The
+simulation stands still while the pilot thinks. How it differs from a default run of RoboLab is
+listed in full at the top of the file, because all of that is told to the benchmark's organizers.
+
+**A person starts it by hand only for Gate 0**, above. Otherwise `roboglot-robolab run` starts it,
+one engine per task, and ends it.
+
+* **It says when a pilot may connect.** `--port 0`, the default, takes a free port. The file that
+  `--ready-file` names appears then, whole, with `{"port": P, "pid": N}` in it.
+* **It goes on where it stopped.** A run that has its row in `episode_results.jsonl`, in the folder
+  of `--output-dir`, is skipped, so an engine that died is started again with the same words. It
+  ends with 0 once every run has a row, and with 1 on any error.
+* **It commands the arm in one of two ways.** `--action-space abs_ik`, the default, gives RoboLab
+  absolute poses, through RoboLab's own registration for them. `joint` gives it joint positions,
+  which is what RoboLab does by default.
+* **It serves practice layouts or the scored ones.** `--init-pose-noise X [YAW_DEG]` moves the
+  objects by up to so much, and is for practice. Without it they stand where the benchmark scores
+  them. Those layouts are flown once, in the official run, so until then nobody leaves it out.
+* **It lists the 120 tasks**, one name a line, in the order of RoboLab's own list. That starts
+  nothing, and any Python from 3.11 on can do it:
+
+  ```bash
+  cd ~/robolab-run/roboglot
+  .venv/bin/python bridge/robolab/run.py --list-tasks --robolab ~/robolab-run/RoboLab
+  ```
+
+* **It says what it would do.** `--dry-run-config` prints the run as JSON, RoboLab's commit
+  included, and starts nothing either. That takes RoboLab's own Python, so it goes through
+  `setup_box.sh python`.
 
 ## Rules this folder lives by
 

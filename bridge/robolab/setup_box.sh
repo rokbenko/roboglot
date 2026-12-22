@@ -12,15 +12,16 @@
 #   bash setup_box.sh token        the owner of the Claude subscription saves its token, unseen
 #   bash setup_box.sh measure N    N simulator processes at once: card memory, RAM and speed.
 #                                  Also --steps M, --colour-only and --stock-rate-limit.
-#   bash setup_box.sh python F     a Python file in RoboLab's container. A runner starts its
-#                                  simulator with it, and the two end together.
+#   bash setup_box.sh python F     a Python file in RoboLab's container, which ends with whoever
+#                                  started it. The benchmark's runner starts its simulators so.
 #
 # Each word of the list is a subcommand too. What is done already is skipped, so after a failure
 # the same line goes on where it stopped. README.md says which machine and image to rent.
 #
-# What has been run, on 22 December 2026: bash -n, shellcheck, and on a Windows PC the whole order
-# against stand-ins for sudo, apt-get, docker, git, curl and nvidia-smi. No command here has met a
-# real Ubuntu machine, a card or NVIDIA's image yet.
+# What has been run, on 22 December 2026. On GitHub's Ubuntu 22.04 and 24.04: check, which refused
+# them, claude, roboglot, docker up to where a card is needed, and python with a small image in the
+# place of RoboLab's. The whole order has run on a Windows PC alone, against stand-ins for the
+# commands it calls. Nothing here has met a card, a driver, NVIDIA's image or an episode yet.
 #
 # Why RoboLab's own Docker image, and not Isaac Sim installed with pip: it is what RoboLab ships for
 # the stack both top entries on its board ran (Isaac Lab 2.2.0 with Isaac Sim 5.0), and one image id
@@ -57,7 +58,7 @@ ROBOLAB=$BOX/RoboLab
 ROBOGLOT=$BOX/roboglot
 LOGS=$BOX/logs
 CLAUDE_ENV=$HOME/.config/robolab-run/claude.env
-LOCAL_BIN=$HOME/.local/bin
+PROGRAMS=$HOME/.local/bin
 OS_RELEASE=${OS_RELEASE:-/etc/os-release}
 STAMP=$(date +%Y%m%d-%H%M%S)
 CURRENT='' REFUSED=0 CONTAINERS=()
@@ -293,14 +294,14 @@ build_robolab() {
 
 get_roboglot() {
   fetch "$UV_URL" "$UV_SHA256" "$BOX/uv.tar.gz"
-  mkdir -p "$LOCAL_BIN"
-  tar -xzf "$BOX/uv.tar.gz" -C "$LOCAL_BIN" --strip-components 1
+  mkdir -p "$PROGRAMS"
+  tar -xzf "$BOX/uv.tar.gz" -C "$PROGRAMS" --strip-components 1
   [ -d "$ROBOGLOT" ] || git clone "$ROBOGLOT_URL" "$ROBOGLOT"
   # Where somebody has worked on the machine itself, git refuses here and nothing is lost.
   git -C "$ROBOGLOT" fetch origin
   git -C "$ROBOGLOT" checkout "$BRANCH"
   git -C "$ROBOGLOT" merge --ff-only "origin/$BRANCH"
-  (cd "$ROBOGLOT" && "$LOCAL_BIN/uv" sync --locked)
+  (cd "$ROBOGLOT" && "$PROGRAMS/uv" sync --locked)
 }
 
 get_claude() {
@@ -310,14 +311,14 @@ get_claude() {
   fetch "https://downloads.claude.ai/claude-code-releases/$CLAUDE_VERSION/linux-x64/claude" \
     "$CLAUDE_SHA256" "$binary"
   chmod +x "$binary"
-  mkdir -p "$LOCAL_BIN" "$HOME/.claude"
-  ln -sfn "$binary" "$LOCAL_BIN/claude"
+  mkdir -p "$PROGRAMS" "$HOME/.claude"
+  ln -sfn "$binary" "$PROGRAMS/claude"
   # A session with a config folder of its own does not read this: its starter sets the variable.
   [ -e "$settings" ] || echo '{"env": {"DISABLE_UPDATES": "1"}}' > "$settings"
 }
 
-# The one place a secret passes: from the owner's keyboard into a file only they can read. It is
-# not shown and not logged, and stands in no command line, so in no history either.
+# The one place a secret passes: typed by its owner, into a file only they can read. It is not
+# shown and not logged, and stands in no command line, so in no history either.
 do_token() {
   { set +x; } 2> /dev/null
   local token='' line
@@ -373,7 +374,7 @@ do_smoke() {
     || die "the episode did not pass: $log"
   ok "RoboLab played its empty episode"
   ok "$("$ROBOGLOT/.venv/bin/roboglot" --version) at $(git -C "$ROBOGLOT" rev-parse --short HEAD)"
-  [[ $("$LOCAL_BIN/claude" --version) == "$CLAUDE_VERSION "* ]] || die "claude is another version."
+  [[ $("$PROGRAMS/claude" --version) == "$CLAUDE_VERSION "* ]] || die "claude is another version."
   ok "Claude Code $CLAUDE_VERSION"
   if [ -s "$CLAUDE_ENV" ]; then ok "Claude Code's token is in its place"
   else warn "Claude Code's token is not here yet. Its owner runs: bash setup_box.sh token"; fi
