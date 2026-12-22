@@ -8,7 +8,8 @@ it.
 Where a pilot that stops is sent on, the session is asked for its word a second time, in a second
 turn of the same process, as a pilot would be told that its episode runs on. So the probe also shows
 what no page of Claude Code's says: whether a turn opens with an event of its own, and that the
-second account holds the first turn too."""
+second account holds the first turn too. Both was so in a real session of 2.1.354, on 22 December
+2026."""
 
 from __future__ import annotations
 

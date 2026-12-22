@@ -14,10 +14,10 @@ session that a limit, an outage, a lost connection or a crash of Claude Code's o
 ended: it is resumed where it was, in the same episode.
 
 **A pilot that stops while its episode runs on is sent on.** Its turn has ended by itself, and
-RoboLab ends an episode the moment it counts, so it stopped too early. The same session is told the
-one sentence there is for it (`pilot.SEND_ON`) and goes on, with its robot's server and its seat as
-they were. It is not told so after a refusal, a limit, a lost connection or an error, nor once it
-has been told three times in a row and the robot has not moved since: then its word stands.
+RoboLab ends an episode the moment it counts, so it stopped too early. The same session is told so
+in one fixed message (`pilot.SEND_ON`) and goes on, with its robot's server and its seat as they
+were. It is not told so after a refusal, a limit, a lost connection or an error, nor once it has
+been told three times in a row and the robot has not moved since: then its word stands.
 
 **An episode whose engine died** (or whose machine did) has no row, and no hand writes one. RoboLab
 begins such a run again when it is started again, as it does for anyone. This runner then says `end`
@@ -986,7 +986,7 @@ class _Flying:
         self._calls = 0
         """How many tools the pilot had called when its session broke off the last time."""
         self.resumed = False
-        self._sentence = str(slot.runner.experiment.frozen["session"].get("send_on") or "")
+        self._message = str(slot.runner.experiment.frozen["session"].get("send_on") or "")
         """What it is told where it stops too early, or nothing where the experiment has it end."""
         self._sent = self._sent_at = 0
         """How often in a row it was told so with no step in between, and the steps there were."""
@@ -1129,7 +1129,7 @@ class _Flying:
     def _goes_on(self, ending: Ending) -> bool:
         """Whether a pilot whose turn ended so is sent on."""
         return (
-            bool(self._sentence)
+            bool(self._message)
             and ending.kind == "done"
             and not self.over
             and self.runner.level < LAND
@@ -1137,11 +1137,11 @@ class _Flying:
         )
 
     def _told_on(self) -> str:
-        """The sentence as it is now, counted and written down."""
+        """The message as it is now, counted and written down."""
         self._sent = 1 if self.steps > self._sent_at else self._sent + 1
         self._sent_at = self.steps
         left = f"{max(0.0, self.status.time_limit_s - self.status.t):.1f} s"
-        words = self._sentence.replace("N s", left, 1)
+        words = self._message.replace("N s", left, 1)
         self.record.send_on(self.session.id, words)
         self.say(f"{self.key[0]} run {self.key[1]}: it stopped with {left} left, and is sent on")
         return words

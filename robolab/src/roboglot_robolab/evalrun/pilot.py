@@ -18,7 +18,7 @@ next turn. `--no-send-on` starts a session with its one prompt on the command li
 first turn is its last.
 
 Every flag is in `claude --help` of 2.1.353 and ran in real sessions of 21 and 22 December 2026, but
-for `--resume` and `--input-format`, which are in the help and the cli-reference page alone.
+for `--resume`, which is in the help and the cli-reference page alone.
 """
 
 from __future__ import annotations
@@ -138,8 +138,8 @@ SEND_ON = (
 )
 """What a pilot is told whose turn ended by itself while its episode runs on, with the seconds that
 are left for the N. RoboLab ends an episode the moment it counts, so a pilot that stops before is
-always wrong. It is one sentence for every task and every episode. It decides nothing, and says
-nothing that a tool's answer does not say as well."""
+always wrong. It is one fixed message, the same for every task and every episode. It decides
+nothing, and says nothing that a tool's answer does not say as well."""
 SENT_IN_A_ROW = 3
 """How often in a row it is told so without the simulator's clock having moved since. After that its
 word stands, and its session ends."""
