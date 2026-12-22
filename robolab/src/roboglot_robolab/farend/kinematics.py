@@ -129,7 +129,13 @@ START_RAD = _fixed(
 up, the fingers straight down."""
 STEP_S = 1.0 / 15.0
 """One control step: eight steps of RoboLab's 120 Hz physics."""
-LAG_S = 80.0 / 400.0
+STIFFNESS_NM = 400.0
+"""How hard each drive pulls, newton metres for every radian its joint is off its target, by
+`robolab/robots/droid.py`. RoboLab takes the weight off the arm itself, so what these springs hold
+up is what hangs from the hand, and they give way to it."""
+LOAD_MAX_N = 30.0
+"""The most they are told to hold up: the 3 kg that Franka lets its arm carry."""
+LAG_S = 80.0 / STIFFNESS_NM
 """How many seconds a simulated joint runs behind its target: the damping over the stiffness that
 `robolab/robots/droid.py` gives all seven. By that a joint makes up `1 - exp(-STEP_S / LAG_S)` of
 what is left at each step, 28.3 percent. In the recorded episode joints 2 to 7 make up 28.3 to 28.6
@@ -247,6 +253,14 @@ def jacobian(q: ArrayLike) -> Floats:
     """(6, 7): the velocity of `base_link`'s origin, then its angular velocity, both along the
     robot-root axes, for each joint turning at one radian a second."""
     return _columns(_walk(_seven(q)), 1.0)
+
+
+def levers(q: ArrayLike, ahead_m: float) -> Floats:
+    """(3, 7): how the point `ahead_m` in front of `base_link`, the way the fingers point, moves
+    with each joint. Its last row times a weight there is what that turns each joint down by."""
+    arm = _walk(_seven(q))
+    columns = _columns(arm, ahead_m)
+    return np.asarray(columns[:3] + np.cross(columns[3:], np.array(arm.x)[:, None], axis=0))
 
 
 def link_points(q: ArrayLike) -> Floats:

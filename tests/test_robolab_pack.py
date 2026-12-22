@@ -568,6 +568,26 @@ def test_the_way_of_control_is_the_one_that_was_flown(
     assert words in answers["lm_action_gen_name"]
     assert ("so their names end in `AbsIK`" in answers["obs_changes"]) == (space == "abs_ik")
     assert never not in answers["lm_action_gen_name"] + answers["obs_changes"]
+    # what is done about a weight in the hand, and that something measured goes into it
+    weight = {
+        "joint": (
+            "commanded above the line by as much as that, up to 3 kg, as the controller of a real "
+            "arm is told its load. That weight is found by how far below its target the arm "
+            "measurably comes to rest.",
+            "makes up for the weight of what the hand holds",
+            "about how much the hand carries",
+        ),
+        "abs_ik": (
+            "follows it. No tool picks",
+            "within 2 cm where nothing but the weight in the hand bends the arm off its target",
+            "within 5 mm and 3 degrees, or within 2 cm where only the weight in the hand",
+        ),
+    }
+    for of in weight:
+        for name, told in zip(
+            ("lm_action_gen_name", "whats_new", "lm_context"), weight[of], strict=True
+        ):
+            assert (told in answers[name]) is (of == space), (of, name)
     for told in ("There is no planner", "nothing avoids an obstacle", "Nothing retries"):
         assert told in answers["lm_action_gen_name"]
     # the one way that no LLM chose is told wherever the straight ones are
@@ -589,7 +609,7 @@ def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> 
         "up to twelve at a time",
         "within 5 mm and 3 degrees where the arm stops",
         "within 2 cm and 10 degrees at a waypoint it only passes",
-        "within 2 cm where nothing but the weight in the hand bends the arm off its target",
+        "makes up for the weight of what the hand holds, up to 3 kg, and the answer says about",
     ):
         assert words in said
     said = scored.told["answers"]["lm_action_gen_name"]
@@ -603,7 +623,7 @@ def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> 
     ):
         assert words in said
     said = scored.told["answers"]["lm_context"]
-    assert "within 5 mm and 3 degrees, or within 2 cm where only the weight in the hand" in said
+    assert "within 5 mm and 3 degrees; about how much the hand carries; how far short" in said
 
 
 def test_a_move_is_what_one_decision_brings_about() -> None:

@@ -28,6 +28,8 @@ until then the seat is another session's. It fails at once where N is over.
       q_sent        the joints last sent, radians, or None: in `joint` alone, and once any were
       lead_s        how far ahead of its row a joint is sent that comes with its speed, in
                     seconds of that speed: 0 in `abs_ik`
+      load_n        what the drives were told to hold up in the last step, newtons, beside the
+                    arm itself: None in `abs_ik`, where nobody tells them
       time_limit_s, seconds_left   of the episode, simulated
       step_s        how long one control step is, simulated
       episode, over, instruction, action_space
@@ -59,6 +61,10 @@ every step of it:
   saying. A last row with a speed aims past its end, so where the arm is to rest the speed is
   0, and that is the verb's to say. Speeds that no joint turns at are left out, and so are all
   of them where the joints are.
+  `"load_n": newtons` says what hangs from the hand from here on, and either kind of intent
+  may bring it. The drives are springs, which a weight bends, so in `joint` they are sent as far
+  above the line as it bends them, and the arm stands on the line. It stays until another is
+  said, goes in by `LOAD_STEP_N` a step, and is gone with the step that opens the hand.
   In `abs_ik` the simulator's own solver folds the arm, and a segment is refused whose end is
   out of reach by the chain here, unless `"reckoned": True` came along: a verb that has taken
   its whole line through that solver knows better than another one does.
@@ -76,7 +82,8 @@ a step nobody asked for.
 and whatever plays next, a hold too, would take it on to there: 5 to 12 cm. After `let_off()` the
 arm counts as sent where it stands, `commanded` and `q_sent` say so, and the next segment starts
 there. Nothing is sent for it and no time passes. A verb calls it where it ends its move before
-the end. The transport does where the verb itself is ended inside `send_intent`, and at every
+the end, and can say with it what the drives hold up from then on, where that is not what they were
+told last. The transport does where the verb itself is ended inside `send_intent`, and at every
 `stop()`, which is what the executor sends after a verb that it ended between two segments.
 
 **The books stay right whoever stops waiting.** The simulator plays what it was sent to its end,
@@ -112,7 +119,13 @@ from roboglot.transport.base import (
     TransportError,
 )
 from roboglot_robolab.farend import kinematics
-from roboglot_robolab.farend.geometry import Window, angle_between, as_pose, segment
+from roboglot_robolab.farend.geometry import (
+    Window,
+    angle_between,
+    as_pose,
+    pad_forward,
+    segment,
+)
 from roboglot_robolab.farend.wirecodec import (
     ACTION_SPACES,
     CODES,
@@ -190,6 +203,9 @@ OFF_START_RAD = 0.05
 verb plans from the joints it reads, and an arm stands near where it was sent and not at it."""
 ROUNDED_RAD = 1e-4
 """What their rounding may add to a step's turn: they come with five decimals."""
+LOAD_STEP_N = 7.5
+"""The most by which what the drives hold up changes in one control step, newtons, so that all they
+may be told goes in over four of them."""
 CLOSE_UP = "close_up"
 """The close-up's name among the pictures."""
 MAX_CLOSE_UP_PX = 4096
@@ -619,6 +635,10 @@ class _Segment:
     """The arm's step count before it."""
     let_off: bool = False
     """Whether the arm is let off once this has played."""
+    load_n: float | None = None
+    """What hangs from the hand from here on, newtons, or None to leave it as it was told last."""
+    loads: np.ndarray = field(default_factory=lambda: np.empty(0))
+    """What the drives are sent to hold up at every step."""
 
 
 class RoboLabTransport:
@@ -669,6 +689,8 @@ class RoboLabTransport:
         self._commanded: np.ndarray | None = None
         self._joints: np.ndarray | None = None
         """The joints last sent, in the `joint` action space, or None before any."""
+        self._load = self._load_told = 0.0
+        """What the drives held up in the last step, newtons, and what they are to come to."""
         self._told_to_close = False
         self._sent: _Segment | None = None
         """A segment that went out and whose answer has not come."""
@@ -985,18 +1007,24 @@ class RoboLabTransport:
             self._told_to_close = bool(sent.rows[played - 1, 7] > 0.5)
             if self.action_space == "joint":
                 self._joints = sent.line[played - 1].copy()
+                self._load, self._load_told = float(sent.loads[played - 1]), sent.load_n or 0.0
         self._trace = trace
         self._read_off(state)
         if sent.let_off:
             self._stand(state)
 
-    def let_off(self) -> None:
+    def let_off(self, load_n: float | None = None) -> None:
         """Count the arm as sent where it stands, or where it will once what is in the air has
         played: for a move that ends before its end, and that a hold or the next move would else
-        go on with. Sends nothing, and no time passes."""
+        go on with. `load_n` is what the drives hold up from then on, or None to leave it. Sends
+        nothing, and no time passes."""
         if self._sent is not None:
             self._sent.let_off = True
-        elif self._reading is not None:
+            self._sent.load_n = self._sent.load_n if load_n is None else load_n
+            return
+        if load_n is not None:
+            self._load = self._load_told = load_n
+        if self._reading is not None:
             self._stand(self._reading)
 
     def _stand(self, state: State) -> None:
@@ -1039,6 +1067,7 @@ class RoboLabTransport:
             "q": _numbers(reading.q),
             "q_sent": None if self._joints is None else _numbers(self._joints),
             "lead_s": kinematics.LEAD_S if self.action_space == "joint" else 0.0,
+            "load_n": self._load if self.action_space == "joint" else None,
             "time_limit_s": limit,
             "seconds_left": max(0.0, limit - self._clock),
             "step_s": self.step_s,
@@ -1149,7 +1178,8 @@ class RoboLabTransport:
         if self.action_space == "joint":
             wanted.line = self._joints_through(poses, wanted.joints, still=still)
             own = wanted.line is wanted.joints
-            rows[:, :7] = _ahead(wanted.line, wanted.speeds if own else None)
+            up = self._held_up(wanted, closed=bool(rows[0, 7] > 0.5))
+            rows[:, :7] = _ahead(wanted.line, wanted.speeds if own else None, up)
         else:
             if not still and not wanted.reckoned and (why := self._out_of_reach(end)):
                 raise _No(why)
@@ -1157,6 +1187,24 @@ class RoboLabTransport:
         if not np.isfinite(rows).all():
             raise _No("the way there cannot be worked out: give a position in metres, within reach")
         wanted.poses, wanted.rows = poses, rows
+
+    def _held_up(self, wanted: _Segment, *, closed: bool) -> np.ndarray | None:
+        """How far off its line each joint is sent at every step, for the drives to hold up what
+        hangs from the hand, or None where that is nothing.
+
+        It is gone at once with the step that opens the hand. A thing that stands bears its own
+        weight then, where a pull that dies away over some steps would lift it while the pads part.
+        One in the air falls before the arm has sunk by a centimetre."""
+        told = self._load_told if wanted.load_n is None else wanted.load_n
+        wanted.load_n = told if closed else 0.0
+        by = LOAD_STEP_N * np.arange(1, wanted.steps + 1)
+        wanted.loads = (self._load + np.clip(told - self._load, -by, by)) * closed
+        if not wanted.loads.any():
+            return None
+        reading = self._reading
+        closure = 1.0 if reading is None or not reading.readable else reading.gripper
+        levers = [kinematics.levers(row, pad_forward(closure))[2] for row in wanted.line]
+        return np.asarray(wanted.loads[:, None] * levers / kinematics.STIFFNESS_NM)
 
     def _out_of_reach(self, pose: np.ndarray) -> str | None:
         """Why the arm cannot take this pose, or None where it can, or where no joints have been
@@ -1361,7 +1409,7 @@ def _segment_in(intent: Intent) -> _Segment:
     if intent.kind == "gripper":
         if not isinstance(params.get("open"), bool):
             raise _No("open is true to open the gripper or false to close it")
-        return _Segment(steps=steps, closed=not params["open"])
+        return _Segment(steps=steps, closed=not params["open"], load_n=_load_in(params))
     if not isinstance(params.get("closed"), bool):
         raise _No("closed is true to hold the gripper closed on the way or false to hold it open")
     try:
@@ -1371,7 +1419,19 @@ def _segment_in(intent: Intent) -> _Segment:
     joints = _angles(params.get("joints"), steps)
     speeds = _speeds(params.get("speeds"), steps)
     reckoned = params.get("reckoned") is True
-    return _Segment(steps, tool, params["closed"], joints, speeds, reckoned)
+    asked = _Segment(steps, tool, params["closed"], joints, speeds, reckoned)
+    return dataclasses.replace(asked, load_n=_load_in(params))
+
+
+def _load_in(params: Mapping[str, Any]) -> float | None:
+    """What hangs from the hand, newtons, or None where the intent does not say."""
+    given = params.get("load_n")
+    if given is None:
+        return None
+    if not _finite(given) or not 0 <= given <= kinematics.LOAD_MAX_N:
+        most = f"from 0 to {kinematics.LOAD_MAX_N:g}"
+        raise _No(f"load_n is what hangs from the hand, {most} newtons, not {_said(given, 40)}")
+    return float(given)
 
 
 def _angles(given: Any, steps: int) -> np.ndarray | None:
@@ -1398,13 +1458,15 @@ def _speeds(given: Any, steps: int) -> np.ndarray | None:
     return rows if rows.shape == (steps, 7) and (np.abs(rows) <= fastest).all() else None
 
 
-def _ahead(line: np.ndarray, speeds: np.ndarray | None) -> np.ndarray:
-    """What is sent for the joints to keep to `line` themselves. None is sent past its limit:
-    near there it has less of a lead, and comes to its row a little later."""
-    if speeds is None:
+def _ahead(line: np.ndarray, speeds: np.ndarray | None, up: np.ndarray | None) -> np.ndarray:
+    """What is sent for the joints to keep to `line` themselves: ahead of it by what they would
+    trail it by, and off it by what a weight bends them. None is sent past its limit: near there it
+    has less of a lead, and comes to its row a little later."""
+    if speeds is None and up is None:
         return line
+    lead = 0.0 if speeds is None else kinematics.LEAD_S * speeds
     low, high = kinematics.LIMITS_RAD.T
-    return np.asarray(np.clip(line + kinematics.LEAD_S * speeds, low, high))
+    return np.asarray(np.clip(line + lead + (0.0 if up is None else up), low, high))
 
 
 def _fit(joints: np.ndarray, poses: np.ndarray, seed: np.ndarray, step_s: float) -> bool:
