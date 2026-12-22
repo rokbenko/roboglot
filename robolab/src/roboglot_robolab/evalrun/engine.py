@@ -10,6 +10,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from .far import Gone, Line
 from .keeper import LOCKED, rows_in, take_lock
@@ -27,8 +28,23 @@ LEAVE_S = 60.0
 then, so one that does not is ended."""
 
 
+UNKNOWN = "unknown"
+"""What an engine says of a version it could not find out."""
+
+
 class EngineFailed(Exception):
     """The engine did not start, ended early, or hangs."""
+
+
+def differ(one: Mapping[str, Any], other: Mapping[str, Any]) -> list[str]:
+    """The names under which two starts of an engine say different versions. One that could not
+    find a version out says nothing against the other."""
+    return [
+        name
+        for name in sorted({*one, *other})
+        if one.get(name) != other.get(name)
+        and not any(str(said.get(name, "")).startswith(UNKNOWN) for said in (one, other))
+    ]
 
 
 def world() -> tuple[list[str], dict[str, str]]:
@@ -181,4 +197,4 @@ class Engine:
         return None if self._kept is None else self._kept.stop()
 
 
-__all__ = ["Engine", "EngineFailed", "engine_environment", "world"]
+__all__ = ["UNKNOWN", "Engine", "EngineFailed", "differ", "engine_environment", "world"]

@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from .experiment import Experiment
-from .figures import mean, percentile, wilson
+from .figures import many, mean, percentile, wilson
 from .ledger import CLOSED, ENDED, FLYING, HOW, Flight, fold, read, stamp
 
 SAME_WINDOW_S = 3600.0
@@ -39,6 +39,7 @@ def survey(experiment: Experiment) -> dict[str, Any]:
     flown = [f for f in flights.values() if f.state in (ENDED, CLOSED)]
     minutes = [(f.ended - f.began) / 60 for f in flown if f.how != "runner_died"]
     told = [f.told for f in flown if f.told.get("whole")]
+    summed = [f.told for f in flown if f.told.get("tokens") and not f.told.get("whole")]
     runner = next((e for e in reversed(events) if e["event"] == "runner"), None)
     finished = next((e for e in reversed(events) if e["event"] in ("runner", "runner_end")), None)
     left = sum(t["left"] for t in tasks)
@@ -73,11 +74,8 @@ def survey(experiment: Experiment) -> dict[str, Any]:
             "p90": percentile(minutes, 0.9) if minutes else None,
             "waited_mean": mean([_waited(f) / 60 for f in flown]),
         },
-        "tokens": {
-            name: mean([float(t["tokens"][name]) for t in told])
-            for name in ("input", "cache_read", "cache_write", "output")
-        }
-        | {"episodes": len(told)},
+        "tokens": _tokens(told),
+        "tokens_summed": _tokens(summed),
         "turns": mean([float(t["turns"]) for t in told]),
         "cost_usd": sum(float(t["cost_usd"] or 0) for t in told),
         "limits": limits(flown),
@@ -85,6 +83,23 @@ def survey(experiment: Experiment) -> dict[str, Any]:
         "grounded": sum(len(f.grounded) for f in flights.values()),
         "hours_left": _hours_left(events, left),
     }
+
+
+def _tokens(told: list[dict[str, Any]]) -> dict[str, Any]:
+    """What an episode takes, over these sessions, and how many they are."""
+    each = {
+        name: mean([float(t["tokens"][name]) for t in told])
+        for name in ("input", "cache_read", "cache_write", "output")
+    }
+    return {**each, "episodes": len(told)}
+
+
+def _in_words(tokens: dict[str, Any], written: str) -> str:
+    return (
+        f"{written} {tokens['output']:,.0f} written, {tokens['input']:,.0f} read new, "
+        f"{tokens['cache_write']:,.0f} read into the cache, {tokens['cache_read']:,.0f} read "
+        "from it, an episode"
+    ).strip()
 
 
 def _waited(flight: Flight) -> float:
@@ -176,12 +191,17 @@ def table(said: dict[str, Any]) -> list[str]:
     tokens = said["tokens"]
     if tokens["episodes"]:
         lines += [
-            f"tokens       {tokens['output']:,.0f} written, {tokens['input']:,.0f} read new, "
-            f"{tokens['cache_write']:,.0f} read into the cache, {tokens['cache_read']:,.0f} read "
-            "from it, an episode",
+            f"tokens       {_in_words(tokens, '')}, by the account of "
+            f"{many(tokens['episodes'], 'session')}",
             f"turns        {said['turns']:.1f} an episode, and ${said['cost_usd']:.2f} in all at "
             "list price, as Claude Code reckons it",
         ]
+    summed = said["tokens_summed"]
+    if summed["episodes"]:
+        lines.append(
+            f"tokens       {_in_words(summed, 'at least')}, by our own sum over the answers of "
+            f"{many(summed['episodes'], 'session')} that gave no account"
+        )
     for name, limit in sorted(said["limits"].items()):
         lines.append(
             f"limit        {name}: {limit['used']:.1%} used, {limit['first']:.1%} at the first "

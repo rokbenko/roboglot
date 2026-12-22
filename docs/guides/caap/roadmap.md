@@ -15,7 +15,7 @@ runs.
 
 On 17 December 2026, at the owner's word, the work was cut to one goal: a person writes a Python
 program for a task, and Roboglot runs it on the SO-101 arm. That goal comes over a part at a time,
-and the table says how far each part has got. Everything from "Three levels" to "Engineering that
+and the table says how far each part has got. Everything from "Three systems" to "Engineering that
 waits" is paused, and none of the work it plans is built, but for one item of the ladder's:
 RoboLab's arm is a Roboglot robot, in [a package of its own](../robolab/README.md) that is no part
 of CaaP.
@@ -34,7 +34,7 @@ of CaaP.
 | The loop in which an LLM writes, tests and revises a program | no | no | no |
 | The comparison with CaaP's simulator | no | no | does not apply |
 | A camera finding the object | no | no | no |
-| The three levels in one run | no | no | no |
+| The three systems in one run | no | no | no |
 
 Each branch of the merge updates its row when it lands, so the table says what the version you
 read holds. "Run on the arm" means through Roboglot, and it stays "no" until a program has run
@@ -62,20 +62,22 @@ were measured with CaaP 0.1 in its own harness on 2 December 2026:
 
 None of these figures has been measured through Roboglot yet.
 
-## Three levels
+## Three systems
 
-The plan is one run that can use three kinds of control, the cheapest first.
+The plan is one run that can use three kinds of control, the cheapest first. They are the three
+systems of [Roboglot's README](../../../README.md#the-three-systems), where System 0 is a program,
+System 1 a learned policy and System 2 the pilot LLM.
 
-| | Level 1: program | Level 2: policy | Level 3: pilot |
+| | System 0: program | System 1: policy | System 2: pilot |
 |---|---|---|---|
-| What it is | a frozen Python file that an LLM wrote and that passed its tests on the arm's backend over a simulated follower | a learned policy, such as ACT, SmolVLA, pi0.5 or GR00T | an LLM that picks one tool call per turn |
+| What it is | a frozen Python file that passed its tests on the arm's backend over a simulated follower, written by an LLM in this plan and by a person today | a learned policy, such as ACT, SmolVLA, pi0.5 or GR00T | an LLM that picks one tool call per turn |
 | LLM calls per task | 0 | none, but one inference per chunk of motion, on a GPU | about ten in the run in Roboglot's README |
 | Good at | the tasks it was built for: fast and repeatable | contact and motion it was trained on | new tasks, planning, judging |
 | In Roboglot today | present for a program a person writes, served to the arm after its check, never run on a real arm. No loop writes one | present, never run on a real arm | present, run on a real SO-101 |
 
-- **The cheapest level that claims the task goes first,** and a level hands up only on evidence: a
+- **The cheapest system that claims the task goes first,** and a system hands up only on evidence: a
   program that returns failed, a check that fails, or a person's verdict.
-- **A hand-over never counts as a success of the level below.**
+- **A hand-over never counts as a success of the system below.**
 - **The second time is free.** After the pilot solves a task, that run becomes a program.
 - **Stops are final.** Nobody continues after an abort, the kill switch or a guard.
 
@@ -87,9 +89,9 @@ weeks. The dates are gone with the pause, and the gates stay.
 | Result | Benchmark gate | What it needs in Roboglot |
 |---|---|---|
 | CaaP 0.2 | CaP-Gym robosuite with a program alone: above 44.6%, target 80%. A frozen program as a policy in Inspect Robots, run on our SO-101. On the arm, the cube found by the camera on ten spots that were never taught | the write loop, the comparison with CaaP's simulator, a verb for a program, gate 1 |
-| CaaP 0.4 | RoboDojo-RC Tier 1 above the best learned policy on its board, at $0 per attempt, if Robocurve gives access. Otherwise RoboLab-120 above 42.9% with open LLMs at run time | the three levels in one run, wire version 2, task files at `glot: 5`, the skills as the pilot's tools, gate 2, benchmark robots as Roboglot robots, as [RoboLab's arm](../robolab/README.md) is now, hunt and repair |
-| CaaP 0.6 | RoboLab-120 above 61.0%. A skill library built by a closed LLM against one built by an open LLM | level 2 joins, real failures replayed over the simulated follower, a learned correction of the arm's error, skills that follow a moving object |
-| CaaP 0.8 | a LoRA adapter for Nemotron, trained on the programs' own successes and repairs, beats stock Nemotron | on the SO-101: three levels against a learned policy alone and a pilot alone, six tasks, ten trials each |
+| CaaP 0.4 | RoboDojo-RC Tier 1 above the best learned policy on its board, at $0 per attempt, if Robocurve gives access. Otherwise RoboLab-120 above 42.9% with open LLMs at run time | the three systems in one run, wire version 2, task files at `glot: 5`, the skills as the pilot's tools, gate 2, benchmark robots as Roboglot robots, as [RoboLab's arm](../robolab/README.md) is now, hunt and repair |
+| CaaP 0.6 | RoboLab-120 above 61.0%. A skill library built by a closed LLM against one built by an open LLM | System 1 joins, real failures replayed over the simulated follower, a learned correction of the arm's error, skills that follow a moving object |
+| CaaP 0.8 | a LoRA adapter for Nemotron, trained on the programs' own successes and repairs, beats stock Nemotron | on the SO-101: the three systems against a learned policy alone and a pilot alone, six tasks, ten trials each |
 | CaaP 1 | RoboLab-120 at 80% or more over 3,000 episodes, LIBERO-PRO at 90%, robosuite at 95% | every row reproduces with one command |
 
 A gate has two parts where a benchmark allows it: the score, and the lower end of its 95% interval
@@ -163,7 +165,7 @@ learned policy finishes a task, and nobody has tried a frozen program.
 - **DataCenterBench Tier 1** (Robocurve): ten single steps from data-centre manuals, on the same
   station. A second target after RoboDojo-RC Tier 1.
 - **Six Easy Tasks** (Robocurve): too dexterous for a program today. A first score above zero
-  would take all three levels.
+  would take all three systems.
 - **The original RoboDojo,** in simulation: a place to compare programs with learned policies
   without anyone's permission.
 
@@ -171,14 +173,14 @@ learned policy finishes a task, and nobody has tried a frozen program.
 
 - **Placements used for practice never overlap those reported.** CaP-Gym uses ASPIRE's splits.
   RoboLab practises only on randomised layouts and reports on the official scenes.
-- **No ground truth for any level.** The benchmark's verdict goes to the evaluation's runner only.
-- **Three levels in one run are one episode,** with success, seconds, dollars, LLM calls and each
-  level's share.
+- **No ground truth for any system.** The benchmark's verdict goes to the evaluation's runner only.
+- **The three systems in one run are one episode,** with success, seconds, dollars, LLM calls and
+  each system's share.
 - **Zero LLM calls means that no LLM is called.** A small detector may run on the machine, and
   every table says so.
 - **Every row names** who wrote the program, the LLM in each role, the Roboglot version, the
   number of episodes, the Wilson 95% interval, and what left the machine.
-- **Rows are reported apart:** a program alone, a pilot alone, the three levels together, and a
+- **Rows are reported apart:** a program alone, a pilot alone, the three systems together, and a
   learned policy alone as a reference.
 - **Two tracks, never mixed in one row.** In one, a closed LLM writes the programs and the skill
   library, and open LLMs run them. In the other, everything is open. Weights are trained on a
@@ -218,7 +220,7 @@ policy. Reinforcement learning waits for contact tasks that code cannot do.
 | The camera finds the object | CaaP's cube detector, and the calibration of the wrist camera. It has never found an object on the physical arm | not ported. CaaP at `733c0ba`: `perception.py` |
 | A verb for a program | a program runs as one `manipulate` segment, for as long as its task file's `policy.segment_s` allows: 60 s at most, and 10 s where no task file says. `manipulate` is ok when a segment stalls or runs out of time, so the segment's ending cannot say how a program ended, and only the runner's own record can. `perform` is taken | [ADR-0081](../../adr/0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md) |
 | Gate 1 | the same program, by hash, on the same arm on the same day, through CaaP's own path and through Roboglot | needs the verb first |
-| The three levels in one run | wire version 2, task files at `glot: 5`, the skills as the pilot's tools, a second policy server per run, records per level | not designed in detail |
+| The three systems in one run | wire version 2, task files at `glot: 5`, the skills as the pilot's tools, a second policy server per run, records per system | not designed in detail |
 | Gate 2 | Roboglot's pilot, given the skills as tools, finishes failed episodes as often as [CaaP's supervisor did](results.md#when-a-program-gave-up-caaps-supervisor) | needs a simulated follower whose world outlives a segment |
 | Self-contact | CaaP's planner never checks the arm against itself. Near the base, the wrist camera's mount can meet the shoulder | [ADR-0082](../../adr/0082-the-test-bench-is-the-real-backend-over-a-simulated-follower.md). The planner keeps every waypoint inside the cell's box, whose template says that x is safe from 0.19 m. Nothing checks the arm against itself yet |
 | Speed | through Roboglot the arm reaches about 30 degrees a second. CaaP's planner allowed 60 by default, and 36 and 78 in its runs on the arm. A faster rule for programs is a safety change with a record of its own | measure first |
@@ -233,8 +235,8 @@ it stands on this page.
 |---|---|
 | "The whole comparison on the physical arm, the live agent too, with the camera finding the object." | The program's side is gate 1 and "The camera finds the object", in [Engineering that waits](#engineering-that-waits). The live agent on the arm is new |
 | "A stricter gate with more placements, and held-out placements in every report." | New, and close to the first point of [How the numbers stay honest](#how-the-numbers-stay-honest) |
-| "The supervisor's diagnosis as feedback for the next version of the policy, so the same rescue is never needed twice." | New, and close to Repair in [How a program keeps improving](#how-a-program-keeps-improving) and to "the second time is free" in [Three levels](#three-levels) |
-| "A vision-language-action model as the supervisor." | New. [CaaP's supervisor](results.md#when-a-program-gave-up-caaps-supervisor) took over where a program gave up, and level 2 in [Three levels](#three-levels) is not that role |
+| "The supervisor's diagnosis as feedback for the next version of the policy, so the same rescue is never needed twice." | New, and close to Repair in [How a program keeps improving](#how-a-program-keeps-improving) and to "the second time is free" in [Three systems](#three-systems) |
+| "A vision-language-action model as the supervisor." | New. [CaaP's supervisor](results.md#when-a-program-gave-up-caaps-supervisor) took over where a program gave up, and System 1 in [Three systems](#three-systems) is not that role |
 | "A second and a third task, to find out how much of the loop really carries over." | New |
 | "RoboLab-120 with a held-out protocol, once its public leaderboard accepts submissions again." | In [the ladder](#the-ladder) and [How the numbers stay honest](#how-the-numbers-stay-honest) already. The leaderboard's page linked a form for submissions on 22 December 2026 |
 

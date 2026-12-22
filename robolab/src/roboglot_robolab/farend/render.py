@@ -150,10 +150,7 @@ class _Lens:
         ahead = p[:, 2] > NEAR_M
         front = p[ahead]
         if not ahead.all():
-            back = p[~ahead]
-            share = (front[:, None, 2] - NEAR_M) / (front[:, None, 2] - back[None, :, 2])
-            cut = front[:, None, :] + share[..., None] * (back[None, :, :] - front[:, None, :])
-            front = np.vstack((front, cut.reshape(-1, 3)))
+            front = np.vstack((front, _cut(front, p[~ahead], NEAR_M)))
         u = self.f[0] * front[:, 0] / front[:, 2] + self.c[0]
         v = self.f[1] * front[:, 1] / front[:, 2] + self.c[1]
         return self._cut(float(v.min()), float(v.max()), float(u.min()), float(u.max()))
@@ -383,11 +380,36 @@ def _nearness(shape: Shape, own: list[np.ndarray]) -> np.ndarray:
     return 1 - F(CLOSE_DARK) * np.exp(gap * F(-1 / CLOSE_M))
 
 
-def _dropped(points: np.ndarray) -> np.ndarray:
-    """Where the shadow of points falls on the table, as an outline."""
-    up = np.maximum(points[:, 2:], 0)
-    flat = outline_of(points[:, :2] - LIGHT[None, :2] * (up / LIGHT[2]))
-    return np.column_stack((flat, np.zeros(len(flat))))
+@dataclass(frozen=True)
+class _Face:
+    """A flat face the light falls on: its number in the canvas, a point of it, and as columns two
+    directions along it and the way it looks."""
+
+    number: int
+    on: np.ndarray
+    turn: np.ndarray
+
+
+def _dropped(points: np.ndarray, face: _Face, gap: float = -math.inf) -> np.ndarray | None:
+    """Where the shadow of a convex shape falls on the plane of a face, as an outline: `points` are
+    the shape's own, and only what of it stands more than `gap` before the plane throws one."""
+    own, light = (points - face.on) @ face.turn, LIGHT @ face.turn
+    before = own[:, 2] > gap
+    front = own[before]
+    if not len(front):
+        return None
+    if len(front) < len(own):
+        front = np.vstack((front, _cut(front, own[~before], gap)))
+    flat = outline_of(front[:, :2] - light[:2] * (front[:, 2:] / light[2]))
+    return face.on + flat @ face.turn[:, :2].T
+
+
+def _cut(front: np.ndarray, back: np.ndarray, at: float) -> np.ndarray:
+    """Where the lines from every point of `front` to every one of `back` cross the plane between
+    them, whose third coordinate is `at`."""
+    share = (front[:, None, 2] - at) / (front[:, None, 2] - back[None, :, 2])
+    met = front[:, None, :] + share[..., None] * (back[None, :, :] - front[:, None, :])
+    return met.reshape(-1, 3)
 
 
 # ── a picture ────────────────────────────────────────────────────────────────────────────────
@@ -422,7 +444,7 @@ def picture(
         colours[4 * number : 4 * number + 4] = shape.colour
     rgb = np.empty((height, width, 3), np.uint8)
     for c in range(3):
-        value = np.take(colours[:, c] * F(255), canvas.whose)
+        value = (colours[:, c] * F(255))[canvas.whose]
         np.multiply(value, bright, out=value)
         rgb[..., c] = np.minimum(value, F(255)).astype(np.uint8)
     return rgb, canvas.depth
@@ -443,7 +465,7 @@ def _lit(shapes: Sequence[Shape], canvas: _Canvas) -> np.ndarray:
             face = shape.turn[:, axis] * seen_from[axis]
             soft_of[4 * number + axis] = AMBIENT + FILLED * max(0.0, float(face @ FILL))
             direct_of[4 * number + axis] = KEY * max(0.0, float(face @ LIGHT))
-    soft, direct = np.take(soft_of, whose), np.take(direct_of, whose)
+    soft, direct = soft_of[whose], direct_of[whose]
     for number, shape in enumerate(shapes, 1):
         if shape.role == "table":
             _light_table(shapes, number, canvas, soft, direct)
@@ -457,15 +479,11 @@ def _light_table(
 ) -> None:
     """The table's top: the shadows on it, what is close to it, and its grain."""
     lens, top = canvas.lens, 4 * number + 2
+    level = _Face(top, np.zeros(3), np.eye(3))
     for shape in shapes:
         if shape.role in ("table", "floor") or float(shape.around()[:, 2].max()) <= 0:
             continue
-        spot = lens.filled(lens.seen(_dropped(shape.rim())))
-        if spot is not None:
-            window, dark = spot
-            if shape.bore:
-                dark &= ~_through_the_hole(shape, lens, window)
-            np.copyto(direct[window], F(0), where=dark & (canvas.whose[window] == top))
+        _shade(shape, level, canvas, direct, -SELF_M)
         near = shape.around(3 * CLOSE_M)
         if float(near[:, 2].min()) < 0:
             under = lens.window(near * (1.0, 1.0, 0.0))
@@ -486,12 +504,25 @@ def _light_table(
     np.multiply(direct[whole], grain, out=direct[whole], where=on)
 
 
-def _through_the_hole(ring: Shape, lens: _Lens, window: Window) -> np.ndarray:
-    """Where on the table, in a window, the light comes in at one end of a hole and out at the
+def _shade(shape: Shape, face: _Face, canvas: _Canvas, direct: np.ndarray, gap: float) -> None:
+    """Take the light from where a shape's shadow falls on a face (`gap` as in `_dropped`)."""
+    lens, outline = canvas.lens, _dropped(shape.rim(), face, gap)
+    spot = None if outline is None else lens.filled(lens.seen(outline))
+    if spot is None:
+        return
+    window, dark = spot
+    if shape.bore:
+        dark &= ~_through_the_hole(shape, lens, window, face)
+    np.copyto(direct[window], F(0), where=dark & (canvas.whose[window] == face.number))
+
+
+def _through_the_hole(ring: Shape, lens: _Lens, window: Window, face: _Face) -> np.ndarray:
+    """Where on a face, in a window, the light comes in at one end of a hole and out at the
     other."""
     lit = np.ones((window[0].stop - window[0].start, window[1].stop - window[1].start), bool)
     for end in ring.ends(ring.bore):
-        spot = lens.filled(lens.seen(_dropped(end)))
+        outline = _dropped(end, face)
+        spot = None if outline is None else lens.filled(lens.seen(outline))
         if spot is None:
             return np.zeros_like(lit)
         (rows, cols), inside = spot
@@ -527,6 +558,7 @@ def _light_thing(
             shine = sum(p * F(way[i]) for i, p in enumerate(level)) * out
             np.copyto(of, F(at_least) + F(share) * np.maximum(shine, 0), where=walls)
     if shape.role == "thing":
+        flat = _lit_faces(shape, number, lens.at) if shape.kind == "box" else []
         reach = float(np.linalg.norm(shape.half()))
         for other in shapes:
             if other is shape or other.role in ("table", "floor"):
@@ -536,11 +568,27 @@ def _light_thing(
             along = float(away @ LIGHT)
             theirs = None
             if along > -both and float(away @ away) - along * along < both * both:
-                theirs = _own(other, points)
-                np.copyto(key, F(0), where=_shaded(other, theirs))
+                for face in flat:
+                    _shade(other, face, canvas, direct, SELF_M * float(LIGHT @ face.turn[:, 2]))
+                if shape.kind != "box":
+                    theirs = _own(other, points)
+                    np.copyto(key, F(0), where=_shaded(other, theirs))
             if other.role == "thing" and float(np.linalg.norm(away)) < both + 3 * CLOSE_M:
                 base *= _nearness(other, theirs or _own(other, points))
-    soft[rows, cols], direct[rows, cols] = base, key
+    soft[rows, cols] = base
+    if shape.kind != "box":
+        direct[rows, cols] = key
+
+
+def _lit_faces(box: Shape, number: int, eye: np.ndarray) -> list[_Face]:
+    """The faces of a box that a camera at `eye` sees and the light falls on."""
+    out = []
+    for i, side in enumerate(np.sign((eye - box.at) @ box.turn)):
+        way = side * box.turn[:, i]
+        if way @ LIGHT > 1e-6:
+            turn = np.column_stack((box.turn[:, (i + 1) % 3], box.turn[:, (i + 2) % 3], way))
+            out.append(_Face(4 * number + i, box.at + way * box.size[i], turn))
+    return out
 
 
 def _outline(bright: np.ndarray, whose: np.ndarray) -> None:

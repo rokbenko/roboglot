@@ -1,0 +1,2226 @@
+"""The runner of `roboglot-robolab`: no episode flown twice, none dropped, none misjudged.
+
+Three kinds of test, from the quickest to the truest:
+
+- what one function says of one thing;
+- whole runs of the real runner and the real ledger with everything outside them in memory and in
+  step (`Sim`), which is how the runner can be killed at every single instant of a run;
+- whole flights with real processes: a stand-in for `claude` that starts a real server over stdio
+  and speaks MCP to it, an engine behind the real far end, and the runner killed for real
+  (`Field`, `robolab_fake_claude.py`).
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import json
+import os
+import random
+import re
+import signal
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+
+from roboglot_robolab.evalrun import (
+    cli,
+    engine,
+    far,
+    figures,
+    keeper,
+    pack,
+    pilot,
+    runner,
+    stream,
+    timing,
+)
+from roboglot_robolab.evalrun import experiment as experiments
+from roboglot_robolab.evalrun import ledger as ledgers
+from roboglot_robolab.evalrun import rows as results
+from roboglot_robolab.evalrun import status as statuses
+from roboglot_robolab.evalrun.experiment import Experiment, Refusal
+from roboglot_robolab.evalrun.kept import Kept
+from roboglot_robolab.evalrun.ledger import CLOSED, ENDED, FLYING, OPEN, Flight, Ledger, LedgerError
+from roboglot_robolab.evalrun.runner import DONE, REFUSED, STOPPED, WRONG, Options, Runner, Slot
+from roboglot_robolab.evalrun.stream import Expected, Record, ending_of
+from roboglot_robolab.farend.wirecodec import Status
+from tests.robolab_fake_claude import VERSION, Events, calls, png
+
+FAKE = Path(__file__).with_name("robolab_fake_claude.py")
+LLM = "claude-opus-5-6"
+TOKEN = "stand-in-token-0123456789"
+PATIENCE_S = 90.0
+"""How long a test waits for a real process, on a machine that is busy with everything else."""
+
+
+def frozen(**changes: Any) -> dict[str, Any]:
+    """An experiment's settings, as `cli.py` freezes them."""
+    return {
+        "llm": LLM,
+        "effort": "high",
+        "claude_code": VERSION,
+        "prompt_sha256": "0" * 64,
+        "glotfile_sha256": "1" * 64,
+        "action_space": "abs_ik",
+        "init_pose_noise": [],
+        "seed": 0,
+        "tasks": ["A"],
+        "draw": None,
+        "episodes": 2,
+        "roboglot": {"version": "0.37.0", "commit": "a" * 40, "code_sha256": "2" * 64},
+        "robolab": {"commit": "b" * 40},
+        "engine": {"command": ["sim"], "env": {}, "cwd": ""},
+        "session": {
+            "robot": "robolab:sim",
+            "server": "roboglot",
+            "billing": "subscription",
+            "own_sign_in": False,
+            "flags": ["--effort", "high"],
+            "environment": {},
+        },
+        "session_minutes": 90.0,
+        **changes,
+    }
+
+
+# ── what one function says of one thing ───────────────────────────────────────────────────────
+
+
+def test_the_wilson_interval_is_the_published_one() -> None:
+    # Newcombe 1998, table I, method 3: 81 of 263, 15 of 148, 0 of 20, 1 of 29
+    for (k, n), (low, high) in {
+        (81, 263): (0.2553, 0.3662),
+        (15, 148): (0.0624, 0.1605),
+        (0, 20): (0.0, 0.1611),
+        (1, 29): (0.0061, 0.1718),
+    }.items():
+        assert figures.wilson(k, n) == pytest.approx((low, high), abs=5e-5)
+    assert figures.wilson(0, 0) == (0.0, 1.0)
+    with pytest.raises(ValueError):
+        figures.wilson(3, 2)
+
+
+def test_percentiles_are_numpys() -> None:
+    draw = random.Random(1)
+    for count in (1, 2, 3, 10, 57):
+        values = [draw.expovariate(0.1) for _ in range(count)]
+        for share in (0.5, 0.9):
+            assert figures.percentile(values, share) == pytest.approx(
+                float(np.percentile(values, 100 * share))
+            )
+
+
+def test_a_draw_is_the_seeds_alone_and_two_draws_share_no_task() -> None:
+    tasks = [f"Task{n}" for n in range(120)]
+    practice = experiments.draw(tasks, 7, 40)
+    gate = experiments.draw(tasks, 7, 24, skip=40)
+    assert (len(practice), len(gate)) == (40, 24)
+    assert not set(practice) & set(gate)
+    assert experiments.draw(reversed(tasks), 7, 40) == practice
+    assert experiments.draw(tasks, 8, 40) != practice
+    # the order itself, so that no later Python or version of this draws another forty
+    assert experiments.draw(tasks, 7, 3) == ["Task89", "Task44", "Task23"]
+    with pytest.raises(Refusal, match="too few"):
+        experiments.draw(tasks, 7, 90, skip=40)
+
+
+def test_tasks_come_from_a_file_with_its_comments(tmp_path: Path) -> None:
+    file = tmp_path / "tasks.txt"
+    file.write_text("# the first\nOne\n\n  Two  # a remark\n", "utf-8")
+    assert experiments.tasks_from([], file) == ["One", "Two"]
+    for given, why in (
+        (["A", "A"], "twice"),
+        (["../A"], "not a task's name"),
+        ([], "no task was named"),
+    ):
+        with pytest.raises(Refusal, match=why):
+            experiments.tasks_from(given, None)
+    with pytest.raises(Refusal, match="not by both"):
+        experiments.tasks_from(["A"], file)
+
+
+@pytest.mark.parametrize(
+    ("name", "full"),
+    [
+        ("claude-opus-5-6", True),
+        ("claude-haiku-4-5-20251001", True),
+        ("claude-opus-5-6[1m]", True),
+        ("opus", False),
+        ("claude-opus", False),
+        ("default", False),
+        ("claude-opus-5-6; rm", False),
+    ],
+)
+def test_an_alias_is_no_llms_name(name: str, full: bool) -> None:
+    assert pilot.full_name(name) is full
+
+
+def test_a_command_is_words_or_a_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert cli.command_of('["a b", "c"]', "--engine") == ["a b", "c"]
+    assert cli.command_of('python "my run.py" --fast', "--engine") == [
+        "python",
+        "my run.py",
+        "--fast",
+    ]
+    for wrong in ("", "[]", "[1]", '"open'):
+        with pytest.raises(Refusal, match="--engine is not a command"):
+            cli.command_of(wrong, "--engine")
+
+
+# ── the ledger ────────────────────────────────────────────────────────────────────────────────
+
+
+def test_the_ledger_writes_only_what_can_have_happened(tmp_path: Path) -> None:
+    ledger = Ledger(tmp_path / "ledger.jsonl")
+    says: dict[str, dict[str, Any]] = {
+        "begin": {"session": "s"},
+        "wait": {"why": "w"},
+        "resume": {},
+        "grounded": {"why": "w"},
+        "ended": {"how": "pilot_done"},
+        "closed": {"success": True, "steps": 1, "row": "r"},
+    }
+    roads = {
+        OPEN: [],
+        FLYING: ["begin"],
+        ENDED: ["begin", "ended"],
+        CLOSED: ["begin", "ended", "closed"],
+    }
+    for n, (state, road) in enumerate(roads.items()):
+        for m, event in enumerate(says):
+            key = {"task": "A", "run": 10 * n + m}
+            for step in road:
+                ledger.say(step, **key, **says[step])
+            assert ledger.flight(("A", 10 * n + m)).state == state
+            before = ledger.path.read_bytes()
+            if (state, event) in ledgers.STEPS:
+                ledger.say(event, **key, **says[event])
+                assert ledger.path.read_bytes() != before
+            else:
+                with pytest.raises(LedgerError, match=f"is {state}, and `{event}`"):
+                    ledger.say(event, **key, **says[event])
+                assert ledger.path.read_bytes() == before
+    ledger.close()
+    again = Ledger(ledger.path)
+    written = {key: flight for key, flight in ledger.flights.items() if flight != Flight(*key)}
+    assert again.flights == written
+    again.close()
+
+
+def test_a_line_is_on_the_disk_before_say_returns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    synced: list[bytes] = []
+    ledger = Ledger(tmp_path / "ledger.jsonl")
+    monkeypatch.setattr(os, "fsync", lambda _fd: synced.append(ledger.path.read_bytes()))
+    ledger.say("runner", pid=1)
+    ledger.say("runner", pid=2)
+    ledger.close()
+    assert [line.count(b"\n") for line in synced] == [1, 2]
+
+
+def test_a_cut_line_is_read_only_where_a_crash_explains_it(tmp_path: Path) -> None:
+    path = tmp_path / "ledger.jsonl"
+    first = b'{"event":"runner","at":"","time":1.0}\n'
+    path.write_bytes(first + b'{"event":"beg')
+    assert len(ledgers.read(path)) == 1
+    ledger = Ledger(path)  # the next runner ends the line it finds cut
+    ledger.say("runner", pid=2)
+    ledger.close()
+    assert [e["event"] for e in ledgers.read(path)] == ["runner", "runner"]
+    path.write_bytes(first + b'{"event":"beg\n{"event":"task","time":1.0}\n')
+    with pytest.raises(LedgerError, match="damaged at line 2"):
+        ledgers.read(path)
+
+
+# ── what a session says ───────────────────────────────────────────────────────────────────────
+
+
+def event_line(event: dict[str, Any]) -> bytes:
+    return json.dumps(event).encode() + b"\n"
+
+
+def test_a_picture_is_kept_as_what_it_was(tmp_path: Path) -> None:
+    import base64
+    import hashlib
+
+    data = png(64, 48, 7)
+    record = Record(tmp_path / "stream.jsonl", pictures=tmp_path / "pictures")
+    events = Events("s", LLM)
+    call = events.calls("robot_observe", {})
+    content = [
+        {"type": "image", "data": base64.b64encode(data).decode(), "mimeType": "image/png"},
+        {"type": "text", "text": "seen"},
+    ]
+    record.feed(event_line(call))
+    record.feed(event_line(events.answered(call, content)))
+    record.close()
+    kept = record.path.read_text("utf-8")
+    assert "iVBOR" not in kept
+    answer = json.loads(kept.splitlines()[1])
+    picture = answer["message"]["content"][0]["content"][0]["source"]["data"]
+    sha = hashlib.sha256(data).hexdigest()
+    assert picture == {
+        "sha256": sha,
+        "bytes": len(data),
+        "width": 64,
+        "height": 48,
+        "kind": "png",
+    }
+    assert "seen" in kept
+    # the answer is in the event twice, and the pilot was given one picture
+    assert record.totals()["pictures"] == 1
+    assert (tmp_path / "pictures" / f"{sha}.png").read_bytes() == data
+
+
+def test_a_long_text_of_no_known_kind_is_not_kept_whole(tmp_path: Path) -> None:
+    record = Record(tmp_path / "stream.jsonl")
+    record.feed(event_line({"type": "user", "tool_use_result": "x" * 200_000}))
+    record.close()
+    assert record.path.stat().st_size < 1000
+
+
+def test_a_secret_is_written_nowhere(tmp_path: Path) -> None:
+    record = Record(tmp_path / "stream.jsonl", secrets=[TOKEN])
+    record.feed(event_line({"type": "system", "words": f"signed in with {TOKEN}."}))
+    record.feed(f"not JSON, {TOKEN}\n".encode())
+    record.mark("start", argv=[TOKEN])
+    record.close()
+    kept = record.path.read_text("utf-8")
+    assert TOKEN not in kept
+    assert kept.count("<removed>") == 3
+
+
+def test_what_a_session_came_to(tmp_path: Path) -> None:
+    """A resumed session's last event counts all of it, and one that was stopped has none."""
+    record = Record(tmp_path / "stream.jsonl")
+    events = Events("s", LLM)
+    record.begin_process(session="s")
+    record.feed(event_line(events.init()))
+    record.feed(event_line(events.limits({"seven_day": 0.17, "five_hour": 0.4})))
+    record.feed(event_line(events.calls("robot_run_verb", {"verb": "move"})))
+    record.feed(event_line(events.calls("robot_observe", {})))
+    halfway = record.totals()
+    assert (halfway["whole"], halfway["turns"]) == (False, 2)
+    assert halfway["counted_by"] == stream.OUR_SUM
+    assert halfway["tokens"] == {"input": 20, "output": 2, "cache_read": 2000, "cache_write": 400}
+    assert halfway["cost_usd"] is None
+
+    record.feed(event_line(events.failed("overloaded", "529")))
+    record.feed(event_line(events.broke(529, "529")))
+    record.begin_process(session="s", resume=True)
+    record.feed(event_line(events.init()))
+    record.feed(event_line(events.calls("robot_run_verb", {"verb": "grip"})))
+    record.feed(event_line(events.limits({"seven_day": 0.18, "five_hour": 0.5})))
+    record.feed(event_line(events.result("Done.")))
+    record.close()
+    whole = record.totals()
+    assert (whole["whole"], whole["turns"]) == (True, 3)
+    assert whole["counted_by"] == stream.SESSIONS_OWN
+    assert whole["tool_calls"] == {"robot_observe": 1, "robot_run_verb": 2}
+    assert whole["verbs"] == {"grip": 1, "move": 1}
+    assert whole["tokens"]["output"] == 120
+    assert whole["llms"] == [LLM]
+    assert whole["cost_usd"] == pytest.approx(0.03)
+    assert whole["limits"]["first"]["windows"]["five_hour"]["used"] == 0.4
+    assert whole["limits"]["last"]["windows"]["seven_day"]["used"] == 0.18
+    # and a runner that was not there reads the same from the file
+    assert Record.reread(record.path, "s").totals() == whole
+
+
+def test_why_a_session_ended(tmp_path: Path) -> None:
+    events = Events("s", LLM)
+    soon = 2_000_000_000
+    rejected = events.limits({"five_hour": 1.0}, status="rejected", resets=soon)
+    no_result: dict[str, Any] = {}
+    cases: list[tuple[list[dict[str, Any]], int, str, str]] = [
+        ([events.init(), events.result("Done.")], 0, "done", ""),
+        (
+            [
+                events.init(),
+                rejected,
+                events.failed("rate_limit", "limit"),
+                events.broke(429, "limit"),
+            ],
+            1,
+            "outside",
+            "rate_limit",
+        ),
+        (
+            [events.init(), events.failed("server_error", "500"), events.broke(500, "500")],
+            1,
+            "outside",
+            "server_error",
+        ),
+        ([events.init(), events.broke(529, "Overloaded")], 1, "outside", "529"),
+        (
+            [events.init(), events.broke(None, "Unable to connect to API (ECONNRESET)")],
+            1,
+            "outside",
+            "connection",
+        ),
+        (
+            [
+                events.init(),
+                events.failed("authentication_failed", "/login"),
+                events.broke(401, ""),
+            ],
+            1,
+            "operator",
+            "authentication_failed",
+        ),
+        (
+            [events.init(), events.failed("model_not_found", "no such"), events.broke(404, "")],
+            1,
+            "operator",
+            "model_not_found",
+        ),
+        ([events.init(), events.broke(400, "prompt is too long")], 1, "error", "too long"),
+        ([events.init()], 3, "error", "exit code 3"),
+        ([no_result], 1, "never_began", "exit code 1"),
+    ]
+    for n, (said, code, kind, words) in enumerate(cases):
+        record = Record(tmp_path / f"{n}.jsonl")
+        for event in said:
+            if event:
+                record.feed(event_line(event))
+        ending = ending_of(record, code, "")
+        record.close()
+        assert (ending.kind, words in ending.why) == (kind, True), (n, ending)
+        assert ending.resets == (soon if words == "rate_limit" else 0.0)
+
+
+# ── how a session is started ──────────────────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def recipe(tmp_path: Path) -> pilot.Recipe:
+    return pilot.Recipe(
+        claude=("claude",),
+        claude_code=VERSION,
+        llm=LLM,
+        effort="high",
+        prompt="You drive an arm.",
+        glotfile=tmp_path / "contract.glot",
+    )
+
+
+def test_the_default_prompt_has_every_tool_it_speaks_of(recipe: pilot.Recipe) -> None:
+    """`pilot.md` calls the tools "described below", so below it they have to be, and all of it is
+    on a command line, which Windows keeps short."""
+    from roboglot_robolab.verbs import robolab_verbs
+
+    said = cli.default_prompt()
+    assert said.startswith(cli.PROMPT.read_text("utf-8").rstrip() + "\n\n# Tools\n\n")
+    below = said.rpartition("\n# Tools\n\n")[2]
+    names = list(robolab_verbs())
+    assert len(names) > 5
+    assert [name for name in names if f"\n{name} {{" not in f"\n{below}"] == []
+    whole = dataclasses.replace(recipe, prompt=said)
+    assert len(said) < pilot.command_length(whole) < pilot.LONGEST_COMMAND
+
+
+def test_the_robots_tools_are_the_servers() -> None:
+    from roboglot import mcp_server
+
+    assert tuple(mcp_server.TOOL_NAMES) == pilot.ROBOT_TOOLS
+
+
+def test_the_sessions_command_line(recipe: pilot.Recipe, tmp_path: Path) -> None:
+    air = pilot.Air(tmp_path / "air")
+    assert recipe.command(air, "Do it.", "an-id", resume=False) == [
+        "claude",
+        "-p",
+        "Do it.",
+        "--session-id",
+        "an-id",
+        "--" + "model",
+        LLM,
+        "--effort",
+        "high",
+        "--system-prompt",
+        "You drive an arm.",
+        "--restricted",
+        "--tools",
+        "",
+        "--strict-mcp-config",
+        "--mcp-config",
+        str(air.robot_json),
+        "--allowedTools",
+        "mcp__robot__*",
+        "--permission-mode",
+        "dontAsk",
+        "--disable-slash-commands",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+    ]
+    resumed = recipe.command(air, "Do it.", "an-id", resume=True)
+    assert resumed[1:5] == ["-p", pilot.RESUME_PROMPT, "--resume", "an-id"]
+    assert resumed[5:] == recipe.command(air, "Do it.", "an-id", resume=False)[5:]
+
+
+def test_the_robots_server_is_roboglot_held_to_its_contract(
+    recipe: pilot.Recipe, tmp_path: Path
+) -> None:
+    air = pilot.Air(tmp_path / "air")
+    servers = recipe.servers(air, 4242)["mcpServers"]
+    assert list(servers) == ["robot"]
+    robot = servers["robot"]
+    assert [robot["command"], *robot["args"]] == [
+        sys.executable,
+        "-m",
+        "roboglot",
+        "serve-mcp",
+        "--robot",
+        "robolab:sim",
+        "--address",
+        "127.0.0.1:4242",
+        "--glotfile",
+        str(tmp_path / "contract.glot"),
+        "--lock-glotfile",
+        "--yes",
+        "--no-memory",
+        "--no-log",
+    ]
+    assert robot["alwaysLoad"] is True
+    # Claude Code hands a server its own environment, so the sign-in is put out of its sight
+    assert {name: robot["env"][name] for name in pilot.SIGN_IN_NAMES} == dict.fromkeys(
+        pilot.BILLINGS.values(), ""
+    )
+    for name in ("ROBOGLOT_MEMORY_DIR", "ROBOGLOT_REGISTRY_DIR"):
+        assert Path(robot["env"][name]).parent == air.root
+
+
+def test_a_session_has_one_credential_and_none_of_anybodys_settings(
+    recipe: pilot.Recipe, tmp_path: Path
+) -> None:
+    base = {
+        "PATH": "/bin",
+        "HOME": "/home/x",
+        "CLAUDE_CODE_OAUTH_TOKEN": TOKEN,
+        "ANTHROPIC_API_KEY": "sk-key",
+        "ANTHROPIC_AUTH_TOKEN": "bearer",
+        "ANTHROPIC_BASE_URL": "http://elsewhere",
+        "ANTHROPIC_MODEL": "opus",
+        "CLAUDE_CODE_USE_BEDROCK": "1",
+        "CLAUDE_CONFIG_DIR": "/home/x/.claude",
+        "CLAUDE_CODE_EFFORT_LEVEL": "low",
+        "MCP_TIMEOUT": "5",
+        "AWS_SECRET_ACCESS_KEY": "aws",
+        "GITHUB_TOKEN": "gh",
+        "ROBOGLOT_ROBOT": "another",
+    }
+    air = pilot.Air(tmp_path / "air")
+    env = recipe.environment(air, base)
+    settings = {name: value for name, value, _why in pilot.SETTINGS}
+    assert env == {
+        "PATH": "/bin",
+        "HOME": "/home/x",
+        **settings,
+        pilot.WAIT_CAP: "21600000",
+        "CLAUDE_CONFIG_DIR": str(air.config),
+        "CLAUDE_CODE_OAUTH_TOKEN": TOKEN,
+    }
+    assert env["MCP_TIMEOUT"] == "180000"
+
+    by_key = dataclasses.replace(recipe, billing="api")
+    env = by_key.environment(air, base)
+    assert env["ANTHROPIC_API_KEY"] == "sk-key"
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
+    assert by_key.expected("s").sign_in == ("ANTHROPIC_API_KEY",)
+    assert recipe.expected("s").sign_in == ("none",)
+    for one in (recipe, by_key):
+        assert one.secrets(base) == [TOKEN, "sk-key"]
+        assert one.sign_in_missing(base) is None
+        assert f"{pilot.BILLINGS[one.billing]}" in (one.sign_in_missing({}) or "")
+    own = dataclasses.replace(recipe, own_sign_in=True).environment(air, base)
+    assert not {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN"} & set(own)
+
+
+def test_an_engine_is_given_no_credential_of_the_llms() -> None:
+    base = {
+        "PATH": "/bin",
+        "CLAUDE_CODE_OAUTH_TOKEN": TOKEN,
+        "ANTHROPIC_API_KEY": "k",
+        "DISPLAY": ":0",
+    }
+    assert engine.engine_environment(base, {"OMNI_KIT": "1"}) == {
+        "PATH": "/bin",
+        "DISPLAY": ":0",
+        "OMNI_KIT": "1",
+    }
+
+
+# ── RoboLab's rows ────────────────────────────────────────────────────────────────────────────
+
+
+def test_a_row_cut_short_is_no_row_and_is_taken_out_of_the_way(tmp_path: Path) -> None:
+    output = tmp_path / "output"
+    output.mkdir()
+    whole = {"env_name": "AEnv", "run": 0, "episode": 0, "success": True, "episode_step": 9}
+    path = output / results.NAME
+    path.write_bytes(json.dumps(whole).encode() + b'\n{"env_name": "AEnv", "ru')
+    assert [row.run for row in results.rows(output)] == [0]
+    assert results.row_of(output, 1) is None
+    assert results.mend(output) == '{"env_name": "AEnv", "ru'
+    assert path.read_bytes() == json.dumps(whole).encode() + b"\n"
+    assert results.mend(output) == ""
+    assert (tmp_path / f"{results.NAME}.cut").read_bytes().startswith(b'{"env_name"')
+
+
+@pytest.mark.parametrize("verdict", ["true", 1, None])
+def test_a_row_without_a_verdict_is_an_error_and_no_failure(tmp_path: Path, verdict: Any) -> None:
+    line = {"env_name": "AEnv", "run": 0, "episode": 0, "success": verdict}
+    (tmp_path / results.NAME).write_text(json.dumps(line) + "\n", "utf-8")
+    with pytest.raises(results.RowError, match="line 1 is not a row"):
+        results.rows(tmp_path)
+
+
+# ── the two times ─────────────────────────────────────────────────────────────────────────────
+
+
+def log_row(kind: str, wall: float, stood: float, took: float = 0.0, **more: Any) -> dict[str, Any]:
+    return {
+        "wall": wall,
+        "episode": 1,
+        "run": 0,
+        "kind": kind,
+        "stood_s": stood,
+        "seated_s": stood,
+        "took_s": took,
+        "who": "roboglot",
+        **more,
+    }
+
+
+def test_a_decision_is_the_time_the_robot_waited_less_the_simulators_own() -> None:
+    log = [
+        {"kind": "begin", "episode": 1, "wall": 0.0},
+        # the first counts from the hello, 9 s after the episode began
+        log_row("observe", 20.0, 20.0, 1.5),
+        log_row("act", 25.0, 25.0, 2.0, seated_s=16.0),
+        log_row("act", 27.1, 0.1, 2.0),  # the same move's second part
+        log_row("observe", 31.0, 2.0, 0.5),
+        log_row("observe", 32.0, 3.0, 0.5),
+        log_row("act", 35.0, 6.0, 1.0),
+        log_row("act", 44.0, 8.0, 1.0),  # a limit was waited out in this one
+        log_row("act", 48.0, 3.0, 1.0),
+        log_row("end", 60.0, 11.0, who=far.WHO),
+        log_row("act", 70.0, 9.0, episode=2),
+    ]
+    found = timing.decisions(log, 1, [(38.0, 41.0)])
+    assert found.first == pytest.approx(14.5)
+    assert found.later == pytest.approx([5.0, 3.0])
+    assert found.left_out == 1
+
+
+def test_the_form_is_told_the_percentiles_of_the_episodes_means(
+    sims: Callable[..., Sim],
+) -> None:
+    sim = sims(episodes=3, plans=[[None, "act", "win"]])
+    assert sim.fly() == DONE
+    rows = []
+    for run, (first, later) in enumerate([(10.0, 2.0), (20.0, 4.0), (60.0, 12.0)]):
+        about = {"episode": run + 1, "run": run}
+        rows += [log_row("act", 100.0, first, **about), log_row("act", 120.0, later, **about)]
+    path = sim.experiment.root / "slots" / "0" / "A" / "farend-1.jsonl"
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), "utf-8")
+    said = timing.measure(sim.experiment)
+    assert said["latency"] == {"p50_s": 12.0, "p90_s": pytest.approx(31.2), "episodes": 3}
+    assert said["replanning"] == {"p50_s": 4.0, "p90_s": pytest.approx(10.4), "episodes": 3}
+    assert said["decisions"] == 6
+    assert timing.answer(said["latency"]) == "P50 12.00 s, P90 31.20 s"
+    assert any("6 decisions in 3 episodes" in line for line in timing.table(said))
+
+
+# ── what a run's status tells ─────────────────────────────────────────────────────────────────
+
+
+def test_status_says_what_is_done_and_what_it_took(sims: Callable[..., Sim]) -> None:
+    sim = sims(
+        tasks=["A", "B"],
+        plans=[
+            [None, ({"seven_day": 0.20}, False), "act", ({"seven_day": 0.22}, False), "win"],
+            [None, ({"seven_day": 0.22}, False), "act", ({"seven_day": 0.26}, False)],
+        ],
+    )
+    before = "\n".join(statuses.table(statuses.survey(sim.experiment)))
+    assert "none has been started" in before
+    assert "0 of 4 done, 0 in the air, 4 left" in before
+    assert sim.fly(max_sessions=2) == STOPPED
+    said = statuses.survey(sim.experiment)
+    assert said["episodes"] == {
+        "asked": 4,
+        "done": 2,
+        "in_the_air": 0,
+        "left": 2,
+        "successes": 1,
+        "rate": 0.5,
+        "wilson_95": pytest.approx(figures.wilson(1, 2)),
+    }
+    assert said["ended"] == {"episode_over": 1, "pilot_done": 1}
+    limit = said["limits"]["seven_day"]
+    assert (limit["first"], limit["used"]) == (0.20, 0.26)
+    assert limit["each"] == pytest.approx(0.03)
+    assert said["hours_left"] is not None
+    text = "\n".join(statuses.table(said))
+    assert "1 of 2, 50.0% (Wilson 95%: 9.5% to 90.5%)" in text
+    assert "3.00 points an episode" in text
+    assert "--max-sessions 2 have been started" in text
+    assert "1 task has not begun" in text
+
+
+def test_a_window_that_began_anew_does_not_take_away_what_was_used() -> None:
+    def flight(began: float, first: tuple[float, float], last: tuple[float, float]) -> Flight:
+        def said(share: float, resets: float) -> dict[str, Any]:
+            return {"windows": {"five_hour": {"used": share, "resets": resets, "status": ""}}}
+
+        told = {"limits": {"first": said(*first), "last": said(*last)}}
+        return Flight("A", 0, began=began, ended=began + 1, told=told)
+
+    five = 5 * 3600.0
+    found = statuses.limits(
+        [
+            flight(10, (0.5, five), (0.7, five)),
+            flight(20, (0.7, five), (0.1, 2 * five)),
+            flight(30, (0.1, 2 * five), (0.4, 2 * five)),
+        ]
+    )["five_hour"]
+    assert found["rose"] == pytest.approx(0.2 + 0.3)
+    assert found["used"] == 0.4
+
+
+# ── everything outside the runner, in memory and in step ──────────────────────────────────────
+
+
+class Crash(BaseException):
+    """The runner dies at this instant."""
+
+
+class Clock:
+    """Time in a `Sim`: it passes where the runner sleeps and nowhere else, so what a test finds
+    does not depend on how busy its computer is."""
+
+    def __init__(self) -> None:
+        self.now = 1_800_000_000.0
+
+    def time(self) -> float:
+        return self.now
+
+    def monotonic(self) -> float:
+        return self.now - 1_799_000_000.0
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class SimEngine:
+    """An engine and its far end. It moves by one step each time the runner asks its status."""
+
+    port = 1
+    command = ("sim",)
+
+    def __init__(self, sim: Sim, *, task: str, folder: Path, start: int) -> None:
+        self.sim = sim
+        self.task = task
+        self.start_number = start
+        self.output = folder / "output"
+        self.running = False
+        self.flying: int | None = None
+        self.phase, self.episode, self.run = "idle", 0, -1
+        self.steps, self.success, self.ended, self.written = 0, False, False, True
+        self.pilot = False
+
+    # what the runner asks of an engine
+
+    def free(self) -> bool:
+        self.sim.instant()
+        if self.sim.old is None:
+            return True
+        self.sim.old.finish()
+        self.sim.old = None
+        return False
+
+    def start(self) -> None:
+        self.sim.instant()
+        self.output.mkdir(parents=True, exist_ok=True)
+        self.running = True
+        self.sim.engine = self
+        self.sim.instant()
+
+    def wait_ready(self, given_up: Callable[[], bool], poll_s: float) -> SimEngine:
+        self.sim.instant()
+        if self.sim.fault("never ready"):
+            raise engine.EngineFailed("it was not ready")
+        return self
+
+    def __enter__(self) -> SimEngine:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        pass
+
+    @property
+    def welcome(self) -> dict[str, Any]:
+        return {
+            "engine": "robolab",
+            "versions": self.sim.versions,
+            "action_space": "abs_ik",
+            "cameras": [],
+            "step_s": 1 / 15,
+        }
+
+    def check(self) -> None:
+        if not self.running:
+            raise engine.EngineFailed("it ended with exit code 9")
+
+    def fly(self, episode: int) -> None:
+        self.sim.instant()
+        self.flying = episode
+
+    def land(self) -> None:
+        self.sim.instant()
+        self.flying = None
+
+    def leave(self) -> None:
+        self.stop()
+
+    def stop(self) -> int | None:
+        if not self.sim.dead:
+            self.running = False
+        return 0
+
+    # and what the far end answers
+
+    def status(self) -> Status:
+        self.sim.instant()
+        if self.running:
+            self.advance()
+        if not self.running:
+            raise far.Gone("it has gone")
+        return Status(
+            phase=self.phase,
+            episode=self.episode,
+            run=self.run,
+            instruction="Do it.",
+            time_limit_s=self.sim.steps / 15,
+            t=self.steps / 15,
+            steps=self.steps,
+            pilot=self.pilot,
+            waiting=self.phase == "running" and not self.ended,
+            ended_by_pilot=self.ended,
+        )
+
+    def advance(self) -> None:
+        session = self.sim.session
+        if session is not None and session.running:
+            session.step()
+        if self.phase == "running":
+            if self.sim.fault("dies in the air", self.steps > 0):
+                self.running = False
+                self.pilot = False
+            elif self.ended or self.success or self.steps >= self.sim.steps:
+                self.phase = "over"
+                if self.sim.leaves and self.run == self.sim.experiment.episodes - 1:
+                    self.settle()
+                    self.running = False
+        elif not self.written:
+            self.settle()
+        else:
+            self.begin()
+
+    def settle(self) -> None:
+        if not self.sim.fault("writes no row"):
+            self.write()
+        self.written = True
+
+    def begin(self) -> None:
+        have = {row.run for row in results.rows(self.output)}
+        left = [n for n in range(self.sim.experiment.episodes) if n not in have and n > self.run]
+        if not left:
+            self.phase = "closing"
+            return
+        self.phase, self.run = "running", left[0]
+        self.episode += 1
+        self.steps, self.success, self.ended, self.written = 0, False, False, False
+
+    def write(self) -> None:
+        name = f"{self.task}Env"
+        (self.output / name).mkdir(exist_ok=True)
+        row = {
+            "env_name": name,
+            "run": self.run,
+            "episode": self.run,
+            "success": self.success,
+            "episode_step": self.sim.steps if self.ended else self.steps,
+        }
+        with open(self.output / results.NAME, "a", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps(row) + "\n")
+
+    def finish(self) -> None:
+        """What the keeper of an engine does whose runner died with a pilot in the air: it waits
+        for that episode's row, and for no other's."""
+        if self.episode == self.flying and not self.written:
+            self.ended = self.ended or self.phase == "running"
+            self.write()
+        self.running = False
+
+
+class SimSession:
+    """A session whose steps are words: `act`, `win`, `think`, `talk` and `silent` for ever,
+    `limit`, `outage`, `error`, `crash`, and an end by itself after the last."""
+
+    def __init__(
+        self,
+        sim: Sim,
+        *,
+        air: pilot.Air,
+        record: Record,
+        session: str,
+        instruction: str,
+        port: int,
+        folder: Path,
+    ) -> None:
+        self.sim = sim
+        self.id = session
+        self.record = record
+        self.events = Events(session, LLM)
+        self.expected = Expected(
+            tools=tuple(f"mcp__robot__{name}" for name in pilot.ROBOT_TOOLS),
+            server="robot",
+            llm=LLM,
+            claude_code=VERSION,
+            session=session,
+        )
+        self.opens, *plan = sim.plans.pop(0) if len(sim.plans) > 1 else sim.plans[0]
+        self.plan = list(plan)
+        self.running = False
+        self.code: int | None = None
+        self.starts: list[bool] = []
+        air.robot_json.write_text("{}", "utf-8")
+        sim.sessions.append(self)
+
+    def feed(self, event: dict[str, Any]) -> None:
+        self.record.feed(json.dumps(event).encode() + b"\n")
+
+    @property
+    def runs(self) -> bool:
+        engine = self.sim.engine
+        if self.running and engine is not None and not engine.running:
+            self.step()  # an engine that is asked moves its session, and this one is gone
+        return self.running
+
+    def start(self, *, resume: bool = False) -> None:
+        self.sim.instant()
+        self.starts.append(resume)
+        self.running, self.code = True, None
+        self.sim.session = self
+        self.record.begin_process(session=self.id, resume=resume)
+        self.feed(self.events.init(**(self.opens or {})))
+        self.sim.instant()
+
+    def step(self) -> None:
+        engine = self.sim.engine
+        assert engine is not None
+        engine.pilot = not self.opens
+        what = self.plan.pop(0) if self.plan else "done"
+        if what in ("act", "win"):
+            self.feed(self.events.calls("robot_run_verb", {"verb": what}))
+            if engine.phase == "running" and not engine.ended:
+                engine.steps += 1
+                engine.success = what == "win"
+                self.sim.moved.setdefault((engine.task, engine.run), []).append(self.id)
+        elif what in ("think", "talk"):
+            self.plan[:0] = ["talk"] if what == "talk" else []
+            self.feed(self.events.thinking())
+        elif what == "silent":
+            self.plan.insert(0, "silent")
+        elif isinstance(what, tuple):
+            shares, overage = what
+            self.feed(self.events.limits(shares, overage=overage))
+        elif what.startswith("llm "):
+            self.events.llm = what.removeprefix("llm ")
+        else:
+            self.end(what)
+
+    def end(self, what: str) -> None:
+        self.running, self.code = False, 0 if what == "done" else 1
+        if self.sim.engine is not None:
+            self.sim.engine.pilot = False
+        if what == "done":
+            self.feed(self.events.result("Done."))
+        elif what == "limit":
+            self.feed(self.events.limits({"five_hour": 1.0}, status="rejected", resets=1.0))
+            self.feed(self.events.failed("rate_limit", "You've hit your session limit"))
+            self.feed(self.events.broke(429, "You've hit your session limit"))
+        elif what == "outage":
+            self.feed(self.events.failed("overloaded", "API Error: 529 Overloaded"))
+            self.feed(self.events.broke(529, "API Error: 529 Overloaded"))
+        elif what == "error":
+            self.feed(self.events.failed("invalid_request", "API Error: 400 too long"))
+            self.feed(self.events.broke(400, "API Error: 400 too long"))
+        elif what == "signed out":
+            self.feed(self.events.failed("authentication_failed", "Please run /login"))
+            self.feed(self.events.broke(401, "Please run /login"))
+        else:
+            assert what == "crash", what
+
+    def stop(self, *, ask_s: float = 0.0) -> None:
+        self.running = False
+        if self.sim.engine is not None and not self.sim.dead:
+            self.sim.engine.pilot = False
+
+    def ending(self) -> stream.Ending:
+        return ending_of(self.record, self.code, "")
+
+
+class Sim:
+    """An experiment's folder and the world around its runner.
+
+    Each session flies by the next of `plans`, and the last one again after that: what its opening
+    event says that it should not, or None, and then its steps. `faults` are what the engine does
+    wrong, each once, and one that `leaves` is gone with its task's last row before anyone looks
+    again. `crash_at` is the instant the runner dies at: before a line of the ledger, in the
+    middle of it, after it, and at everything it asks of an engine or a session."""
+
+    def __init__(
+        self,
+        root: Path,
+        *,
+        plans: list[list[Any]] | None = None,
+        faults: tuple[str, ...] = (),
+        steps: int = 4,
+        crash_at: int = 0,
+        lingers: bool = True,
+        leaves: bool = False,
+        **settings: Any,
+    ) -> None:
+        self.experiment = Experiment.freeze(root, frozen(**settings))
+        self.plans = plans or [[None, "act", "win"], [None, "act"]]
+        self.faults = list(faults)
+        self.steps = steps
+        self.crash_at = crash_at
+        self.lingers = lingers
+        self.leaves = leaves
+        self.versions = {"isaac": "1"}
+        self.instants = 0
+        self.dead = False
+        self.engine: SimEngine | None = None
+        self.old: SimEngine | None = None
+        self.session: SimSession | None = None
+        self.sessions: list[SimSession] = []
+        self.engines: list[SimEngine] = []
+        self.moved: dict[tuple[str, int], list[str]] = {}
+        self.said: list[str] = []
+        self.ends: list[int] = []
+        self.runner: Runner | None = None
+
+    def fault(self, name: str, when: bool = True) -> bool:
+        if when and name in self.faults:
+            self.faults.remove(name)
+            return True
+        return False
+
+    def instant(self) -> None:
+        if not self.dead:
+            self.instants += 1
+            if self.instants != self.crash_at:
+                return
+            self.dead = True
+            if self.session is not None:
+                self.session.running = False
+            if self.engine is not None and self.engine.running:
+                if self.lingers and self.engine.flying is not None:
+                    self.old = self.engine
+                else:
+                    self.engine.running = False
+        raise Crash
+
+    def say_end(self, port: int, episode: int, why: str) -> bool:
+        self.instant()
+        engine = self.engine
+        assert engine is not None
+        self.ends.append(engine.run)
+        if engine.episode != episode or engine.phase != "running":
+            return False
+        engine.ended = True
+        return True
+
+    def new_engine(self, **given: Any) -> SimEngine:
+        self.engines.append(SimEngine(self, **given))
+        return self.engines[-1]
+
+    def fly(self, *, max_sessions: int = 99, **options: Any) -> int:
+        """One start of the runner, from the disk alone."""
+        self.dead, self.engine, self.session = False, None, None
+        ledger = Ledger(self.experiment.ledger)
+        whole = ledger._write
+
+        def write(data: bytes) -> None:
+            self.instant()
+            try:
+                self.instant()
+            except Crash:
+                whole(data[: len(data) // 2])
+                raise
+            whole(data)
+            self.instant()
+
+        ledger._write = write  # type: ignore[method-assign]
+        settings = {"poll_s": 1.0, "backoff_s": (30.0,), **options}
+        self.runner = made = Runner(
+            self.experiment,
+            ledger,
+            Options(max_sessions=max_sessions, **settings),
+            new_engine=self.new_engine,  # type: ignore[arg-type]
+            new_session=lambda **given: SimSession(self, **given),
+            out=self.said.append,
+        )
+        try:
+            made._begin()
+            Slot(made, 0).run()
+            return made._end()
+        finally:
+            ledger.close()
+
+    def flight(self, run: int, task: str = "A") -> Flight:
+        return ledgers.fold(self.events()).get((task, run), Flight(task, run))
+
+    def events(self, kind: str = "") -> list[dict[str, Any]]:
+        return [e for e in ledgers.read(self.experiment.ledger) if kind in ("", e["event"])]
+
+    def check(self) -> None:
+        """The experiment is whole, and no episode was moved in by two sessions."""
+        assert pack.check(self.experiment).faults == []
+        flights = ledgers.fold(self.events())
+        for key in self.experiment.keys:
+            flight = flights[key]
+            assert flight.state == CLOSED
+            flew = set(self.moved.get(key, ()))
+            assert flew <= {flight.session}, f"{key} was flown by {flew}"
+            # one that nobody moved in is one whose pilot chose not to, or never got to
+            assert flew or flight.how in ("pilot_done", "runner_died", "engine_died"), flight
+
+
+@pytest.fixture
+def sims(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Sim]:
+    """Makes a `Sim` in a folder of its own, and has the runner say its `end` to the last one."""
+    made: list[Sim] = []
+
+    def make(**given: Any) -> Sim:
+        made.append(Sim(tmp_path / f"sim-{len(made)}", **given))
+        return made[-1]
+
+    monkeypatch.setattr(runner, "say_end", lambda *said, **more: made[-1].say_end(*said, **more))
+    monkeypatch.setattr(os, "fsync", lambda _fd: None)  # nothing here loses its power
+    clock = Clock()
+    for name in ("time", "monotonic", "sleep"):
+        monkeypatch.setattr(time, name, getattr(clock, name))
+    return make
+
+
+def test_a_run_from_its_first_episode_to_its_last(sims: Callable[..., Sim]) -> None:
+    sim = sims(tasks=["A", "B"])
+    assert sim.fly() == DONE
+    sim.check()
+    assert [sim.flight(run, task).success for task in "AB" for run in (0, 1)] == [
+        True,
+        False,
+        False,
+        False,
+    ]
+    assert sim.flight(0).how == "episode_over"
+    assert sim.flight(1).how == "pilot_done"
+    # the pilot left an episode running, and only then is it ended for it
+    assert sim.ends == [1, 0, 1]
+    assert sim.flight(1).steps == sim.steps
+    assert [e["event"] for e in sim.events()][:9] == [
+        "experiment",
+        "runner",
+        "task",
+        "engine",
+        "engine_ready",
+        "begin",
+        "ended",
+        "closed",
+        "begin",
+    ]
+    assert sim.fly() == DONE  # and once more flies nothing
+    assert len(sim.sessions) == 4
+
+
+@pytest.mark.parametrize("lingers", [True, False])
+def test_a_runner_that_dies_at_any_instant_flies_nothing_twice_and_drops_nothing(
+    sims: Callable[..., Sim], lingers: bool
+) -> None:
+    """Killed at every instant there is, once in each run: with an engine that writes its row
+    after the runner's death, and with one that dies with the computer. The first of them also
+    leaves at once after its last row."""
+    undisturbed = sims(leaves=lingers)
+    assert undisturbed.fly() == DONE
+    assert undisturbed.instants > 50
+    for at in range(1, undisturbed.instants + 1):
+        sim = sims(crash_at=at, lingers=lingers, leaves=lingers)
+        with pytest.raises(Crash):
+            sim.fly()
+        assert sim.fly() == DONE, (at, sim.said)
+        sim.check()
+
+
+def test_a_runner_that_dies_again_and_again(sims: Callable[..., Sim]) -> None:
+    """Killed up to five times in one run, at instants a seed draws."""
+    draw = random.Random(20261222)
+    for _ in range(40):
+        sim = sims(lingers=draw.random() < 0.5)
+        for _ in range(draw.randint(2, 5)):
+            sim.crash_at = sim.instants + draw.randint(1, 45)
+            sim.lingers = draw.random() < 0.5
+            try:
+                done = sim.fly()
+            except Crash:
+                continue
+            assert done == DONE
+            break
+        sim.crash_at = 0
+        assert sim.fly() == DONE, sim.said
+        sim.check()
+
+
+# ── how a flight ends, and what it counts as ──────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("plan", "how", "success", "ended_for_it"),
+    [
+        ([None, "act", "win"], "episode_over", True, False),
+        ([None, "act"], "pilot_done", False, True),
+        ([None], "pilot_done", False, True),
+        ([None, "act", "win", "talk"], "episode_over", True, False),
+        ([None, "act", "error"], "session_failed", False, True),
+        ([None, "act", "crash"], "session_failed", False, True),
+        ([None, "act", "limit", "act", "win"], "episode_over", True, False),
+        ([None, "act", "outage", "outage", "win"], "episode_over", True, False),
+        ([None, "act", "talk"], "out_of_time", False, True),
+        ([None, "act", "silent"], "outage", False, True),
+    ],
+)
+def test_what_a_session_that_ends_so_means_for_its_episode(
+    sims: Callable[..., Sim], plan: list[Any], how: str, success: bool, ended_for_it: bool
+) -> None:
+    sim = sims(episodes=1, plans=[plan], steps=30)
+    quick = {"grace_s": 5.0, "session_s": 20.0, "silent_s": 10.0, "wait_s": 100.0}
+    assert sim.fly(**quick) == DONE
+    sim.check()
+    flight = sim.flight(0)
+    assert (flight.how, flight.success) == (how, success)
+    assert sim.ends == ([0] if ended_for_it else [])
+    assert len(sim.sessions) == 1
+
+
+@pytest.mark.parametrize("row", [True, False])
+def test_the_last_session_of_a_task_is_let_finish_when_its_engine_has_left(
+    sims: Callable[..., Sim], row: bool
+) -> None:
+    """An engine leaves after its last run, and its session has a sentence and its account still to
+    say: the first real one was taken for the engine's death and cut short there (22 December
+    2026). One that leaves without the row did die."""
+    faults = () if row else ("writes no row",)
+    sim = sims(episodes=1, leaves=True, faults=faults, plans=[[None, "win", "think", "think"]])
+    assert sim.fly() == DONE
+    sim.check()
+    flight = sim.flight(0)
+    assert len(sim.sessions) == 1
+    if row:
+        assert (flight.how, flight.why, flight.success) == ("episode_over", "completed", True)
+        assert (flight.told["whole"], len(sim.engines)) == (True, 1)
+        assert [end["why"] for end in sim.events("engine_end")] == [""]
+    else:
+        assert (flight.how, flight.success, len(sim.engines)) == ("engine_died", False, 2)
+
+
+def test_a_limit_and_an_outage_are_waited_out_in_the_same_session(
+    sims: Callable[..., Sim],
+) -> None:
+    sim = sims(episodes=1, plans=[[None, "act", "limit", "act", "outage", "win"]], steps=9)
+    assert sim.fly() == DONE
+    [session] = sim.sessions
+    assert session.starts == [False, True, True]
+    assert [e["event"] for e in sim.events() if e.get("run") == 0] == [
+        "begin",
+        "wait",
+        "resume",
+        "wait",
+        "resume",
+        "ended",
+        "closed",
+    ]
+    flight = sim.flight(0)
+    assert flight.tries == 1
+    assert [wait["why"].split(":")[0] for wait in flight.waits] == ["rate_limit", "overloaded"]
+    assert flight.success
+
+
+def test_a_limit_is_waited_for_until_it_resets(
+    sims: Callable[..., Sim], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The simulated session names 1 January 1970 as its reset, so what is waited elsewhere is the
+    outages' own pause. One that names a time to come is waited for until then and a little."""
+    sim = sims(episodes=1, plans=[[None, "act", "limit", "win"]])
+    plain, soon = Events.limits, []
+
+    def limits(self: Events, shares: Any, **given: Any) -> dict[str, Any]:
+        soon.append(time.time() + 600)
+        return plain(self, shares, **{**given, "resets": soon[-1]})
+
+    monkeypatch.setattr(Events, "limits", limits)
+    assert sim.fly() == DONE
+    [wait] = sim.events("wait")
+    [resume] = sim.events("resume")
+    late = resume["time"] - soon[0]
+    assert runner.RESET_MARGIN_S <= late < runner.RESET_MARGIN_S + 5
+    assert wait["for_s"] == pytest.approx(600 + runner.RESET_MARGIN_S, abs=5)
+
+
+def test_an_outage_that_outlasts_the_wait_allowed_ends_the_episode(
+    sims: Callable[..., Sim],
+) -> None:
+    sim = sims(episodes=1, plans=[[None, "act", "outage", "win"]])
+    assert sim.fly(wait_s=5.0, backoff_s=(60.0,)) == DONE
+    flight = sim.flight(0)
+    assert (flight.how, flight.success, flight.waits) == ("outage", False, [])
+
+
+BAD_OPENINGS = {
+    "a built-in tool": {"tools": [f"mcp__robot__{n}" for n in pilot.ROBOT_TOOLS] + ["Bash"]},
+    "a tool of the robot's missing": {"tools": ["mcp__robot__robot_list"]},
+    "another server": {
+        "mcp_servers": [
+            {"name": "robot", "status": "connected"},
+            {"name": "somebody's", "status": "connected"},
+        ]
+    },
+    "another LLM": {"model": "claude-haiku-4-5"},
+    "another version": {"claude_code_version": "2.1.400"},
+    "a key nobody asked for": {"apiKeySource": "ANTHROPIC_API_KEY"},
+    "another way with permissions": {"permissionMode": "bypassPermissions"},
+}
+
+
+@pytest.mark.parametrize("opens", BAD_OPENINGS.values(), ids=BAD_OPENINGS.keys())
+def test_a_session_that_opens_wrong_stops_the_run_and_costs_no_episode(
+    sims: Callable[..., Sim], opens: dict[str, Any]
+) -> None:
+    sim = sims(plans=[[opens, "act", "win"]])
+    assert sim.fly() == WRONG
+    assert len(sim.sessions) == 1
+    assert not sim.moved
+    assert sim.flight(0).state == OPEN
+    assert "invalid_session" in sim.events("runner_end")[0]["why"]
+    # put right, the same episode is flown as if nothing had been
+    sim.plans = [[None, "win"]]
+    assert sim.fly() == DONE
+    sim.check()
+    assert sim.flight(0).tries == 2
+
+
+DOWN = {"tools": [], "mcp_servers": [{"name": "robot", "status": "failed"}]}
+"""The opening event of a session whose robot server did not come up, as a real one said it."""
+
+
+def test_a_server_that_did_not_come_up_is_started_again_with_a_new_session(
+    sims: Callable[..., Sim],
+) -> None:
+    sim = sims(episodes=1, plans=[[DOWN], [DOWN], [None, "win"]])
+    assert sim.fly() == DONE
+    sim.check()
+    flight = sim.flight(0)
+    assert (flight.tries, len(flight.grounded), flight.success) == (3, 2, True)
+    assert len({session.id for session in sim.sessions}) == 3
+
+
+def test_a_server_that_never_comes_up_stops_the_run(sims: Callable[..., Sim]) -> None:
+    sim = sims(plans=[[DOWN]])
+    assert sim.fly() == WRONG
+    assert len(sim.sessions) == runner.SESSION_TRIES
+    assert sim.flight(0).state == OPEN
+    assert not sim.ends
+
+
+def test_another_llm_that_answers_in_the_middle_ends_the_episode_and_the_run(
+    sims: Callable[..., Sim],
+) -> None:
+    sim = sims(plans=[[None, "act", "llm claude-haiku-4-5", "act", "talk"]], steps=30)
+    assert sim.fly() == WRONG
+    assert (sim.flight(0).how, sim.flight(0).state) == ("refused", CLOSED)
+    assert sim.flight(1).state == OPEN
+    assert any("claude-haiku-4-5" in fault for fault in pack.check(sim.experiment).faults)
+
+
+def test_an_account_that_is_signed_out_stops_the_run(sims: Callable[..., Sim]) -> None:
+    sim = sims(plans=[[None, "signed out"]])
+    assert sim.fly() == WRONG
+    assert sim.flight(0).state == OPEN
+    assert "authentication_failed" in sim.events("runner_end")[0]["why"]
+
+
+# ── when a run stops ──────────────────────────────────────────────────────────────────────────
+
+
+def test_no_more_sessions_are_begun_than_were_asked_for(sims: Callable[..., Sim]) -> None:
+    sim = sims(episodes=5, plans=[[None, "win"]])
+    assert sim.fly(max_sessions=2) == STOPPED
+    assert len(sim.sessions) == 2
+    assert sim.fly(max_sessions=2) == STOPPED
+    assert sim.fly(max_sessions=2) == DONE
+    assert len(sim.sessions) == 5
+    sim.check()
+
+
+def test_a_stop_file_lets_the_episode_in_the_air_finish(
+    sims: Callable[..., Sim], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sim = sims(plans=[[None, "act", "win"]])
+    step = SimSession.step
+
+    def stepping(session: SimSession) -> None:
+        sim.experiment.stop_file.write_text("", "utf-8")
+        step(session)
+
+    monkeypatch.setattr(SimSession, "step", stepping)
+    assert sim.fly() == STOPPED
+    assert (sim.flight(0).how, sim.flight(0).success) == ("episode_over", True)
+    assert len(sim.sessions) == 1
+
+
+@pytest.mark.parametrize(
+    ("windows", "flown"),
+    [
+        (({"seven_day": 0.95}, False), 1),
+        (({"five_hour": 0.95, "seven_day": 0.2}, False), 1),
+        (({"some_window_of_the_future": 0.9}, False), 1),
+        (({"seven_day": 0.2}, True), 1),
+        (({"seven_day": 0.89}, False), 2),
+    ],
+)
+def test_no_session_is_begun_once_a_limit_is_used_up_to_the_mark(
+    sims: Callable[..., Sim], windows: Any, flown: int
+) -> None:
+    sim = sims(plans=[[None, windows, "act", "win"]])
+    code = sim.fly()
+    assert len(sim.sessions) == flown
+    assert code == (DONE if flown == 2 else STOPPED)
+    if flown == 1:
+        # the next runner knows it from the ledger, and begins none either
+        assert sim.fly() == STOPPED
+        assert len(sim.sessions) == 1
+        assert sim.fly(stop_at=1.0) == (STOPPED if windows[1] else DONE)
+
+
+def test_a_run_may_wait_for_the_limit_to_reset(
+    sims: Callable[..., Sim], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sim = sims(plans=[[None, ({"five_hour": 0.95}, False), "act", "win"]])
+    resets = []
+    plain = Events.limits
+
+    def limits(self: Events, shares: Any, **given: Any) -> dict[str, Any]:
+        resets.append(time.time() + 600)
+        return plain(self, shares, **{**given, "resets": resets[-1]})
+
+    monkeypatch.setattr(Events, "limits", limits)
+    assert sim.fly(when_limited="wait") == DONE
+    assert 0 <= sim.events("begin")[1]["time"] - resets[0] < 5
+
+
+@pytest.mark.parametrize(
+    ("times", "how", "left"),
+    [(1, "episode_over", 1), (2, "stopped", 1), (3, "stopped", 2)],
+)
+def test_each_ctrl_c_goes_one_step_further(
+    sims: Callable[..., Sim], monkeypatch: pytest.MonkeyPatch, times: int, how: str, left: int
+) -> None:
+    sim = sims(plans=[[None, "act", "act", "win"]], steps=9)
+    step = SimSession.step
+    pressed: list[int] = []
+
+    def stepping(session: SimSession) -> None:
+        step(session)
+        made = sim.runner
+        assert made is not None
+        while sim.moved and len(pressed) < times:
+            pressed.append(1)
+            made.interrupted()
+            made.heed()
+
+    monkeypatch.setattr(SimSession, "step", stepping)
+    assert sim.fly() == STOPPED
+    assert sim.flight(0).how == how
+    assert sim.events("runner_end")[0]["left"] == left
+    # the third leaves the episode without its verdict: the next start reads it
+    assert sim.fly() == DONE
+    sim.check()
+
+
+# ── an engine that fails ──────────────────────────────────────────────────────────────────────
+
+
+def test_an_episode_whose_engine_died_is_ended_and_not_flown_again(
+    sims: Callable[..., Sim],
+) -> None:
+    """RoboLab begins a run without a row again. No pilot is given it a second time."""
+    sim = sims(faults=("dies in the air",), plans=[[None, "act", "act", "win"]])
+    assert sim.fly() == DONE
+    sim.check()
+    assert sim.flight(0).how == "engine_died"
+    assert sim.flight(0).success is False
+    assert sim.flight(1).success is True
+    assert len(sim.sessions) == 2
+    assert sim.ends == [0]
+    assert [e["start"] for e in sim.events("engine")] == [1, 2]
+
+
+def test_an_engine_that_wrote_no_row_is_not_believed_to_have_flown(
+    sims: Callable[..., Sim],
+) -> None:
+    sim = sims(faults=("writes no row",), plans=[[None, "win"]])
+    assert sim.fly() == DONE
+    sim.check()
+    assert sim.flight(0).success is False
+    assert len(sim.engines) == 2
+
+
+def test_a_task_whose_engine_will_not_start_is_set_aside_and_the_others_flown(
+    sims: Callable[..., Sim],
+) -> None:
+    tries = runner.ENGINE_TRIES
+    sim = sims(tasks=["A", "B"], faults=("never ready",) * tries, plans=[[None, "win"]])
+    assert sim.fly() == WRONG
+    assert [sim.flight(run, "B").state for run in (0, 1)] == [CLOSED, CLOSED]
+    assert [e["task"] for e in sim.events("aside")] == ["A"]
+    assert sim.fly() == DONE  # and the next start tries it again
+    sim.check()
+
+
+def test_a_box_on_which_nothing_starts_is_not_tried_for_ever(sims: Callable[..., Sim]) -> None:
+    tasks = [f"T{n}" for n in range(9)]
+    sim = sims(tasks=tasks, faults=("never ready",) * 99)
+    assert sim.fly() == WRONG
+    assert len(sim.events("aside")) == runner.ASIDE_IN_A_ROW
+
+
+def test_an_engine_of_another_version_stops_the_run(sims: Callable[..., Sim]) -> None:
+    sim = sims(tasks=["A", "B"], plans=[[None, "win"]])
+    assert sim.fly(max_sessions=2) == STOPPED
+    sim.versions = {"isaac": "2"}
+    assert sim.fly() == WRONG
+    assert "'isaac': '2'" in sim.events("runner_end")[-1]["why"]
+    assert len(sim.sessions) == 2
+    # one that could not find out says nothing against the others
+    sim.versions = {"isaac": "unknown"}
+    assert sim.fly() == DONE
+    sim.check()
+
+
+def test_an_engine_is_the_robolab_that_was_frozen(sims: Callable[..., Sim]) -> None:
+    ours = "b" * 40
+    for commit, says, code in (
+        (ours, ours, DONE),
+        (ours[:10], f"{ours} with changes", DONE),
+        (ours, "unknown", DONE),
+        ("", "c" * 40, DONE),
+        (ours, "c" * 40, WRONG),
+    ):
+        sim = sims(robolab={"commit": commit}, episodes=1, plans=[[None, "win"]])
+        sim.versions = {"robolab": says}
+        assert sim.fly() == code, (commit, says)
+        assert len(sim.sessions) == (code == DONE)
+    assert "the engine flies RoboLab at cccc" in sim.events("runner_end")[0]["why"]
+
+
+def test_a_folder_something_else_wrote_into_is_refused(sims: Callable[..., Sim]) -> None:
+    sim = sims(plans=[[None, "win"]])
+    assert sim.fly(max_sessions=1) == STOPPED
+    path = sim.engines[0].output / results.NAME
+    with open(path, "a", encoding="utf-8", newline="\n") as f:
+        f.write(json.dumps({"env_name": "AEnv", "run": 1, "episode": 1, "success": True}) + "\n")
+    assert sim.fly() == WRONG
+    assert "flown by something else" in sim.events("runner_end")[-1]["why"]
+
+
+# ── nothing outlives the runner ───────────────────────────────────────────────────────────────
+
+
+def alive(pid: int, told: float) -> bool:
+    """Whether the process that told its number at that time still runs. A later one may have the
+    number by now, and on a busy Windows it soon does. Never asked by signal 0, which on Windows is
+    a Ctrl-C."""
+    if sys.platform == "win32":
+        import ctypes
+
+        synchronize, ask_little, still_running = 0x00100000, 0x1000, 0x102
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+        kernel32.GetProcessTimes.argtypes = (ctypes.c_void_p, *[ctypes.c_void_p] * 4)
+        kernel32.CloseHandle.argtypes = (ctypes.c_void_p,)
+        handle = kernel32.OpenProcess(synchronize | ask_little, False, pid)
+        if not handle:
+            return False
+        try:
+            times = [ctypes.c_uint64() for _ in range(4)]
+            if not kernel32.GetProcessTimes(handle, *(ctypes.byref(one) for one in times)):
+                return False
+            began = times[0].value / 1e7 - 11_644_473_600  # from 1601 in tenths of a microsecond
+            running = kernel32.WaitForSingleObject(handle, 0) == still_running
+            return bool(running and began <= told)
+        finally:
+            kernel32.CloseHandle(handle)
+    with contextlib.suppress(OSError):
+        # one that has ended and that nobody has waited for yet still answers a signal
+        said = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+        [booted] = re.findall(r"^btime (\d+)", Path("/proc/stat").read_text(), re.M)
+        began = int(booted) + int(said[19]) / os.sysconf("SC_CLK_TCK")
+        return said[0] != "Z" and began <= told + 2  # `btime` is told in whole seconds
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def soon(true: Callable[[], Any], what: str) -> Any:
+    """Waits until something is so, and fails in words where it never is."""
+    by = time.monotonic() + PATIENCE_S
+    while not (found := true()):
+        assert time.monotonic() < by, f"it never came to this: {what}"
+        time.sleep(0.02)
+    return found
+
+
+CHILD = "import os, time; print(os.getpid(), flush=True); time.sleep(600)"
+PARENT = f"""
+import os, subprocess, sys, time
+apart = {{"start_new_session": True}} if sys.platform == "linux" else {{}}
+child = subprocess.Popen([sys.executable, "-c", {CHILD!r}], stdout=subprocess.PIPE, **apart)
+print(os.getpid(), int(child.stdout.readline()), flush=True)
+if sys.argv[1] == "ends":
+    os._exit(7)
+time.sleep(600)
+"""
+
+
+@pytest.mark.parametrize("how", ["stopped", "the runner dies", "it ends"])
+def test_a_command_ends_with_everything_it_started(how: str) -> None:
+    """Its child is in a session of its own on Linux, where the keeper finds that one too."""
+    kept = Kept(
+        [sys.executable, "-c", PARENT, "ends" if how == "it ends" else "stays"],
+        env=os.environ,
+        stdout=subprocess.PIPE,
+    )
+    try:
+        pids = [int(pid) for pid in kept.stdout.readline().split()]
+        told = time.time()
+        assert len(pids) == 2
+        if how == "stopped":
+            kept.stop()
+        elif how == "the runner dies":
+            kept.close()
+        code = kept.wait(PATIENCE_S)
+        assert code is not None
+        if how == "it ends":
+            assert code == 7
+        soon(lambda: not any(alive(pid, told) for pid in pids), "both have gone")
+    finally:
+        kept.stop()
+        kept.stdout.close()
+
+
+def test_a_keeper_says_why_it_started_nothing(tmp_path: Path) -> None:
+    lock = tmp_path / "engine.lock"
+    held = keeper.take_lock(lock)
+    assert held is not None
+    try:
+        kept = Kept(["never-started"], env=os.environ, options=["--lock", str(lock)])
+        assert kept.wait(PATIENCE_S) == keeper.LOCKED
+        kept.close()
+    finally:
+        os.close(held)
+    kept = Kept(
+        [str(tmp_path / "no such program")],
+        env=os.environ,
+        stderr=subprocess.PIPE,
+        options=["--lock", str(lock)],  # free again
+    )
+    said = kept.stderr.read().decode("utf-8", "replace")
+    assert kept.wait(PATIENCE_S) == keeper.NO_START
+    assert "could not start" in said
+    kept.close()
+    kept.stderr.close()
+
+
+# ── whole flights, with a process behind everything ───────────────────────────────────────────
+
+MOVE = ["call", "robot_run_verb", {"verb": "move", "params": {"steps": 5}}]
+WIN = ["call", "robot_run_verb", {"verb": "grip", "params": {"steps": 2, "closed": True}}]
+LOOK = ["call", "robot_observe", {}]
+
+
+class Field:
+    """A folder to fly in, and the stand-ins of `robolab_fake_claude.py` on every side."""
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.experiment = folder / "experiment"
+        self.script = folder / "script.json"
+        self.prompt = folder / "prompt.md"
+        self.contract = folder / "contract.glot"
+        self.prompt.write_text("You drive an arm.\n", "utf-8")
+        self.contract.write_text("a contract\n", "utf-8")
+        self.claude = [sys.executable, "-S", str(FAKE), "claude", "--script", str(self.script)]
+        self.robot = [sys.executable, str(FAKE), "robot"]
+        self.engine = [sys.executable, str(FAKE), "engine"]
+
+    def plan(self, *runs: list[Any]) -> None:
+        """What the session of each run does, which it knows by the instruction it is given."""
+        plans = {
+            f"Do what the test asks, run {n}.": steps
+            if isinstance(steps, dict)
+            else {"steps": steps}
+            for n, steps in enumerate(runs)
+        }
+        self.script.write_text(json.dumps({"sessions": plans}), "utf-8")
+
+    def session_flags(self) -> list[str]:
+        return [
+            *("--llm", LLM, "--effort", "high", "--pilot-prompt", str(self.prompt)),
+            *("--claude", json.dumps(self.claude), "--roboglot", json.dumps(self.robot)),
+        ]
+
+    def first(self, *more: str, episodes: int = 2) -> list[str]:
+        """The flags of a first start."""
+        return [
+            *("run", str(self.experiment), "--max-sessions", "50", "--poll-s", "0.02"),
+            *self.session_flags(),
+            *("--engine", json.dumps(self.engine), "--glotfile", str(self.contract)),
+            *("--episodes", str(episodes), "--init-pose-noise", "0.05", "10"),
+            *("--roboglot-commit", "a" * 40, "--robolab-commit", "b" * 40),
+            *more,
+        ]
+
+    def again(self, *more: str) -> list[str]:
+        """And of every later one."""
+        return [
+            *("run", str(self.experiment), "--max-sessions", "50", "--poll-s", "0.02"),
+            *("--claude", json.dumps(self.claude), "--roboglot", json.dumps(self.robot)),
+            *("--roboglot-commit", "a" * 40, *more),
+        ]
+
+    def calls(self) -> list[dict[str, Any]]:
+        """Every start of the stand-in for `claude`."""
+        return calls(self.script)
+
+    def flights(self) -> list[Flight]:
+        """The episodes in the order they were flown in."""
+        found = ledgers.fold(ledgers.read(self.experiment / "ledger.jsonl"))
+        return sorted(found.values(), key=lambda flight: flight.began)
+
+    def farend(self) -> list[dict[str, Any]]:
+        """Every far end's log, one after the other."""
+        paths = sorted(self.experiment.glob("slots/*/*/farend-*.jsonl"))
+        return [row for path in paths for row in timing.read_log(path)]
+
+    def told(self) -> list[tuple[int, float]]:
+        """The number of every stand-in's process, and when it told it."""
+        paths = [
+            *Path(f"{self.script}.calls").glob("*.json"),
+            *self.experiment.glob("slots/*/*/ready-*.json"),
+        ]
+        return [(json.loads(p.read_text("utf-8"))["pid"], p.stat().st_mtime) for p in paths]
+
+
+@pytest.fixture
+def field(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Field]:
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", TOKEN)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    made = Field(tmp_path)
+    yield made
+    for one in made.told():
+        soon(lambda one=one: not alive(*one), f"process {one[0]} has gone")
+
+
+def test_a_small_experiment_from_its_first_start_to_its_submission(
+    field: Field, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-of-somebody")
+    monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+    field.plan([LOOK, MOVE, WIN], [MOVE, LOOK, MOVE])
+    assert cli.main([*field.first("--tasks", "A", "B", "--slots", "2")]) == DONE
+    capsys.readouterr()
+
+    # one session for each episode, in an empty folder of its own, by the one credential
+    calls = field.calls()
+    assert len(calls) == len({call["session"] for call in calls}) == 4
+    assert len({call["cwd"] for call in calls}) == 4
+    for call in calls:
+        assert call["cwd_holds"] == []
+        assert "CLAUDE_CODE_OAUTH_TOKEN" in call["env"]
+        assert not {"ANTHROPIC_API_KEY", "CLAUDE_CODE_USE_BEDROCK"} & set(call["env"])
+        assert TOKEN not in json.dumps(call)
+    assert not list((field.experiment / "air").iterdir())
+    flights = field.flights()
+    assert sorted((f.task, f.run, f.how, f.success) for f in flights) == [
+        ("A", 0, "episode_over", True),
+        ("A", 1, "pilot_done", False),
+        ("B", 0, "episode_over", True),
+        ("B", 1, "pilot_done", False),
+    ]
+    # two engines side by side, each in the folder of its own task
+    assert {e["slot"] for e in ledgers.read(field.experiment / "ledger.jsonl") if "slot" in e} == {
+        0,
+        1,
+    }
+
+    # the record of one of them
+    won = next(f for f in flights if f.success)
+    folder = field.experiment / "episodes" / won.task / "0"
+    kept = [json.loads(line) for line in (folder / "stream.jsonl").read_text("utf-8").splitlines()]
+    assert [line["type"] for line in kept[:3]] == ["runner", "system", "rate_limit_event"]
+    assert kept[-1]["type"] == "result"
+    assert won.told["tool_calls"] == {"robot_observe": 1, "robot_run_verb": 2}
+    assert won.told["pictures"] == 1
+    robot = json.loads((folder / "robot.json").read_text("utf-8"))["mcpServers"]["robot"]
+    assert "--lock-glotfile" in robot["args"]
+    for path in field.folder.rglob("*"):
+        if path.is_file():
+            assert TOKEN.encode() not in path.read_bytes(), path
+
+    # what is told of it
+    assert cli.main(["status", str(field.experiment)]) == DONE
+    said = capsys.readouterr().out
+    assert "4 of 4 done, 0 in the air, 0 left" in said
+    assert "2 of 4, 50.0%" in said
+    assert "seven_day: 17.0% used" in said
+    assert cli.main(["timing", str(field.experiment), "--json"]) == DONE
+    times = json.loads(capsys.readouterr().out)
+    assert times["latency"]["episodes"] == 4
+    # a pilot that moves twice decides twice, and here it does so at once, as one move's parts
+    # follow each other: no replan is measured where nobody thought
+    assert times["decisions"] >= 4
+
+    # and the submission, which this is not
+    out = field.folder / "out"
+    assert cli.main(["pack", str(field.experiment), str(out)]) == REFUSED
+    assert "not Roboglot" in capsys.readouterr().err
+    assert not out.exists()
+    assert cli.main(["pack", str(field.experiment), str(out), "--rehearsal"]) == DONE
+    rows = [json.loads(line) for line in (out / "output" / results.NAME).open("rb")]
+    assert [(row["env_name"], row["episode"], row["success"]) for row in rows] == [
+        ("AEnv", 0, True),
+        ("AEnv", 1, False),
+        ("BEnv", 0, True),
+        ("BEnv", 1, False),
+    ]
+    assert json.loads((out / "output" / "results.json").read_text("utf-8")) == {
+        "success": ["AEnv_0", "BEnv_0"],
+        "failure": ["AEnv_1", "BEnv_1"],
+        "AEnv": {"success": [0], "failure": [1]},
+        "BEnv": {"success": [0], "failure": [1]},
+    }
+    manifest = json.loads((out / "manifest.json").read_text("utf-8"))
+    there = {p.relative_to(out).as_posix() for p in out.rglob("*") if p.is_file()}
+    assert {file["path"] for file in manifest["files"]} == there - {"manifest.json"}
+    assert "output/AEnv/run_0.hdf5" in there
+    for file in manifest["files"]:
+        assert pack.digest(out / file["path"]) == file["sha256"]
+    form = (out / "form.md").read_text("utf-8")
+    assert "A rehearsal, not to be sent" in form
+    assert "2 of 4 episodes succeeded: 50.0%" in form
+    assert "--init-pose-noise 0.05 10" in form
+    assert "seven_day" not in (out / "episodes.jsonl").read_text("utf-8")
+
+
+def test_the_small_world_is_flown_through_the_real_server(
+    field: Field, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Nothing stands in here but the LLM: the world, its far end, the arm, Roboglot's server, the
+    prompt and the contract are the ones that fly. It is one run of one task, so the world has
+    left while the session still has its last sentence to say."""
+    steps = [
+        LOOK,
+        ["call", "robot_assess_task", {"verdict": "feasible", "reason": "it is within reach"}],
+        ["call", "robot_run_verb", {"verb": "move_tool", "params": {"z": 0.3}}],
+        ["call", "robot_run_verb", {"verb": "wait", "params": {"seconds": 5}}],
+        ["think", 1.0],
+    ]
+    field.script.write_text(json.dumps({"sessions": [{"steps": steps}]}), "utf-8")
+    flags = [
+        *("run", str(field.experiment), "--max-sessions", "1", "--poll-s", "0.05"),
+        *("--llm", LLM, "--effort", "high", "--claude", json.dumps(field.claude)),
+        *("--engine", "world --time-limit 3", "--tasks", "one-in-the-tray"),
+        *("--episodes", "1", "--default-layouts"),
+    ]
+    code = cli.main(flags)
+    said = capsys.readouterr()
+    assert code == DONE, said
+    [flight] = field.flights()
+    assert (flight.how, flight.why, flight.tries) == ("episode_over", "completed", 1), said
+    assert (flight.success, flight.steps) == (False, 45)
+    told = flight.told
+    assert (told["whole"], told["pictures"]) == (True, 2)
+    assert told["verbs"] == {"move_tool": 1, "wait": 1}
+    folder = field.experiment / "episodes" / "one-in-the-tray" / "0"
+    kept = [json.loads(line) for line in (folder / "stream.jsonl").read_text("utf-8").splitlines()]
+    answers = [json.dumps(line) for line in kept if line["type"] == "user"]
+    assert len(answers) == 4
+    assert all('\\"ok\\": true' in answer for answer in answers[1:3]), answers
+    assert '"log' not in "".join(answers)
+    # the arm rose while the clock ran, and the wait was cut by the task's own limit. The step
+    # that ends an episode has no reading after it, so the far end counts one less than the row
+    acts = [row for row in field.farend() if row["kind"] == "act"]
+    [over] = [row for row in field.farend() if row["kind"] == "over"]
+    assert sum(row["played"] for row in acts) == over["steps"] == flight.steps - 1
+    assert not over["ended_by_pilot"]
+    assert timing.measure(Experiment.load(field.experiment))["decisions"] >= 1
+
+
+def test_sessions_that_go_wrong_each_in_its_own_way(
+    field: Field, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(runner, "RESET_MARGIN_S", 0.1)
+    monkeypatch.setattr(runner, "ASK_S", 1.0)
+    fails = field.folder / "fails"
+    fails.write_text("1", "utf-8")
+    field.robot += ["--fails", str(fails)]
+    field.plan(
+        [MOVE, ["crash", 3]],
+        [MOVE, ["lost"], MOVE, WIN],
+        [MOVE, ["limit", 0.2], WIN],
+        [MOVE, WIN, ["chatter"]],
+        [MOVE, ["error"]],
+        [MOVE, ["wait", 0.3], WIN],
+    )
+    more = ("--tasks", "A", "--backoff-s", "0.1", "--grace-s", "0.5")
+    assert cli.main(field.first(*more, episodes=6)) == DONE
+    flights = field.flights()
+    assert [(f.how, f.success, f.tries) for f in flights] == [
+        ("session_failed", False, 2),
+        ("episode_over", True, 1),
+        ("episode_over", True, 1),
+        ("episode_over", True, 1),
+        ("session_failed", False, 1),
+        ("episode_over", True, 1),
+    ]
+    assert flights[0].grounded == ["the robot's server did not come up"]
+    assert "exit code 3" in flights[0].why
+    assert "it crashed" in (field.experiment / "episodes" / "A" / "0" / "stderr.log").read_text()
+    assert [len(f.waits) for f in flights] == [0, 1, 1, 0, 0, 0]
+    # what goes on is the same session, where it was: nothing of it is done twice
+    calls = [(call["session"], call["resumed"]) for call in field.calls()]
+    assert calls[2:6] == [
+        (flights[1].session, False),
+        (flights[1].session, True),
+        (flights[2].session, False),
+        (flights[2].session, True),
+    ]
+    assert flights[1].told["tool_calls"] == {"robot_run_verb": 3}
+    # three decisions had such a wait in them, one of them inside Claude Code, and none is timed
+    times = timing.measure(Experiment.load(field.experiment))
+    assert times["left_out"] == 3
+    assert times["latency"]["p90_s"] < 60
+
+
+@pytest.mark.parametrize("how", ["killed", "terminated"])
+def test_a_runner_that_goes_in_the_middle_of_an_episode(field: Field, how: str) -> None:
+    """Killed for real, or asked to end by the system, with a session, a server and an engine at
+    work. Nothing is left running, the episode has its row, and the next start goes on."""
+    field.plan([MOVE, ["chatter"]], [WIN])
+    apart: dict[str, Any] = {}
+    if sys.platform == "win32":
+        apart["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    process = subprocess.Popen(
+        [sys.executable, "-m", "roboglot_robolab.evalrun.cli", *field.first("--tasks", "A")],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        **apart,
+    )
+    try:
+        soon(lambda: any(row["kind"] == "act" for row in field.farend()), "the pilot has moved")
+        told = field.told()
+        assert len(told) == 2
+        assert all(alive(*one) for one in told)
+        if how == "killed":
+            process.kill()
+        elif sys.platform == "win32":
+            process.send_signal(signal.CTRL_BREAK_EVENT)
+        else:
+            process.terminate()
+        said, _ = process.communicate(timeout=PATIENCE_S)
+    finally:
+        process.kill()
+        process.wait()
+    soon(lambda: not any(alive(*one) for one in told), "nothing of it still runs")
+    [output] = field.experiment.glob("slots/*/A/output")
+    [row] = results.rows(output)
+    assert (row.run, row.success) == (0, False)
+    if how == "killed":
+        assert field.flights()[0].state == FLYING
+    else:
+        assert process.returncode == STOPPED, said.decode("utf-8", "replace")
+        assert field.flights()[0].how == "stopped"
+
+    assert cli.main(field.again()) == DONE
+    first, second = field.flights()
+    assert (first.how, first.success) == ("runner_died" if how == "killed" else "stopped", False)
+    assert (second.how, second.success) == ("episode_over", True)
+    assert first.told["tool_calls"] == {"robot_run_verb": 1}
+    assert len(field.calls()) == 2
+    assert pack.check(Experiment.load(field.experiment)).faults == []
+
+
+@pytest.mark.parametrize("fault", ["die", "tear"])
+def test_an_engine_that_dies_with_a_pilot_in_the_air(field: Field, fault: str) -> None:
+    field.engine += ["--fault", f"{fault}@0"]
+    field.plan([MOVE, WIN], [WIN])
+    assert cli.main(field.first("--tasks", "A")) == DONE
+    first, second = field.flights()
+    assert first.how == ("engine_died" if fault == "die" else "episode_over")
+    assert (first.success, second.success) == (False, True)
+    assert len(field.calls()) == 2
+    assert pack.check(Experiment.load(field.experiment)).faults == []
+
+
+# ── a start that is refused ───────────────────────────────────────────────────────────────────
+
+
+def test_a_first_start_says_what_it_is_missing(
+    field: Field, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    field.plan([WIN])
+    whole = field.first("--tasks", "A")
+
+    def without(flag: str, values: int = 1) -> list[str]:
+        at = whole.index(flag)
+        return whole[:at] + whole[at + 1 + values :]
+
+    def refused(flags: list[str]) -> str:
+        assert cli.main(flags) == REFUSED
+        assert not field.experiment.exists()
+        return capsys.readouterr().err
+
+    monkeypatch.setattr(cli, "claude_version", lambda _claude: VERSION)
+    assert "--llm says which" in refused(without("--llm"))
+    assert "alias" in refused([*without("--llm"), "--llm", "opus"])
+    assert "--effort says" in refused(without("--effort"))
+    assert "--engine is the command" in refused(without("--engine"))
+    assert "no task was named" in refused(without("--tasks"))
+    assert "--default-layouts" in refused(without("--init-pose-noise", 2))
+    assert "cannot read the task contract" in refused([*without("--glotfile"), "--glotfile", "no"])
+    assert "needs --task-shuffle-seed" in refused([*whole, "--task-draw", "1"])
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN")
+    assert "claude setup-token" in refused(whole)
+    assert not field.calls()
+    with pytest.raises(SystemExit):  # and nobody starts a thousand by mistake
+        cli.main(without("--max-sessions"))
+
+
+def test_a_dry_run_shows_what_a_session_would_get_and_starts_nothing(
+    field: Field, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "claude_version", lambda _claude: VERSION)
+    monkeypatch.setenv("SOMETHING_OF_THIS_SHELL", "x")
+    flags = [*field.first("--tasks", "A"), "--dry-run"]
+    recipe = cli._recipe(cli.parser().parse_args(flags), field.experiment, {})
+    for billing, own in (("subscription", False), ("api", False), ("subscription", True)):
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-of-somebody")
+        more = ["--billing", billing, *(["--own-sign-in"] if own else [])]
+        assert cli.main([*flags, *more]) == DONE
+        said = capsys.readouterr().out
+        shown = said.partition("\nenvironment\n")[2].splitlines()
+        names = {line.strip().partition("=")[0] for line in shown[:-1]}
+        names |= set(shown[-1].partition(": ")[2].split(", "))
+        flown = dataclasses.replace(recipe, billing=billing, own_sign_in=own)
+        assert names == set(flown.environment(pilot.Air(field.folder), os.environ))
+        assert "SOMETHING_OF_THIS_SHELL" not in said
+        assert TOKEN not in said
+        assert "sk-of-somebody" not in said
+        assert "'<the task'\"'\"'s instruction>'" in said
+    assert not field.experiment.exists()
+    assert not field.calls()
+
+
+def test_a_later_start_with_other_settings_is_refused(
+    field: Field, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    field.plan([WIN], [WIN])
+    monkeypatch.setattr(cli, "claude_version", lambda _claude: VERSION)
+    monkeypatch.setattr(experiments, "LOCK_S", 0.1)
+    monkeypatch.setattr(cli, "_fly", lambda *_: DONE)  # what flies is not what this is about
+    assert cli.main(field.first("--tasks", "A")) == DONE
+    assert cli.main(field.again()) == DONE
+    assert cli.main(field.first("--tasks", "A")) == DONE
+    capsys.readouterr()
+
+    def refused(*more: str) -> str:
+        assert cli.main(field.again(*more)) == REFUSED
+        return capsys.readouterr().err
+
+    for flags, what in (
+        (("--effort", "low"), 'effort: it has "high", and this start has "low"'),
+        (("--llm", "claude-opus-5-5"), "llm: it has"),
+        (("--episodes", "3"), "episodes: it has 2, and this start has 3"),
+        (("--tasks", "A", "B"), 'tasks: it has ["A"]'),
+        (("--default-layouts",), "init_pose_noise: it has [0.05, 10.0]"),
+        (("--action-space", "joint"), "action_space: it has"),
+        (("--seed", "1"), "seed: it has 0"),
+        (("--billing", "api"), "session.billing: it has"),
+        (("--session-minutes", "5"), "session_minutes: it has 90.0"),
+        (("--engine", "world"), "engine.command: it has"),
+        (("--robolab-commit", "c" * 40), "robolab.commit: it has"),
+        (("--roboglot-commit", "c" * 40), "roboglot.commit: it has"),
+    ):
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-of-somebody")
+        assert what in refused(*flags), flags
+    # and so is one where nothing on the command line says that something changed
+    other = field.folder / "other.md"
+    other.write_text("Another prompt.\n", "utf-8")
+    assert "prompt_sha256: it has" in refused("--pilot-prompt", str(other))
+    with monkeypatch.context() as patch:
+        patch.setattr(cli, "claude_version", lambda _claude: "2.1.400")
+        assert f'claude_code: it has "{VERSION}"' in refused()
+    with monkeypatch.context() as patch:
+        patch.setattr(experiments.Code, "hash", lambda _self: "f" * 64)
+        assert "roboglot.code_sha256: it has" in refused()
+    # one runner at a time, and none past a stop file somebody left
+    with Experiment(field.experiment).held():
+        assert "another runner is flying" in refused()
+    (field.experiment / "stop").write_text("", "utf-8")
+    assert "delete it to go on" in refused()
+    (field.experiment / "stop").unlink()
+    # a runner killed before it had kept its prompt is started again by the same words
+    kept = Experiment(field.experiment).prompt
+    kept.unlink()
+    assert "prompt_sha256: it has" in refused()
+    assert cli.main(field.first("--tasks", "A")) == DONE
+    assert kept.read_text("utf-8") == field.prompt.read_text("utf-8")
+    # a file that was changed by hand is not what was frozen
+    path = field.experiment / "experiment.json"
+    path.write_text(path.read_text("utf-8").replace('"high"', '"low"'), "utf-8")
+    assert "was changed after it was frozen" in refused()
+
+
+def test_code_that_changes_under_a_run_stops_it(sims: Callable[..., Sim]) -> None:
+    sim = sims(plans=[[None, "win"]])
+    fine = iter(["", "it changed"])
+    new = Runner.__init__
+
+    def init(self: Runner, *given: Any, **more: Any) -> None:
+        new(self, *given, **more, changed=lambda: next(fine))
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Runner, "__init__", init)
+        assert sim.fly() == WRONG
+    assert len(sim.sessions) == 1
+    assert sim.events("runner_end")[0]["why"] == "it changed"
+
+
+# ── pack ──────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_pack_names_every_row_that_is_at_fault(sims: Callable[..., Sim], tmp_path: Path) -> None:
+    sim = sims(tasks=["A", "B"], episodes=4, plans=[[None, "act", "win"]])
+    assert sim.fly() == DONE
+    out = tmp_path / "out"
+    timing_of = sim.experiment.root / "slots" / "0"
+    for task in "AB":
+        (timing_of / task / "farend-1.jsonl").write_text("", "utf-8")
+    assert pack.pack(sim.experiment, out, {"sim_gpu": "a GPU"})["numbers"]["successes"] == 8
+    assert "a GPU" in (out / "form.md").read_text("utf-8")
+    with pytest.raises(Refusal, match="is not empty"):
+        pack.pack(sim.experiment, out, {})
+
+    path = timing_of / "A" / "output" / results.NAME
+    lines = path.read_text("utf-8").splitlines()
+    turned = json.loads(lines[2])
+    turned["success"] = False
+    extra = {**json.loads(lines[3]), "run": 7, "episode": 7}
+    # run 0 twice, run 1 gone, run 2's verdict turned over, and one that nobody asked for
+    kept = [lines[0], lines[0], json.dumps(turned), lines[3], json.dumps(extra)]
+    path.write_text("\n".join(kept) + "\n", "utf-8")
+    faults = pack.check(sim.experiment).faults
+    assert faults == [
+        "A run 7: it has a row and nobody asked for it",
+        "A run 0: it has 2 rows",
+        "A run 1: the ledger has its verdict and its row is gone",
+        "A run 2: its row is not the one the ledger read its verdict from",
+        "A run 2: its row says success False and the ledger True",
+    ]
+    nowhere = tmp_path / "nowhere"
+    with pytest.raises(Refusal, match="5 faults") as refused:
+        pack.pack(sim.experiment, nowhere, {}, rehearsal=True)
+    assert "A run 1: the ledger has its verdict" in str(refused.value)
+    assert not nowhere.exists()
+
+
+def test_pack_refuses_what_is_half_flown_or_flown_two_ways(sims: Callable[..., Sim]) -> None:
+    sim = sims(tasks=["A", "B"], plans=[[None, "win"]])
+    assert sim.fly(max_sessions=1) == STOPPED
+    faults = pack.check(sim.experiment).faults
+    assert "A run 1: it has no row, and the ledger says it is open" in faults
+    assert "B: none of its 2 runs was flown" in faults
+    assert sim.fly() == DONE
+    sim.check()
+    ledger = sim.experiment.ledger
+    whole = ledger.read_text("utf-8")
+    ledger.write_text(whole.replace('"isaac":"1"', '"isaac":"2"', 1), "utf-8")
+    assert any("2 sets of versions" in f for f in pack.check(sim.experiment).faults)
+    first, second = (e["session"] for e in sim.events("begin")[:2])
+    ledger.write_text(whole.replace(second, first), "utf-8")
+    assert f"session {first} flew 2 episodes" in pack.check(sim.experiment).faults
+
+
+def test_an_experiment_that_may_not_be_sent(sims: Callable[..., Sim]) -> None:
+    commits = {
+        "roboglot": {"version": "0.37.0", "commit": "a" * 40 + "+changes", "code_sha256": ""},
+        "robolab": {"commit": ""},
+    }
+    sim = sims(plans=[[None, "win"]], **commits)
+    assert sim.fly() == DONE
+    ledger = sim.experiment.ledger
+    ledger.write_text(ledger.read_text("utf-8").replace('"robolab"', '"world"'), "utf-8")
+    assert pack.check(sim.experiment).unfit == [
+        "it was flown in the small world of this package and not in RoboLab",
+        "Roboglot was flown with changes its commit aaaaaaaaaaaa does not have",
+        "experiment.json does not say RoboLab's commit",
+    ]
+
+
+# ── probe ─────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_probe_says_whether_a_session_may_fly(
+    field: Field, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tools = [f"mcp__robot__{name}" for name in pilot.ROBOT_TOOLS]
+    for opens, code, words in (
+        ({}, DONE, "this session may fly"),
+        ({"tools": [*tools, "Bash"]}, WRONG, "it has tools that are not the robot's: Bash"),
+    ):
+        plans = {"sessions": [{"opens": opens}]}
+        field.script.write_text(json.dumps(plans), "utf-8")
+        record = field.folder / "probe"
+        assert cli.main(["probe", *field.session_flags(), "--folder", str(record)]) == code
+        said = capsys.readouterr().out
+        assert words in said
+        assert VERSION in said
+        [*_, call] = field.calls()
+        assert call["prompt"].endswith("Call no tool.")
+        assert not list((record / "air").iterdir())

@@ -1,4 +1,4 @@
-"""The two statistics everything here is told in."""
+"""The few figures everything here is told in."""
 
 from __future__ import annotations
 
@@ -38,4 +38,9 @@ def mean(values: Sequence[float]) -> float:
     return math.fsum(values) / len(values) if values else 0.0
 
 
-__all__ = ["mean", "percentile", "wilson"]
+def many(count: int, what: str) -> str:
+    """`1 task`, `2 tasks`."""
+    return f"{count} {what}{'' if count == 1 else 's'}"
+
+
+__all__ = ["many", "mean", "percentile", "wilson"]

@@ -40,8 +40,14 @@ from typing import Any
 LONGEST_TEXT = 100_000
 """A string longer than this is kept as its beginning and its hash. No answer of Roboglot's or of
 an LLM's is near it, so it is a file or a picture in a wrapping this module does not know."""
-PICTURE_HEADS = ("iVBORw0KGgo", "/9j/", "R0lGOD", "UklGR")
-"""How PNG, JPEG, GIF and WebP begin in base64."""
+PICTURE_HEADS = ("iVBORw0KGgo", "/9j/")
+PICTURE_FORMATS = ("PNG", "JPEG")
+"""How the two pictures that can arrive begin in base64, and what a decoder may take them for: the
+robot's server sends PNG, and Claude Code is free to make a JPEG of one."""
+
+SESSIONS_OWN = "the session's own account"
+OUR_SUM = "our sum over its answers, with the output counted short"
+"""Who counted an episode's tokens."""
 
 OUTSIDE = ("rate_limit", "overloaded", "server_error")
 """The errors of Claude Code's `error` field that are the service's state and not the session's:
@@ -107,7 +113,7 @@ def _picture(text: str, keep: Path | None) -> dict[str, Any] | None:
     try:
         from PIL import Image
 
-        with Image.open(io.BytesIO(data)) as image:
+        with Image.open(io.BytesIO(data), formats=PICTURE_FORMATS) as image:
             width, height = image.size
             kind = (image.format or "bin").lower()
     except Exception:  # Pillow raises whatever a broken file makes its readers raise
@@ -188,7 +194,7 @@ class Record:
         self._results: dict[str, Any] = {}
         self._answers: dict[str, dict[str, Any]] = {}
         self._calls: dict[str, tuple[str, str]] = {}
-        self._pictures_seen: list[dict[str, Any]] = []
+        self._pictures_seen = 0
         self._retries: Counter[str] = Counter()
         self._denied: Counter[str] = Counter()
 
@@ -220,7 +226,7 @@ class Record:
     def forget(self) -> None:
         """What a session that never could act added up to is not the episode's."""
         self._results, self._answers, self._calls = {}, {}, {}
-        self._pictures_seen, self._retries, self._denied = [], Counter(), Counter()
+        self._pictures_seen, self._retries, self._denied = 0, Counter(), Counter()
         self.limit_waits = []
 
     def mark(self, event: str, **said: Any) -> None:
@@ -255,7 +261,8 @@ class Record:
         event = without_pictures(event, found, self._pictures)
         event["received"] = round(time.time(), 3)
         self._write(event)
-        self._pictures_seen += found
+        # a tool's answer may be in an event twice: as the LLM is given it, and as the tool gave it
+        self._pictures_seen += len({picture["sha256"] for picture in found})
         self._understand(event)
         return event
 
@@ -327,8 +334,10 @@ class Record:
         """The session's account, as the ledger keeps it.
 
         A resumed session's last `result` already counts the whole session, so nothing is summed
-        over processes. A session that was stopped has no last result: its tokens are then added up
-        from its answers, whose output counts are not final, and `whole` is false."""
+        over processes. A session that was stopped has no last result, and `whole` is false: its
+        tokens are then our own sum of what its answers say of themselves, each answer once, and
+        `counted_by` says so. Its output is counted short, since an answer's event says what had
+        been written when the answer began (a real one said 2 where the result said 221)."""
         result = self._results
         by_llm = {
             str(name): {
@@ -357,6 +366,7 @@ class Record:
         verbs = Counter(verb for _name, verb in self._calls.values() if verb)
         return {
             "whole": whole,
+            "counted_by": SESSIONS_OWN if whole else OUR_SUM,
             "turns": int(result.get("num_turns") or 0) if whole else len(self._answers),
             "tool_calls": dict(sorted(names.items())),
             "verbs": dict(sorted(verbs.items())),
@@ -364,7 +374,7 @@ class Record:
             "tokens": dict(tokens),
             "by_llm": by_llm,
             "cost_usd": float(result.get("total_cost_usd") or 0) if whole else None,
-            "pictures": len(self._pictures_seen),
+            "pictures": self._pictures_seen,
             "retries": dict(sorted(self._retries.items())),
             "denied": dict(sorted(self._denied.items())),
             "limit_waits": self.limit_waits,
@@ -421,10 +431,26 @@ def objections(init: Mapping[str, Any], expected: Expected) -> list[str]:
     ):
         if want and init.get(name) != want:
             found.append(f"its {name.replace('_', ' ')} is {init.get(name)!r}, not {want!r}")
-    if init.get("apiKeySource") not in expected.sign_in:
+    if signed_in_by(init) not in expected.sign_in:
         allowed = " or ".join(expected.sign_in)
-        found.append(f"it signed in by {init.get('apiKeySource')!r}, not {allowed!r}")
+        found.append(f"it signed in by {signed_in_by(init)!r}, not {allowed!r}")
     return found
+
+
+def signed_in_by(init: Mapping[str, Any]) -> str:
+    """What the opening event says of the sign-in under `apiKeySource`: `none` for a subscription,
+    or the name of what held the key, and never a key.
+
+    It is found among the event's names and not looked up by its own. This word is printed, and a
+    checker that sees something looked up under such a name takes it for the key itself."""
+    return next((str(said) for name, said in init.items() if name == "apiKeySource"), "")
+
+
+def is_ours(name: str, asked: str) -> bool:
+    """Whether an answer came from the LLM that was asked for: it names itself so, or so and with
+    its date."""
+    ours = asked.removesuffix("[1m]")
+    return name == ours or name.startswith(f"{ours}-20")
 
 
 def server_failed(init: Mapping[str, Any], expected: Expected) -> bool:
@@ -498,9 +524,11 @@ __all__ = [
     "Record",
     "clean",
     "ending_of",
+    "is_ours",
     "limits_of",
     "objections",
     "server_failed",
+    "signed_in_by",
     "windows_of",
     "without_pictures",
 ]

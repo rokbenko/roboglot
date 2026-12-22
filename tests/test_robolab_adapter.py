@@ -28,7 +28,7 @@ from roboglot.adapters.base import AdapterError, RestResult
 from roboglot.adapters.factory import RobotSpec, info, refusal
 from roboglot.mcp_server import build_team_server
 from roboglot.safety import Aborted, Executor, allow_all
-from roboglot.transport.base import HeartbeatError, Intent, TransportError
+from roboglot.transport.base import Ack, HeartbeatError, Intent, TransportError
 from roboglot.verbs.registry import Verb, VerbContext, VerbResult, registry_from_manifest
 from roboglot_robolab import (
     BACKENDS,
@@ -46,7 +46,7 @@ from roboglot_robolab import (
 from roboglot_robolab import transport as end
 from roboglot_robolab.farend import kinematics, play, server
 from roboglot_robolab.farend import wirecodec as wire
-from roboglot_robolab.farend.geometry import Window, segment
+from roboglot_robolab.farend.geometry import Window, multiply, segment, turned
 from roboglot_robolab.mock import FakeWorld
 from roboglot_robolab.transport import (
     CLOSE_UP,
@@ -56,6 +56,7 @@ from roboglot_robolab.transport import (
     RoboLabTransport,
     parse_address,
 )
+from roboglot_robolab.verbs import ARRIVED_M
 from tests.support import HANG_S, executor_for, until_async, unused_port
 
 CAMERAS = (wire.CameraSpec("shoulder", 8, 6), wire.CameraSpec("wrist", 4, 3))
@@ -71,6 +72,8 @@ def off(x: float = 0.0, y: float = 0.0, z: float = 0.0) -> np.ndarray:
 
 ASIDE = off(0.06, -0.03, -0.09)
 """A pose eleven centimetres from there, in reach, with the hand turned the same way."""
+ASIDE_AND_TURNED = np.array([*ASIDE[:3], *multiply(ASIDE[3:], turned([1.0, 0.0, 0.0], 0.1))])
+"""The same place, with the hand turned six degrees about its fingers."""
 INSTRUCTION = "move the arm"
 REPO = Path(__file__).resolve().parents[1]
 
@@ -309,9 +312,10 @@ async def flown(far: Far | None = None) -> AsyncIterator[tuple[Far, RoboLabTrans
             await arm.close()
 
 
-def pose(tool: Any = ASIDE, *, steps: Any = 5, closed: Any = False) -> Intent:
+def pose(tool: Any = ASIDE, *, steps: Any = 5, closed: Any = False, joints: Any = None) -> Intent:
     said = {"tool": [float(v) for v in tool], "closed": closed, "steps": steps}
-    return Intent(kind="pose", params=said)
+    along = {} if joints is None else {"joints": np.asarray(joints).tolist()}
+    return Intent(kind="pose", params={**said, **along})
 
 
 def jaws(*, opened: bool, steps: int = 4) -> Intent:
@@ -645,6 +649,22 @@ async def test_the_gripper_works_while_the_pose_is_held_and_stays_as_it_was_told
                 {"x": 0.4},
             )
         ),
+        *(
+            (
+                "pose",
+                {"tool": HOME.tolist(), "closed": False, "steps": 2, "joints": joints},
+                "joints is seven angles in radians for each of the 2 steps",
+            )
+            for joints in (
+                [[0.0] * 7],
+                [[0.0] * 6] * 2,
+                [[0.0] * 7, [0.0] * 6],
+                [[math.nan] * 7] * 2,
+                [[10**400] * 7] * 2,
+                "folded",
+                {},
+            )
+        ),
         ("pose", {"tool": HOME.tolist(), "closed": 1, "steps": 3}, "closed is true to hold the"),
         ("pose", {"tool": HOME.tolist(), "steps": 3}, "closed is true to hold the gripper closed"),
         ("gripper", {"steps": 3}, "open is true to open the gripper or false to close it"),
@@ -745,6 +765,101 @@ async def test_in_joints_a_move_is_solved_from_the_joints_last_sent() -> None:
         back = kinematics.follow(segment(ASIDE, HOME, 12), solved[-1])
         assert isinstance(back, np.ndarray)
         assert far.acts[3][:, :7] == pytest.approx(back)
+
+
+def solved(line: np.ndarray, seed: np.ndarray) -> np.ndarray:
+    found = kinematics.follow(line, seed)
+    assert isinstance(found, np.ndarray), found
+    return found
+
+
+SIDEWAYS = np.array([1.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0])
+"""Which way the elbow goes to the side, near enough, with the gripper where it is."""
+
+
+async def test_in_joints_a_move_may_bring_its_own_and_the_next_goes_on_from_them() -> None:
+    """These begin with the elbow to the side, so they are not what would be solved here, and the
+    first is 0.04 rad further from where the arm was sent than a joint turns in one step."""
+    given = solved(segment(HOME, ASIDE, 12), START_Q + 0.25 * SIDEWAYS).round(5)
+    async with flown(Far(space="joint")) as (far, arm):
+        assert (await arm.send_intent(pose(ASIDE, steps=12, joints=given))).accepted
+        assert far.acts[0][:, :7] == pytest.approx(given)
+        await arm.sleep(STEP_S)
+        assert far.acts[1][0, :7] == pytest.approx(given[-1])
+        await arm.send_intent(pose(HOME, steps=12))
+        assert far.acts[2][:, :7] == pytest.approx(solved(segment(ASIDE, HOME, 12), given[-1]))
+
+
+async def test_joints_are_left_out_where_the_simulator_solves_for_itself() -> None:
+    async with flown() as (far, arm):
+        given = np.tile(START_Q, (3, 1))
+        assert (await arm.send_intent(pose(ASIDE, steps=3, joints=given))).accepted
+        assert far.acts[0][:, :7] == pytest.approx(segment(HOME, ASIDE, 3))
+
+
+def unfit(fault: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Joints that do not fit the segment they come with, for this reason and no other: the joints
+    the arm is at, where the segment ends, and the rows."""
+    if fault == "another place":
+        return START_Q, ASIDE, solved(segment(HOME, off(y=0.06), 12), START_Q)
+    if fault == "another turn":
+        return START_Q, ASIDE, solved(segment(HOME, ASIDE_AND_TURNED, 12), START_Q)
+    if fault == "a jump at first":
+        return START_Q, ASIDE, solved(segment(HOME, ASIDE, 12), START_Q + 0.3 * SIDEWAYS)
+    if fault == "too fast later":  # by 0.03 rad a step at most, which the first row alone may be
+        across = off(y=0.45)
+        return START_Q, across, solved(segment(HOME, across, 28), START_Q)[3::4]
+    assert fault == "past a limit"
+    at = np.array([*START_Q[:6], 2.88])
+    rows = np.tile(at, (5, 1))
+    rows[:, 6] += 0.012 * np.arange(1, 6)
+    assert rows[-1, 6] > kinematics.LIMITS_RAD[6, 1]
+    return at, kinematics.forward(rows[-1]), rows
+
+
+@pytest.mark.parametrize(
+    "fault", ["another place", "another turn", "a jump at first", "too fast later", "past a limit"]
+)
+async def test_joints_that_do_not_fit_their_segment_are_not_sent(fault: str) -> None:
+    """The pose is what was asked for, and it is solved here as if none had come along."""
+    at, tool, given = unfit(fault)
+    own = kinematics.follow(segment(kinematics.forward(at), tool, len(given)), at)
+    far = Far(space="joint")
+    far.arm.q, far.arm.tool = at, kinematics.forward(at)
+    async with flown(far) as (_, arm):
+        ack = await arm.send_intent(pose(tool, steps=len(given), joints=given))
+    if isinstance(own, kinematics.Unreachable):
+        assert (ack.accepted, ack.reason, far.acts) == (False, own.why, [])
+    else:
+        [rows] = far.acts
+        assert rows[:, :7] == pytest.approx(own) and rows[:, :7] != pytest.approx(given)
+
+
+@pytest.mark.parametrize("space", ["abs_ik", "joint"])
+async def test_a_move_of_the_tools_is_sent_as_the_tools_worked_it_out(space: str) -> None:
+    """`move_tool` brings joints in the one action space and none in the other, and what it brings
+    is what goes out: solved here again, a long line would end short. The arm reads a little off
+    where it was sent, so that what this side would solve is not what the tool did."""
+    async with piloted(Far(space=space)) as (far, arm, executor):
+        await arm.send_intent(jaws(opened=True, steps=1))
+        far.arm.q = far.arm.q + np.array([0.05, 0.0, -0.05, 0.0, 0.0, 0.0, 0.0])
+        await arm.look()
+        sent: list[Intent] = []
+        send = arm.transport.send_intent
+
+        async def noted(intent: Intent) -> Ack:
+            sent.append(intent)
+            return await send(intent)
+
+        arm.transport.send_intent = noted  # type: ignore[method-assign]
+        assert (await executor.run_verb("move_tool", {"y": 0.15, "z": 0.2, "yaw": 40})).ok
+        assert len(sent) > 2
+        for intent, rows in zip(sent, far.acts[1:], strict=True):
+            assert ("joints" in intent.params) is (space == "joint")
+            if space == "joint":
+                assert rows[:, :7] == pytest.approx(np.array(intent.params["joints"]))
+            else:
+                assert rows[-1, :7] == pytest.approx(np.array(intent.params["tool"]), abs=1e-4)
 
 
 @pytest.mark.parametrize("space", ["abs_ik", "joint"])
@@ -1755,17 +1870,17 @@ async def test_the_mock_is_flown_by_its_tools_and_leaves_no_process() -> None:
 async def test_the_mock_in_joints_and_its_episodes_end() -> None:
     world = FakeWorld([*FakeWorld().command, "--action-space", "joint", "--time-limit", "2"])
     arm = RoboLabTransport(name="mock", world=world)
+    robot = RoboLabAdapter(arm)
     try:
-        await arm.connect()
+        await robot.connect()
         extras = await read(arm)
         assert (extras["action_space"], extras["time_limit_s"]) == ("joint", 2.0)
-        tool = extras["tool"]
-        there = [tool[0], tool[1] - 0.04, tool[2] - 0.04, *tool[3:]]
-        assert (await arm.send_intent(pose(there, steps=10))).accepted
-        await arm.sleep(1.0)
+        executor = executor_for(robot, with_manifest=True, confirm=allow_all)
+        moved = await executor.run_verb("move_tool", {"y": -0.04, "z": 0.28})
+        assert moved.ok and 0.2 < arm.now() < 1.6, moved.summary
         extras = await read(arm)
-        assert extras["tool"][:3] == pytest.approx(there[:3], abs=2e-3)
-        assert extras["seconds_left"] == pytest.approx(2.0 - 25 * STEP_S)
+        assert extras["tool"][1] == pytest.approx(-0.04, abs=ARRIVED_M + 1e-3)
+        assert extras["seconds_left"] == pytest.approx(2.0 - arm.now())
         ack = await arm.send_intent(jaws(opened=False, steps=30))
         assert (ack.accepted, ack.reason) == (False, EPISODE_OVER)
         # RoboLab stops at the step that ends an episode, and what that step read reaches nobody
@@ -1773,7 +1888,7 @@ async def test_the_mock_in_joints_and_its_episodes_end() -> None:
         assert extras["over"] is True and 0.0 <= extras["seconds_left"] < 1.5 * STEP_S
         await arm.heartbeat()
     finally:
-        await arm.close()
+        await robot.close()
 
 
 async def test_a_mock_that_dies_in_a_segment_says_how(monkeypatch: pytest.MonkeyPatch) -> None:

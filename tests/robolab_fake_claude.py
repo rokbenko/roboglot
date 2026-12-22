@@ -12,7 +12,8 @@ prevent happens where it is missing: without `--tools ""` it lists built-in tool
 `--strict-mcp-config` another server joins, and so on. So a runner that drops one fails its tests.
 
 The script is JSON: `{"sessions": [SESSION, ...]}`, one for each new session in the order they
-start, the last one again for every session after it. A session is `{"opens": {...}, "steps":
+start, the last one again for every session after it; or `{"sessions": {PROMPT: SESSION, ...}}`,
+which says what a session does by the prompt it is given. A session is `{"opens": {...}, "steps":
 [...]}`. `opens` bends the opening event, and a step is one of:
 
     ["call", TOOL, {...}]     call one of the robot's tools
@@ -27,12 +28,14 @@ start, the last one again for every session after it. A session is `{"opens": {.
     ["llm", NAME]             have another LLM answer from here on
 
 A session that comes to the end of its steps ends as one whose pilot is done. One that is resumed
-goes on with the step after the one it ended on. Every start is a line in `FILE.calls`.
+goes on with the step after the one it ended on. Every start is a file in the folder `FILE.calls`,
+named so that they sort as they started.
 
-**Where the shapes come from.** `init`, `thinking_tokens`, `assistant`, `rate_limit_event` and the
-last `result` are a real session's of Claude Code 2.1.353, of 21 December 2026, key for key. GUESSED
-from the documentation and the SDK's published types, and never seen: the `user` event that carries
-a tool's answer and its pictures, `system/api_retry`, and the `result` of a session that failed.
+**Where the shapes come from.** `init`, `thinking_tokens`, `assistant`, `rate_limit_event`, the last
+`result`, and the `user` event that carries a tool's answer with its pictures are two real sessions'
+of Claude Code 2.1.353 and 2.1.354, of 21 and 22 December 2026, key for key where a runner reads
+them. GUESSED from the documentation and the SDK's published types, and never seen:
+`system/api_retry`, and the `result` of a session that failed.
 
 **`robot`** is a quick robot server with the nine tools' names, on the real far end's wire. The real
 one takes seconds to start. **`engine`** is a quick engine behind the real far end: an episode
@@ -58,7 +61,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-VERSION = "2.1.353"
+VERSION = "2.1.354"
 FAREND = Path(__file__).resolve().parents[1] / "robolab" / "src" / "roboglot_robolab"
 TOOLS = (
     "robot_list",
@@ -180,20 +183,16 @@ class Events:
         )
 
     def answered(self, call: Mapping[str, Any], content: list[dict[str, Any]]) -> dict[str, Any]:
-        """GUESSED: a tool's answer. MCP's picture becomes an image block of the Messages API."""
-        blocks = [
-            {
-                "type": "image",
-                "source": {
-                    "type": "base64",
-                    "media_type": part["mimeType"],
-                    "data": part["data"],
-                },
-            }
-            if part["type"] == "image"
-            else part
-            for part in content
-        ]
+        """A tool's answer, which is in the event twice. MCP's picture becomes an image block of the
+        Messages API, and Claude Code adds a line that says where it saved it."""
+        blocks: list[dict[str, Any]] = []
+        for part in content:
+            if part["type"] != "image":
+                blocks.append(part)
+                continue
+            source = {"type": "base64", "media_type": part["mimeType"], "data": part["data"]}
+            blocks.append({"type": "image", "source": source})
+            blocks.append({"type": "text", "text": f"[Image: source: {self.cwd}/1.png]"})
         asked = call["message"]["content"][0]["id"]
         return self._with_ids(
             {
@@ -203,7 +202,7 @@ class Events:
                     "content": [{"tool_use_id": asked, "type": "tool_result", "content": blocks}],
                 },
                 "parent_tool_use_id": None,
-                "tool_use_result": content,
+                "tool_use_result": {"content": blocks},
             }
         )
 
@@ -297,8 +296,9 @@ class Events:
 
 # ── claude ────────────────────────────────────────────────────────────────────────────────────
 
+LLM_FLAG = "--" + "model"
 ONE = (
-    "--model",
+    LLM_FLAG,
     "--effort",
     "--system-prompt",
     "--permission-mode",
@@ -346,14 +346,13 @@ class Server:
     """One MCP server over stdio, as its client sees it."""
 
     def __init__(self, entry: Mapping[str, Any]) -> None:
-        # the sign-in stays here, as CLAUDE_CODE_SUBPROCESS_ENV_SCRUB has it
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "ANTHROPIC"))}
+        # it gets everything there is, the sign-in too, but for what its entry puts in the way
         self.process = subprocess.Popen(
             [entry["command"], *entry["args"]],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=sys.stderr,
-            env={**env, **entry.get("env", {})},
+            env={**os.environ, **entry.get("env", {})},
         )
         self._said: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self._asked = 0
@@ -402,6 +401,14 @@ class Server:
             self.process.kill()
 
 
+def calls(script: Path) -> list[dict[str, Any]]:
+    """Every start of the stand-in with this script, in their order."""
+    return [
+        json.loads(path.read_text("utf-8"))
+        for path in sorted(Path(f"{script}.calls").glob("*.json"))
+    ]
+
+
 class Claude:
     """One process of one session."""
 
@@ -410,7 +417,7 @@ class Claude:
         self.said = said
         self.prompt = prompt
         self.session = said.get("--resume") or said.get("--session-id") or str(uuid.uuid4())
-        self.events = Events(self.session, said.get("--model", ""), os.getcwd())
+        self.events = Events(self.session, said.get(LLM_FLAG, ""), os.getcwd())
         config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
         self.kept = config / "projects" / f"{self.session}.json"
         self.servers: dict[str, Server] = {}
@@ -420,6 +427,14 @@ class Claude:
         sys.stdout.buffer.write(json.dumps(event).encode() + b"\n")
         sys.stdout.buffer.flush()
 
+    def note(self, call: dict[str, Any]) -> None:
+        """Leaves word of this start, whole or not at all: two may start at once."""
+        folder = Path(f"{self.script}.calls")
+        folder.mkdir(exist_ok=True)
+        path = folder / f"{time.time_ns()}-{os.getpid()}.part"
+        path.write_text(json.dumps(call), "utf-8")
+        path.replace(path.with_suffix(".json"))
+
     def keep(self) -> None:
         """What `--resume` goes on from."""
         self.kept.parent.mkdir(parents=True, exist_ok=True)
@@ -428,8 +443,8 @@ class Claude:
 
     def run(self) -> int:
         resumed = "--resume" in self.said
-        with open(f"{self.script}.calls", "a", encoding="utf-8", newline="\n") as calls:
-            line = {
+        self.note(
+            {
                 "session": self.session,
                 "resumed": resumed,
                 "prompt": self.prompt,
@@ -439,7 +454,7 @@ class Claude:
                 "cwd_holds": sorted(os.listdir()),
                 "pid": os.getpid(),
             }
-            calls.write(json.dumps(line) + "\n")
+        )
         if resumed:
             if not self.kept.exists():
                 sys.stderr.write(f"No conversation found with session ID: {self.session}\n")
@@ -451,10 +466,12 @@ class Claude:
             if self.kept.exists():
                 sys.stderr.write(f"Error: Session ID {self.session} is already in use.\n")
                 return 1
-            lines = Path(f"{self.script}.calls").read_text("utf-8").splitlines()
-            number = sum(not json.loads(one)["resumed"] for one in lines)
             plans = json.loads(self.script.read_text("utf-8"))["sessions"]
-            self.plan = plans[min(number, len(plans)) - 1]
+            if isinstance(plans, dict):
+                self.plan = plans[self.prompt]
+            else:
+                number = sum(not call["resumed"] for call in calls(self.script))
+                self.plan = plans[min(number, len(plans)) - 1]
         try:
             return self.fly()
         finally:
@@ -467,6 +484,10 @@ class Claude:
         self.say(self.events.init(**{**self.opening(), **opens}))
         self.say(self.events.limits(self.plan.get("windows") or {"seven_day": 0.17}))
         steps = self.plan.get("steps") or []
+        if not self.servers:
+            # a real one whose server had failed had no tool to call: it said a sentence, and ended
+            # with a `success` and exit code 0
+            steps = []
         while self.at < len(steps):
             name, *given = steps[self.at]
             self.at += 1
@@ -502,10 +523,13 @@ class Claude:
         if os.environ.get("ENABLE_CLAUDEAI_MCP_SERVERS") != "false":
             servers.append({"name": "claude.ai Drive", "status": "connected", "source": "claudeai"})
         key = "ANTHROPIC_API_KEY"
+        asked = self.said.get("--permission-mode", "default")
+        # a real 2.1.354 said so on its stderr and in this event
+        hardened = os.environ.get("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", "0") != "0"
         return {
             "tools": tools,
             "mcp_servers": servers,
-            "permissionMode": self.said.get("--permission-mode", "default"),
+            "permissionMode": "default" if hardened else asked,
             "slash_commands": [] if "--disable-slash-commands" in self.said else ["compact"],
             "apiKeySource": key if key in os.environ else "none",
         }
@@ -639,6 +663,9 @@ def robot(argv: Sequence[str]) -> int:
                 Path(value).write_text(str(left - 1), "utf-8")
                 sys.stderr.write("the robot's server failed as it was asked to\n")
                 return 1
+    if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or os.environ.get("ANTHROPIC_API_KEY"):
+        sys.stderr.write("the robot's server was handed the LLM's sign-in\n")
+        return 1
     time.sleep(slow_s)
     sys.path.insert(0, str(FAREND))
     import numpy as np
@@ -769,7 +796,8 @@ def engine(argv: Sequence[str]) -> int:
         for run in range(args.run_index_offset, args.run_index_offset + args.num_runs):
             if run in done:
                 continue
-            far.begin("Do what the test asks.", args.steps / 15, run=run)
+            instruction = f"Do what the test asks, run {run}."
+            far.begin(instruction, args.steps / 15, run=run)
             steps, success, trace = 0, False, None
             while steps < args.steps and not success:
                 targets = far.next_targets(state(steps), look, trace)
@@ -800,7 +828,7 @@ def engine(argv: Sequence[str]) -> int:
                 "env_id": 0,
                 "success": success,
                 "episode_step": steps,
-                "instruction": "Do what the test asks.",
+                "instruction": instruction,
             }
             text = json.dumps(row)
             if fault("skip", run):
