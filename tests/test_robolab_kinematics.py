@@ -19,8 +19,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from roboglot_robolab.farend import geometry as G
-from roboglot_robolab.farend import kinematics as K
+try:
+    from roboglot_robolab.farend import geometry as G
+    from roboglot_robolab.farend import kinematics as K
+except ModuleNotFoundError:  # a simulator's Python, which has `farend` and no Roboglot
+    from farend import geometry as G  # type: ignore[no-redef]
+    from farend import kinematics as K  # type: ignore[no-redef]
 
 LOW, HIGH = K.LIMITS_RAD.T
 STILL = np.zeros(7)
