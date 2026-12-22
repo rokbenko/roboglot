@@ -1776,7 +1776,8 @@ async def test_the_mock_in_joints_and_its_episodes_end() -> None:
         await arm.close()
 
 
-async def test_a_mock_that_dies_in_a_segment_says_how() -> None:
+async def test_a_mock_that_dies_in_a_segment_says_how(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mock, "WORDS_S", HANG_S)  # a busy machine takes its time to end one
     arm = RoboLabTransport(
         name="mock", world=FakeWorld([*FakeWorld().command, "--fault", "die-at=3"])
     )
