@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 Z95 = 1.959963984540054
 """The normal distribution's 97.5% point, for an interval that holds 95%."""
@@ -43,4 +43,10 @@ def many(count: int, what: str) -> str:
     return f"{count} {what}{'' if count == 1 else 's'}"
 
 
-__all__ = ["many", "mean", "percentile", "wilson"]
+def in_words(counts: Mapping[str, int]) -> str:
+    """`2 engine died, 1 row lost`, the most frequent first."""
+    ranked = sorted(counts.items(), key=lambda one: -one[1])
+    return ", ".join(f"{count} {name.replace('_', ' ')}" for name, count in ranked)
+
+
+__all__ = ["in_words", "many", "mean", "percentile", "wilson"]

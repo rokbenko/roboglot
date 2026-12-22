@@ -15,6 +15,12 @@ command line, and starts and writes nothing.
 
 Ctrl-C once finishes what is in the air and begins nothing more. Twice ends what is in the air and
 waits for its rows. Three times ends everything at once, and the next start goes on from there.
+
+`run` exits with 0 only where every episode is flown and none was lost to a fault that was not the
+pilot's, such as a simulator that died. 5 is every episode flown and some lost so. 3 is a run that
+stopped with episodes left because it was told to, or because a usage limit is near. 4 is a run
+that stopped because something is wrong: look at what it says before you start it again. 2 is a run
+that did not start.
 """
 
 from __future__ import annotations

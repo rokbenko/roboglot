@@ -39,6 +39,7 @@ STEPS: dict[tuple[str, str], str] = {
     (FLYING, "resume"): FLYING,
     (FLYING, "grounded"): OPEN,
     (FLYING, "ended"): ENDED,
+    (ENDED, "row_lost"): ENDED,
     (ENDED, "closed"): CLOSED,
 }
 """Every step an episode may take. One that is not here is refused."""
@@ -57,6 +58,12 @@ HOW = {
     "runner_died": "the runner died with it in the air",
 }
 """How a flight can end, and the words for it."""
+FAULTS = ("session_failed", "outage", "refused", "stopped", "engine_died", "runner_died")
+"""The ends that are no doing of the pilot's. Such an episode counts as its row says, like every
+other, and whoever reads the result is told how many there were."""
+ROW_LOST = "row_lost"
+"""What it is called where a flight had ended as it should and the simulator then failed before it
+wrote the row: the row there is now is of a second start of that run, which nobody flew."""
 
 
 class LedgerError(Exception):
@@ -87,7 +94,12 @@ class Flight:
     """The times it stood still for a limit or an outage: why, and for how many seconds."""
     grounded: list[str] = field(default_factory=list)
     """Why each session that never could act could not."""
+    row_lost: bool = False
+    """Whether the engine it was flown in never wrote its row. The one it is closed with is then of
+    a second start of the run, which this runner ended at once."""
     success: bool | None = None
+    no_verdict: bool = False
+    """Whether RoboLab's row says neither success nor failure (`rows.Row.decided`)."""
     steps: int = 0
     env_name: str = ""
     """What RoboLab calls the task's environment, and its folder."""
@@ -98,6 +110,13 @@ class Flight:
     @property
     def key(self) -> Key:
         return self.task, self.run
+
+    @property
+    def fault(self) -> str:
+        """What cost the episode its own end where the pilot did not, or nothing."""
+        if self.how in FAULTS:
+            return self.how
+        return ROW_LOST if self.row_lost else ""
 
 
 def fold(events: Iterator[dict[str, Any]] | list[dict[str, Any]]) -> dict[Key, Flight]:
@@ -138,8 +157,11 @@ def advance(flight: Flight, event: Mapping[str, Any]) -> None:
         flight.how = str(event["how"])
         flight.why = str(event.get("why", ""))
         flight.told = dict(event.get("told") or {})
+    elif kind == "row_lost":
+        flight.row_lost = True
     elif kind == "closed":
         flight.success = bool(event["success"])
+        flight.no_verdict = bool(event.get("no_verdict"))
         flight.steps = int(event["steps"])
         flight.env_name = str(event.get("env_name") or "")
         flight.closed = float(event["time"])
@@ -257,9 +279,11 @@ def sha256(data: bytes) -> str:
 __all__ = [
     "CLOSED",
     "ENDED",
+    "FAULTS",
     "FLYING",
     "HOW",
     "OPEN",
+    "ROW_LOST",
     "STEPS",
     "Flight",
     "Key",

@@ -92,10 +92,11 @@ def decisions(
                 stood = min(stood, float(row["seated_s"]))
             decided = max(0.0, stood - pictures)
             pictures = 0.0
-            if moved and decided < SAME_MOVE_S:
-                continue
             arrived = float(row["wall"])
-            if any(a < arrived and b > arrived - stood for a, b in waits):
+            waited = any(a < arrived and b > arrived - stood for a, b in waits)
+            if moved and decided < SAME_MOVE_S and not waited:
+                continue
+            if waited:
                 found.left_out += 1
             elif moved:
                 found.later.append(decided)

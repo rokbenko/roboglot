@@ -34,7 +34,7 @@ from . import timing
 from .engine import UNKNOWN, differ
 from .experiment import CHANGES, Experiment, Refusal
 from .figures import many, wilson
-from .ledger import CLOSED, HOW, Flight, LedgerError, fold, read
+from .ledger import CLOSED, HOW, ROW_LOST, Flight, LedgerError, fold, read
 from .rows import NAME, Row, RowError, rows
 from .stream import is_ours
 
@@ -316,9 +316,11 @@ def _account(flight: Flight, row: Row) -> dict[str, Any]:
         "env_name": row.env_name,
         "episode": row.episode,
         "success": row.success,
-        "episode_step": row.steps,
+        "episode_step": row.steps if row.decided else None,
+        **({} if row.decided else {"no_verdict": True}),
         "ended": flight.how,
         "why": flight.why,
+        **({"lost": flight.fault} if flight.fault else {}),
         "session": flight.session,
         "minutes": round((flight.ended - flight.began) / 60, 2),
         "sessions_that_could_not_act": flight.grounded,
@@ -392,11 +394,17 @@ def form(
                 how: count
                 for how, count in Counter(flight.how for flight, _row in whole).most_common()
             },
+            "lost": dict(Counter(flight.fault for flight, _row in whole if flight.fault)),
+            "rows_without_a_verdict": _undecided(whole),
             "sessions_that_could_not_act": sum(len(flight.grounded) for flight, _row in whole),
             "sessions_resumed": sum(bool(flight.waits) for flight, _row in whole),
         },
         "disclosures": disclosures(experiment, whole, ready),
     }
+
+
+def _undecided(whole: list[tuple[Flight, Row]]) -> list[str]:
+    return [f"{flight.task} run {flight.run}" for flight, row in whole if not row.decided]
 
 
 def disclosures(
@@ -429,6 +437,19 @@ def disclosures(
         f"{count} of {len(whole)} episodes: {HOW.get(how, how)}. Each counts as RoboLab's row says."
         for how, count in hows.most_common()
     ]
+    again = sum(flight.fault == ROW_LOST for flight, _row in whole)
+    if again:
+        said.append(
+            f"{many(again, 'episode')} of these had ended when the simulator failed, before it "
+            "wrote the row. The row there is now is of a second start of the run, which was ended "
+            "at once and flown by nobody."
+        )
+    undecided = _undecided(whole)
+    if undecided:
+        said.append(
+            f"{many(len(undecided), 'row')} with no verdict, as RoboLab wrote them (`success: "
+            f"null`): {', '.join(undecided)}. They count as failures, as in RoboLab's own reports."
+        )
     if grounded:
         said.append(
             f"{grounded} sessions never got the robot's tools, because their MCP server did not "

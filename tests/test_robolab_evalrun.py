@@ -48,7 +48,18 @@ from roboglot_robolab.evalrun import status as statuses
 from roboglot_robolab.evalrun.experiment import Experiment, Refusal
 from roboglot_robolab.evalrun.kept import Kept
 from roboglot_robolab.evalrun.ledger import CLOSED, ENDED, FLYING, OPEN, Flight, Ledger, LedgerError
-from roboglot_robolab.evalrun.runner import DONE, REFUSED, STOPPED, WRONG, Options, Runner, Slot
+from roboglot_robolab.evalrun.runner import (
+    DONE,
+    GO,
+    LOST,
+    NO_MORE,
+    REFUSED,
+    STOPPED,
+    WRONG,
+    Options,
+    Runner,
+    Slot,
+)
 from roboglot_robolab.evalrun.stream import Expected, Record, ending_of
 from roboglot_robolab.farend.wirecodec import Status
 from tests.robolab_fake_claude import VERSION, Events, calls, png
@@ -576,12 +587,27 @@ def test_a_row_cut_short_is_no_row_and_is_taken_out_of_the_way(tmp_path: Path) -
     assert (tmp_path / f"{results.NAME}.cut").read_bytes().startswith(b'{"env_name"')
 
 
-@pytest.mark.parametrize("verdict", ["true", 1, None])
-def test_a_row_without_a_verdict_is_an_error_and_no_failure(tmp_path: Path, verdict: Any) -> None:
+@pytest.mark.parametrize("verdict", ["true", 1, 0, [], "nothing"])
+def test_what_is_no_verdict_is_an_error_and_no_failure(tmp_path: Path, verdict: Any) -> None:
     line = {"env_name": "AEnv", "run": 0, "episode": 0, "success": verdict}
+    if verdict == "nothing":
+        del line["success"]
     (tmp_path / results.NAME).write_text(json.dumps(line) + "\n", "utf-8")
     with pytest.raises(results.RowError, match="line 1 is not a row"):
         results.rows(tmp_path)
+
+
+def test_a_row_whose_verdict_robolab_left_out_is_a_failure(tmp_path: Path) -> None:
+    """RoboLab writes `null` for an episode it took for a fault of its physics, and its reports
+    count it as failed. The good rows beside it are read as ever."""
+    good = {"env_name": "AEnv", "run": 0, "episode": 0, "success": True, "episode_step": 120}
+    none = {"env_name": "AEnv", "run": 1, "episode": 1, "success": None, "episode_step": None}
+    lines = [json.dumps(row) for row in (good, none)]
+    (tmp_path / results.NAME).write_text("\n".join(lines) + "\n", "utf-8")
+    assert [(r.run, r.success, r.decided, r.steps, r.text) for r in results.rows(tmp_path)] == [
+        (0, True, True, 120, lines[0]),
+        (1, False, False, 0, lines[1]),
+    ]
 
 
 # ── the two times ─────────────────────────────────────────────────────────────────────────────
@@ -613,13 +639,14 @@ def test_a_decision_is_the_time_the_robot_waited_less_the_simulators_own() -> No
         log_row("act", 35.0, 6.0, 1.0),
         log_row("act", 44.0, 8.0, 1.0),  # a limit was waited out in this one
         log_row("act", 48.0, 3.0, 1.0),
+        log_row("act", 49.3, 0.3, 1.0),  # and in this one, however short it was
         log_row("end", 60.0, 11.0, who=far.WHO),
         log_row("act", 70.0, 9.0, episode=2),
     ]
-    found = timing.decisions(log, 1, [(38.0, 41.0)])
+    found = timing.decisions(log, 1, [(38.0, 41.0), (49.1, 49.2)])
     assert found.first == pytest.approx(14.5)
     assert found.later == pytest.approx([5.0, 3.0])
-    assert found.left_out == 1
+    assert found.left_out == 2
 
 
 def test_the_form_is_told_the_percentiles_of_the_episodes_means(
@@ -838,7 +865,8 @@ class SimEngine:
             self.begin()
 
     def settle(self) -> None:
-        if not self.sim.fault("writes no row"):
+        # `steps` is 0 in a run that is begun again, since the runner ends that one at once
+        if not self.sim.fault("writes no row", self.steps > 0):
             self.write()
         self.written = True
 
@@ -862,6 +890,8 @@ class SimEngine:
             "success": self.success,
             "episode_step": self.sim.steps if self.ended else self.steps,
         }
+        if self.sim.fault("gives no verdict"):
+            row["success"] = row["episode_step"] = None
         with open(self.output / results.NAME, "a", encoding="utf-8", newline="\n") as f:
             f.write(json.dumps(row) + "\n")
 
@@ -1022,6 +1052,7 @@ class Sim:
         self.said: list[str] = []
         self.ends: list[int] = []
         self.runner: Runner | None = None
+        self.code: int | None = None
 
     def fault(self, name: str, when: bool = True) -> bool:
         if when and name in self.faults:
@@ -1087,7 +1118,8 @@ class Sim:
         try:
             made._begin()
             Slot(made, 0).run()
-            return made._end()
+            self.code = made._end()
+            return self.code
         finally:
             ledger.close()
 
@@ -1098,16 +1130,20 @@ class Sim:
         return [e for e in ledgers.read(self.experiment.ledger) if kind in ("", e["event"])]
 
     def check(self) -> None:
-        """The experiment is whole, and no episode was moved in by two sessions."""
+        """The experiment is whole, no episode was moved in by two sessions, and the runner's exit
+        said whether one was lost."""
         assert pack.check(self.experiment).faults == []
         flights = ledgers.fold(self.events())
+        lost = [key for key in self.experiment.keys if flights[key].fault]
+        assert self.code == (LOST if lost else DONE), lost
         for key in self.experiment.keys:
             flight = flights[key]
             assert flight.state == CLOSED
             flew = set(self.moved.get(key, ()))
             assert flew <= {flight.session}, f"{key} was flown by {flew}"
             # one that nobody moved in is one whose pilot chose not to, or never got to
-            assert flew or flight.how in ("pilot_done", "runner_died", "engine_died"), flight
+            still = ("pilot_done", "session_failed", "runner_died", "engine_died")
+            assert flew or flight.how in still, flight
 
 
 @pytest.fixture
@@ -1171,7 +1207,7 @@ def test_a_runner_that_dies_at_any_instant_flies_nothing_twice_and_drops_nothing
         sim = sims(crash_at=at, lingers=lingers, leaves=lingers)
         with pytest.raises(Crash):
             sim.fly()
-        assert sim.fly() == DONE, (at, sim.said)
+        assert sim.fly() in (DONE, LOST), (at, sim.said)
         sim.check()
 
 
@@ -1187,10 +1223,10 @@ def test_a_runner_that_dies_again_and_again(sims: Callable[..., Sim]) -> None:
                 done = sim.fly()
             except Crash:
                 continue
-            assert done == DONE
+            assert done in (DONE, LOST), sim.said
             break
         sim.crash_at = 0
-        assert sim.fly() == DONE, sim.said
+        assert sim.fly() in (DONE, LOST), sim.said
         sim.check()
 
 
@@ -1217,8 +1253,8 @@ def test_what_a_session_that_ends_so_means_for_its_episode(
 ) -> None:
     sim = sims(episodes=1, plans=[plan], steps=30)
     quick = {"grace_s": 5.0, "session_s": 20.0, "silent_s": 10.0, "wait_s": 100.0}
-    assert sim.fly(**quick) == DONE
-    sim.check()
+    assert sim.fly(**quick) == {"session_failed": LOST, "outage": WRONG}.get(how, DONE)
+    assert pack.check(sim.experiment).faults == []
     flight = sim.flight(0)
     assert (flight.how, flight.success) == (how, success)
     assert sim.ends == ([0] if ended_for_it else [])
@@ -1234,7 +1270,7 @@ def test_the_last_session_of_a_task_is_let_finish_when_its_engine_has_left(
     2026). One that leaves without the row did die."""
     faults = () if row else ("writes no row",)
     sim = sims(episodes=1, leaves=True, faults=faults, plans=[[None, "win", "think", "think"]])
-    assert sim.fly() == DONE
+    assert sim.fly() == (DONE if row else LOST)
     sim.check()
     flight = sim.flight(0)
     assert len(sim.sessions) == 1
@@ -1289,13 +1325,20 @@ def test_a_limit_is_waited_for_until_it_resets(
     assert wait["for_s"] == pytest.approx(600 + runner.RESET_MARGIN_S, abs=5)
 
 
-def test_an_outage_that_outlasts_the_wait_allowed_ends_the_episode(
-    sims: Callable[..., Sim],
+@pytest.mark.parametrize("what", ["outage", "silent"])
+def test_an_outage_that_outlasts_the_wait_allowed_ends_the_episode_and_the_run(
+    sims: Callable[..., Sim], what: str
 ) -> None:
-    sim = sims(episodes=1, plans=[[None, "act", "outage", "win"]])
-    assert sim.fly(wait_s=5.0, backoff_s=(60.0,)) == DONE
+    """The next episode would be begun into the same outage."""
+    sim = sims(plans=[[None, "act", what, "win"]])
+    assert sim.fly(wait_s=5.0, silent_s=3.0, backoff_s=(60.0,)) == WRONG
     flight = sim.flight(0)
-    assert (flight.how, flight.success, flight.waits) == ("outage", False, [])
+    assert (flight.how, flight.success, flight.state) == ("outage", False, CLOSED)
+    assert (len(sim.sessions), sim.flight(1).state) == (1, OPEN)
+    assert "A run 0 was given up" in sim.events("runner_end")[0]["why"]
+    sim.plans = [[None, "win"]]
+    assert sim.fly() == LOST
+    sim.check()
 
 
 BAD_OPENINGS = {
@@ -1465,7 +1508,7 @@ def test_each_ctrl_c_goes_one_step_further(
     assert sim.flight(0).how == how
     assert sim.events("runner_end")[0]["left"] == left
     # the third leaves the episode without its verdict: the next start reads it
-    assert sim.fly() == DONE
+    assert sim.fly() == (DONE if times == 1 else LOST)
     sim.check()
 
 
@@ -1477,7 +1520,7 @@ def test_an_episode_whose_engine_died_is_ended_and_not_flown_again(
 ) -> None:
     """RoboLab begins a run without a row again. No pilot is given it a second time."""
     sim = sims(faults=("dies in the air",), plans=[[None, "act", "act", "win"]])
-    assert sim.fly() == DONE
+    assert sim.fly() == LOST
     sim.check()
     assert sim.flight(0).how == "engine_died"
     assert sim.flight(0).success is False
@@ -1490,11 +1533,112 @@ def test_an_episode_whose_engine_died_is_ended_and_not_flown_again(
 def test_an_engine_that_wrote_no_row_is_not_believed_to_have_flown(
     sims: Callable[..., Sim],
 ) -> None:
+    """And a pilot that had won is not said to have lost: whoever reads the result is told."""
     sim = sims(faults=("writes no row",), plans=[[None, "win"]])
-    assert sim.fly() == DONE
+    assert sim.fly() == LOST
     sim.check()
-    assert sim.flight(0).success is False
+    flight = sim.flight(0)
+    assert (flight.how, flight.success, flight.fault) == ("episode_over", False, "row_lost")
+    assert sim.flight(1).fault == ""
     assert len(sim.engines) == 2
+    text = "\n".join(statuses.table(statuses.survey(sim.experiment)))
+    assert "1 of 2 to a fault that was not the pilot's: 1 row lost" in text
+    checked = pack.check(sim.experiment)
+    said = pack.disclosures(sim.experiment, checked.whole, sim.events("engine_ready")[0])
+    assert any("1 episode of these had ended when the simulator failed" in one for one in said)
+
+
+# ── what repeats is stopped ───────────────────────────────────────────────────────────────────
+
+
+REPEATS = {
+    "an engine that dies in the air": (["act", "act", "win"], "dies in the air", "engine died"),
+    "one that writes no row": (
+        ["act", "win"],
+        "writes no row",
+        "episode over), whose row was never written",
+    ),
+    "a session that fails before it moves": (["error"], "", "session failed with no step"),
+    "one that fails later": (["act", "error"], "", "session failed"),
+    "a pilot that never moves": ([], "", "pilot done with no step played"),
+}
+
+
+@pytest.mark.parametrize(("plan", "fault", "words"), REPEATS.values(), ids=REPEATS.keys())
+def test_what_costs_two_episodes_in_a_row_does_not_get_a_third(
+    sims: Callable[..., Sim], plan: list[str], fault: str, words: str
+) -> None:
+    """Each of these once burned every episode there was, and the runner exited with 0."""
+    sim = sims(episodes=9, faults=(fault,) * 9, plans=[[None, *plan]])
+    assert sim.fly() == WRONG
+    assert len(sim.sessions) == runner.LOST_IN_A_SLOT == 2
+    end = sim.events("runner_end")[0]
+    assert f"2 in a row were lost in slot 0: A run 0 ({words}" in end["why"]
+    if fault:
+        # an engine that fails is told of every time, and not the first time alone
+        assert sum("failed: " in line for line in sim.said) == 2, sim.said
+    if "error" in plan:
+        assert "invalid_request" in end["why"]  # the last one's own words
+    # put right, the run goes on where it stopped, and what was lost stays lost
+    lost = [sim.flight(run).fault for run in (0, 1)]
+    sim.faults, sim.plans = [], [[None, "win"]]
+    assert sim.fly() == (LOST if any(lost) else DONE)
+    sim.check()
+    assert len(sim.sessions) == 9
+    assert [sim.flight(run).fault for run in (0, 1)] == lost
+    assert sum(bool(sim.flight(run).success) for run in range(9)) == 7
+    told = [line for line in sim.said if "lost to a fault that was not the pilot's" in line]
+    assert len(told) == (2 if any(lost) else 0)
+
+
+def test_a_loss_now_and_then_is_counted_and_stops_nothing(sims: Callable[..., Sim]) -> None:
+    plans = [[None, "act", "error"], [None, "win"], [None], [None, "act"]]
+    sim = sims(episodes=8, plans=[*plans, *plans, [None, "win"]])
+    assert sim.fly() == LOST
+    sim.check()
+    assert sim.events("runner_end")[0]["lost"] == 2
+    assert any("not the pilot's: 2 episodes (2 session failed)" in line for line in sim.said)
+    assert statuses.survey(sim.experiment)["lost"] == {"session_failed": 2}
+
+
+@pytest.mark.parametrize(
+    ("flights", "stops"),
+    [
+        # three in a row over the slots, and one good one in between
+        ([(0, "engine_died", 5), (1, "session_failed", 0), (2, "refused", 1)], "3 in a row"),
+        ([(0, "engine_died", 5), (1, "session_failed", 0)], ""),
+        ([(0, "outage", 5), (1, "refused", 1), (2, "episode_over", 9), (3, "outage", 1)], ""),
+        # two in one slot, whatever the others do meanwhile
+        ([(0, "engine_died", 5), (1, "episode_over", 9), (0, "engine_died", 5)], "in slot 0"),
+        ([(0, "engine_died", 5), (0, "pilot_done", 3), (0, "engine_died", 5)], ""),
+        # a pilot that never moved is a loss however its session ended
+        ([(2, "pilot_done", 0), (1, "episode_over", 9), (2, "out_of_time", 0)], "in slot 2"),
+        # what says nothing either way, and what a person did
+        ([(0, "session_failed", 3), (0, "out_of_time", 9), (0, "refused", 3)], "in slot 0"),
+        ([(0, "stopped", 0), (1, "stopped", 0), (2, "stopped", 0)], ""),
+    ],
+)
+def test_the_brake(tmp_path: Path, flights: list[tuple[int, str, int]], stops: str) -> None:
+    experiment = Experiment.freeze(tmp_path / "experiment", frozen(episodes=9))
+    ledger = Ledger(experiment.ledger)
+    made = Runner(
+        experiment,
+        ledger,
+        Options(max_sessions=9),
+        new_engine=lambda **_: None,  # type: ignore[arg-type, return-value]
+        new_session=lambda **_: None,  # type: ignore[arg-type, return-value]
+    )
+    try:
+        for run, (slot, how, played) in enumerate(flights):
+            assert made.level == GO, f"it stopped before flight {run}"
+            ledger.say("begin", task="A", run=run, session=str(run))
+            made.ended(("A", run), how, f"word {run}", {}, slot=slot, played=played)
+    finally:
+        ledger.close()
+    assert (made.level, made.code) == ((NO_MORE, WRONG) if stops else (GO, DONE))
+    [*_, why] = made.reasons or [""]
+    assert stops in why
+    assert why.endswith(f"The last one's word was: word {len(flights) - 1}" if stops else "")
 
 
 def test_a_task_whose_engine_will_not_start_is_set_aside_and_the_others_flown(
@@ -1513,7 +1657,13 @@ def test_a_box_on_which_nothing_starts_is_not_tried_for_ever(sims: Callable[...,
     tasks = [f"T{n}" for n in range(9)]
     sim = sims(tasks=tasks, faults=("never ready",) * 99)
     assert sim.fly() == WRONG
-    assert len(sim.events("aside")) == runner.ASIDE_IN_A_ROW
+    assert [e["task"] for e in sim.events("aside")] == ["T0", "T1"]
+    # the next start flies the others first, or two such tasks would stand in their way for ever
+    sim.faults = []
+    assert sim.fly() == DONE
+    sim.check()
+    begun = [e["task"] for e in sim.events("begin")]
+    assert (begun[0], begun[-4::2]) == ("T2", ["T0", "T1"])
 
 
 def test_an_engine_of_another_version_stops_the_run(sims: Callable[..., Sim]) -> None:
@@ -1908,7 +2058,7 @@ def test_sessions_that_go_wrong_each_in_its_own_way(
         [MOVE, ["wait", 0.3], WIN],
     )
     more = ("--tasks", "A", "--backoff-s", "0.1", "--grace-s", "0.5")
-    assert cli.main(field.first(*more, episodes=6)) == DONE
+    assert cli.main(field.first(*more, episodes=6)) == LOST
     flights = field.flights()
     assert [(f.how, f.success, f.tries) for f in flights] == [
         ("session_failed", False, 2),
@@ -1977,7 +2127,7 @@ def test_a_runner_that_goes_in_the_middle_of_an_episode(field: Field, how: str) 
         assert process.returncode == STOPPED, said.decode("utf-8", "replace")
         assert field.flights()[0].how == "stopped"
 
-    assert cli.main(field.again()) == DONE
+    assert cli.main(field.again()) == LOST
     first, second = field.flights()
     assert (first.how, first.success) == ("runner_died" if how == "killed" else "stopped", False)
     assert (second.how, second.success) == ("episode_over", True)
@@ -1990,9 +2140,13 @@ def test_a_runner_that_goes_in_the_middle_of_an_episode(field: Field, how: str) 
 def test_an_engine_that_dies_with_a_pilot_in_the_air(field: Field, fault: str) -> None:
     field.engine += ["--fault", f"{fault}@0"]
     field.plan([MOVE, WIN], [WIN])
-    assert cli.main(field.first("--tasks", "A")) == DONE
+    assert cli.main(field.first("--tasks", "A")) == LOST
     first, second = field.flights()
-    assert first.how == ("engine_died" if fault == "die" else "episode_over")
+    # one that dies over its row may have been seen to end the episode before that, or not
+    assert first.fault in ("engine_died", *(["row_lost"] if fault == "tear" else []))
+    died = next(e for e in ledgers.read(field.experiment / "ledger.jsonl") if e["event"] == "ended")
+    if first.fault == "engine_died":
+        assert "it ended with exit code" in died["why"]
     assert (first.success, second.success) == (False, True)
     assert len(field.calls()) == 2
     assert pack.check(Experiment.load(field.experiment)).faults == []
@@ -2185,6 +2339,40 @@ def test_pack_refuses_what_is_half_flown_or_flown_two_ways(sims: Callable[..., S
     first, second = (e["session"] for e in sim.events("begin")[:2])
     ledger.write_text(whole.replace(second, first), "utf-8")
     assert f"session {first} flew 2 episodes" in pack.check(sim.experiment).faults
+
+
+def test_a_row_without_a_verdict_stops_nothing_and_is_named_everywhere(
+    sims: Callable[..., Sim], tmp_path: Path
+) -> None:
+    """One such row once stopped the runner, and every start after it, and no pack could be
+    written (22 December 2026)."""
+    sim = sims(
+        episodes=3, faults=("gives no verdict",), plans=[[None, "act", "act"], [None, "win"]]
+    )
+    assert sim.fly(max_sessions=2) == STOPPED
+    assert any("no verdict in its row" in line for line in sim.said)
+    assert sim.fly() == DONE
+    sim.check()
+    flights = [sim.flight(run) for run in range(3)]
+    assert [(f.success, f.no_verdict) for f in flights] == [
+        (False, True),
+        (True, False),
+        (True, False),
+    ]
+    said = statuses.survey(sim.experiment)
+    assert (said["episodes"]["successes"], said["no_verdict"]) == (2, ["A run 0"])
+    text = "\n".join(statuses.table(said))
+    assert "no verdict   1 row, counted as failures as RoboLab counts them: A run 0" in text
+    assert timing.measure(sim.experiment)["episodes_without"] == 3  # no far end's log is here
+
+    out = tmp_path / "out"
+    numbers = pack.pack(sim.experiment, out, {})["numbers"]
+    assert (numbers["successes"], numbers["rows_without_a_verdict"]) == (2, ["A run 0"])
+    kept = [json.loads(line) for line in (out / "output" / results.NAME).open("rb")]
+    assert [row["success"] for row in kept] == [None, True, True]
+    assert json.loads((out / "output" / "results.json").read_text("utf-8"))["failure"] == ["AEnv_0"]
+    form = (out / "form.md").read_text("utf-8")
+    assert "1 row with no verdict, as RoboLab wrote them (`success: null`): A run 0" in form
 
 
 def test_an_experiment_that_may_not_be_sent(sims: Callable[..., Sim]) -> None:
