@@ -790,14 +790,43 @@ def test_a_line_too_fast_for_a_joint_goes_as_asked_or_in_the_time_it_needs() -> 
 
 
 def test_the_joints_go_on_where_a_grip_moved_the_pads() -> None:
-    """`FakeArm` holds every row of joints to its pose, so this fails where a leg after a grip is
+    """`FakeArm` holds every row of joints to its pose, so this fails where any leg after a grip is
     still the one laid out before it, for pads that were 14 mm further back."""
     fly = Pilot(FakeArm(space="joint"))
-    fly.ok("move_tool_path", waypoints=[{"z": 0.1, "grip": "close"}, {"y": 0.2, "z": 0.2}])
+    fly.ok(
+        "move_tool_path",
+        waypoints=[{"z": 0.1, "grip": "close"}, {"y": 0.2, "z": 0.2}, {"x": 0.55}, {"z": 0.15}],
+    )
     kinds = [intent.kind for intent in fly.arm.sent]
     after = fly.arm.sent[len(kinds) - kinds[::-1].index("gripper") :]
-    assert any("joints" in intent.params for intent in after)
-    assert fly.arm.point == pytest.approx([0.45, 0.2, 0.2], abs=verbs.ARRIVED_M)
+    assert all("joints" in intent.params for intent in after[:3])
+    assert fly.arm.point == pytest.approx([0.55, 0.2, 0.15], abs=verbs.ARRIVED_M)
+
+
+def test_a_path_that_cannot_go_on_after_a_grip_says_so_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The pads have moved, and what the arm was just able to do it may not be any more."""
+    laid = verbs._laid
+
+    def short(arm: verbs.Arm, *rest: Any) -> Any:
+        if not arm.closed:
+            return laid(arm, *rest)
+        no = verbs._No("the point is 0.01 m past the arm's reach: turn the hand")
+        no.waypoint = 1
+        raise no
+
+    monkeypatch.setattr(verbs, "_laid", short)
+    fly = Pilot(FakeArm(space="joint", thing_mm=30))
+    said = fly.no(
+        "move_tool_path",
+        waypoints=[{"z": 0.1, "grip": "close"}, {"z": 0.2}, {"y": 0.2}, {"z": 0.1}],
+    )
+    assert said.startswith(
+        "Stopped at waypoint 1: from here the arm cannot go to waypoint 3, the point is 0.01 m "
+        "past the arm's reach. Before that: closed on 30 mm at 1. Tool point (0.450, 0.000, 0."
+    ), said
+    assert "gripper closed at 30 mm" in said
 
 
 def test_a_joint_at_its_limit_is_named_where_a_move_ends_short() -> None:
