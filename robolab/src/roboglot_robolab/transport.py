@@ -979,10 +979,10 @@ class RoboLabTransport:
             self._stand(self._reading)
 
     def _stand(self, state: State) -> None:
-        self._commanded = None
-        if self._joints is not None:
-            self._joints = self._q
-        self._read_off(state)
+        if state.readable:  # an arm that is not keeps what it was sent, and time can pass
+            self._commanded = as_pose(state.tool)
+            if self._joints is not None:
+                self._joints = state.q
 
     async def _settle(self) -> int:
         """Read the arm after an answer that never came or a connection opened again, and enter
@@ -1046,7 +1046,8 @@ class RoboLabTransport:
         try:
             return await self._play(wanted)
         except BaseException:  # the verb is ended, by a cancel or for want of an answer
-            self.let_off()
+            if self._sent is None or self._sent is wanted:  # and not one another waits for
+                self.let_off()
             raise
 
     async def _play(self, wanted: _Segment) -> Ack:
