@@ -237,6 +237,15 @@ def test_a_pose_the_arm_cannot_have_leaves_it_short_and_the_next_one_is_reached(
     assert world.tool[:3] == pytest.approx([0.5, 0.0, 0.2 + geometry.pad_forward(0.0)], abs=2e-3)
 
 
+def test_a_turn_the_wrist_has_not_got_does_not_keep_the_hand_from_the_place() -> None:
+    world = on_the_table()
+    fly(world, [0.5, 0.0, 0.2], yaw=math.radians(-150), seconds=3.0)
+    fly(world, [0.5, 0.0, 0.3], yaw=math.radians(-270), seconds=3.0)
+    assert world.q[6] == pytest.approx(kinematics.LIMITS_RAD[6, 1], abs=1e-6)
+    assert geometry.angle_between(world.tool[3:], facing_down(math.radians(-270))) > 0.5
+    assert world.tool[:3] == pytest.approx([0.5, 0.0, 0.3 + geometry.pad_forward(0.0)], abs=2e-3)
+
+
 def test_the_arm_goes_on_from_how_it_is_folded_and_no_joint_is_faster_than_it_can_be() -> None:
     """With the wrist turned nearly as far as it goes, where the best posture for a pose is far from
     the one the arm is in."""
