@@ -623,6 +623,11 @@ class _Segment:
 class RoboLabTransport:
     """See the module's docstring for what it promises."""
 
+    picture_format = "jpeg"
+    """How the pilot is sent its pictures. The renderer's noise makes a PNG of 1 to 1.5 MB of each,
+    and Claude Code leaves a session's oldest pictures out once all of them together are too much
+    for one request: after 8 to 17 looks, by the 32 MB its error texts speak of."""
+
     def __init__(
         self, address: str | None = None, *, name: str = "sim", world: World | None = None
     ) -> None:

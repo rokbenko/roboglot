@@ -375,7 +375,7 @@ def test_a_long_move_and_a_grip_are_brisk() -> None:
     assert 1.2 <= fly.arm.t <= 1.5
     before = fly.arm.t
     assert "Closed on 40 mm" in fly.ok("gripper", action="close")
-    assert fly.arm.t - before <= 0.9
+    assert fly.arm.t - before <= 1.05
 
 
 # ── moving ───────────────────────────────────────────────────────────────────────────────────
@@ -412,14 +412,13 @@ def test_what_is_left_out_stays_as_it_was_asked_for_and_not_as_it_reads() -> Non
 @pytest.mark.parametrize("space", ["abs_ik", "joint"])
 def test_after_a_blocked_move_the_next_begins_where_the_arm_stands(space: str) -> None:
     """And not from the place it did not get to: what is left out stays as the state line gives it,
-    the pressing ends first, and the line is straight from there."""
+    and the line is straight from there."""
     fly = Pilot(FakeArm(wall=floor(0.1), space=space))
     fly.no("move_tool", z=0.0)
     stood, sent = fly.arm.point.copy(), len(fly.arm.sent)
     assert stood[2] == pytest.approx(0.1) and fly.arm.told(-1)[2] < 0.08
-    assert not fly.arm.let_go, "until then it presses on, as the answer says"
+    assert fly.arm.let_go == 1, "it holds there, as the answer says"
     said = fly.ok("move_tool", x=0.6)
-    assert fly.arm.let_go == 1
     told = [fly.arm.told(i) for i in range(sent, len(fly.arm.sent))]
     assert told[-1] == pytest.approx([0.6, stood[1], stood[2]], abs=1e-4)
     assert all(point[2] == pytest.approx(0.1, abs=1e-4) for point in told)
@@ -443,7 +442,7 @@ def test_a_hand_that_was_pushed_askew_goes_back_to_the_turn_it_was_told() -> Non
         fly = Pilot(Pushed())
         fly.arm.askew = askew  # type: ignore[attr-defined]
         said = fly.no("move_tool", z=0.1)
-        assert f"turned {askew:.0f} degrees from there" in said
+        assert f", turned {askew:.0f} degrees off, and holds there." in said
         assert ("give pitch, yaw and roll with the next move" in said) is (askew > 15)
         fly("move_tool", y=0.1, z=0.3)
         return verbs.angles_of(np.array(fly.arm.sent[-1].params["tool"][3:]))[1]
@@ -551,22 +550,66 @@ def test_a_blocked_move_ends_there_and_says_how_far_short_and_which_way() -> Non
     assert not result.ok
     said = result.summary
     assert re.match(r"NOT reached, took \d\.\d s: the arm stopped .*100 mm up from there", said)
-    assert "presses on toward it until you send it elsewhere" in said
-    assert "Tool point (0.450, 0.0" in said and "0.100), pitch 90" in said
+    assert "from there, and holds there. Tool point (0.450, 0.0" in said
+    assert "0.100), pitch 90" in said
+    assert fly.arm.commanded == pytest.approx(fly.arm.tool), "and presses on nothing"
     # it did not run on into what stopped it: the last target is within the arm's own trailing, the
     # margin and one segment of where it stands
     past = fly.arm.point[2] - fly.arm.told(-1)[2]
     assert past <= 0.2 * verbs.LAG_S + verbs.STALL_M + verbs.SEGMENT_M
-    # and what it was told last is what it was told last: nothing was corrected behind the pilot
-    sent = len(fly.arm.sent)
-    fly.ok("report_state")
-    assert len(fly.arm.sent) == sent
+
+
+def test_a_close_after_a_move_that_ended_short_finds_an_arm_that_is_let_off() -> None:
+    """Fingers that are pressed onto something do not close, and an arm that goes on pressing tips
+    over what stopped it."""
+    fly = Pilot(FakeArm(wall=floor(0.1)))
+    fly.no("move_tool", z=0.0)
+    fly.ok("gripper", action="close")
+    [first] = [i for i in fly.arm.sent if i.kind == "gripper"][:1]
+    assert first.params["steps"] == 1
+    assert fly.arm.let_go == 1 and fly.arm.commanded[:3] == pytest.approx(
+        fly.arm.tool[:3], abs=0.015
+    )
+
+
+@pytest.mark.parametrize("stuck", [None, 3, 5])
+def test_a_turn_on_the_spot_is_held_against_where_the_joints_would_be_by_now(
+    stuck: int | None,
+) -> None:
+    """Each joint trails what it is sent on its own, so on the way the tool point leaves its place
+    by two or three centimetres, and that is no reason to say that the arm stopped. A joint that
+    something holds is one, and soon."""
+
+    class Held(SolvedArm):
+        def _step(self, target: np.ndarray) -> None:
+            was = self.q
+            super()._step(target)
+            if stuck is not None and self.steps > held_from:
+                self.q[stuck] = was[stuck]
+                self.tool = kinematics.forward(self.q)
+
+    held_from = 10**9
+    fly = Pilot(Held("joint"))
+    fly.ok("move_tool", x=0.69, y=0.02, z=0.13, yaw=60)
+    held_from = fly.arm.steps
+    off: list[float] = []
+
+    async def beside() -> None:
+        off.append(float(np.linalg.norm(fly.arm.point - (0.69, 0.02, 0.13))))
+
+    fly.arm.beside = beside
+    result = fly("move_tool", pitch=30, yaw=22)
+    if stuck is None:
+        assert result.ok, result.summary
+        assert max(off) > verbs.STALL_M, "or this shows nothing"
+    else:
+        assert not result.ok and cost_in(result.summary) < 0.7, result.summary
 
 
 def test_a_move_away_from_what_blocked_it_is_not_called_blocked() -> None:
     fly = Pilot(FakeArm(wall=floor(0.1)))
     fly.no("move_tool", z=-0.3, speed=0.8)
-    assert fly.arm.point[2] - fly.arm.told(-1)[2] > 0.15, "it presses hard"
+    assert fly.arm.point[2] - fly.arm.told(-1)[2] > 0.15, "it was sent far past it"
     assert "Reached" in fly.ok("move_tool", z=0.3)
 
 
@@ -585,7 +628,7 @@ def test_a_hand_that_cannot_turn_is_blocked_too() -> None:
             self.tool = g.base_for_point(self.point, g.DOWN, g.pad_forward(self.closure))
 
     said = Pilot(Stuck()).no("move_tool", yaw=90)
-    assert "turned 90 degrees from there" in said
+    assert "the arm stopped at the point, turned 90 degrees off, and holds there." in said
     assert "give pitch, yaw and roll with the next move, or it keeps the ones it has" in said
 
 
@@ -747,14 +790,43 @@ def test_a_line_too_fast_for_a_joint_goes_as_asked_or_in_the_time_it_needs() -> 
 
 
 def test_the_joints_go_on_where_a_grip_moved_the_pads() -> None:
-    """`FakeArm` holds every row of joints to its pose, so this fails where a leg after a grip is
+    """`FakeArm` holds every row of joints to its pose, so this fails where any leg after a grip is
     still the one laid out before it, for pads that were 14 mm further back."""
     fly = Pilot(FakeArm(space="joint"))
-    fly.ok("move_tool_path", waypoints=[{"z": 0.1, "grip": "close"}, {"y": 0.2, "z": 0.2}])
+    fly.ok(
+        "move_tool_path",
+        waypoints=[{"z": 0.1, "grip": "close"}, {"y": 0.2, "z": 0.2}, {"x": 0.55}, {"z": 0.15}],
+    )
     kinds = [intent.kind for intent in fly.arm.sent]
     after = fly.arm.sent[len(kinds) - kinds[::-1].index("gripper") :]
-    assert any("joints" in intent.params for intent in after)
-    assert fly.arm.point == pytest.approx([0.45, 0.2, 0.2], abs=verbs.ARRIVED_M)
+    assert all("joints" in intent.params for intent in after[:3])
+    assert fly.arm.point == pytest.approx([0.55, 0.2, 0.15], abs=verbs.ARRIVED_M)
+
+
+def test_a_path_that_cannot_go_on_after_a_grip_says_so_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The pads have moved, and what the arm was just able to do it may not be any more."""
+    laid = verbs._laid
+
+    def short(arm: verbs.Arm, *rest: Any) -> Any:
+        if not arm.closed:
+            return laid(arm, *rest)
+        no = verbs._No("the point is 0.01 m past the arm's reach: turn the hand")
+        no.waypoint = 1
+        raise no
+
+    monkeypatch.setattr(verbs, "_laid", short)
+    fly = Pilot(FakeArm(space="joint", thing_mm=30))
+    said = fly.no(
+        "move_tool_path",
+        waypoints=[{"z": 0.1, "grip": "close"}, {"z": 0.2}, {"y": 0.2}, {"z": 0.1}],
+    )
+    assert said.startswith(
+        "Stopped at waypoint 1: from here the arm cannot go to waypoint 3, the point is 0.01 m "
+        "past the arm's reach. Before that: closed on 30 mm at 1. Tool point (0.450, 0.000, 0."
+    ), said
+    assert "gripper closed at 30 mm" in said
 
 
 def test_a_joint_at_its_limit_is_named_where_a_move_ends_short() -> None:
@@ -865,13 +937,55 @@ def test_a_grip_that_slips_is_said_wherever_it_shows() -> None:
 def test_closing_says_what_the_gap_proves_and_what_it_does_not() -> None:
     fly = Pilot(FakeArm(thing_mm=31))
     said = fly.ok("gripper", action="close")
-    assert said.startswith("Closed on 31 mm, took ") and cost_in(said) <= 1.0
-    assert "something that thick is between the pads. Lift and look to see it hold." in said
+    assert said.startswith("Closed on 31 mm, took ") and cost_in(said) <= 1.1
+    assert "something that thick is between the pads, or the fingers stick until" in said
+    assert "Lift a little: the gap after that tells which, and a look tells what it is." in said
     assert "gripper closed at 31 mm" in said
     empty = Pilot()
     said = empty.ok("gripper", action="close")
     assert said.startswith("Closed to 2 mm, on nothing, took 1.")
     assert "or on something thinner than the reading can tell" in said
+
+
+class Sticks(FakeArm):
+    """Fingers that stop on nothing at a gap, as RoboLab's own do at times, stay there however long
+    they are waited for, and go on when the arm moves."""
+
+    def __init__(self, at_mm: float, **options: Any) -> None:
+        super().__init__(**options)
+        self.at = float(np.interp(at_mm / 1000, g.PAD_GAP_M[::-1], g.PAD_CLOSURE[::-1]))
+        self.free = False
+
+    def _step(self, target: np.ndarray) -> None:
+        was = self.tool.copy()
+        super()._step(target)
+        moved = float(np.linalg.norm(self.tool[:3] - was[:3])) > 3e-3
+        self.free = self.free or (self.closed and moved)
+        if self.closed and not self.free:
+            self.closure = min(self.closure, self.at)
+
+
+def test_fingers_that_stick_are_not_taken_for_a_grip() -> None:
+    fly = Pilot(Sticks(40))
+    said = fly.ok("gripper", action="close")
+    assert said.startswith("Closed on 40 mm, took ")
+    assert "or the fingers stick until the arm moves. Lift a little: the gap after that" in said
+    sent = len(fly.arm.sent)
+    said = fly.ok("gripper", action="close")
+    assert said.startswith("Nothing sent: it is closing already. Fingers that stick go on as ")
+    assert len(fly.arm.sent) == sent
+    said = fly.ok("move_tool", z=0.4)
+    assert "on the way the gap went from 40 to 2 mm" in said and "gripper closed at 2 mm" in said
+
+
+def test_fingers_that_hardly_move_are_not_called_closed() -> None:
+    fly = Pilot(Sticks(84))
+    said = fly.ok("gripper", action="close")
+    assert said.startswith("Told to close, still 84 mm open, took 0.3 s: no grip. The tips press ")
+    assert "or the fingers stick until the arm moves. Raise the hand a little." in said
+    fly = Pilot(Sticks(84))
+    said = fly.ok("move_tool_path", waypoints=[{"z": 0.2, "grip": "close"}, {"z": 0.7}])
+    assert "told to close, still 84 mm open at 1; on the way the gap went from 84 to 2 mm" in said
 
 
 def test_the_tool_point_moves_with_the_pads_as_they_close() -> None:
@@ -899,7 +1013,7 @@ def test_fingers_that_begin_late_or_close_fast_are_judged_by_what_they_read(
 
     said = Pilot(Fingers()).ok("gripper", action="close")
     assert said.startswith("Closed to 2 mm, on nothing, took "), said
-    assert cost_in(said) == pytest.approx((late + quick + verbs.STILL_STEPS) * STEP, abs=0.08)
+    assert cost_in(said) == pytest.approx((late + quick + verbs.GRIP_STILL_STEPS) * STEP, abs=0.08)
 
 
 def test_a_gripper_already_told_so_is_not_told_again() -> None:
@@ -907,10 +1021,10 @@ def test_a_gripper_already_told_so_is_not_told_again() -> None:
     assert fly.ok("gripper", action="open").startswith("Nothing sent: it is open already.")
     fly.ok("gripper", action="close")
     sent = len(fly.arm.sent)
-    assert fly.ok("gripper", action="close").startswith("Nothing sent: it is closed already.")
+    assert fly.ok("gripper", action="close").startswith("Nothing sent: it is closing already.")
     assert len(fly.arm.sent) == sent
     said = fly.ok("gripper", action="open")
-    assert said.startswith("Opened to 85 mm, took ") and cost_in(said) <= 1.0
+    assert said.startswith("Opened to 85 mm, took ") and cost_in(said) <= 1.1
 
 
 def test_waiting_costs_what_was_asked_for() -> None:

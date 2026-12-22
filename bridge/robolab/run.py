@@ -24,6 +24,9 @@ a number of runs. This is all of it, because each of these is told to the benchm
 - **Depth** is rendered by the two cameras of RoboLab's default preset, the left over-shoulder one
   and the wrist's, so its observation gains `<camera>_depth`, `_pos`, `_quat` and `_K` for each.
   Where the cameras are, their lenses and their pictures' size are RoboLab's.
+- **A third camera** is in the scene where `--views wrist,left,right` is given, the right
+  over-shoulder one, by RoboLab's own preset for those three (`WRIST_LEFT_RIGHT`). It renders depth
+  like the other two, and RoboLab's video of what the policy sees shows it beside them.
 - **Sensors are read at every physics step** (`lazy_sensor_update=False`) and not when they are
   asked for, the contact sensors among them, since RoboLab's depth stays empty without a window
   otherwise. Its own `policies/volo/registration.py` does the same.
@@ -88,6 +91,10 @@ HANG_DETECTOR = "/app/hangDetector/enabled"
 """On, at 120 seconds, in Isaac Lab's app with a window (`apps/isaaclab.python.kit`). The headless
 app says nothing of it, and a pilot thinks for longer than that."""
 KIT_ARGS = (f"--{RATE_LIMITER}=false", f"--{HANG_DETECTOR}=false")
+VIEWS = {"wrist,left": "WRIST_LEFT", "wrist,left,right": "WRIST_LEFT_RIGHT"}
+"""What `--views` takes, and the preset it names in RoboLab's `camera_presets.py`, whose default is
+the first. Isaac Lab renders every camera in the scene once a control step, whether anyone asks for
+its picture or not, so a third one costs its time at every step of an episode."""
 GIT_S = 60.0
 """How long git may take over one question. RoboLab's checkout has gigabytes of assets, and a first
 look at them through a container's mount can be slow."""
@@ -122,6 +129,12 @@ def _flags(argv: Sequence[str] | None) -> argparse.Namespace:
         choices=("joint", "abs_ik"),
         default="joint",
         help="what the arm is commanded: joint positions, RoboLab's default and ours, or poses",
+    )
+    parser.add_argument(
+        "--views",
+        choices=tuple(VIEWS),
+        default=next(iter(VIEWS)),
+        help="the cameras: RoboLab's default two, or the right over-shoulder one as well",
     )
     parser.add_argument("--port", type=int, default=0, help="0, the default, takes a free one")
     parser.add_argument("--ready-file", type=Path, metavar="F")
@@ -181,6 +194,7 @@ def plan(args: argparse.Namespace) -> dict[str, Any]:
         "roboglot": commit_of(CHECKOUT, "ROBOGLOT_COMMIT"),
         "policy": POLICY,
         "action_space": args.action_space,
+        "views": args.views,
         "argv": words,
         "robolab_args": vars(_robolab_parser().parse_args(words)),
         "launcher": launcher(args),
@@ -286,15 +300,15 @@ def commit_of(folder: Path, said_in: str) -> dict[str, Any]:
 # ── the tasks, with depth ────────────────────────────────────────────────────────────────────
 
 
-def depth_cameras() -> list[type]:
-    """RoboLab's default camera preset, each of its cameras rendering depth too.
+def depth_cameras(views: str) -> list[type]:
+    """RoboLab's camera preset for these views, each of its cameras rendering depth too.
 
-    The one that stands in the scene goes through RoboLab's own `with_depth`. The wrist's cannot:
+    What stands in the scene goes through RoboLab's own `with_depth`. The wrist's cannot:
     that makes a new class, and RoboLab's registrations know the wrist's camera from the scene's by
     its being `WristCameraCfg` itself, and would make any other before the arm it hangs on. That
     class and the robot's config both copy one object when they are made, so that object is given
     depth here, before either is."""
-    from robolab.registrations.droid.camera_presets import WRIST_LEFT
+    from robolab.registrations.droid import camera_presets
     from robolab.robots import droid
     from robolab.variations.camera import with_depth
 
@@ -307,7 +321,8 @@ def depth_cameras() -> list[type]:
                 f"RoboLab's {holder.__name__} no longer copies the wrist camera's config when it "
                 f"is made, as it did at {READ_AT}: give it depth another way"
             )
-    return [one if one is droid.WristCameraCfg else with_depth(one) for one in WRIST_LEFT]
+    preset = getattr(camera_presets, VIEWS[views])
+    return [one if one is droid.WristCameraCfg else with_depth(one) for one in preset]
 
 
 @contextlib.contextmanager
@@ -330,10 +345,10 @@ def eager_sensors() -> Iterator[None]:
         factory.auto_discover_and_create_cfgs = stock
 
 
-def register(action_space: str, *, task: Any, task_dirs: Any) -> list[type]:
+def register(action_space: str, views: str, *, task: Any, task_dirs: Any) -> list[type]:
     """Registers the tasks through RoboLab's own registration for this action space, and returns
     the camera classes they were registered with."""
-    cameras = depth_cameras()
+    cameras = depth_cameras(views)
     if action_space == "joint":
         from robolab.registrations.droid.auto_env_registrations_jointpos import (
             auto_register_droid_envs,
@@ -422,7 +437,8 @@ def _evaluate(args: argparse.Namespace, launch: argparse.Namespace) -> None:
     planned = plan(args)
     bridge.say("plan", **planned)
     robolab.constants.ENABLE_SUBTASK_PROGRESS_CHECKING = launch.enable_subtask
-    rig = bridge.rig_of(register(args.action_space, task=launch.task, task_dirs=launch.task_dirs))
+    cameras = register(args.action_space, args.views, task=launch.task, task_dirs=launch.task_dirs)
+    rig = bridge.rig_of(cameras)
     far = bridge.FarEnd(
         engine=ENGINE,
         action_space=args.action_space,

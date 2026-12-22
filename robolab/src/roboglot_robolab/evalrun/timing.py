@@ -91,7 +91,10 @@ def decisions(
                 stood = min(stood, float(row["seated_s"]))
             decided = max(0.0, stood - pictures)
             pictures = 0.0
-            arrived = float(row["wall"])
+            # to the millisecond, as the runner writes the times of its waits. Where a clock ticks
+            # slowly, a move and the wait that follows it can be of one tick, and the rounding alone
+            # would have that wait begin before the move
+            arrived = round(float(row["wall"]), 3)
             # looked for in all the time the robot stood, or the first decision of a session that
             # was lost and resumed would be only what it thought since it sat down again
             waited = any(a < arrived and b > arrived - float(row["stood_s"]) for a, b in waits)

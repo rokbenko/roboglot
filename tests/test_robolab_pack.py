@@ -1,7 +1,7 @@
 """What `roboglot-robolab pack` makes of a run: whether it is one for the form, and what it tells.
 
 The runs here are written by hand (`Flown`): the ledger as a runner leaves it, RoboLab's rows and
-the far end's log. So each test has exactly the run it is about, and 1,200 episodes cost a second.
+the far end's log. So each test has exactly the run it is about, and 1,200 episodes cost seconds.
 That a real runner leaves such files is held by `test_robolab_evalrun.py`, which packs what it flew.
 """
 
@@ -9,21 +9,26 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 pytest.importorskip("roboglot_robolab")
 
-from roboglot_robolab.evalrun import engine, pack
-from roboglot_robolab.evalrun.experiment import Experiment, Refusal, draw
+import roboglot_robolab
+from roboglot_robolab import verbs
+from roboglot_robolab.evalrun import engine, far, pack
+from roboglot_robolab.evalrun.experiment import Experiment, Refusal, draw, text_hash
 from roboglot_robolab.evalrun.figures import wilson
+from roboglot_robolab.evalrun.pilot import ROBOT_TOOLS
 from roboglot_robolab.evalrun.rows import NAME
 
 LLM = "claude-opus-5-6"
-ROBOGLOT, ROBOLAB = "a" * 40, "b" * 40
+ROBOGLOT, ROBOLAB, CODE = "a" * 40, "b" * 40, "2" * 64
 TASKS = [f"Task{number:03}" for number in range(pack.TASKS)]
 """As many as the benchmark has, by names that are none of its own."""
 VERSIONS = {"robolab": ROBOLAB, "roboglot": ROBOGLOT, "isaaclab": "2.2.0", "isaacsim": "5.0.0.0"}
@@ -31,6 +36,9 @@ CAMERAS = [
     {"name": "over_shoulder_left_camera", "width": 1280, "height": 720},
     {"name": "wrist_cam", "width": 1280, "height": 720},
 ]
+THINKS_S, LOOKS_S = 12.0, 0.4
+"""How long the LLM of these runs takes to decide, and the simulator to give it its pictures."""
+TOLD = {"llms": [LLM], "compactions": 0, "largest_context": 40_000}
 
 
 def settings(**changes: Any) -> dict[str, Any]:
@@ -41,14 +49,14 @@ def settings(**changes: Any) -> dict[str, Any]:
         "claude_code": "2.1.354",
         "prompt_sha256": "0" * 64,
         "glotfile_sha256": "1" * 64,
-        "action_space": "abs_ik",
+        "action_space": "joint",
         "init_pose_noise": [],
         "seed": 0,
         "tasks": TASKS,
         "draw": None,
         "episodes": pack.RUNS,
         "practice": False,
-        "roboglot": {"version": "0.37.0", "commit": ROBOGLOT, "code_sha256": "2" * 64},
+        "roboglot": {"version": "0.37.0", "commit": ROBOGLOT, "code_sha256": CODE},
         "robolab": {"commit": ROBOLAB},
         "engine": {"command": ["python", "run.py"], "env": {}, "cwd": ""},
         "session": {
@@ -57,7 +65,7 @@ def settings(**changes: Any) -> dict[str, Any]:
             "billing": "subscription",
             "own_sign_in": False,
             "flags": ["--effort", "high"],
-            "environment": {},
+            "environment": {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "1000000"},
         },
         "session_minutes": 90.0,
     }
@@ -75,16 +83,19 @@ class Flown:
         *,
         named: str = "robolab",
         versions: Mapping[str, str] = VERSIONS,
+        cameras: Sequence[Mapping[str, Any]] = CAMERAS,
+        slots: int = 1,
         **changes: Any,
     ) -> None:
-        """`named` and `versions` are what its engines say of themselves."""
+        """`named`, `versions` and `cameras` are what its engines say of themselves."""
         self.experiment = Experiment.freeze(root, settings(**changes))
-        self.named, self.versions = named, dict(versions)
+        self.named, self.versions, self.cameras = named, dict(versions), list(cameras)
         self.now = 1_800_000_000.0
         self.lines: list[dict[str, Any]] = []
-        self.begun: set[str] = set()
+        self.rows: dict[str, list[str]] = {}
+        self.logs: dict[str, list[dict[str, Any]]] = {}
         self.say("experiment", id=self.experiment.id)
-        self.say("runner", pid=1, slots=1, max_sessions=2000)
+        self.say("runner", pid=1, slots=slots, max_sessions=2000)
 
     def say(self, event: str, **said: Any) -> None:
         self.now += 1.0
@@ -93,50 +104,108 @@ class Flown:
     def folder(self, task: str) -> Path:
         return self.experiment.root / "slots" / "0" / task
 
-    def fly(self, task: str, run: int, *, success: bool = False) -> None:
-        """One episode, from its session's start to its row."""
-        output = self.folder(task) / "output"
-        if task not in self.begun:
-            self.begun.add(task)
-            (output / f"{task}Env").mkdir(parents=True)
-            self.say("task", task=task, folder=f"slots/0/{task}")
-            self.say(
-                "engine_ready",
-                task=task,
-                start=1,
-                engine=self.named,
-                versions=self.versions,
-                cameras=CAMERAS,
-                step_s=1 / 15,
-            )
-        at = {"task": task, "run": run}
-        self.say("begin", **at, session=f"{task}-{run}", slot=0, start=1, episode=run + 1)
-        self.say("ended", **at, how="episode_over", why="", played=30, told={"llms": [LLM]})
-        env = f"{task}Env"
-        row = {"env_name": env, "run": run, "episode": run, "success": success, "episode_step": 30}
-        text = json.dumps(row)
-        with open(output / NAME, "a", encoding="utf-8", newline="\n") as f:
-            f.write(text + "\n")
-        found = hashlib.sha256(text.encode()).hexdigest()
-        self.say("closed", **at, success=success, steps=30, env_name=env, row=found)
+    def begin(self, task: str) -> None:
+        """Its engine's start."""
+        self.rows[task], self.logs[task] = [], []
+        self.say("task", task=task, folder=f"slots/0/{task}")
+        self.say(
+            "engine_ready",
+            task=task,
+            start=1,
+            engine=self.named,
+            versions=self.versions,
+            cameras=self.cameras,
+            step_s=1 / 15,
+        )
+
+    def fly(
+        self,
+        task: str,
+        run: int,
+        *,
+        success: bool | None = False,
+        how: str = "episode_over",
+        why: str = "",
+        moves: Sequence[Sequence[int]] = ((1, 14), (15,)),
+        grounded: Sequence[str] = (),
+        waits: Sequence[tuple[str, float]] = (),
+        row_lost: bool = False,
+        **told: Any,
+    ) -> None:
+        """One episode, from its session's start to its row. `moves` are the control steps of each
+        part of each, `grounded` why earlier sessions could not act, `waits` why and for how long
+        this one was broken off, and `told` what its record adds up to besides."""
+        if task not in self.rows:
+            self.begin(task)
+        at, env = {"task": task, "run": run}, f"{task}Env"
+        begin = {**at, "slot": 0, "start": 1, "episode": run + 1}
+        for number, reason in enumerate(grounded):
+            self.say("begin", **begin, session=f"{task}-{run}-{number}")
+            self.say("grounded", **at, why=reason)
+        self.say("begin", **begin, session=f"{task}-{run}")
+        for reason, seconds in waits:
+            self.say("wait", **at, why=reason, for_s=seconds)
+            self.now += seconds - 1
+            self.say("resume", **at)
+        self.logs[task] += played(moves, run + 1)
+        steps = sum(map(sum, moves))
+        self.say("ended", **at, how=how, why=why, played=steps, told={**TOLD, **told})
+        if row_lost:
+            self.say("row_lost", **at, why="it ended with exit code 1")
+        row = {"env_name": env, "run": run, "episode": run, "success": success}
+        text = json.dumps({**row, "episode_step": None if success is None else steps})
+        self.rows[task].append(text)
+        self.say(
+            "closed",
+            **at,
+            success=bool(success),
+            steps=steps,
+            env_name=env,
+            row=hashlib.sha256(text.encode()).hexdigest(),
+            **({"no_verdict": True} if success is None else {}),
+        )
 
     def land(self) -> Experiment:
-        """Flies whatever was not, and writes the ledger."""
+        """Flies whatever was not, and writes everything down."""
         flown = {(line["task"], line["run"]) for line in self.lines if line["event"] == "begin"}
         for key in self.experiment.keys:
             if key not in flown:
                 self.fly(*key)
-        text = "".join(json.dumps(line) + "\n" for line in self.lines)
-        with open(self.experiment.ledger, "w", encoding="utf-8", newline="\n") as f:
-            f.write(text)
+        for task, rows in self.rows.items():
+            (self.folder(task) / "output" / f"{task}Env").mkdir(parents=True)
+            write(self.folder(task) / "output" / NAME, rows)
+            write(self.folder(task) / "farend-1.jsonl", [json.dumps(r) for r in self.logs[task]])
+        write(self.experiment.ledger, [json.dumps(line) for line in self.lines])
         return self.experiment
 
 
+def played(moves: Sequence[Sequence[int]], episode: int) -> Iterator[dict[str, Any]]:
+    """The far end's log of an episode whose LLM looks before each of its moves, as
+    `farend/server.py` writes it."""
+    seated, by = 0.0, {"episode": episode, "who": "roboglot", "wall": 1_800_000_000.0}
+    for parts in moves:
+        yield {**by, "kind": "observe", "stood_s": 1.0, "seated_s": seated, "took_s": LOOKS_S}
+        stood = THINKS_S + LOOKS_S
+        for steps in parts:
+            seated += stood
+            yield {**by, "kind": "act", "stood_s": stood, "seated_s": seated, "played": steps}
+            stood = 0.01
+
+
+def write(path: Path, lines: Sequence[str]) -> None:
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.writelines(line + "\n" for line in lines)
+
+
+def stand_in(patch: pytest.MonkeyPatch) -> None:
+    """The names of `TASKS` are the benchmark's, and the code that packs is the code that flew."""
+    patch.setattr(pack, "TASKS_SHA256", pack.names_hash(TASKS))
+    patch.setattr(pack, "Code", lambda: SimpleNamespace(hash=lambda: CODE))
+
+
 @pytest.fixture(autouse=True)
-def the_benchmark_is_ours(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """The names of `TASKS` stand in for the benchmark's."""
-    monkeypatch.setattr(pack, "TASKS_SHA256", pack.names_hash(TASKS))
-    yield
+def the_benchmark_is_ours(monkeypatch: pytest.MonkeyPatch) -> None:
+    stand_in(monkeypatch)
 
 
 # ── is it one for the form ────────────────────────────────────────────────────────────────────
@@ -146,7 +215,7 @@ def the_benchmark_is_ours(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     "changes",
     [
         {},
-        {"action_space": "joint", "session": {"billing": "api"}},
+        {"action_space": "abs_ik", "session": {"billing": "api"}},
         # flown in an order that a seed decided, and more often than it had to be
         {"tasks": TASKS[::-1], "draw": {"seed": 7, "skip": 0, "of": 120}, "episodes": 20},
         {"robolab": {"commit": "b" * 8}, "session_minutes": 30.0},
@@ -331,3 +400,505 @@ def test_practice_is_packed_and_says_what_it_is(tmp_path: Path) -> None:
         assert json.loads((tmp_path / "out" / name).read_text("utf-8"))["not_to_be_sent"] == why
     form = (tmp_path / "out" / "form.md").read_text("utf-8")
     assert all(f"- {line}\n" in form for line in why)
+
+
+# ── the form ──────────────────────────────────────────────────────────────────────────────────
+
+IDS = [name for _section, asked in pack.QUESTIONS for name, _title in asked]
+
+
+@pytest.fixture(scope="module")
+def scored(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
+    """The scored run, whole and packed: `told` is what `pack` answered, `out` where it wrote. A
+    few of its 1,200 episodes went another way than the rest."""
+    flown = Flown(tmp_path_factory.mktemp("scored") / "run", slots=3)
+    for number, task in enumerate(TASKS):
+        for run in range(number % 10):
+            flown.fly(task, run, success=True)
+    flown.fly(TASKS[0], 0, moves=((1, 2, 1), (200,)), compactions=2, largest_context=967_000)
+    flown.fly(TASKS[10], 0, waits=[("rate_limit: over", 60.0), ("connection: lost", 30.0)])
+    flown.fly(TASKS[20], 0, waits=[("the session fell silent", 30.0)], compactions=1)
+    out = tmp_path_factory.mktemp("packed") / "out"
+    with pytest.MonkeyPatch.context() as patch:
+        stand_in(patch)
+        experiment = flown.land()
+        told = pack.pack(experiment, out, {})
+    form = (out / "form.md").read_text("utf-8")
+    return SimpleNamespace(experiment=experiment, out=out, told=told, form=form)
+
+
+def answers_of(tmp_path: Path, flown: Flown | None = None, **changes: Any) -> dict[str, Any]:
+    """The form's answers for a run of one episode, or for `flown`."""
+    flown = flown or Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1, **changes)
+    answers: dict[str, Any] = pack.pack(flown.land(), tmp_path / "out", {})["answers"]
+    return answers
+
+
+def test_no_question_of_the_form_is_passed_over(scored: SimpleNamespace) -> None:
+    """The table was held to the form's own `questionnaire.json` by a script, on 22 December 2026:
+    50 questions, 40 of which have to be answered."""
+    assert len(IDS) == len(set(IDS)) == 50
+    answers = scored.told["answers"]
+    assert list(answers) == IDS
+    assert all(answers.values())
+    assert json.loads((scored.out / "form.json").read_text("utf-8"))["answers"] == answers
+    # and to read: every one of them under its title, in the same order
+    titles = [
+        f"### {title} (`{name}`)" for _section, asked in pack.QUESTIONS for name, title in asked
+    ]
+    assert re.findall(r"^### .*$", scored.form, re.MULTILINE) == titles
+    for said in answers.values():
+        assert all(line in scored.form for line in ([said] if isinstance(said, str) else said))
+
+
+def test_what_only_a_person_can_say_is_marked_with_who_that_is(scored: SimpleNamespace) -> None:
+    left = scored.told["left_to_fill_in"]
+    assert {name: said[0].partition(":")[0] for name, said in left.items()} == {
+        "institution": "the submitter",
+        "institution_website": "the submitter",
+        "contact_names": "the submitter",
+        "contact_email": "the submitter",
+        "name": "the submitter",
+        "open_source": "the submitter",
+        "results_link": "whoever uploads output/",
+        "sim_gpu": "whoever ran the simulator",
+        "timing_notes": "whoever ran the simulator",
+        "share_links": "the submitter",
+        "attestation": "the submitter",
+        "data_license": "the submitter",
+        "notes": "the submitter",
+    }
+    for name, said in left.items():
+        assert f"(`{name}`), by {said[0]}\n" in scored.form
+    # one that stands inside an answer is taken out of it whole, and nothing after it
+    assert left["timing_notes"] == [
+        "whoever ran the simulator: where that computer stood, and whether its simulators shared "
+        "one GPU"
+    ]
+    # what is best left empty says so, and nothing the form requires does
+    empty = [name for name, said in scored.told["answers"].items() if "LEAVE EMPTY" in said]
+    assert empty == ["model_link", "model_access_private", "citation"]
+
+
+def test_what_the_command_was_told_is_no_longer_asked_for(tmp_path: Path) -> None:
+    experiment = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1).land()
+    said = {"results_link": "https://example.com/r", "sim_gpu": "a GPU", "isaac_version": "ours"}
+    told = pack.pack(experiment, tmp_path / "out", said)
+    assert {name: told["answers"][name] for name in said} == said
+    assert not set(said) & set(told["left_to_fill_in"])
+
+
+def test_the_answers_come_from_what_was_frozen_and_flown(scored: SimpleNamespace) -> None:
+    answers = scored.told["answers"]
+    assert {
+        name: answers[name]
+        for name in ("control_rate", "robolab_sha", "isaac_version", "action_target", "code_link")
+    } == {
+        "control_rate": "15 Hz",
+        "robolab_sha": ROBOLAB,
+        "isaac_version": "IsaacLab 2.2 / IsaacSim 5.0",
+        "action_target": "Joint positions",
+        "code_link": f"https://github.com/rokbenko/roboglot/tree/{ROBOGLOT}",
+    }
+    assert answers["cameras"] == [
+        "Exterior camera left (RGB)",
+        "Wrist camera (RGB)",
+        "Depth from any camera (name it)",
+        "Other: depth of over_shoulder_left_camera and wrist_cam",
+    ]
+    assert answers["lm_model"] == (
+        "Anthropic's Claude Opus 5.6 (claude-opus-5-6) at effort high, hosted by Anthropic and "
+        "reached through Claude Code, signed in with a Claude subscription"
+    )
+    assert "Claude Code 2.1.354, headless" in answers["lm_harness_name"]
+    assert "Roboglot 0.37.0, over MCP" in answers["lm_harness_name"]
+    assert "Up to three simulators ran at a time." in answers["timing_notes"]
+
+
+def test_how_the_llm_was_paid_for_and_named_is_told_as_it_was(tmp_path: Path) -> None:
+    changes = {"llm": "claude-haiku-4-5-20251001", "session": {"billing": "api"}}
+    flown = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1, **changes)
+    flown.fly(TASKS[0], 0, llms=["claude-haiku-4-5-20251001"])
+    said = answers_of(tmp_path, flown)["lm_model"]
+    assert said.startswith("Anthropic's Claude Haiku 4.5 (claude-haiku-4-5-20251001) at effort")
+    assert said.endswith("through Claude Code, by a key of the Claude API")
+
+
+@pytest.mark.parametrize(
+    ("space", "target", "words", "never"),
+    [
+        (
+            "joint",
+            "Joint positions",
+            "our own inverse kinematics turns it into joint positions, and RoboLab's stock joint "
+            "position control follows those",
+            "AbsIK",
+        ),
+        (
+            "abs_ik",
+            "End-effector pose",
+            "RoboLab's stock differential inverse kinematics follows it",
+            "our own inverse kinematics turns it",
+        ),
+    ],
+)
+def test_the_way_of_control_is_the_one_that_was_flown(
+    tmp_path: Path, space: str, target: str, words: str, never: str
+) -> None:
+    answers = answers_of(tmp_path, action_space=space)
+    assert answers["action_target"] == target
+    assert words in answers["lm_action_gen_name"]
+    assert ("so their names end in `AbsIK`" in answers["obs_changes"]) == (space == "abs_ik")
+    assert never not in answers["lm_action_gen_name"] + answers["obs_changes"]
+    for told in ("There is no planner", "nothing avoids an obstacle", "Nothing retries"):
+        assert told in answers["lm_action_gen_name"]
+    # the one way that no LLM chose is told wherever the straight ones are
+    for name in ("lm_action_gen_name", "whats_new"):
+        assert "every joint turns back to where it began" in answers[name]
+
+
+def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> None:
+    """The contract is what the pilot is allowed, so the verbs that are told are those it names."""
+    contract = Path(roboglot_robolab.__file__).parent / "tasks" / "tabletop.glot"
+    [allowed] = re.findall(r"^  allow: \[(.*)\]$", contract.read_text("utf-8"), re.MULTILINE)
+    assert len(allowed.split(", ")) == 9
+    said = scored.told["answers"]["whats_new"]
+    for words in (
+        "it has nine verbs on RoboLab's arm",
+        "or up to six in a row",
+        "up to twelve at a time",
+        "within 5 mm and 3 degrees where the arm stops",
+        "within 2 cm and 10 degrees at a waypoint it only passes",
+    ):
+        assert words in said
+    said = scored.told["answers"]["lm_action_gen_name"]
+    assert "until the fingers have stopped, 2 s at most" in said
+
+
+def test_a_move_is_what_one_decision_brings_about() -> None:
+    log = [
+        {"kind": "begin", "episode": 1},
+        {"kind": "observe", "episode": 1, "who": "roboglot", "stood_s": 5.0, "took_s": 3.0},
+        *played([[1, 2, 2], [7]], 1),
+        # the pictures' own time is no thinking, so this goes on with the move before it
+        {"kind": "observe", "episode": 1, "who": "roboglot", "stood_s": 0.1, "took_s": 6.0},
+        {"kind": "act", "episode": 1, "who": "roboglot", "stood_s": 6.4, "played": 3},
+        # sent as the episode was over, and never played
+        {"kind": "act", "episode": 1, "who": "roboglot", "stood_s": 9.0, "played": 0},
+        # neither the runner nor the keeper is the pilot
+        {"kind": "act", "episode": 1, "who": far.WHO, "stood_s": 9.0, "played": 50},
+        {"kind": "act", "episode": 1, "who": "keeper", "stood_s": 9.0, "played": 50},
+        *played([[4]], 2),
+    ]
+    assert pack.moves(log, 1) == [5, 10]
+    assert pack.moves(log, 2) == [4]
+    assert pack.moves(log, 3) == []
+
+
+def test_the_action_horizon_is_counted_in_the_far_ends_log(
+    scored: SimpleNamespace, tmp_path: Path
+) -> None:
+    assert scored.told["numbers"]["moves"] == {
+        "count": 2400,
+        "median_steps": 15,
+        "fewest_steps": 4,
+        "most_steps": 200,
+    }
+    assert scored.told["answers"]["action_horizon"] == (
+        "Varies, since the LLM chooses every move: a median of 15 actions a call, from 4 to 200"
+    )
+    flown = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1)
+    flown.fly(TASKS[0], 0, moves=())
+    assert answers_of(tmp_path, flown)["action_horizon"].startswith("TO FILL IN by whoever ran")
+
+
+def test_what_happens_to_a_full_context_and_a_broken_session_is_counted(
+    scored: SimpleNamespace, tmp_path: Path
+) -> None:
+    said = scored.told["answers"]["lm_context"]
+    assert (
+        "once its context nears 1,000,000 tokens, or the LLM's own limit where that is less. That "
+        "happened in 2 of 1200 sessions, and the fullest held 967,000 tokens."
+    ) in said
+    assert (
+        'the words "Continue from where you left off.", while the simulator stood still. That '
+        "happened in 2 of 1200 sessions."
+    ) in said
+    assert "a new session, an empty working folder and a new configuration folder" in said
+    for part in ("Observation history", "Text history", "Feedback", "External memory", "Limits"):
+        assert f"\n\n{part}: " in said
+
+    # a session whose record adds up to nothing was not counted, which is not the same as never
+    flown = Flown(
+        tmp_path / "run",
+        tasks=TASKS[:1],
+        episodes=2,
+        session={"environment": {}, "own_sign_in": True},
+    )
+    flown.fly(TASKS[0], 0)
+    flown.lines[-2]["told"] = {}
+    said = answers_of(tmp_path, flown)["lm_context"]
+    assert "once its context nears a limit that is Claude Code's own." in said
+    assert "in 0 of 1 session, and the fullest held 40,000 tokens. It was not counted in 1" in said
+    assert "a new configuration folder" not in said
+
+
+@pytest.mark.parametrize(
+    ("lab", "sim", "said"),
+    [
+        ("2.3.2.post1", "5.1.0.0", "IsaacLab 2.3 / IsaacSim 5.1"),
+        ("2.2.0", "5.1.0.0", "Other: IsaacLab 2.2.0 / IsaacSim 5.1.0.0"),
+        ("unknown", "5.1.0.0", "TO FILL IN by whoever ran the simulator"),
+    ],
+)
+def test_the_simulators_versions_are_the_engines_word(
+    tmp_path: Path, lab: str, sim: str, said: str
+) -> None:
+    versions = {**VERSIONS, "isaaclab": lab, "isaacsim": sim}
+    flown = Flown(tmp_path / "run", versions=versions, tasks=TASKS[:1], episodes=1)
+    assert answers_of(tmp_path, flown)["isaac_version"].startswith(said)
+
+
+def test_cameras_are_named_as_the_form_names_them(tmp_path: Path) -> None:
+    names = ("wrist_cam", "over_shoulder_right_camera", "one_of_ours")
+    cameras = [{"name": name, "width": 64, "height": 48} for name in names]
+    flown = Flown(tmp_path / "run", cameras=cameras, tasks=TASKS[:1], episodes=1)
+    answers = answers_of(tmp_path, flown)
+    assert answers["cameras"] == [
+        "Wrist camera (RGB)",
+        "Exterior camera right (RGB)",
+        "Other: one_of_ours (RGB)",
+        "Depth from any camera (name it)",
+        "Other: depth of wrist_cam, over_shoulder_right_camera and one_of_ours",
+    ]
+    assert "it looks through three RGB-D cameras" in answers["description"]
+    assert "one_of_ours at 64x48" in answers["lm_context"]
+
+
+@pytest.mark.parametrize(
+    ("noise", "words"),
+    [
+        ([], "Tasks, scenes, initial poses, lighting, physics, success checks and time limits"),
+        ([0.1, 30.0], "Initial poses were randomized, by RoboLab's own --init-pose-noise 0.1 30."),
+    ],
+)
+def test_layouts_that_were_moved_are_no_unmodified_poses(
+    tmp_path: Path, noise: list[float], words: str
+) -> None:
+    said = answers_of(tmp_path, init_pose_noise=noise)["obs_changes"]
+    assert words in said
+    assert ("scenes, initial poses, lighting" in said) == (not noise)
+    assert f"`bridge/robolab/run.py` of Roboglot at {ROBOGLOT}" in said
+
+
+def test_code_that_no_commit_has_gets_no_link(tmp_path: Path) -> None:
+    changes = {"roboglot": {"commit": f"{ROBOGLOT}+changes"}}
+    experiment = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1, **changes).land()
+    told = pack.pack(experiment, tmp_path / "out", {}, rehearsal=True)
+    assert told["left_to_fill_in"]["code_link"] == [
+        "the submitter: a link to what was flown, which is at no commit that is known"
+    ]
+
+
+def test_nothing_is_attested_to_by_a_program(scored: SimpleNamespace) -> None:
+    boxes = scored.told["boxes"]
+    assert [one["box"] for one in boxes] == list(pack.BOXES)
+    assert len(boxes) == 8
+    for one in boxes:
+        assert f"- [ ] {one['box']}\n  {one['what_there_is']}\n" in scored.form
+    assert "- [x]" not in scored.form
+    said = " ".join(one["what_there_is"] for one in boxes)
+    assert "1200 episodes of 1200 are in" in said
+    assert "the default layouts, 10 runs of each of 120 tasks" in said
+
+
+# ── the disclosures ───────────────────────────────────────────────────────────────────────────
+
+
+def told_of(told: Mapping[str, Any], lead: str) -> str:
+    """The one disclosure that begins so."""
+    [said] = [one for one in told["disclosures"] if one.startswith(lead)]
+    return str(said)
+
+
+def test_what_a_reader_has_to_be_told_is_told_of_the_scored_run(scored: SimpleNamespace) -> None:
+    told = scored.told
+    assert told["disclosures"][0] == (
+        "Nothing is left out, and nothing was flown twice: 1200 episodes, 10 runs of each of 120 "
+        "tasks."
+    )
+    # what happened to no episode is said as well
+    assert told_of(told, "How the episodes ended.").endswith(
+        "In 1200 of 1200 episodes it did so while the session still ran. Whichever ended first, an "
+        "episode counts as RoboLab's row says."
+    )
+    assert "90 minutes" in told_of(told, "Time.") and "0 of 1200 sessions" in told_of(told, "Time.")
+    assert "every row is of the run that the LLM flew" in told_of(told, "Second starts.")
+    assert told_of(told, "Verdicts.") == "Verdicts. Every row has one."
+    assert told_of(told, "Sessions that could not act.").endswith("There was none.")
+    assert "No layout was moved." in told_of(told, "The simulator is robolab ")
+    assert "name no other" in told_of(told, "Other LLMs.")
+    said = told_of(told, "Broken sessions.")
+    assert "That happened in 2 of 1200 sessions." in said
+    assert "The reasons: once rate_limit; once connection; once the session fell silent." in said
+    assert told_of(told, "Full sessions.").endswith("the fullest held 967,000 tokens.")
+    for one in told["disclosures"]:
+        assert f"- {one}\n" in scored.form
+
+
+def test_one_episode_is_told_as_one(tmp_path: Path) -> None:
+    experiment = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1).land()
+    told = pack.pack(experiment, tmp_path / "out", {})
+    assert told["disclosures"][0] == (
+        "Nothing is left out, and nothing was flown twice: 1 episode, 1 run of 1 task."
+    )
+    assert "In 1 of 1 episode " in told_of(told, "How the episodes ended.")
+
+
+def test_what_went_wrong_is_told_in_sentences(tmp_path: Path) -> None:
+    [task] = TASKS[:1]
+    flown = Flown(tmp_path / "run", tasks=[task], episodes=7)
+    flown.fly(task, 0, how="pilot_done")
+    flown.fly(task, 1, how="out_of_time", why="it had 90 minutes")
+    flown.fly(task, 2, how="engine_died", why="it ended with exit code 1", row_lost=True)
+    flown.fly(task, 3, row_lost=True)
+    flown.fly(task, 4, success=None)
+    flown.fly(task, 5, grounded=["the robot's server did not come up", "exit code 1: no space."])
+    flown.fly(
+        task,
+        6,
+        grounded=["the robot's server did not come up"],
+        waits=[("rate_limit: over", 60.0), ("rate_limit: over again", 60.0)],
+        limit_waits=[[1.0, 2.0]],
+        by_llm={LLM: {}, f"{LLM}-20261001": {}, "claude-haiku-4-5-20251001": {}},
+    )
+    told = pack.pack(flown.land(), tmp_path / "out", {})
+    said = told_of(told, "How the episodes ended.")
+    assert "In 4 of 7 episodes it did so while the session still ran. " in said
+    for one in (
+        "Once the pilot ended its session with the episode still running.",
+        "Once the session passed its limit of wall time.",
+        "Once the simulator ended or hung with it in the air.",
+    ):
+        assert one in said
+    assert "1 of 7 sessions met that limit" in told_of(told, "Time.")
+    assert (
+        "1 episode of these had ended when the simulator failed, before it wrote the row, and "
+        "1 episode had been cut off in the air."
+    ) in told_of(told, "Second starts.")
+    assert "1 row with no verdict, as RoboLab wrote them (`success: null`): Task000 run 4." in (
+        told_of(told, "Verdicts.")
+    )
+    assert (
+        "3 sessions, each before any step was played, so the next session flew the episode. The "
+        "reasons: 2 times the robot's server did not come up; once exit code 1: no space."
+    ) in told_of(told, "Sessions that could not act.")
+    said = told_of(told, "Broken sessions.")
+    assert (
+        "in 1 of 7 sessions. The reasons: 2 times rate_limit. Claude Code waited for a usage limit "
+        "by itself in 1 of 7 sessions, and nothing is said to the LLM then."
+    ) in said
+    assert told_of(told, "Other LLMs.").endswith(": claude-haiku-4-5-20251001 in 1 session.")
+    # what no other question of the form has room for is in the notes that are sent
+    for lead in ("How the episodes ended.", "Time.", "Second starts.", "Verdicts."):
+        assert told_of(told, lead) in told["answers"]["notes"]
+
+
+def test_a_long_list_is_cut_and_says_so(tmp_path: Path) -> None:
+    flown = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=25)
+    for run in range(25):
+        flown.fly(TASKS[0], run, success=None, grounded=[f"reason {run} " + "and so on " * 90])
+    told = pack.pack(flown.land(), tmp_path / "out", {})
+    assert "Task000 run 19; and 5 more, which episodes.jsonl has." in told_of(told, "Verdicts.")
+    said = told_of(told, "Sessions that could not act.")
+    assert said.count("once reason") == 20 and said.count(" ...") == 20 and len(said) < 5000
+
+
+def test_the_tools_are_told_with_what_they_do_by_themselves(scored: SimpleNamespace) -> None:
+    said = told_of(scored.told, "Its tools.")
+    assert "The LLM has the nine tools of Roboglot's MCP server and no other: " in said
+    assert "it has the arm's nine verbs. " in said
+    for name in (*ROBOT_TOOLS, *verbs.robolab_verbs(), "stop"):
+        assert f"`{name}`" in said
+    assert "`observe`, `locate`, `zoom` and `report_state` look, and cost no simulated time" in said
+    said = told_of(scored.told, "What the tools do by themselves.")
+    for words in (
+        "Nothing moves before the LLM has given a verdict on the task.",
+        "is refused before the start, with the reason",
+        "No verb picks a target, corrects one or tries anything twice.",
+        "every joint turns back to where it began",
+        "Once a session has ended, the arm is held to what it was told last",
+    ):
+        assert words in said
+
+
+def test_the_practice_that_is_told_is_the_protocols(scored: SimpleNamespace) -> None:
+    """The page is what the authors hold themselves to, so nothing else may be told of it."""
+    page = Path(__file__).parents[1].joinpath(pack.PROTOCOL).read_text("utf-8")
+    seed, _, sizes = pack.GROUPS.partition(":")
+    first, second, third = map(int, sizes.split(","))
+    assert first + second + third == pack.TASKS
+    for group, count, skip in (
+        ("Practice", first, ""),
+        ("Check", second, f" --task-draw-skip {first}"),
+        ("Rest", third, f" --task-draw-skip {first + second}"),
+    ):
+        flags = f"--task-shuffle-seed {seed} --task-draw {count}{skip}"
+        assert re.search(rf"^\| {group} \| {count} \| `{flags}` \|", page, re.MULTILINE)
+    for words in ("`--init-pose-noise 0.1`", "read the public files", "read what other entries"):
+        assert words in page
+    notes, disclosed = scored.told["answers"]["notes"], scored.told["disclosures"]
+    for one in (pack.PRACTICE, pack.READ):
+        assert one in notes and one in disclosed
+    for words in (
+        f"The seed {seed} draws 40 of the 120 tasks to practise on, 24 for one check",
+        "56 that no pilot of ours flies before the scored run",
+        "the 40 are among the 120 that are scored",
+        "`--init-pose-noise 0.1`",
+    ):
+        assert words in pack.PRACTICE
+    assert "what other entries published, the records of their episodes" in pack.READ
+    # no program can know that it went so
+    assert scored.told["left_to_fill_in"]["notes"] == [
+        "the submitter: that it went so, by that log, or what went otherwise"
+    ]
+
+
+def test_a_session_that_signs_in_as_the_computer_does_is_not_told_as_new(tmp_path: Path) -> None:
+    changes = {"session": {"own_sign_in": True}}
+    experiment = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1, **changes).land()
+    told = pack.pack(experiment, tmp_path / "out", {})
+    said = told_of(told, "Each episode has a Claude Code session of its own")
+    assert "signed in as Claude Code is on that computer" in said
+    assert "new configuration folder" not in said
+
+
+def test_the_prompt_and_the_contract_are_in_the_folder(tmp_path: Path) -> None:
+    prompt, contract = "Fly it.\n", "glot: 1\n"
+    changes = {"prompt_sha256": text_hash(prompt), "glotfile_sha256": text_hash(contract)}
+    experiment = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1, **changes).land()
+    experiment.keep(prompt, contract)
+    out = tmp_path / "out"
+    said = told_of(pack.pack(experiment, out, {}), "One system for every task: ")
+    assert said.endswith("In this folder: pilot.md and contract.glot.")
+    assert (out / "pilot.md").read_text("utf-8") == prompt
+    assert (out / "contract.glot").read_text("utf-8") == contract
+    listed = json.loads((out / "manifest.json").read_text("utf-8"))["files"]
+    assert {"pilot.md", "contract.glot"} < {file["path"] for file in listed}
+
+    write(experiment.prompt, ["Fly it well."])
+    with pytest.raises(Refusal, match=r"pilot\.md is not the text whose hash was frozen"):
+        pack.pack(experiment, tmp_path / "again", {})
+
+
+def test_answers_that_are_read_from_other_code_than_flew_are_not_for_the_form(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    experiment = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1).land()
+    known = pack.check(experiment).practice
+    monkeypatch.setattr(pack, "Code", lambda: SimpleNamespace(hash=lambda: "3" * 64))
+    assert pack.check(experiment).practice == [
+        *known,
+        "the code it is packed with is not the code that flew, and the answers on the harness are "
+        f"read from it: pack it from a checkout of {ROBOGLOT}",
+    ]

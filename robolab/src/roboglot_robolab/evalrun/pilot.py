@@ -64,8 +64,11 @@ the summary: as full as the LLM's own window lets it, which takes no more than t
 it is a number Anthropic tunes, 400,000 when Claude Code's pages were read on 21 December 2026, so
 it could change within an experiment, and a summary takes every picture from the pilot in the middle
 of its work. The first real sessions grew by 3,300 to 3,900 tokens an answer (22 December 2026). So
-400,000 come after some 100 answers, and this after some 250. How often it happens all the same is
-counted (`stream.Record.totals`)."""
+400,000 come after some 100 answers, and this after some 250.
+
+Long before either it may take the oldest pictures out, where a request would hold too many bytes of
+them, and its pages name no setting for that. How often each happens is counted
+(`stream.Record.totals`)."""
 
 SETTINGS: tuple[tuple[str, str, str], ...] = (
     ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1", "no CLAUDE.md of anybody's is read"),

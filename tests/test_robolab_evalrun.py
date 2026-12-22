@@ -374,7 +374,9 @@ def test_a_picture_is_kept_as_what_it_was(tmp_path: Path) -> None:
     }
     assert "seen" in kept
     # the answer is in the event twice, and the pilot was given one picture
-    assert record.totals()["pictures"] == 1
+    said = record.totals()
+    assert (said["pictures"], said["picture_bytes"]) == (1, len(data))
+    assert Record.reread(record.path, "s").totals() == said
     assert (tmp_path / "pictures" / f"{sha}.png").read_bytes() == data
 
 
@@ -498,6 +500,36 @@ def test_what_a_session_came_to(tmp_path: Path) -> None:
     assert Record.reread(record.path, "s").totals() == whole
     record.forget()
     assert (record.totals()["largest_context"], record.totals()["compactions"]) == (0, 0)
+
+
+def test_a_context_that_was_cut_is_told_from_one_that_was_summed_up(tmp_path: Path) -> None:
+    """No event says that Claude Code took the oldest pictures out of a request. The next answer has
+    less to read, and that shows."""
+    record = Record(tmp_path / "stream.jsonl")
+    events = Events("s", LLM)
+
+    def reads(tokens: int, **changes: Any) -> None:
+        event = events.calls("robot_observe", {})
+        event["message"]["usage"] = {"input_tokens": 0, "cache_read_input_tokens": tokens}
+        event["message"].update(changes)
+        for _ in range(2):  # an answer of two blocks is two events, and they repeat its usage
+            record.feed(event_line(event))
+
+    for tokens in (5_000, 9_000, 7_000, 11_000):
+        reads(tokens)
+    assert (record.totals()["context_cuts"], record.totals()["compactions"]) == (1, 0)
+    record.feed(event_line(events.compacted()))
+    reads(2_000)
+    reads(0, model="<synthetic>")  # a notice of Claude Code's own
+    record.feed(event_line(events.failed("overloaded", "529")))
+    reads(6_000)
+    said = record.totals()
+    assert (said["context_cuts"], said["compactions"], said["turns"]) == (1, 1, 6)
+    reads(5_999)
+    said = record.totals()
+    assert (said["context_cuts"], said["largest_context"]) == (2, 11_000)
+    record.close()
+    assert Record.reread(record.path, "s").totals() == said
 
 
 def test_why_a_session_ended(tmp_path: Path) -> None:
@@ -862,6 +894,19 @@ def test_a_first_decision_that_was_broken_off_is_not_timed_by_its_second_half() 
     assert found.later == pytest.approx([30.0])
 
 
+def test_a_wait_of_the_same_tick_as_a_move_is_in_the_next_decision() -> None:
+    """Windows' clock stood still for 16 ms under Python 3.12, so a quick move and the wait after it
+    were written with one time, and the wait's was rounded."""
+    log = [
+        {"kind": "begin", "episode": 1, "wall": 0.0},
+        log_row("act", 35.0004, 9.0, seated_s=9.0),
+        log_row("act", 36.0, 0.9),
+        log_row("act", 40.0, 3.0),
+    ]
+    found = timing.decisions(log, 1, [(round(35.0004, 3), 35.4)])
+    assert (found.first, found.later, found.left_out) == (9.0, [3.0], 1)
+
+
 def test_the_form_is_told_the_percentiles_of_the_episodes_means(
     sims: Callable[..., Sim],
 ) -> None:
@@ -888,7 +933,14 @@ def test_status_says_what_is_done_and_what_it_took(sims: Callable[..., Sim]) -> 
     sim = sims(
         tasks=["A", "B"],
         plans=[
-            [None, ({"seven_day": 0.20}, False), "act", ({"seven_day": 0.22}, False), "win"],
+            [
+                None,
+                ({"seven_day": 0.20}, False),
+                "act",
+                "less",
+                ({"seven_day": 0.22}, False),
+                "win",
+            ],
             [None, ({"seven_day": 0.22}, False), "act", "full", ({"seven_day": 0.26}, False)],
         ],
     )
@@ -914,8 +966,17 @@ def test_status_says_what_is_done_and_what_it_took(sims: Callable[..., Sim]) -> 
     text = "\n".join(statuses.table(said))
     assert "1 of 2, 50.0% (Wilson 95%: 9.5% to 90.5%)" in text
     assert "3.00 points an episode" in text
-    assert said["context"] == {"sessions": 2, "largest": 1210, "compacted": {"A run 1": 1}}
+    assert said["context"] == {
+        "sessions": 2,
+        "largest": 1210,
+        "compacted": {"A run 1": 1},
+        "pictures": 0.5,
+        "most_picture_bytes": 31_250_000,
+        "cut": {"A run 0": 1},
+    }
     assert "1 of 2 sessions summed up by Claude Code on its way: A run 1 (1x)" in text
+    assert "pictures     0.5 an episode, 31.2 MB at the most, and 1 of 2 sessions went on" in text
+    assert "with less to read, as where Claude Code takes the oldest pictures out: A run 0" in text
     assert "--max-sessions 2 have been started" in text
     assert "1 task has not begun" in text
 
@@ -1166,7 +1227,7 @@ class SimEngine:
 
 class SimSession:
     """A session whose steps are words: `act`, `win`, `think`, `full`, which has its context
-    summed up, `talk` and `silent` for ever,
+    summed up, `less`, which has something taken out of it, `talk` and `silent` for ever,
     `limit`, `outage`, `error`, `odd error`, which names no cause, `crash`, `cut N`, which is an
     outage with a move in the air for N more looks that ends the episode, and an end by itself after
     the last."""
@@ -1238,6 +1299,12 @@ class SimSession:
             self.feed(self.events.thinking())
         elif what == "full":
             self.feed(self.events.compacted())
+        elif what == "less":  # one large picture more, and the oldest are taken out for it
+            look = self.events.calls("robot_observe", {})
+            look["message"]["usage"]["cache_read_input_tokens"] = 500
+            self.feed(look)
+            large = {"sha256": "", "bytes": 31_250_000, "width": 1280, "height": 720}
+            self.feed(self.events.answered(look, [{"type": "text", "text": "", "source": large}]))
         elif what == "silent":
             self.plan.insert(0, "silent")
         elif isinstance(what, tuple):
@@ -2977,6 +3044,42 @@ def test_a_row_without_a_verdict_stops_nothing_and_is_named_everywhere(
     assert json.loads((out / "output" / "results.json").read_text("utf-8"))["failure"] == ["AEnv_0"]
     form = (out / "form.md").read_text("utf-8")
     assert "1 row with no verdict, as RoboLab wrote them (`success: null`): A run 0" in form
+
+
+def test_the_terminal_says_what_was_packed_and_that_practice_is_not_to_be_sent(
+    sims: Callable[..., Sim],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """What is packed without `--rehearsal` can be practice all the same."""
+    tasks = ["A", "B", "C"]
+    sim = sims(tasks=tasks, episodes=1, plans=[[None, "win"], [None, "act"]], practice=True)
+    assert sim.fly() == DONE
+    root, out = str(sim.experiment.root), tmp_path / "out"
+    assert cli.main(["pack", root, str(out), "--groups", "7:2"]) == REFUSED
+    assert "each of its tasks has to be in one of them" in capsys.readouterr().err
+    assert not out.exists()
+
+    assert cli.main(["pack", root, str(out), "--groups", "7:2,1"]) == DONE
+    said = capsys.readouterr().out.splitlines()
+    first = experiments.draw(tasks, 7, 2)
+    assert said[:3] == [
+        "1 of 3 episodes succeeded",
+        f"tasks 1 to 2: {first.count('A')} of 2",
+        f"tasks 3 to 3: {1 - first.count('A')} of 1",
+    ]
+    assert len(said) == 4
+    assert said[3].startswith(f"packed into {out}, and it is not to be sent: ")
+    assert "it flies 3 tasks, and the benchmark has 120; " in said[3]
+    assert said[3].endswith("it was called practice as it began, by --practice")
+
+    monkeypatch.setattr(pack, "_practice", lambda *_: [])  # as if it were an entry
+    assert cli.main(["pack", root, str(tmp_path / "entry")]) == DONE
+    assert capsys.readouterr().out.splitlines() == [
+        "1 of 3 episodes succeeded",
+        f"packed into {tmp_path / 'entry'}: read form.md there before anything is sent",
+    ]
 
 
 def test_an_experiment_that_may_not_be_sent(sims: Callable[..., Sim]) -> None:

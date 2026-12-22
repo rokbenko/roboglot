@@ -42,7 +42,7 @@ from roboglot import __version__
 from roboglot.adapters.base import RestResult, adapter_name, backend_name, go_to_rest_if_any
 from roboglot.adapters.manifest import RobotManifest, apply_datasheet_override
 from roboglot.agent.prompts import body_summary, play_joints, play_paragraphs, play_voice
-from roboglot.agent.transcript import png_bytes
+from roboglot.agent.transcript import jpeg_bytes, png_bytes
 from roboglot.glotfile.narrow import narrow_policy_verb
 from roboglot.glotfile.parser import GlotParseError, load_glot, resolve_glot_path
 from roboglot.glotfile.schema import Budgets, GlotFile, GlotFrontmatter
@@ -85,6 +85,7 @@ from roboglot.transport.base import (
     RobotTransport,
     TransportError,
     camera_names_of,
+    picture_format_of,
 )
 from roboglot.verbs.core import WentOut, stop_fate, stop_word
 from roboglot.verbs.places import view_record
@@ -1084,14 +1085,16 @@ class RobotSession:
             result = await self._call("robot_observe", {}, lambda: self._run("observe", {}))
         finally:
             _OBSERVED.reset(mine)
-        pngs: list[bytes] = []
+        shape = picture_format_of(self.transport)
+        pictures: list[bytes] = []
         if result["ok"] and captured:
             # in a worker, as a run's frames are (`Transcript.save_frames_off_loop`): this loop
             # runs every robot's heartbeat and every verb still sending, and a full frame per
             # camera held it for as long as the encodes took
-            pngs = await asyncio.to_thread(lambda: [png_bytes(f.image) for f in captured])
+            encode = jpeg_bytes if shape == "jpeg" else png_bytes
+            pictures = await asyncio.to_thread(lambda: [encode(f.image) for f in captured])
         content: list[str | Image]
-        if not pngs:
+        if not pictures:
             # refused, no camera, or a dry run (nothing was captured): words only
             content = [f"{self.name}: {result['summary']}"]
         elif len(captured) == 1 and len(camera_names_of(self.transport)) < 2:
@@ -1102,7 +1105,7 @@ class RobotSession:
             summary = str(result["summary"]).removeprefix("frame captured; ")
             content = [
                 f"{self.name} camera: {summary}",
-                Image(data=pngs[0], format="png"),
+                Image(data=pictures[0], format=shape),
             ]
         else:
             # several cameras: each picture is named, and the summary is the primary's,
@@ -1125,9 +1128,9 @@ class RobotSession:
                 "so there are no detections"
             )
             content = [f"{self.name} cameras {', '.join(arrived)} ({whose}): {summary}"]
-            for frame, png in zip(captured, pngs, strict=True):
+            for frame, picture in zip(captured, pictures, strict=True):
                 content.append(f"camera {frame.name}:")
-                content.append(Image(data=png, format="png"))
+                content.append(Image(data=picture, format=shape))
         if result.get("log"):
             content.append("log:\n" + "\n".join(result["log"]))
         return content
