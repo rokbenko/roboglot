@@ -43,6 +43,7 @@ from roboglot_robolab.verbs import (
     GRIP_STILL,
     GRIP_STILL_STEPS,
     NOTHING_MM,
+    OPEN_MM,
     SLIPPED_MM,
 )
 
@@ -68,6 +69,12 @@ SEGMENT_STEPS = 15
 LAG_READS_S = 0.15
 """What drives that trail by `kinematics.LAG_S`, 0.2 s, read as here. It is less, since a reading is
 of the end of the step its row was sent for. A lag of 0.15 s reads as 0.11, and 0.25 as 0.19."""
+LAG_GOOD_S = (0.13, 0.19)
+"""Where it may read for the pilot's moves to end well, since the tools send every joint ahead by
+what `kinematics.LAG_S` says. Reckoned for a way of 41 cm at 0.5 m/s, with 0 to 3.5 kg m2 for each
+joint to turn: in here the hand runs at most 7 mm past its point, and ends at most 0.3 s later than
+with drives that trail as they should. Where 0.127 is read it runs up to 14 mm past, and where 0.21
+is read it ends 0.4 to 0.5 s later."""
 CLOSED_REACH_M = 0.1628
 """From `base_link` to the closed fingertips, by Robotiq's drawing of the 2F-85."""
 PADS_AT = ((0.0, (0.625, 0.721)), (1.0, (0.614, 0.676)))
@@ -509,22 +516,35 @@ async def _poses(arm: Arm, report: Report, targets: list[np.ndarray], hold_chain
         "arrival, height", float(off[:, 2].mean()), "mm", "near 0", None, "a mean below 0 sags"
     )
     report.add("arrival, rotation, worst", max(turns), "deg", "under 2", max(turns) < 2)
-    behind, trails = float(np.nanmedian(lags)), "as drives read that trail by kinematics.LAG_S"
-    report.add("lag on the way", behind, "s", f"about {LAG_READS_S:g}", None, trails)
+    behind, (low, high) = float(np.nanmedian(lags)), LAG_GOOD_S
+    report.add(
+        "lag on the way",
+        behind,
+        "s",
+        f"{low:g} to {high:g}",
+        low <= behind <= high,
+        f"drives that trail by kinematics.LAG_S read {LAG_READS_S:g}; with less the hand runs past "
+        "its points, and with more it comes late",
+    )
     for name, values in (("5 mm", after_5), ("2 mm", after_2)):
         worst = math.nan if any(math.isnan(v) for v in values) else max(values)
         report.add(f"within {name} after, worst", worst, "s", "", None)
 
 
 async def _gripper(arm: Arm, report: Report) -> None:
+    """Whether a hand with nothing in it reads as the tools take an empty hand to read. One that
+    stops wider on nothing would be told as a grip each time it missed."""
     steps = round(1.5 / arm.step_s)
-    for opened, name, wanted in ((False, "closes", 1.0), (True, "opens", 0.0)):
+    for opened, name in ((False, "closes"), (True, "opens")):
         rows = await arm.grip(opened=opened, steps=steps)
         closure = rows[:, 16]
         end = float(closure[-1])
         took = settled_after(np.abs(closure - end), 0.02, arm.step_s)
         report.raw[f"gripper_{name}"] = closure.round(4).tolist()
-        report.add(f"the gripper {name} on nothing, reading", end, "", f"{wanted:g}", None)
+        gap = 1000 * geo.pad_gap(end)
+        good = gap >= OPEN_MM if opened else gap <= NOTHING_MM
+        bound = f"at least {OPEN_MM:g}" if opened else f"at most {NOTHING_MM:g}"
+        report.add(f"the gripper {name} on nothing, gap", gap, "mm", bound, good)
         report.add(f"the gripper {name}, time", took, "s", "", None)
 
 

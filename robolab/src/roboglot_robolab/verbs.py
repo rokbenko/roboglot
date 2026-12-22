@@ -65,6 +65,7 @@ import math
 import sys
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from itertools import pairwise
 from typing import Annotated, Any, Literal
 from weakref import WeakKeyDictionary
@@ -122,6 +123,11 @@ joints do at most 2.61 (`robolab/robots/droid.py`), so a quarter is left to catc
 holds its own LLM policies to 1.5 (`eef_execution_timing_prompt` in
 `policies/ai_native/common/prompts.py`), which makes a turn of 90 degrees a quarter of a second
 longer."""
+
+HALF_TURN_RAD = math.radians(10.0)
+"""A turn this near to half a circle takes about as long both ways round, 0.2 s more at most. So
+where the wrist runs out on the shorter way the hand goes the other, and either way the answer says
+by which side it went: a pilot cannot know, and what the hand holds swings through there."""
 
 SEGMENT_STEPS = 8
 SEGMENT_M = 0.07
@@ -775,6 +781,8 @@ class _Leg:
     curve: tuple[np.ndarray, np.ndarray] | None = None
     """Where the way is no straight line, the tool point, `(n, 3)`, and the hand's turn, `(n, 4)`,
     at every step."""
+    long_way: bool = False
+    """Whether the hand turns the longer way round, `radians` of it."""
 
     def where(self, upto: float) -> tuple[np.ndarray, np.ndarray]:
         if self.curve is not None:
@@ -782,6 +790,9 @@ class _Leg:
             step = round(upto * len(points)) - 1
             return points[step], turns[step]
         at = self.from_at + upto * (self.goal.at - self.from_at)
+        if self.long_way:
+            short = _turn(self.from_turn, slerp(self.from_turn, self.goal.turn, 0.5))
+            return at, multiply(turned(-short, upto * self.radians), self.from_turn)
         return at, slerp(self.from_turn, self.goal.turn, upto)
 
     def mount(self, upto: float) -> np.ndarray:
@@ -812,9 +823,11 @@ def _laid_out(
     step: float,
     *,
     times: float = 1.0,
+    long_way: bool = False,
 ) -> _Leg:
     """The leg from a point and a turn to a goal, `times` as long as its speed asks for."""
     metres, radians = float(np.linalg.norm(goal.at - at)), angle_between(goal.turn, turn)
+    radians = math.tau - radians if long_way else radians
     strides = times * max(metres / (goal.speed * step), radians / (TURN_RAD_S * step))
     if strides <= 1e-3:
         return _Leg(at, turn, goal, closure, metres, radians, (), (0.0, 0.0))
@@ -824,20 +837,35 @@ def _laid_out(
         [SEGMENT_STEPS]
         + [max(1, math.floor(longest / one)) for one, longest in bounds if one > 1e-6]
     )
-    parts = _segments(strides, most, from_rest=goal.from_rest, to_rest=goal.to_rest)
-    return _Leg(at, turn, goal, closure, metres, radians, tuple(parts), stride)
+    parts = tuple(_segments(strides, most, from_rest=goal.from_rest, to_rest=goal.to_rest))
+    return _Leg(at, turn, goal, closure, metres, radians, parts, stride, long_way=long_way)
 
 
 def _leg(
     at: np.ndarray, turn: np.ndarray, q: Any, goal: _Goal, closure: float, step: float, joint: bool
 ) -> _Leg:
-    """The leg with what the arm's joints make of it, or `_No` where they cannot follow. `q` is
-    where they are as it begins; where nobody knows, nothing is refused.
+    """The leg with what the arm's joints make of it, or `_No` where they cannot follow, the
+    shorter way round and for half a turn the other way too."""
+    refused: _No | None = None
+    half = math.pi - angle_between(goal.turn, turn) <= HALF_TURN_RAD
+    for long_way in (False, True) if half else (False,):
+        lay = partial(_laid_out, at, turn, goal, closure, step, long_way=long_way)
+        try:
+            return _followed(lay, q, step, joint)
+        except _No as no:
+            refused = refused or no
+    assert refused is not None
+    raise refused
+
+
+def _followed(lay: Callable[..., _Leg], q: Any, step: float, joint: bool) -> _Leg:
+    """What `lay` lays out, with the joints. `q` is where they are as it begins; where nobody
+    knows, nothing is refused.
 
     In `joint` they are `kinematics.follow`'s, and a line that lacks nothing but time gets it. In
     `abs_ik` they are the simulator's own solver's to choose, so the line is taken through that
     solver by reckoning (`_reckoned`)."""
-    leg = _laid_out(at, turn, goal, closure, step)
+    leg = lay()
     if q is None:
         return leg
     if not joint:
@@ -853,7 +881,7 @@ def _leg(
         if way.slower is None:
             break
         times *= way.slower
-        leg = _laid_out(at, turn, goal, closure, step, times=times)
+        leg = lay(times=times)
     raise _No(why)
 
 
@@ -1169,7 +1197,7 @@ def _way_round(
     if not held or not any(ways):
         ways.append(next(filter(None, map(placed, _other_places(goal))), None))
     if half is not None:
-        ways.append(f"{half}, which turns what the hand holds half round too")
+        ways.append(f"{half}, but then what the hand holds is the other way round")
     if any(ways):
         return f"It goes {', or '.join(filter(None, ways))}."
     if waypoint < len(asked) - 1:
@@ -1407,6 +1435,9 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
                     arm = await _let_off(ctx)
                     said = _not_reached(goals, i, arm, began, done, path=path, joint=joint)
                     return await _failed(ctx, said)
+                if legs[i].radians >= math.pi - HALF_TURN_RAD:
+                    by = f"the hand turned by way of {_facing(legs[i].where(0.5)[1], goal.angles)}"
+                    done.append(f"on the way to {i + 1} {by}" if path else by)
                 if goal.to_rest and arm.off(goal.at, goal.turn)[0] > ARRIVED_M:
                     hangs = f"with its load it stands {_apart(arm.at, arm.turn, goal)}"
                     done.append(f"at {i + 1} {hangs}" if path else hangs)

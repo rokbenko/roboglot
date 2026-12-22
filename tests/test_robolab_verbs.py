@@ -976,7 +976,7 @@ def test_half_a_turn_is_not_the_same_to_what_the_hand_holds(
         return fly
 
     said = asked_for(holding(), asked).summary
-    assert ("which turns what the hand holds half round too" in said) is loaded, said
+    assert ("but then what the hand holds is the other way round" in said) is loaded, said
     assert ("the same grip" in said) is not loaded, said
     across, sides = verbs.rotation_of(0, 0, 0), []
     for calls in advised(said, asked):
@@ -986,6 +986,78 @@ def test_half_a_turn_is_not_the_same_to_what_the_hand_holds(
             assert result.ok, (said, call, result.summary)
         sides.append(float(g.matrix(fly.arm.tool[3:])[:, 1] @ g.matrix(across)[:, 1]))
     assert [side > 0 for side in sides] == ([True, False] if loaded else [False]), said
+
+
+def watched(arm: FakeArm) -> list[np.ndarray]:
+    """Every turn the hand stands at from now on, after each of the tools' intents."""
+    turns: list[np.ndarray] = []
+
+    async def beside() -> None:
+        turns.append(arm.tool[3:].copy())
+
+    arm.beside = beside
+    return turns
+
+
+def went_by(said: str, turns: list[np.ndarray]) -> bool:
+    """Whether the hand stood about where the words say that its half turn led. On the other way
+    round it is a right angle from there and more."""
+    found = re.search(r"the hand turned by way of pitch (-?\d+), yaw (-?\d+)", said)
+    assert found is not None, said
+    pitch, yaw = map(int, found.groups())
+    return min(g.angle_between(t, verbs.rotation_of(yaw, pitch, 0)) for t in turns) < 0.3
+
+
+@pytest.mark.parametrize("path", [False, True])
+def test_half_a_turn_says_by_which_side_it_went(path: bool) -> None:
+    """Neither way is the shorter, and what the hand holds swings through one side or the other."""
+    arm = FakeArm()
+    fly = Pilot(arm)
+    fly.ok("move_tool", yaw=120)
+    turns = watched(arm)
+    if path:
+        said = fly.ok("move_tool_path", waypoints=[{"z": 0.3}, {"yaw": -60}])
+        assert "on the way to 2 the hand turned" in said, said
+    else:
+        said = fly.ok("move_tool", yaw=-60)
+    assert went_by(said, turns), said
+    assert "by way of" not in fly.ok("move_tool", yaw=100), "one way is plainly the shorter"
+
+
+@pytest.mark.parametrize(
+    ("space", "yaw", "to"),
+    [("joint", 120, -60), ("joint", -150, 30), ("joint", 150, -35), ("abs_ik", 120, -60)],
+)
+def test_half_a_turn_goes_the_way_round_that_the_wrist_has_left(
+    space: str, yaw: float, to: float
+) -> None:
+    """Both ways are as long, and only one of them is within the wrist's reach. Which one that is
+    depends on what the arm did before, so the pilot cannot know."""
+    arm = SolvedArm(space)
+    fly = Pilot(arm)
+    fly.ok("move_tool", x=0.5, y=-0.05, z=0.15, yaw=yaw)
+    wrist, turns = float(arm.q[6]), watched(arm)
+    said = fly.ok("move_tool", yaw=to)
+    assert said.startswith("Reached") and cost_in(said) < 2.2, said
+    assert went_by(said, turns), said
+    assert g.angle_between(arm.tool[3:], verbs.rotation_of(to, 90, 0)) <= verbs.ARRIVED_RAD
+    assert wrist * float(arm.q[6]) < 0, "it went by the middle of the wrist's range"
+    assert arm.point == pytest.approx((0.5, -0.05, 0.15), abs=verbs.ARRIVED_M), "on the spot"
+
+
+def test_the_other_way_round_is_never_the_first_one_again() -> None:
+    """Which way an exact half turn goes is decided by a rounding, so both ways have to go by the
+    same one. A hand's turn may be written with either sign."""
+    at = np.array([0.5, -0.05, 0.15])
+    for yaw in range(-180, 180):
+        start, there = verbs.rotation_of(yaw, 90, 0), verbs.rotation_of(yaw + 180, 90, 0)
+        for end in (there, -there):
+            goal = verbs._Goal(at, end, (yaw + 180, 90, 0), 0.2)
+            one, other = (
+                verbs._laid_out(at, start, goal, 0.0, STEP, long_way=way) for way in (False, True)
+            )
+            assert g.angle_between(one.where(0.5)[1], other.where(0.5)[1]) > 3.1, yaw
+            assert g.angle_between(other.where(1.0)[1], end) < 1e-6, yaw
 
 
 @pytest.mark.parametrize("q", CORNERS)
