@@ -2979,6 +2979,42 @@ def test_a_row_without_a_verdict_stops_nothing_and_is_named_everywhere(
     assert "1 row with no verdict, as RoboLab wrote them (`success: null`): A run 0" in form
 
 
+def test_the_terminal_says_what_was_packed_and_that_practice_is_not_to_be_sent(
+    sims: Callable[..., Sim],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """What is packed without `--rehearsal` can be practice all the same."""
+    tasks = ["A", "B", "C"]
+    sim = sims(tasks=tasks, episodes=1, plans=[[None, "win"], [None, "act"]], practice=True)
+    assert sim.fly() == DONE
+    root, out = str(sim.experiment.root), tmp_path / "out"
+    assert cli.main(["pack", root, str(out), "--groups", "7:2"]) == REFUSED
+    assert "each of its tasks has to be in one of them" in capsys.readouterr().err
+    assert not out.exists()
+
+    assert cli.main(["pack", root, str(out), "--groups", "7:2,1"]) == DONE
+    said = capsys.readouterr().out.splitlines()
+    first = experiments.draw(tasks, 7, 2)
+    assert said[:3] == [
+        "1 of 3 episodes succeeded",
+        f"tasks 1 to 2: {first.count('A')} of 2",
+        f"tasks 3 to 3: {1 - first.count('A')} of 1",
+    ]
+    assert len(said) == 4
+    assert said[3].startswith(f"packed into {out}, and it is not to be sent: ")
+    assert "it flies 3 tasks, and the benchmark has 120; " in said[3]
+    assert said[3].endswith("it was called practice as it began, by --practice")
+
+    monkeypatch.setattr(pack, "_practice", lambda *_: [])  # as if it were an entry
+    assert cli.main(["pack", root, str(tmp_path / "entry")]) == DONE
+    assert capsys.readouterr().out.splitlines() == [
+        "1 of 3 episodes succeeded",
+        f"packed into {tmp_path / 'entry'}: read form.md there before anything is sent",
+    ]
+
+
 def test_an_experiment_that_may_not_be_sent(sims: Callable[..., Sim]) -> None:
     commits = {
         "roboglot": {"version": "0.37.0", "commit": "a" * 40 + "+changes", "code_sha256": ""},
