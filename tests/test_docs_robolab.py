@@ -262,14 +262,23 @@ def test_the_guide_says_when_a_run_stops_by_itself() -> None:
     counted = ("none", "one", "two", "three", "four", "five")
     said = " ".join(_guide().split())
     assert (
-        f"{counted[runner.LOST_IN_A_SLOT].capitalize()} in a row in one slot, or "
-        f"{counted[runner.LOST_IN_A_ROW]} in a row over all of them, stop the run with exit "
-        f"code {runner.WRONG}."
+        f"Where one slot loses {counted[runner.LOST_IN_A_SLOT]} in a row of one task, that task is "
+        "set aside and the slot flies the next. Where they are of two tasks, or where "
+        f"{counted[runner.LOST_IN_A_ROW]} in a row are lost over all slots, the run stops. Either "
+        f"way it ends with exit code {runner.WRONG}."
     ) in said
     asked = runner.Options(max_sessions=1)
     assert (asked.stop_at, asked.wait_s) == (0.9, 6 * 3600)
     assert "once nine tenths of one of the account's limits are used" in said
     assert "waits for the reset either way, up to six hours," in said
+
+
+def test_the_guide_quotes_what_a_pilot_that_stops_too_early_is_told() -> None:
+    from roboglot_robolab.evalrun import pilot
+
+    said = " ".join(_guide().split())
+    assert f'"{pilot.SEND_ON}"' in said
+    assert pilot.SENT_IN_A_ROW == 3 and "After three times in a row without a move it ends." in said
 
 
 def test_the_guide_quotes_the_arms_row_as_list_adapters_prints_it() -> None:
