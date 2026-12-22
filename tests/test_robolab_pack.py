@@ -1106,6 +1106,15 @@ def test_what_the_runner_says_to_a_pilot_that_stops_too_early_is_told_word_for_w
     assert said in told["answers"]["notes"]
 
 
+def test_a_run_in_which_no_pilot_stopped_too_early_says_so(tmp_path: Path) -> None:
+    flown = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=2, session={"send_on": "Go on."})
+    for run in range(2):
+        flown.fly(TASKS[0], run, sent_on=0)
+    told = pack.pack(flown.land(), tmp_path / "out", {})
+    said = told_of(told, "Turns that ended too early.")
+    assert said.endswith("It was sent in none of 2 sessions.")
+
+
 @pytest.mark.parametrize("session", [{}, {"send_on": ""}])
 def test_a_pilot_that_is_told_nothing_is_not_said_to_be(
     tmp_path: Path, session: dict[str, Any]
