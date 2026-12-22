@@ -50,9 +50,9 @@ A verb plans its own path, speed and arrival out of these: nothing here retries,
 a step nobody asked for.
 
 **The books stay right whoever stops waiting.** The simulator plays what it was sent to its end,
-so a segment is seen through in a task of its own, and a verb the executor ends in the middle of
-one leaves the reading, the pose last sent and the clock as the simulator has them. A segment
-whose answer never came is counted off the arm's own step count, and is never sent twice.
+also for a verb the executor ends in the middle of a segment, and a connection can drop before the
+answer. Either way the arm is read again before anything more is said or asked of it, its own step
+count says what was played, and no segment is ever sent twice.
 
 What arrives is another process's, and is taken as such: a message that is not this wire, an
 answer nobody asked for or a reading that is no number ends in words, not in a traceback.
@@ -137,7 +137,7 @@ BUSY_WAIT_S = 10.0
 one's own dropped connection, whose end it may not have noticed yet."""
 BUSY_POLL_S = 0.2
 CLOSE_S = 2.0
-"""How long a close waits for the socket, for its reader and for what was still being asked."""
+"""How long a close waits for the socket, and then for its reader."""
 IDLE_S = 0.05
 """What `sleep` waits by wall clock once no simulated time can pass, so a loop that waits on the
 clock does not hold the event loop."""
@@ -529,18 +529,10 @@ class _Segment:
     """Where it ends, or None to hold the pose last sent."""
     closed: bool | None = None
     """What the gripper is told, or None to leave it as it was told last."""
-    let_go: bool = False
-    """The verb that asked for it has ended: one that has not gone out yet does not go."""
     poses: np.ndarray = field(default_factory=lambda: np.empty((0, 7)))
     rows: np.ndarray = field(default_factory=lambda: np.empty((0, TARGET_WIDTH)))
     began: int = 0
     """The arm's step count before it."""
-
-
-def _seen_to(task: asyncio.Task[Any]) -> None:
-    """Take a held segment's error, where the verb that would have was ended meanwhile."""
-    if not task.cancelled():
-        task.exception()
 
 
 class RoboLabTransport:
@@ -576,7 +568,6 @@ class RoboLabTransport:
         self._opening = asyncio.Lock()
         self._turn = asyncio.Lock()
         """Held by whatever the engine is asked, one thing at a time. A status passes it by."""
-        self._playing: set[asyncio.Task[Ack]] = set()
         self._reading: State | None = None
         self._clock = 0.0
         self._q: np.ndarray | None = None
@@ -588,8 +579,8 @@ class RoboLabTransport:
         self._sent: _Segment | None = None
         """A segment that went out and whose answer has not come."""
         self._unsure = False
-        """Whether the arm has to be read again before anything is asked of it: an answer never
-        came, or the connection was opened again."""
+        """Whether the arm has to be read again before anything is said or asked of it: a
+        segment is out whose answer has not come, or the connection was opened again."""
         self._seen: Seen | None = None
         self._trace: np.ndarray | None = None
         self._window: Window | None = None
@@ -885,16 +876,9 @@ class RoboLabTransport:
         self._account(sent, played, state, None)
         return played
 
-    async def _still(self) -> None:
-        """Wait until nothing plays, so that what is read then is where the arm is: a verb that
-        was ended leaves a segment playing for up to `MAX_SEGMENT_STEPS`."""
-        while playing := {task for task in self._playing if not task.done()}:
-            await asyncio.wait(playing)
-
     async def get_state(self) -> RobotState:
         """The last reading, which is exact: nothing moves between two segments. One that is
-        still playing for a verb that has ended is waited for."""
-        await self._still()
+        still playing is waited for, also where the verb that sent it has ended."""
         if not self._over:
             self._linked()
             if self._unsure:
@@ -937,28 +921,15 @@ class RoboLabTransport:
             wanted = _segment_in(intent)
         except _No as e:
             return Ack(accepted=False, reason=str(e))
-        return await self._see_through(wanted)
-
-    async def _see_through(self, wanted: _Segment) -> Ack:
-        """Play a segment in a task of its own, so a verb that is ended while it waits leaves the
-        books right: what went out is played to its end whoever waits, and what had not gone out
-        yet does not go."""
-        task = asyncio.create_task(self._play(wanted), name="roboglot-robolab-act")
-        self._playing.add(task)
-        task.add_done_callback(self._playing.discard)
-        task.add_done_callback(_seen_to)
-        try:
-            return await asyncio.shield(task)
-        except asyncio.CancelledError:
-            wanted.let_go = True
-            raise
+        return await self._play(wanted)
 
     async def _play(self, wanted: _Segment) -> Ack:
+        """Send a segment once it is its turn, and wait until it has played. A verb that is ended
+        before then has sent nothing, and one that is ended while it plays leaves the books unsure
+        until the arm has been read again (`_settle`)."""
         async with self._turn:
             try:
                 await self._ready()
-                if wanted.let_go:
-                    raise _No("the verb that asked for it has ended")
                 self._plan(wanted)
                 played = await self._act(wanted)
                 if played == wanted.steps:
@@ -1061,7 +1032,7 @@ class RoboLabTransport:
         steps = math.ceil(seconds / self.step_s - 1e-6) if seconds > 0 else 0
         while steps > 0 and not self._over:
             now = min(steps, MAX_SEGMENT_STEPS)
-            ack = await self._see_through(_Segment(steps=now))
+            ack = await self._play(_Segment(steps=now))
             if not ack.accepted and not self._over:
                 raise TransportError(f"robolab: the arm was not held: {ack.reason}")
             steps -= now
@@ -1184,9 +1155,9 @@ class RoboLabTransport:
 
     @property
     def close_bound_s(self) -> float:
-        """How long a close can take: the socket's end, its reader's, what was still being asked,
-        and the far end's own where this transport started it."""
-        return 3 * CLOSE_S + (self.world.close_bound_s if self.world is not None else 0.0)
+        """How long a close can take: the socket's end, its reader's, and the far end's own where
+        this transport started it."""
+        return 2 * CLOSE_S + (self.world.close_bound_s if self.world is not None else 0.0)
 
     async def close(self) -> None:
         """Let go of the connection, and end the far end where this transport started it. The
@@ -1197,8 +1168,6 @@ class RoboLabTransport:
         try:
             if link is not None:
                 await link.close()
-            if self._playing:
-                await asyncio.wait(set(self._playing), timeout=CLOSE_S)
         finally:
             if self.world is not None:
                 await self.world.close()

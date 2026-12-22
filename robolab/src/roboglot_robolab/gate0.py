@@ -196,7 +196,7 @@ def table_height(points: np.ndarray) -> float:
     ]
     if len(near) < 200:
         raise RuntimeError(f"only {len(near)} points are seen in front of the arm")
-    counts, edges = np.histogram(near[:, 2], bins=np.arange(-0.6, 0.6, 0.005))
+    counts, edges = np.histogram(near[:, 2], np.arange(-0.6, 0.6, 0.005))
     at = int(np.argmax(counts))
     level = near[(near[:, 2] >= edges[at] - 0.005) & (near[:, 2] <= edges[at + 1] + 0.005)]
     return float(np.median(level[:, 2]))

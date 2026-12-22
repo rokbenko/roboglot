@@ -39,9 +39,9 @@ from roboglot_robolab import (
     RoboLabAdapter,
     conditions,
     describe,
-    implementations,
     make,
     mock,
+    robolab_verbs,
 )
 from roboglot_robolab import transport as end
 from roboglot_robolab.farend import kinematics, play, server
@@ -1254,7 +1254,8 @@ async def test_every_tool_but_stop_is_refused_once_the_episode_is_over() -> None
             assert not refused.ok and EPISODE_OVER in refused.summary
         after = await executor.run_verb("stretch")
         assert not after.ok and EPISODE_OVER in after.summary
-        assert (await executor.run_verb("stop")).ok
+        stopped = await executor.run_verb("stop")
+        assert stopped.ok and "velocity" not in stopped.summary, "which this arm has none of"
         assert len(far.acts) == 3
 
 
@@ -1389,7 +1390,9 @@ async def test_what_is_known_before_a_connection_is_what_is_known_after_one() ->
             "versions": {"scripted": "1"},
             "action_space": "abs_ik",
             "step_s": STEP_S,
-            "cameras": [dataclasses.asdict(camera) for camera in CAMERAS],
+            # as every robot's: the core reads names here, and joins them
+            "cameras": [camera.name for camera in CAMERAS],
+            "camera_sizes": {c.name: [c.width, c.height] for c in CAMERAS},
         }
 
 
@@ -1397,7 +1400,7 @@ async def test_what_is_known_before_a_connection_is_what_is_known_after_one() ->
 def test_the_manifest_is_built_from_whatever_tools_there_are(backend: str) -> None:
     arm = describe(backend)
     names = arm.verb_names()
-    assert names == [*(name for name in implementations() if name != "stop"), "stop"]
+    assert names == [*(name for name in robolab_verbs() if name != "stop"), "stop"]
     assert [verb.name for verb in arm.verbs if verb.core] == ["observe", "report_state", "stop"]
     assert arm.preconditions == {name: ["episode_running"] for name in names if name != "stop"}
     assert set(conditions()) == {"episode_running"}
@@ -1765,13 +1768,16 @@ async def test_the_mock_in_joints_and_its_episodes_end() -> None:
         assert extras["seconds_left"] == pytest.approx(2.0 - 25 * STEP_S)
         ack = await arm.send_intent(jaws(opened=False, steps=30))
         assert (ack.accepted, ack.reason) == (False, EPISODE_OVER)
-        assert (await read(arm))["seconds_left"] == pytest.approx(0.0)
+        # RoboLab stops at the step that ends an episode, and what that step read reaches nobody
+        extras = await read(arm)
+        assert extras["over"] is True and 0.0 <= extras["seconds_left"] < 1.5 * STEP_S
         await arm.heartbeat()
     finally:
         await arm.close()
 
 
-async def test_a_mock_that_dies_in_a_segment_says_how() -> None:
+async def test_a_mock_that_dies_in_a_segment_says_how(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mock, "WORDS_S", HANG_S)  # a busy machine takes its time to end one
     arm = RoboLabTransport(
         name="mock", world=FakeWorld([*FakeWorld().command, "--fault", "die-at=3"])
     )

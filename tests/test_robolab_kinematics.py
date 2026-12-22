@@ -359,6 +359,30 @@ def test_the_spare_joint_keeps_the_arm_off_its_limits_and_near_its_start():
     assert (np.abs(q[:, 2]) < 0.6).mean() > 0.9
 
 
+def test_the_arm_keeps_away_from_its_limits_whichever_way_the_grasp_is_turned():
+    """Of these answers 1 in 20 comes within 0.15 rad of a limit. With nothing pushing the joints
+    back from one it is 1 in 8, joint 7 for the most part."""
+    found = [K.inverse(p, K.START_RAD) for p in over_the_table(150, seed=6, tilt=30)]
+    q = np.array([f.q for f in found if isinstance(f, K.Solved)])
+    assert len(q) > 130
+    room = np.minimum(q - LOW, HIGH - q).min(axis=1)
+    assert (room < 0.15).mean() < 0.08
+
+
+def test_with_joint_7_given_the_closed_form_has_every_posture():
+    """What "out of reach" rests on: the joints a pose was made from are among the eight it gives,
+    and all of the eight that close hold the pose."""
+    rng = np.random.default_rng(12)
+    for q in rng.uniform(LOW + 0.01, HIGH - 0.01, (200, 7)):
+        there = K.forward(q)
+        found, over = K._postures(G.matrix(there[3:]), there[:3], q[6:])
+        off = np.abs(found[:, 0] - q).max(axis=1)
+        same = int(np.argmin(off))
+        assert off[same] < 1e-6 and over[same, 0] <= 0
+        metres, radians = apart(frames(found[over[:, 0] <= 0, 0])[:, 7], frames(q)[7])
+        assert metres.max() < 1e-6 and radians.max() < 1e-6
+
+
 def test_the_answer_is_the_same_from_wherever_it_is_asked():
     rng = np.random.default_rng(7)
     for asked in over_the_table(40, seed=8, tilt=20, yaw=60):
@@ -405,6 +429,8 @@ LINES = {
     "turning": (pose(0.45, -0.2, 0.3, yaw=-45), pose(0.5, 0.2, 0.15, yaw=45)),
     "tilting": (pose(0.4, 0.2, 0.3), pose(0.6, -0.1, 0.1, tilt=30, bearing=0)),
     "turning on the spot": (pose(0.5, 0.0, 0.2, yaw=-80), pose(0.5, 0.0, 0.2, yaw=80)),
+    # on past half a turn, where the quaternion's sign changes over
+    "turning past half a turn": (pose(0.4, 0.35, 0.2, yaw=160), pose(0.45, 0.35, 0.15, yaw=200)),
     # letting the elbow drift does not follow this one: it has to make for a posture of the end
     "reaching out and turning": (pose(0.45, -0.25, 0.05), pose(0.7, -0.35, 0.1, yaw=-60)),
 }
@@ -477,6 +503,16 @@ def test_a_held_pose_holds_every_joint_still():
     path = K.follow(np.repeat(K.forward(q)[None], 30, axis=0), q)
     assert not isinstance(path, K.Unreachable)
     assert np.abs(path - q).max() < 1e-6
+
+
+def test_a_short_move_does_not_throw_the_elbow_however_slowly_it_is_made():
+    q = np.array([0.4, 0.3, -0.9, -2.0, 0.8, 1.9, 0.3])
+    here = K.forward(q)
+    there = here + 0.01 * np.eye(7)[1]
+    poses = G.segment(here, there, 30)
+    path = K.follow(poses, q)
+    assert_follows(path, poses, q)
+    assert np.abs(path[-1] - q).max() < 0.05
 
 
 def test_a_move_too_fast_for_a_joint_says_how_much_longer_it_needs():
@@ -568,8 +604,8 @@ def assert_goes_by_way_of(poses, start) -> None:
 
 
 def test_following_costs_a_few_walks_along_the_chain_a_step(monkeypatch):
-    """The speed of both, counted and not timed, since the time is the machine's: 60 steps in some
-    250 walks are 80 ms on a laptop."""
+    """The speed of both, counted and not timed, since the time is the machine's: these 60 steps
+    took 65 ms on a laptop."""
     walks = [0]
     plain = K._walk
 
@@ -602,9 +638,6 @@ def take(asked: np.ndarray, right: str) -> np.ndarray:
         point[2] += float(lower[2]) * (-1 if lower[1] == "lower" else 1)
     if "turn the grasp by 180 degrees" in right:
         turn = G.multiply(G.turned(fingers, math.pi), turn)
-    if by := re.search(r"turn the grasp (\d+) degrees (clockwise|counterclockwise)", right):
-        way_round = 1 if by[2] == "clockwise" else -1
-        turn = G.multiply(G.turned(fingers, way_round * math.radians(float(by[1]))), turn)
     if by := re.search(r"bring them (\d+) degrees nearer to straight down", right):
         turn = _nearer_to_down(turn, float(by[1]))
     if "with the fingers straight down" in right:
@@ -668,6 +701,17 @@ def test_tilting_outward_reaches_farther_as_the_refusal_says():
     assert isinstance(K.inverse(leaning, K.START_RAD), K.Solved)
 
 
+def test_a_tilt_is_tried_about_the_point_between_the_pads():
+    """The point a pilot names stays where it is while the fingers lean another way."""
+    asked = pose(0.6, 0.1, 0.2, yaw=30, tilt=40, bearing=-60)
+    point = G.point_ahead(asked, G.pad_forward(0.0))
+    turns, places = K._tilted(G.matrix(asked[3:]), asked[:3], np.array([0.0, 1.0, 0.0]), [10, 35])
+    for degrees, turn, place in zip((10, 35), turns, places, strict=True):
+        there = np.concatenate((place, G.from_matrix(turn)))
+        assert G.point_ahead(there, G.pad_forward(0.0)) == pytest.approx(point)
+        assert G.angle_between(there[3:], asked[3:]) == pytest.approx(math.radians(degrees))
+
+
 def test_taking_the_advice_works_wherever_a_random_pose_is_refused():
     refused = 0
     for asked in over_the_table(150, seed=10):
@@ -692,6 +736,10 @@ def test_a_wrist_at_its_stop_is_told_of_the_same_grasp_the_other_way_round():
     assert G.angle_between(other[3:], there[3:]) == pytest.approx(math.pi, abs=1e-6)
     poses = line(here, other)
     assert_follows(K.follow(poses, q), poses, q)
+    # the arm holds that pose only with its wrist wound the other way, so the way there counts
+    assert isinstance(K.inverse(there, q), K.Solved)
+    assert K.reach_refusal(there, q) == answer.why
+    assert K.reach_refusal(other, q) is None
 
 
 @pytest.mark.parametrize("asked", [pose(3.0, 0.0, 0.2), pose(500.0, 100.0, 200.0)])
@@ -712,6 +760,16 @@ def test_the_place_it_sends_a_lost_pilot_to_can_be_held():
     for x in (0.3, 0.45, 0.6):
         for z in (0.0, 0.2, 0.4, 0.55):
             assert isinstance(K.inverse(pose(x, 0.0, z), K.START_RAD), K.Solved), (x, z)
+
+
+def test_a_place_that_only_takes_longer_to_get_to_is_not_refused():
+    """The arm folds over on this way down, which takes longer than the pace the line is asked at.
+    Said of the place, "take 3 times as long" would come back whatever speed the pilot asked for."""
+    start = joints_at(pose(0.45, 0.0, 0.3))
+    there = pose(0.5, 0.0, 0.1, tilt=45, bearing=0)
+    way = K.follow(line(K.forward(start), there), start)
+    assert isinstance(way, K.Unreachable) and way.slower is not None
+    assert K.reach_refusal(there, start) is None
 
 
 def test_reach_refusal_is_silent_where_the_arm_can_go():

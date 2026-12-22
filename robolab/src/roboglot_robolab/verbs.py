@@ -596,11 +596,12 @@ def _leg(
     leg = _laid_out(at, turn, goal, step)
     if q is None or not leg.parts:
         return replace(leg, q=q)
-    times = 1.0
+    times, why = 1.0, ""
     for _ in range(1 + STRETCHES):
         way = kinematics.follow(leg.rows(closure), q)
         if not isinstance(way, kinematics.Unreachable):
             return replace(leg, joints=way if joint else None, q=way[-1])
+        why = way.why
         if way.slower is None:
             break
         if not joint:
@@ -608,7 +609,7 @@ def _leg(
             return replace(leg, q=getattr(kinematics.inverse(end, q), "q", q))
         times *= way.slower
         leg = _laid_out(at, turn, goal, step, times=times)
-    raise _No(way.why)
+    raise _No(why)
 
 
 def _legs(

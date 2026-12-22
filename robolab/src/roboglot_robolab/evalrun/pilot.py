@@ -78,7 +78,6 @@ SETTINGS: tuple[tuple[str, str, str], ...] = (
     ("CLAUDE_CODE_RETRY_WATCHDOG", "1", "a limit or a busy service is waited out"),
     ("CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS", "600000", "and a reset is noticed"),
     ("CLAUDE_CODE_STARTUP_FAILURE_RESULTS", "1", "a start that is refused says why"),
-    ("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", "1", "the sign-in is not handed on to the server"),
     ("DISABLE_AUTOUPDATER", "1", "the version stays the one the experiment froze"),
     ("DISABLE_UPDATES", "1", "whoever asks"),
 )
@@ -240,6 +239,10 @@ class Recipe:
                     "env": {
                         "ROBOGLOT_MEMORY_DIR": str(air.root / "memory"),
                         "ROBOGLOT_REGISTRY_DIR": str(air.root / "registry"),
+                        # The server has no use for the sign-in, so it is handed an empty one.
+                        # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB would see to it as well, and turns
+                        # dontAsk back into the default mode (2.1.354, 22 December 2026).
+                        **dict.fromkeys(BILLINGS.values(), ""),
                     },
                     "alwaysLoad": True,
                 }
