@@ -753,25 +753,86 @@ def test_a_request_that_is_half_a_request_is_refused_in_words(
     assert pilot.act(1, rows(1)).kind == "played"
 
 
+class Eyes:
+    """An engine's `look` that has a picture to give while `open` is true."""
+
+    def __init__(self) -> None:
+        self.open = False
+
+    def __call__(self, names: Any) -> list[Any]:
+        if not self.open:
+            raise RuntimeError("the renderer has nothing")
+        return [picture(spec) for spec in CAMERAS]
+
+
 def test_a_picture_that_cannot_be_taken_costs_the_look_and_not_the_episode(
     far: Any, clients: Any, tmp_path: Path
 ) -> None:
-    def broken(names: Any) -> list[Any]:
-        raise RuntimeError("the renderer has nothing")
-
-    engine = Engine(far, look=broken)
+    eyes = Eyes()
+    engine = Engine(far, look=eyes)
     pilot = clients(far.port)
     engine.start()
     running(far)
 
-    why = refused(pilot.ask("observe", episode=1, cameras=None), "bad_request")
+    def look(*, opened: bool) -> Any:
+        eyes.open = opened
+        return pilot.ask("observe", episode=1, cameras=None)
 
-    assert "the renderer has nothing" in why
-    assert pilot.act(1, rows(1)).header["played"] == 1
+    for _ in range(2):
+        for _ in range(server.FAILED_LOOKS - 1):
+            why = refused(look(opened=False), "bad_request")
+            assert why.startswith("no picture: ") and "the renderer has nothing" in why
+        assert pilot.act(1, rows(1)).header["played"] == 1
+        assert look(opened=True).kind == "observation", "and one that is there is one again"
+    pilot.send("end", episode=1)
+    assert pilot.read().kind == "ended"
     far.close()
     engine.done()
     looks = [r for r in log_of(tmp_path) if r["kind"] == "observe"]
     assert "the renderer has nothing" in looks[0]["failed"]
+    assert "failed" not in looks[2]
+
+
+@pytest.mark.parametrize("in_one_episode", [True, False], ids=["in one", "over two"])
+def test_an_engine_with_no_picture_to_give_is_told_to_end(
+    far: Any, clients: Any, tmp_path: Path, in_one_episode: bool
+) -> None:
+    """It could step on for ever, and every episode in it would be judged as if it had been seen.
+    To ask for the arm's reading alone is no look, and neither helps nor harms."""
+    engine = Engine(far, look=Eyes(), lasts=1, episodes=2)
+    pilot = clients(far.port)
+    engine.start()
+    running(far)
+    refused(pilot.ask("observe", episode=1, cameras=None), "bad_request")
+    episode = 1
+    if not in_one_episode:
+        assert pilot.act(1, rows(1)).header["over"] is True
+        until(lambda: far.status().episode == 2, HANG_S, what="the second episode never began")
+        episode = 2
+    refused(pilot.ask("observe", episode=episode, cameras=["wrist"]), "bad_request")
+    assert pilot.ask("observe", episode=episode, cameras=[]).kind == "observation"
+    assert engine.is_alive()
+
+    last = refused(pilot.ask("observe", episode=episode, cameras=None), "bad_request")
+
+    assert "the renderer has nothing" in last, "the pilot is told that one failed too"
+    with pytest.raises(RuntimeError, match=r"no picture at 3 looks in a row.*nothing"):
+        engine.done()
+    assert len([r for r in log_of(tmp_path) if "failed" in r]) == server.FAILED_LOOKS
+
+
+def test_an_episode_its_pilot_ended_blind_is_not_one_to_judge(far: Any, clients: Any) -> None:
+    """A pilot that sees nothing gives up sooner than the looks run out."""
+    engine = Engine(far, look=Eyes())
+    pilot = clients(far.port)
+    engine.start()
+    running(far)
+    refused(pilot.ask("observe", episode=1, cameras=None), "bad_request")
+
+    assert pilot.ask("end", episode=1, why="I see nothing").kind == "ended"
+
+    with pytest.raises(RuntimeError, match="not one to judge"):
+        engine.done()
 
 
 # ── peers that are none ──────────────────────────────────────────────────────────────────────

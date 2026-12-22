@@ -573,6 +573,8 @@ class Env:
             image[f"{name}_pos"] = np.array(place)
             image[f"{name}_quat"] = np.array(turn) / np.linalg.norm(turn)
             image[f"{name}_K"] = np.array([[10.0, 0, WIDE / 2], [0, 11.0, HIGH / 2], [0, 0, 1]])
+        if self.steps in self.world.unseen:
+            image.clear()
         self.obs_buf = {
             "image_obs": {k: self._card(f"image_obs/{k}", v) for k, v in image.items()},
             "proprio_obs": {k: self._card(f"proprio_obs/{k}", v) for k, v in proprio.items()},
@@ -619,6 +621,8 @@ class RoboLab:
         """The step, 1 or 2, whose end of the episode RoboLab takes for a slip of the physics."""
         self.blind: Sequence[int] = ()
         """The steps after which no reading is a number."""
+        self.unseen: Sequence[int] = ()
+        """The steps after which RoboLab has no picture to give."""
         self.given: threading.Semaphore | None = None
         """The steps the simulator has left before it hangs, where a test gives it them."""
         self.closure = 0.0
@@ -1552,6 +1556,33 @@ def test_an_error_ends_the_engine_with_1_and_without_closing_isaac_sim(
     assert "the physics is gone" in capsys.readouterr().err
     assert (program.rows(), world.closed) == ([], ["env"])
     assert not [t.name for t in threading.enumerate() if t.name.startswith("farend")]
+
+
+@pytest.mark.parametrize("gives_up", [True, False], ids=["and gives up", "and tries again"])
+def test_a_pilot_that_sees_nothing_costs_the_engine_and_leaves_no_row(
+    world: RoboLab,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    gives_up: bool,
+) -> None:
+    """RoboLab would step on without a picture to the time limit, and judge that a failure."""
+    world.lasts, world.unseen = 40, range(2, 10_000)
+    program = Program(world, monkeypatch, "--task", TASK)
+    pilot = program.connect()
+    pilot.sees(1)
+    assert set(pilot.look(1)) == {SHOULDER, WRIST}
+    pilot.act(1, rows(2))
+    for _ in range(1 if gives_up else 3):
+        answer = pilot.ask("observe", episode=1, cameras=None)
+        assert answer.kind == "refused"
+        assert answer.header["why"].startswith("no picture: ")
+    if gives_up:
+        pilot.end(1)
+    pilot.close()
+    program.pilot = None
+    assert program.engine.done() == 1
+    assert (len(world.envs[0].commanded), program.rows()) == (2, [])
+    assert ("ended the episode after a look" if gives_up else "3 looks") in capsys.readouterr().err
 
 
 PLAIN = ("--task", TASK, "--output-dir", "out")

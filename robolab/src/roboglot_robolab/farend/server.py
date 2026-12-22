@@ -38,6 +38,12 @@ The engine can hold theirs. A simulator's library that works without letting go 
 stops every thread of the process, and until it is done nobody here is answered. What came
 meanwhile is still read, though its time is up by then, and the log says how long that took.
 
+**A look that fails** is answered in words, and costs the pilot that look. But a simulator that has
+no picture to give may well go on stepping, and what is flown blind in it would be judged as if
+somebody had seen something. So `next_targets` raises, on the engine's own thread, at the third
+look in a row that failed (`FAILED_LOOKS`), in one episode or over several, and where a pilot ends
+its episode with the last look failed. The engine is to end by that, with no row for the episode.
+
 **The pilot's seat.** One pilot at a time, and watchers up to `MAX_WATCHERS`. A pilot that hangs up
 frees the seat: an act already being played is played to its end and its answer dropped, and what
 it had asked and the engine had not taken up is forgotten, but for an `end`, which holds. The next
@@ -143,6 +149,8 @@ MESSAGE_S = 10.0
 """How long a message may take to arrive once its first byte has: over loopback, no time at all."""
 ANSWER_S = 30.0
 """How long a peer may take to read one answer before it is hung up on."""
+FAILED_LOOKS = 3
+"""So many looks in a row without a picture end the engine. One or two may be a slip."""
 SEAT_S = 1.0
 """How long a pilot's hello waits for the seat before it is refused. A pilot that reconnects, or
 follows one whose process has just ended, can be here before the old connection's end is."""
@@ -278,6 +286,8 @@ class FarEnd:
         thread alone touches it, and the next."""
         self._free_since = 0.0
         """When the engine last had nothing left to do: what `waited_s` counts from."""
+        self._failed_looks = 0
+        """How many in a row have failed by now, whichever episode they were asked in."""
 
     # ── what the engine calls ────────────────────────────────────────────────────────────────
 
@@ -350,7 +360,8 @@ class FarEnd:
         self, state: State, look: Look, trace: np.ndarray | None = None
     ) -> np.ndarray | None:
         """The next rows to play, `(n, 8)`, or None once the pilot has ended its episode. `trace`
-        is `(m, STATE_WIDTH)`: the reading after each step of the targets just played."""
+        is `(m, STATE_WIDTH)`: the reading after each step of the targets just played. Raises where
+        the simulator has no picture to give any more, as the module's docstring says."""
         here = time.monotonic()
         reading = state.row()
         rows = _rows(trace)
@@ -506,12 +517,12 @@ class FarEnd:
                 "observation", request.id, {"cameras": listed}, {"state": reading, **arrays}
             )
         except Exception as e:
-            # A picture that could not be taken costs the pilot that look and not the episode. A
-            # simulator that has failed for good fails the engine's own next step.
             logger.exception("the engine could not take the pictures")
             failed = f"{type(e).__name__}: {e}"[:300]
             data = _refusal(
-                request.id, "bad_request", f"the simulator could not take the pictures: {failed}"
+                request.id,
+                "bad_request",
+                f"no picture: the simulator could not give one ({failed})",
             )
         dropped = self._post(request.peer, data)
         self._note(
@@ -523,6 +534,14 @@ class FarEnd:
             **({"failed": failed} if failed else {}),
         )
         self._free_since = time.monotonic()
+        if request.cameras == []:
+            return  # the reading alone, for which nothing was looked at
+        self._failed_looks = self._failed_looks + 1 if failed else 0
+        if self._failed_looks >= FAILED_LOOKS:
+            raise RuntimeError(
+                f"the simulator gave no picture at {self._failed_looks} looks in a row, so nothing "
+                f"more is flown in it. The last time it said {failed}"
+            )
 
     def _end(self, request: _Request) -> None:
         with self._changed:
@@ -543,6 +562,11 @@ class FarEnd:
             dropped=dropped,
             why=request.why,
         )
+        if self._failed_looks:
+            raise RuntimeError(
+                "the pilot ended the episode after a look the simulator had no picture for, so "
+                "the episode is not one to judge: the far end's log says what failed"
+            )
 
     def _landed(
         self,
