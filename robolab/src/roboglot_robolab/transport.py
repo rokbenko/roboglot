@@ -38,7 +38,10 @@ every step of it:
 - `Intent(kind="pose", params={"tool": [7 numbers], "closed": bool, "steps": n})`: one straight
   segment of `n` control steps, 1 to `MAX_SEGMENT_STEPS`, from the pose last sent to `tool`, in
   equal strides (`geometry.segment`). A segment to where it already is holds for `n` steps. In the
-  `joint` action space the transport turns the poses into joint targets (`farend/kinematics.py`).
+  `joint` action space the transport turns the poses into joint targets (`farend/kinematics.py`),
+  or sends the ones that came along, `"joints": [n rows of 7 angles]`, where they fit: inside
+  the limits, no faster than a joint turns, and the gripper on the segment at every row. A verb
+  that has solved its whole line knows where it goes on to, which one segment does not show.
 - `Intent(kind="gripper", params={"open": bool, "steps": n})`: hold the pose, change the gripper.
 
 The answer is an `Ack` once the segment has been played. It is refused, in words the pilot can act
@@ -82,7 +85,7 @@ from roboglot.transport.base import (
     TransportError,
 )
 from roboglot_robolab.farend import kinematics
-from roboglot_robolab.farend.geometry import Window, as_pose, segment
+from roboglot_robolab.farend.geometry import Window, angle_between, as_pose, segment
 from roboglot_robolab.farend.wirecodec import (
     ACTION_SPACES,
     CODES,
@@ -149,6 +152,14 @@ READ_AHEAD = 4 * 1024 * 1024
 CLOSED_PAST = 0.1
 """The measured closure past which a gripper nobody here has told anything yet is taken for one
 told to close before: an open one reads 0, and one closed on something stops short of 1."""
+OFF_LINE_M, OFF_LINE_RAD = 2 * kinematics.LINE_M, 2 * kinematics.LINE_RAD
+"""How far from its segment joints that came with one may take the gripper: twice what the chain
+solves a line to, since they were rounded on their way here."""
+OFF_START_RAD = 0.05
+"""How much further than one step's turn the first of them may be from the joints sent last: a
+verb plans from the joints it reads, and an arm stands near where it was sent and not at it."""
+ROUNDED_RAD = 1e-4
+"""What their rounding may add to a step's turn: they come with five decimals."""
 CLOSE_UP = "close_up"
 """The close-up's name among the pictures."""
 MAX_CLOSE_UP_PX = 4096
@@ -529,6 +540,11 @@ class _Segment:
     """Where it ends, or None to hold the pose last sent."""
     closed: bool | None = None
     """What the gripper is told, or None to leave it as it was told last."""
+    joints: np.ndarray | None = None
+    """The joints at every step, where whoever asked has worked them out. They are advice, and the
+    pose is what was asked for. So the ones that do not fit it are left out and not refused, and
+    in `abs_ik`, where the simulator's own solver folds the arm, all of them are: nothing there
+    could follow them, and the pose lacks nothing without them."""
     poses: np.ndarray = field(default_factory=lambda: np.empty((0, 7)))
     rows: np.ndarray = field(default_factory=lambda: np.empty((0, TARGET_WIDTH)))
     began: int = 0
@@ -998,7 +1014,7 @@ class RoboLabTransport:
         rows = np.empty((wanted.steps, TARGET_WIDTH))
         rows[:, 7] = self._told_to_close if wanted.closed is None else wanted.closed
         if self.action_space == "joint":
-            rows[:, :7] = self._joints_through(poses, still=still)
+            rows[:, :7] = self._joints_through(poses, wanted.joints, still=still)
         else:
             if not still and (why := self._out_of_reach(end)):
                 raise _No(why)
@@ -1012,12 +1028,18 @@ class RoboLabTransport:
         read to ask it from. The simulator's own solver would chase it and stop short."""
         return None if self._q is None else kinematics.reach_refusal(pose, self._q)
 
-    def _joints_through(self, poses: np.ndarray, *, still: bool) -> np.ndarray:
+    def _joints_through(
+        self, poses: np.ndarray, given: np.ndarray | None, *, still: bool
+    ) -> np.ndarray:
         """Joint targets through `poses`, from the joints last sent, or the ones read before any
-        were. A segment that goes nowhere sends the same ones again, unsolved."""
+        were: the ones that came along where they fit, and else solved here. They may honestly not
+        fit, since the pads they were worked out for move as the gripper does. A segment that goes
+        nowhere sends the same ones again."""
         seed = self._q if self._joints is None else self._joints
         if seed is None:
             raise _No(UNREADABLE)
+        if given is not None and _fit(given, poses, seed, self.step_s):
+            return given
         if still:
             return np.tile(seed, (len(poses), 1))
         found = kinematics.follow(poses, seed)
@@ -1199,7 +1221,40 @@ def _segment_in(intent: Intent) -> _Segment:
         tool = as_pose(params.get("tool"))  # type: ignore[arg-type]  # it refuses what is no pose
     except (TypeError, ValueError, OverflowError) as e:
         raise _No(f"tool is seven numbers, x, y, z, qw, qx, qy and qz: {_said(e, 200)}") from e
-    return _Segment(steps=steps, tool=tool, closed=params["closed"])
+    joints = _angles(params.get("joints"), steps)
+    return _Segment(steps=steps, tool=tool, closed=params["closed"], joints=joints)
+
+
+def _angles(given: Any, steps: int) -> np.ndarray | None:
+    """The joints that came with a pose, a row for each step, or None where none did."""
+    if given is None:
+        return None
+    try:
+        rows = np.asarray(given, dtype=np.float64)
+    except (TypeError, ValueError, OverflowError):
+        rows = np.empty(0)
+    if rows.shape != (steps, 7) or not np.isfinite(rows).all():
+        raise _No(f"joints is seven angles in radians for each of the {steps} steps")
+    return rows
+
+
+def _fit(joints: np.ndarray, poses: np.ndarray, seed: np.ndarray, step_s: float) -> bool:
+    """Whether the arm can be sent through these poses by these joints, a row for each, from the
+    joints `seed`."""
+    low, high = kinematics.LIMITS_RAD.T
+    if (joints < low).any() or (joints > high).any():
+        return False
+    strides = np.abs(np.diff(joints, axis=0, prepend=seed[None]))
+    strides[0] -= OFF_START_RAD
+    if (strides > kinematics.SPEED_RAD_S * step_s + ROUNDED_RAD).any():
+        return False
+    for row, pose in zip(joints, poses, strict=True):
+        there = kinematics.forward(row)
+        if math.dist(there[:3], pose[:3]) > OFF_LINE_M:
+            return False
+        if angle_between(there[3:], pose[3:]) > OFF_LINE_RAD:
+            return False
+    return True
 
 
 def _picture(rgb: np.ndarray) -> Image.Image:
