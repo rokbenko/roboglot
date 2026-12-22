@@ -278,7 +278,8 @@ def test_the_guide_quotes_what_a_pilot_that_stops_too_early_is_told() -> None:
 
     said = " ".join(_guide().split())
     assert f'"{pilot.SEND_ON}"' in said
-    assert pilot.SENT_IN_A_ROW == 3 and "After three times in a row without a move it ends." in said
+    ends = "After three times in a row without a move or a wait it ends."
+    assert pilot.SENT_IN_A_ROW == 3 and ends in said
 
 
 def test_the_guide_quotes_the_arms_row_as_list_adapters_prints_it() -> None:
