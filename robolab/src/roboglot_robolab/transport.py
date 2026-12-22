@@ -126,12 +126,14 @@ EPISODE_POLL_S = 0.25
 """How often it asks meanwhile."""
 CONNECT_S = 10.0
 """How long the far end has to accept a connection, on this machine or through a tunnel."""
-HELLO_S = 20.0
+HELLO_S = 240.0
 """How long it has to answer the hello: as patient as a status is, for the same reason."""
-STATUS_S = 20.0
+STATUS_S = 240.0
 """How long it has to answer a `status`, by wall clock. Its wire's own thread answers one whatever
-the engine is doing, so this long without an answer is a process that hangs. Patient, since the
-heartbeat that gives up ends the session, and the arm stands still meanwhile. From reading: Gate 0
+the engine is doing, unless a library of the simulator's keeps Python's lock to itself: then nothing
+in that process answers. So a silence is no failure before the longest thing there is to ask for has
+had its time, an `act` (`ACT_S`). The heartbeat that gives up ends the session, and the arm stands
+still meanwhile. An engine that has died is noticed at once, by its socket. From reading: Gate 0
 measures how long the simulator can hold its own threads, which the far end's log says as
 `stalled_s`."""
 OBSERVE_S = 120.0
