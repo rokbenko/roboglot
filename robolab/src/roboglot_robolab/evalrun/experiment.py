@@ -18,6 +18,7 @@ anything else is refused with the names of what changed. The way out is a new fo
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import os
@@ -302,13 +303,24 @@ def commit_of(folder: Path) -> str:
 
 FLIES = ("roboglot", "roboglot_robolab")
 """The packages whose code is between the pilot and the simulator."""
-
-
+RUNNER = "roboglot_robolab/evalrun/"
+STARTS = RUNNER + "pilot.py"
+"""This runner decides nothing in an episode, but for how its session is started."""
+BRIDGE = "bridge/robolab"
+"""RoboLab's end of the wire. It is in no package, so what was installed without a checkout has
+none, and the commit its engine says it is at is then all that is known of it."""
 READ = (".py", ".md", ".glot", ".json", ".yaml", ".yml", ".toml")
 
 
+def flies(name: str) -> bool:
+    """Whether a file has a part in an episode, by its path from the package or the checkout."""
+    if name.startswith(BRIDGE):
+        return name.endswith((".py", ".sh"))
+    return name.endswith(READ) and (name == STARTS or not name.startswith(RUNNER))
+
+
 class Code:
-    """The files of the packages that fly, less this runner, which decides nothing in an episode.
+    """The files that fly: those of the packages, and the bridge's where this is a checkout.
 
     A commit says what was meant to run, and their hash says what did. It is asked for again
     before every session, so files whose size and time are as they were are not read again."""
@@ -320,6 +332,10 @@ class Code:
             if spec is None or not spec.submodule_search_locations:
                 raise Refusal(f"{package} is not installed beside {sys.executable}")
             self._roots[package] = next(iter(spec.submodule_search_locations))
+        # CHECKOUT/robolab/src/roboglot_robolab
+        bridge = Path(self._roots["roboglot_robolab"], *[os.pardir] * 3, BRIDGE).resolve()
+        if (bridge / "run.py").is_file():
+            self._roots[BRIDGE] = str(bridge)
         self._seen: list[tuple[str, int, int]] = []
         self._hash = ""
 
@@ -329,9 +345,9 @@ class Code:
         for entry in found:
             name = f"{inside}/{entry.name}"
             if entry.is_dir():
-                if entry.name != "__pycache__" and name != "roboglot_robolab/evalrun":
+                if entry.name != "__pycache__":
                     yield from self._files(entry.path, name)
-            elif entry.name.endswith(READ):
+            elif flies(name):
                 about = entry.stat()
                 yield name, entry.path, about.st_size, about.st_mtime_ns
 
@@ -350,6 +366,27 @@ class Code:
         return self._hash
 
 
+def installed(needs: Iterable[str] = ("roboglot", "roboglot-robolab")) -> dict[str, str]:
+    """The version of every package these need to run, and of what those need in turn, as they are
+    installed here. The two themselves are held by their files."""
+    ours = set(needs)
+    left, found = list(ours), dict[str, str]()
+    while left:
+        name = re.sub(r"[-_.]+", "-", left.pop()).lower()
+        if name in found:
+            continue
+        try:
+            about = importlib.metadata.metadata(name)
+        except importlib.metadata.PackageNotFoundError:
+            continue  # another system's, or another Python's
+        found[name] = str(about["Version"])
+        for one in about.get_all("Requires-Dist") or []:
+            word = re.match(r"[A-Za-z0-9._-]+", one)
+            if word is not None and not re.search(r"\bextra\s*==", one):
+                left.append(word[0])
+    return {name: found[name] for name in sorted(found) if name not in ours}
+
+
 def text_hash(text: str) -> str:
     return hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).hexdigest()
 
@@ -361,6 +398,7 @@ __all__ = [
     "commit_of",
     "differences",
     "draw",
+    "installed",
     "same_commit",
     "tasks_from",
     "text_hash",

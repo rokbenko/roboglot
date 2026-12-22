@@ -32,6 +32,7 @@ import dataclasses
 import io
 import json
 import os
+import platform
 import shlex
 import shutil
 import signal
@@ -48,6 +49,7 @@ from .experiment import (
     Refusal,
     commit_of,
     draw,
+    installed,
     tasks_from,
     text_hash,
 )
@@ -337,6 +339,7 @@ def _settings(args: argparse.Namespace, there: Mapping[str, Any], recipe: Recipe
         "episodes": of("episodes", EPISODES),
         "practice": bool(args.practice or there.get("practice")),
         "roboglot": _roboglot(args),
+        "python": {"version": platform.python_version(), "packages": installed()},
         "robolab": {"commit": _robolab(args, there)},
         "engine": engine,
         "session": recipe.said(),
