@@ -1065,14 +1065,74 @@ def test_a_grip_that_slips_is_said_wherever_it_shows() -> None:
                 self.thing_mm = 0.0
 
     fly = Pilot(Loses(thing_mm=30))
-    said = fly.ok(
-        "move_tool_path", waypoints=[{"z": 0.05, "grip": "close"}, {"z": 0.5, "speed": 0.2}]
-    )
-    assert "closed on 30 mm at 1; on the way the gap went from 30 to 2 mm" in said
-    fly = Pilot(Loses(thing_mm=30))
     fly.ok("move_tool", z=0.05)
     fly.ok("gripper", action="close")
     assert "on the way the gap went from 30 to 2 mm" in fly.ok("move_tool", z=0.5, speed=0.2)
+
+
+@pytest.mark.parametrize("space", ["abs_ik", "joint"])
+def test_a_path_ends_where_it_has_lost_what_it_held(space: str) -> None:
+    """Going on would carry nothing, and cost the seconds for it. It ends at a point that is only
+    passed too, and the arm stays there."""
+
+    class Loses(FakeArm):
+        def _step(self, target: np.ndarray) -> None:
+            super()._step(target)
+            if self.closed and self.closure > 0.6 and self.point[2] > 0.1:
+                self.thing_mm = 0.0
+
+    way = [{"z": 0.05, "grip": "close"}, {"z": 0.45}, {"y": 0.2}, {"z": 0.2, "grip": "open"}]
+    fly = Pilot(Loses(thing_mm=30, space=space))
+    said = fly.no("move_tool_path", waypoints=way)
+    assert re.match(
+        r"Nothing is held any more, took \d\.\d s: on the way to waypoint 2 the gap went from "
+        r"30 to 2 mm, so the path ends there\. Nothing after waypoint 2 was tried\. Before that: "
+        r"closed on 30 mm at 1\. Tool point \(0\.4\d\d, 0\.0\d\d, 0\.4",
+        said,
+    ), said
+    stood = point_in(said)
+    fly.ok("wait", seconds=1)
+    assert fly.arm.point == pytest.approx(stood, abs=0.006) and fly.arm.closed
+    # what it held as the path began counts too, and at the last point nothing is left untried
+    fly = Pilot(Loses(thing_mm=30, space=space))
+    fly.ok("move_tool", z=0.05)
+    fly.ok("gripper", action="close")
+    said = fly.no("move_tool_path", waypoints=[{"z": 0.08}, {"z": 0.45}])
+    assert (
+        "on the way to waypoint 2 the gap went from 30 to 2 mm, so the path ends there. T" in said
+    )
+    # a grip on nothing is no loss, and the answer gives its gap
+    fly = Pilot(FakeArm(space=space))
+    assert "closed to 2 mm, on nothing at 1. Tool" in fly.ok("move_tool_path", waypoints=way[:3])
+
+
+def test_with_something_in_the_hand_a_move_is_slower_unless_it_is_told_a_speed() -> None:
+    def fastest(fly: Pilot, verb: str, **params: Any) -> list[float]:
+        """The longest stride with the hand told open and with it closed, metres a second."""
+        fly.arm.sent.clear()
+        was = fly.arm.commanded[:3]
+        fly.ok(verb, **params)
+        most = {False: 0.0, True: 0.0}
+        for intent in fly.arm.sent:
+            if intent.kind == "pose":
+                to, steps = np.array(intent.params["tool"][:3]), intent.params["steps"]
+                far = float(np.linalg.norm(to - was)) / steps / STEP
+                most[intent.params["closed"]] = max(most[intent.params["closed"]], far)
+                was = to
+        return [round(most[False], 1), round(most[True], 1)]
+
+    fly = Pilot(FakeArm(thing_mm=30))
+    assert fastest(fly, "move_tool", y=0.3) == [0.5, 0]
+    fly.ok("gripper", action="close")
+    assert fastest(fly, "move_tool", y=0) == [0, 0.3]
+    assert fastest(fly, "move_tool", y=0.3, speed=0.6) == [0, 0.6]
+    # what a path will have in the hand is not known before, so a close counts as a grip
+    fly = Pilot(FakeArm(thing_mm=30))
+    way = [{"z": 0.1, "grip": "close"}, {"z": 0.4}, {"y": 0.3, "grip": "open"}, {"y": 0}]
+    assert fastest(fly, "move_tool_path", waypoints=way) == [0.5, 0.3]
+    empty = Pilot()
+    empty.ok("gripper", action="close")
+    assert fastest(empty, "move_tool", y=0.3) == [0, 0.5], "closed on nothing it is free"
 
 
 # ── the gripper, and waiting ─────────────────────────────────────────────────────────────────
@@ -1132,11 +1192,11 @@ def test_a_move_ends_with_fingers_that_have_stopped(space: str) -> None:
     said = fly.ok("move_tool", z=0.32)
     assert "on the way the gap went from 84 to 2 mm" in said and "closed at 2 mm" in said
     assert fly.arm.point[2] == pytest.approx(0.32, abs=verbs.ARRIVED_M)
-    fly = Pilot(Sticks(84, space=space))
+    fly = Pilot(Sticks(84, thing_mm=20, space=space))
     said = fly.ok(
         "move_tool_path", waypoints=[{"z": 0.2, "grip": "close"}, {"z": 0.23}, {"y": 0.1}]
     )
-    assert "still 84 mm open at 1; on the way the gap went from 84 to 2 mm" in said
+    assert "still 84 mm open at 1; on the way the gap went from 84 to 20 mm" in said
     assert fly.arm.point == pytest.approx((0.45, 0.1, 0.23), abs=verbs.ARRIVED_M)
     empty = Pilot(FakeArm(space=space))
     empty.ok("gripper", action="close")
@@ -1154,8 +1214,9 @@ def test_fingers_that_hardly_move_are_not_called_closed() -> None:
     assert said.startswith("Told to close, still 84 mm open, took 0.3 s: no grip. The tips press ")
     assert "or the fingers stick until the arm moves. Raise the hand a little." in said
     fly = Pilot(Sticks(84))
-    said = fly.ok("move_tool_path", waypoints=[{"z": 0.2, "grip": "close"}, {"z": 0.7}])
-    assert "told to close, still 84 mm open at 1; on the way the gap went from 84 to 2 mm" in said
+    said = fly.no("move_tool_path", waypoints=[{"z": 0.2, "grip": "close"}, {"z": 0.7}])
+    assert "on the way to waypoint 2 the gap went from 84 to 2 mm, so the path ends there" in said
+    assert "Before that: told to close, still 84 mm open at 1." in said
 
 
 def test_the_tool_point_moves_with_the_pads_as_they_close() -> None:
@@ -1484,7 +1545,7 @@ def test_the_cards_say_the_numbers_the_tools_work_by_and_stay_short() -> None:
         assert f"{name} {{" in text and verb.description in text
     assert "move_tool {x, y, z, yaw, pitch, roll, speed}" in text
     assert "waypoints: [{x, y, z, yaw, pitch, roll, speed, grip}, ...]" in text
-    assert "0.5 if left out, 0.02 to 0.8" in text
+    assert "0.02 to 0.8 metres a second. Left out it is 0.5, and 0.3 with something in" in text
     # it is in every prompt of every episode: a word more here has to be worth it
     assert len(text) < 5200
     schemas = json.dumps([verb.tool_schema()["input_schema"] for verb in tools.values()])

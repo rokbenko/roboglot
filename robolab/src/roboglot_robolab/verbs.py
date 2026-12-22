@@ -107,6 +107,9 @@ SPEED_M_S = 0.5
 """How fast the tool point goes when the pilot says nothing. The leading public entry on RoboLab
 (silos-0 at e0f332ae, `configs/submission.yaml` and `kinematics.py`) plays moves of up to 0.35 m
 in 12 control steps, 0.47 m/s on average and 0.7 at the fastest."""
+HOLDING_M_S = 0.3
+"""The same with something in the hand. In episodes others have published of this hand, a grip that
+had held was lost in 12 of 357 moves at 0.2 to 0.3 m/s and in 7 of 59 at 0.3 to 0.4."""
 SPEED_MIN_M_S = 0.02
 SPEED_MAX_M_S = 0.8
 """The slowest and the fastest a pilot may ask for. Past this the drives are sent more than 16 cm
@@ -304,7 +307,7 @@ class MoveToolParams(_Params):
     yaw: float | None = Field(default=None, ge=-360, le=360)
     pitch: float | None = Field(default=None, ge=-90, le=180)
     roll: float | None = Field(default=None, ge=-180, le=180)
-    speed: float = Field(default=SPEED_M_S, ge=SPEED_MIN_M_S, le=SPEED_MAX_M_S)
+    speed: float | None = Field(default=None, ge=SPEED_MIN_M_S, le=SPEED_MAX_M_S)
 
     @model_validator(mode="after")
     def _somewhere(self) -> MoveToolParams:
@@ -660,11 +663,15 @@ class _Goal:
 
 
 def _goals(
-    at: np.ndarray, turn: np.ndarray, asked: Sequence[MoveToolParams], like: Angles | None
+    arm: Arm, asked: Sequence[MoveToolParams], like: Angles | None, turn: np.ndarray | None = None
 ) -> list[_Goal]:
     """What was asked for, each number left out taken from the waypoint before, and for the first
-    from `at` and `turn`, whose angles go by the name the pilot gave them (`like`)."""
+    from what the arm `keeps`, or from `turn`, whose angles go by the name the pilot gave them
+    (`like`). After a waypoint where it closes, the hand counts as one that holds something: what it
+    has then is not known before it is there."""
     goals: list[_Goal] = []
+    at, told = arm.keeps(like)
+    turn, holds = told if turn is None else turn, arm.holds
     angles, rests = angles_of(turn, like), True
     for i, point in enumerate(asked):
         given = (point.x, point.y, point.z)
@@ -675,8 +682,9 @@ def _goals(
             angles, turn = (yaw, pitch, roll), rotation_of(yaw, pitch, roll)
         grip = getattr(point, "grip", None)
         stops = grip is not None or i == len(asked) - 1
-        goals.append(_Goal(at, turn, angles, point.speed, grip, rests, stops))
-        rests = stops
+        speed = point.speed or (HOLDING_M_S if holds else SPEED_M_S)
+        goals.append(_Goal(at, turn, angles, speed, grip, rests, stops))
+        rests, holds = stops, holds if grip is None else grip == "close"
     return goals
 
 
@@ -904,11 +912,11 @@ def _planned(
     """A goal and a leg for each waypoint, worked out before any of it is sent, or `_No` with the
     first the arm cannot go to. Where the hand is off the turn the pilot asked for and the arm
     cannot take it back there, a call that leaves the turn out keeps the one it has."""
-    stays, told = arm.keeps(like)
+    told = arm.keeps(like)[1]
     turns = [told, arm.turn] if angle_between(told, arm.turn) > ARRIVED_RAD else [told]
     refused: _No | None = None
     for keeps in turns:
-        goals = _goals(stays, keeps, asked, like)
+        goals = _goals(arm, asked, like, keeps)
         try:
             return goals, _laid(arm.leaves(), goals, arm.closure, step, joint)
         except _No as no:
@@ -1001,7 +1009,7 @@ def _worked_out(
     try:
         return *_planned(arm, asked, like, step, joint), ""
     except _No:
-        goal, *others = _goals(*arm.keeps(like), asked, like)
+        goal, *others = _goals(arm, asked, like)
         far, askew = np.linalg.norm(goal.at - START_AT), angle_between(goal.turn, DOWN)
         if others or far > NEAR_START_M or askew > ARRIVED_RAD:
             raise
@@ -1069,7 +1077,7 @@ def _way_round(
         return isinstance(kinematics.inverse(pose, arm.q), kinematics.Solved)
 
     def goes(call: Sequence[MoveToolParams], arm: Arm = arm) -> bool:
-        if not all(holds(goal) for goal in _goals(*arm.keeps(like), call, like)):
+        if not all(holds(goal) for goal in _goals(arm, call, like)):
             return False  # which is known in a tenth of the time
         try:
             _planned(arm, call, like, step, joint)
@@ -1077,7 +1085,7 @@ def _way_round(
             return False
         return True
 
-    goals = _goals(*arm.keeps(like), asked, like)
+    goals = _goals(arm, asked, like)
     goal, first, last = goals[waypoint], waypoint, waypoint
     while first > 0 and angle_between(goals[first - 1].turn, goal.turn) < 1e-6:
         first -= 1
@@ -1316,6 +1324,10 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
                 where = f" on the way to waypoint {i + 1}"
                 memory.angles = goal.angles
                 arm, there = await _go(ctx, arm, legs[i])
+                if path and there and grip.holds and arm.closed and arm.gap_mm <= NOTHING_MM:
+                    if not arm.as_sent:
+                        arm = await _let_off(ctx)
+                    return await _failed(ctx, _lost(goals, i, grip, arm, began, done))
                 if (goal.to_rest or not there) and (slipped := _slipped(grip, arm)) is not None:
                     done.append(slipped)
                     grip = arm
@@ -1372,7 +1384,6 @@ def _not_reached(
     joint: bool,
 ) -> str:
     named = f"Waypoint {i + 1} NOT reached" if path else "NOT reached"
-    untried = f" Nothing after waypoint {i + 1} was tried." if i < len(goals) - 1 else ""
     _, turn = arm.keeps(goals[i].angles)
     askew = (
         " The hand is not turned as asked: give pitch, yaw and roll with the next move, or it "
@@ -1383,8 +1394,24 @@ def _not_reached(
     return (
         f"{named}, took {arm.t - began.t:.1f} s: the arm stopped "
         f"{_apart(arm.at, arm.turn, goals[i])}, and holds there."
-        f"{askew}{'' if joint else _folded(arm)}{untried}{_before(done)}"
+        f"{askew}{'' if joint else _folded(arm)}{_untried(goals, i)}{_before(done)}"
     )
+
+
+def _lost(
+    goals: Sequence[_Goal], i: int, grip: Arm, arm: Arm, began: Arm, done: Sequence[str]
+) -> str:
+    """What a path says that ends since what it held is gone. It is asked where a leg ends and not
+    at the grip: fingers that stop on nothing for a while read as a grip until the arm has moved."""
+    return (
+        f"Nothing is held any more, took {arm.t - began.t:.1f} s: on the way to waypoint {i + 1} "
+        f"the gap went from {grip.gap_mm:.0f} to {arm.gap_mm:.0f} mm, so the path ends there."
+        f"{_untried(goals, i)}{_before(done)}"
+    )
+
+
+def _untried(goals: Sequence[_Goal], i: int) -> str:
+    return f" Nothing after waypoint {i + 1} was tried." if i < len(goals) - 1 else ""
 
 
 def _at_limits(q: Any) -> list[int]:
@@ -1792,9 +1819,10 @@ MOVE_TOOL = (
     "fingers: at 90 the pads close from above and below, and roll + 180 is the same grip at any "
     "pitch.\n"
     'Whatever you leave out stays as it is: {"z": 0.3} goes straight up.\n'
-    f"speed: the most it goes, metres a second, {SPEED_M_S:g} if left out, {SPEED_MIN_M_S:g} to "
-    f"{SPEED_MAX_M_S:g}. Use 0.1 to 0.2 where the fingers, or what they hold, may touch something. "
-    "A turn of 90 degrees takes about a second, so turn on the way and not on the spot.\n"
+    f"speed: the most it goes, {SPEED_MIN_M_S:g} to {SPEED_MAX_M_S:g} metres a second. Left out it "
+    f"is {SPEED_M_S:g}, and {HOLDING_M_S:g} with something in the hand. Use 0.1 to 0.2 where the "
+    "fingers, or what they hold, may touch something. A turn of 90 degrees takes about a second, "
+    "so turn on the way and not on the spot.\n"
     "Nothing avoids obstacles for you: hand, arm and what it holds sweep straight there. "
     f"Reached means measured, within {1000 * ARRIVED_M:.0f} mm and "
     f"{math.degrees(ARRIVED_RAD):.0f} degrees. A weight in the hand bends the arm by up to "
@@ -1809,8 +1837,9 @@ MOVE_TOOL_PATH = (
     f"Up to {MAX_WAYPOINTS} moves in one call: waypoints, each with move_tool's parameters, and "
     "grip, open or close, done on arrival. What a waypoint leaves out stays as in the one before. "
     "The arm stops at the last one and wherever it grips; any other it only passes, within "
-    f"{100 * PASSED_M:.0f} cm. It ends at the first waypoint not reached and says which. It does "
-    "not end when a grip closes on nothing: the answer gives the gap at each. Faster than single "
+    f"{100 * PASSED_M:.0f} cm. It ends at the first waypoint not reached, and at one "
+    "where what the hand held is gone, and says which. It does not end when a grip closes on "
+    "nothing: the answer gives the gap at each. Faster than single "
     "moves, and blind: for a stretch you can already see clearly."
 )
 GRIPPER = (
