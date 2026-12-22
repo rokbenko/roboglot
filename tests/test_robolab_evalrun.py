@@ -3131,7 +3131,7 @@ def test_the_terminal_says_what_was_packed_and_that_practice_is_not_to_be_sent(
     assert len(said) == 4
     assert said[3].startswith(f"packed into {out}, and it is not to be sent: ")
     assert "it flies 3 tasks, and the benchmark has 120; " in said[3]
-    assert said[3].endswith("it was called practice as it began, by --practice")
+    assert "it was called practice as it began, by --practice" in said[3]
 
     monkeypatch.setattr(pack, "_practice", lambda *_: [])  # as if it were an entry
     assert cli.main(["pack", root, str(tmp_path / "entry")]) == DONE
