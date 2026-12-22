@@ -265,7 +265,9 @@ has neither.
 * **`get_frames()`** returns a `CameraFrame` per camera with exactly one marked `primary=True`,
   and only a body that reads several needs it. Callers ask through `frames_of(transport)`, which
   falls back to `get_frame()` wrapped as a single frame, so one camera and four are read the
-  same way.
+  same way. Over MCP a picture goes out as a PNG, unless the adapter has
+  `picture_format = "jpeg"`, for pictures that are large and looked at often. One that wraps a
+  transport passes it on.
 * **`go_to_rest()`** drives the body to the pose it was built with. It answers a `RestResult`
   rather than raising, because every caller is a teardown or the first moment of a run, and a
   teardown that raised would cost the body its disconnect.

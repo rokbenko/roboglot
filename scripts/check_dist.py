@@ -35,9 +35,10 @@ LICENCE_FILES = ("LICENSE", "NOTICE")
 
 #: The most a file of each project may weigh, in bytes. The wheels 0.34.0 put on PyPI on
 #: 2026-11-10 were 1,366,098 for the core, 388,155 for the arm and 173,830 for the largest of the
-#: rest, and each bound is the round number some 30 to 50 per cent above its own. A file past its
-#: bound has gained something: look at what, and raise the bound if it belongs there.
-MOST_BYTES = {CORE: 2_000_000, "roboglot-lerobot": 500_000}
+#: rest, roboglot-robolab's was 254,944 as it was first built, and each bound is the round number
+#: some 30 to 50 per cent above its own. A file past its bound has gained something: look at what,
+#: and raise the bound if it belongs there.
+MOST_BYTES = {CORE: 2_000_000, "roboglot-lerobot": 500_000, "roboglot-robolab": 350_000}
 MOST_BYTES_OTHERWISE = 250_000
 
 #: What an sdist holds at its root: what a build of it reads, the hook that writes its PyPI page

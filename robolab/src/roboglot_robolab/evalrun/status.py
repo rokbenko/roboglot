@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable
+from itertools import takewhile
 from typing import Any
 
 from .experiment import Experiment, groups_of
@@ -61,6 +62,7 @@ def survey(experiment: Experiment, groups: str | None = None) -> dict[str, Any]:
                 finished.get("why", "") if finished and finished["event"] == "runner_end" else None
             ),
         },
+        "aside": _aside(events),
         "episodes": {
             "asked": len(experiment.keys),
             "in_the_air": sum(t["in_the_air"] for t in tasks),
@@ -83,6 +85,7 @@ def survey(experiment: Experiment, groups: str | None = None) -> dict[str, Any]:
         "tokens_summed": _tokens(summed),
         "turns": mean([float(t["turns"]) for t in told]),
         "context": _context(flown),
+        "sent_on": {f"{f.task} run {f.run}": n for f in flown if (n := f.told.get("sent_on"))},
         "cost_usd": sum(float(t["cost_usd"] or 0) for t in told),
         "limits": limits(flown),
         "ended": dict(Counter(f.how for f in flown).most_common()),
@@ -91,6 +94,12 @@ def survey(experiment: Experiment, groups: str | None = None) -> dict[str, Any]:
         "grounded": sum(len(f.grounded) for f in flights.values()),
         "hours_left": _hours_left(events, left),
     }
+
+
+def _aside(events: list[dict[str, Any]]) -> dict[str, str]:
+    """The tasks the last runner flies no more, each with the reason."""
+    since = takewhile(lambda event: event["event"] != "runner", reversed(events))
+    return {event["task"]: event["why"] for event in since if event["event"] == "aside"}
 
 
 def _score(tasks: list[dict[str, Any]]) -> dict[str, Any]:
@@ -186,8 +195,9 @@ def limits(flown: Iterable[Flight]) -> dict[str, dict[str, Any]]:
         said = flight.told.get("limits") or {}
         count += bool(said.get("last"))
         for when, which in ((flight.began, "first"), (flight.ended, "last")):
-            for name, window in ((said.get(which) or {}).get("windows") or {}).items():
-                readings.setdefault(name, []).append((when, window))
+            reading = said.get(which) or {}
+            for name, window in (reading.get("windows") or {}).items():
+                readings.setdefault(name, []).append((float(reading.get("at") or when), window))
     found: dict[str, dict[str, Any]] = {}
     for name, seen in readings.items():
         seen.sort(key=lambda reading: reading[0])
@@ -231,6 +241,9 @@ def table(said: dict[str, Any]) -> list[str]:
         lines.append(f"runner       none: the last, of {runner['since']}, died")
     else:
         lines.append(f"runner       none: {runner['stopped_because'] or 'the last one finished'}")
+    for task, why in said["aside"].items():
+        if why not in (runner["stopped_because"] or ""):
+            lines.append(f"set aside    {task}: {why}")
     draw = said["draw"]
     if draw:
         lines.append(
@@ -276,11 +289,17 @@ def table(said: dict[str, Any]) -> list[str]:
             f"{context['most_picture_bytes'] / 1e6:.1f} MB at the most, and "
             + _those(context["cut"], context["sessions"], cut),
         ]
+    if said["sent_on"]:
+        named = ", ".join(f"{name} ({times}x)" for name, times in said["sent_on"].items())
+        lines.append(
+            f"sent on      {many(sum(said['sent_on'].values()), 'time')}, where a pilot stopped "
+            f"while its episode ran: {named}"
+        )
     for name, limit in sorted(said["limits"].items()):
+        ends = f"resets {stamp(limit['resets'])}" if limit["resets"] else "it names no reset"
         lines.append(
             f"limit        {name}: {limit['used']:.1%} used, {limit['first']:.1%} at the first "
-            f"episode, {limit['each'] * 100:.2f} points an episode; resets "
-            f"{stamp(limit['resets'])}"
+            f"episode, {limit['each'] * 100:.2f} points an episode; {ends}"
         )
     if said["hours_left"] is not None and episodes["left"]:
         lines.append(f"time left    about {said['hours_left']:.1f} h at the last runner's pace")

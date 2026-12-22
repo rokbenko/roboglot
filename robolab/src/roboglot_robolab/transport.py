@@ -66,7 +66,7 @@ every step of it:
 The answer is an `Ack` once the segment has been played. It is refused, in words the pilot can act
 on, when the episode is over (`EPISODE_OVER`), when the pose cannot be reached, or when the
 parameters are not a segment. `stop()` sends nothing: between two segments the simulator stands
-still, and a verb that is interrupted sends no more.
+still, and a verb that is interrupted sends no more. It lets the arm off, as below.
 
 A verb plans its own path, speed and arrival out of these: nothing here retries, corrects or adds
 a step nobody asked for.
@@ -75,7 +75,8 @@ a step nobody asked for.
 and whatever plays next, a hold too, would take it on to there: 5 to 12 cm. After `let_off()` the
 arm counts as sent where it stands, `commanded` and `q_sent` say so, and the next segment starts
 there. Nothing is sent for it and no time passes. A verb calls it where it ends its move before
-the end, and the transport does where the verb itself is ended inside `send_intent`.
+the end. The transport does where the verb itself is ended inside `send_intent`, and at every
+`stop()`, which is what the executor sends after a verb that it ended between two segments.
 
 **The books stay right whoever stops waiting.** The simulator plays what it was sent to its end,
 also for a verb the executor ends in the middle of a segment, and a connection can drop before the
@@ -1196,7 +1197,9 @@ class RoboLabTransport:
     async def stop(self) -> None:
         """Nothing is sent, and it always succeeds. The simulator moves only while a segment
         plays, so once a verb sends no more, the arm goes no further than the segment it is in,
-        at most `MAX_SEGMENT_STEPS`, and then stands still for as long as the pilot likes."""
+        at most `MAX_SEGMENT_STEPS`, and stands still there, whatever plays next: it is let
+        off."""
+        self.let_off()
 
     @property
     def stop_error(self) -> str | None:

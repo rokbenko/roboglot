@@ -33,12 +33,16 @@ reasoning, every look it took on the way, the network and our own processing.
 A verb plays its move as several `act`s that follow each other at once. They are one motion plan,
 so what lies between them is no decision (`SAME_MOVE_S`).
 
+A pilot that stops and is sent on (`pilot.SEND_ON`) has not moved, and the robot waits on. So its
+last words, the runner's sentence and what the LLM makes of it are in one decision, the one whose
+move comes next, and the sentence begins no decision of its own.
+
 An episode's value is the mean over its decisions, as RoboLab's own row averages the calls of its
 policy (`policy_inference_avg_ms`). P50 and P90 are then taken over the episodes.
 
-**What is left out, and said.** A decision during which the account's usage limit was reached, or
-the service or the network was down and the session had to be resumed, holds that wait and no
-inference. The ledger knows when each was. Their number is told beside the times.
+**What is left out, and said.** A decision during which the account's usage limit was reached, the
+service or the network was down or Claude Code crashed, so that the session had to be resumed, holds
+that wait and no inference. The ledger knows when each was. Their number is told beside the times.
 """
 
 from __future__ import annotations

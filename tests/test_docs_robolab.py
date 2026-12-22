@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import json
 import os
 import re
 import shlex
@@ -183,7 +184,8 @@ def test_a_program_in_the_guide_takes_the_flags_it_is_given(command: str, source
 def test_the_guide_has_the_runners_commands_and_no_flag_it_does_not_take() -> None:
     """`tests/test_docs_commands.py` reads the commands of `roboglot` alone. The runner's have a
     row each on the page, and a line a reader is to type is handed to its own parser. A flag in
-    the text around them is one `run` takes, or else the bridge's program, and so is its value."""
+    the text around them is one the runner takes, or else the bridge's program, and so is its
+    value."""
     from roboglot_robolab.evalrun.cli import parser
 
     asked = parser()
@@ -193,7 +195,12 @@ def test_the_guide_has_the_runners_commands_and_no_flag_it_does_not_take() -> No
     assert typed, "the guide types no command of the runner's"
     for words in typed:
         asked.parse_args(words)
-    takes = {flag: a for a in commands["run"]._actions for flag in a.option_strings}
+    takes = {
+        flag: action
+        for command in (*commands.values(), commands["run"])
+        for action in command._actions
+        for flag in action.option_strings
+    }
     bridge = (REPO / "bridge" / "robolab" / "run.py").read_text(encoding="utf-8")
     section = _guide().split("\n### The runner\n", 1)[1].split("\n## ", 1)[0]
     for span in re.findall(r"`(--[^`]+)`", section):
@@ -207,11 +214,13 @@ def test_the_guide_has_the_runners_commands_and_no_flag_it_does_not_take() -> No
 def test_practice_in_the_guide_is_what_the_protocol_declares() -> None:
     """protocol.md says before anything flies which tasks are practised on and how far things are
     moved. Whoever copies an example of practice from the guide practises on those and no
-    others, and no example flies a layout that is scored."""
+    others, and no example flies a layout that is scored. The groups that `status` is asked for
+    are the page's three."""
     declared = PROTOCOL.read_text(encoding="utf-8")
-    typed = [*_typed(BRIDGE), *_typed(f"{UV} roboglot-robolab")]
+    runner = _typed(f"{UV} roboglot-robolab")
+    flown = [words for words in runner if words[0] == "run"]
     seen = set()
-    for words in typed:
+    for words in [*_typed(BRIDGE), *flown]:
         assert "--init-pose-noise" in words and "--default-layouts" not in words, words
         for flag in ("--init-pose-noise", "--task-shuffle-seed", "--task-draw"):
             if flag in words:
@@ -219,10 +228,35 @@ def test_practice_in_the_guide_is_what_the_protocol_declares() -> None:
                 given = f"{flag} {words[words.index(flag) + 1]}"
                 assert re.search(rf"{re.escape(given)}(?![\d.])", declared), given
     assert len(seen) == 3, "the guide shows no practice on the tasks that were drawn"
+    (told,) = [words for words in runner if "--groups" in words]
+    (seed,) = set(re.findall(r"--task-shuffle-seed (\d+)", declared))
+    sizes = re.findall(r"^\| (?:Practice|Check|Rest) \| (\d+) \|", declared, re.MULTILINE)
+    assert told[told.index("--groups") + 1] == f"{seed}:{','.join(sizes)}"
+
+
+def test_the_runners_examples_would_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A command can have every flag right and be refused all the same: `run` turns down whatever
+    could be no entry for the leaderboard unless it is called practice, which every example is. A
+    dry run says at its end why it would not start. The one that flies in the small world is typed
+    as it is, but for a stand-in in Claude Code's place, and the other says that it is practice."""
+    from roboglot_robolab.evalrun import cli, runner
+
+    flown = [words for words in _typed(f"{UV} roboglot-robolab") if words[0] == "run"]
+    assert flown and all("--practice" in words for words in flown)
+    (rehearsal,) = [words for words in flown if "world" in words]
+    assert "--dry-run" in rehearsal
+    fake = [sys.executable, str(REPO / "tests" / "robolab_fake_claude.py"), "claude"]
+    monkeypatch.chdir(tmp_path)
+    assert cli.main([*rehearsal, "--claude", json.dumps(fake)]) == runner.DONE
+    printed = capsys.readouterr().out
+    assert "this is practice" in printed and "would not start" not in printed, printed
+    assert not list(tmp_path.iterdir()), "a dry run writes nothing"
 
 
 def test_the_guide_says_when_a_run_stops_by_itself() -> None:
-    """The counts and the exit code are the runner's."""
+    """The counts, the exit code, the share of a limit and the wait are the runner's."""
     from roboglot_robolab.evalrun import runner
 
     counted = ("none", "one", "two", "three", "four", "five")
@@ -232,6 +266,10 @@ def test_the_guide_says_when_a_run_stops_by_itself() -> None:
         f"{counted[runner.LOST_IN_A_ROW]} in a row over all of them, stop the run with exit "
         f"code {runner.WRONG}."
     ) in said
+    asked = runner.Options(max_sessions=1)
+    assert (asked.stop_at, asked.wait_s) == (0.9, 6 * 3600)
+    assert "once nine tenths of one of the account's limits are used" in said
+    assert "waits for the reset either way, up to six hours," in said
 
 
 def test_the_guide_quotes_the_arms_row_as_list_adapters_prints_it() -> None:

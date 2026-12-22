@@ -58,12 +58,14 @@ from .pilot import (
     BILLINGS,
     EFFORTS,
     ROBOGLOT,
+    SEND_ON,
     SIGN_IN_NAMES,
     Air,
     Recipe,
     Session,
     claude_version,
     full_name,
+    message,
     passed_on,
     too_long,
 )
@@ -221,12 +223,16 @@ def _fly(
 @contextlib.contextmanager
 def _signals(runner: Runner) -> Iterator[None]:
     """Ctrl-C goes one level further each time, and a system that asks for an end is given one with
-    the rows. The handlers only leave word: the runner's own loop does the rest."""
+    the rows. The handlers only leave word: the runner's own loop does the rest.
+
+    A terminal that goes away (`SIGHUP`) asks for nothing, under `nohup` or not. The run may take
+    days on another machine, and a lost connection to it must not cost what is in the air. The stop
+    file and `kill` end it."""
     heard: dict[str, Callable[..., None]] = {
         "SIGINT": lambda *_: runner.interrupted(),
         "SIGTERM": lambda *_: runner.terminated(),
-        "SIGHUP": lambda *_: runner.terminated(),
         "SIGBREAK": lambda *_: runner.terminated(),
+        "SIGHUP": lambda *_: None,
     }
     before = {}
     for name, do in heard.items():
@@ -258,6 +264,7 @@ def _recipe(args: argparse.Namespace, root: Path, there: Mapping[str, Any]) -> R
         billing=args.billing or session.get("billing", "subscription"),
         own_sign_in=args.own_sign_in or bool(session.get("own_sign_in")),
         wait_s=args.max_wait_hours * 3600,
+        send_on=not args.no_send_on and bool(session.get("send_on", True)),
     )
 
 
@@ -272,6 +279,7 @@ def _session_recipe(
     billing: str,
     own_sign_in: bool,
     wait_s: float,
+    send_on: bool,
 ) -> Recipe:
     if llm is None:
         raise Refusal("--llm says which LLM flies: its full name, such as claude-opus-5-6")
@@ -301,6 +309,7 @@ def _session_recipe(
         billing=billing,
         own_sign_in=own_sign_in,
         wait_s=wait_s,
+        send_on=send_on,
     )
 
 
@@ -475,8 +484,15 @@ def _shown(
     ours = {"CLAUDE_CONFIG_DIR": str(air.config), signs_in: "<this shell's>"}
     given = {**({} if recipe.own_sign_in else ours), **recipe.settings()}
     kept = sorted(name for name in passed_on(os.environ) if name not in given)
-    command = recipe.command(air, "<the task's instruction>", "<a new id>", resume=False)
+    first = "<the task's instruction>"
+    command = recipe.command(air, first, "<a new id>", resume=False)
     command[command.index("--system-prompt") + 1] = f"<the {len(recipe.prompt)} characters of it>"
+    told = [
+        "told         on its standard input, which stays open for as long as it flies:",
+        f"  {message(first).decode('ascii').strip()}",
+        "and each time it stops while its episode runs, with the seconds left for the N:",
+        f"  {message(SEND_ON).decode('ascii').strip()}",
+    ]
     missing = recipe.sign_in_missing(os.environ)
     if practice and not asked["practice"]:
         missing = missing or "it can be no entry for the leaderboard's form, and --practice says so"
@@ -487,6 +503,7 @@ def _shown(
         *([*_practice(practice), ""] if practice or asked["practice"] else []),
         f"started in   {air.work}",
         "command      " + shlex.join(command),
+        *(told if recipe.send_on else []),
         "",
         "robot.json   " + json.dumps(recipe.servers(air, "127.0.0.1:PORT/EPISODE"), indent=2),
         "",
@@ -553,6 +570,7 @@ def _probe(args: argparse.Namespace) -> int:
         billing=args.billing or "subscription",
         own_sign_in=args.own_sign_in,
         wait_s=600.0,
+        send_on=not args.no_send_on,
     )
     base = dict(os.environ)
     missing = recipe.sign_in_missing(base) or too_long(recipe)
@@ -687,6 +705,12 @@ def _session_flags(asked: argparse._ActionsContainer) -> None:
         action="store_true",
         help="use the sign-in Claude Code has on this computer, for trying things out",
     )
+    asked.add_argument(
+        "--no-send-on",
+        action="store_true",
+        help="let a pilot that stops while its episode runs end there. By default it is told that "
+        "the episode runs on, up to three times in a row without a move in between",
+    )
 
 
 def _frozen_flags(run: argparse.ArgumentParser) -> None:
@@ -750,7 +774,8 @@ def _frozen_flags(run: argparse.ArgumentParser) -> None:
         "--session-minutes",
         type=_above_zero,
         metavar="M",
-        help=f"how long a session may take, its waits left out (default: {SESSION_MINUTES:g})",
+        help="how long the robot may stand and wait for one session, outages left out "
+        f"(default: {SESSION_MINUTES:g})",
     )
     commit = asked.add_mutually_exclusive_group()
     commit.add_argument("--robolab", type=Path, metavar="DIR", help="RoboLab's checkout")
