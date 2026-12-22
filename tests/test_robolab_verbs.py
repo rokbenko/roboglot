@@ -988,7 +988,7 @@ def test_a_line_too_fast_for_a_joint_goes_as_asked_or_in_the_time_it_needs() -> 
 def test_the_joints_go_on_where_a_grip_moved_the_pads() -> None:
     """`FakeArm` holds every row of joints to its pose, so this fails where any leg after a grip is
     still the one laid out before it, for pads that were 14 mm further back."""
-    fly = Pilot(FakeArm(space="joint"))
+    fly = Pilot(FakeArm(space="joint", thing_mm=3))
     fly.ok(
         "move_tool_path",
         waypoints=[{"z": 0.1, "grip": "close"}, {"y": 0.2, "z": 0.2}, {"x": 0.55}, {"z": 0.15}],
@@ -1153,9 +1153,30 @@ def test_a_path_ends_where_it_has_lost_what_it_held(space: str) -> None:
     assert (
         "on the way to waypoint 2 the gap went from 30 to 2 mm, so the path ends there. T" in said
     )
-    # a grip on nothing is no loss, and the answer gives its gap
-    fly = Pilot(FakeArm(space=space))
-    assert "closed to 2 mm, on nothing at 1. Tool" in fly.ok("move_tool_path", waypoints=way[:3])
+
+
+@pytest.mark.parametrize("thing_mm", [0.0, 2.3])
+def test_a_path_ends_where_a_grip_closes_fully_and_may_hold_something_thin(thing_mm: float) -> None:
+    way = [{"z": 0.15}, {"z": 0.05, "grip": "close"}, {"z": 0.3}, {"y": 0.2, "grip": "open"}]
+    fly = Pilot(FakeArm(thing_mm=thing_mm))
+    said = fly.no("move_tool_path", waypoints=way)
+    assert re.match(
+        r"Closed to 2 mm, on nothing at waypoint 2, took \d\.\d s, or on something thinner than "
+        r"the reading can tell, so the path ends there: look which it is\. Nothing after "
+        r"waypoint 2 was tried\. Tool point \(0\.450, 0\.000, 0\.0",
+        said,
+    ), said
+    # telling a closed hand to close is no grip, and at the last waypoint nothing is left to try
+    again = [{"z": 0.15, "grip": "close"}, {"y": 0.1}, {"y": 0.0}]
+    assert "All 3 reached" in fly.ok("move_tool_path", waypoints=again)
+    said = Pilot(FakeArm(thing_mm=thing_mm)).ok("move_tool_path", waypoints=way[:2])
+    assert "; closed to 2 mm, on nothing at 2, or on something thinner than the reading" in said
+
+
+def test_a_rim_of_three_millimetres_is_held() -> None:
+    fly = Pilot(FakeArm(thing_mm=3))
+    said = fly.ok("move_tool_path", waypoints=[{"z": 0.05, "grip": "close"}, {"z": 0.3}])
+    assert "All 2 reached" in said and "closed on 3 mm at 1. Tool" in said
 
 
 def test_with_something_in_the_hand_a_move_is_slower_unless_it_is_told_a_speed() -> None:
