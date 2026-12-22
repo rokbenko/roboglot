@@ -848,7 +848,8 @@ def _free_flags(run: argparse.ArgumentParser) -> None:
         nargs="+",
         default=list(clocks.backoff_s),
         metavar="S",
-        help="how long to wait after each outage in a row that names no end",
+        help="how long to wait after each outage in a row that names no end, and before another "
+        "session is started where one could not act",
     )
 
 
