@@ -7,7 +7,9 @@ its task and run. Then the folder:
     output/           RoboLab's own, as its `analysis/compile_results.py --merge` leaves it: each
                       task's folder, `episode_results.jsonl` with every row, and `results.json`
     episodes.jsonl    what the pilot's side says of each episode: how it ended, turns, tokens
-    form.json, form.md    the form's numbers and disclosures, by the ids of its questions
+    form.json, form.md    an answer to every question of the form or who has to give it, the numbers
+                      they rest on, and the disclosures
+    pilot.md, contract.glot   the prompt and the task contract that every session was given
     manifest.json     the size and sha256 of every file above, and what it was all flown with
 
 The experiment itself is only read. Its files are linked into the new folder where the disk allows
@@ -26,7 +28,9 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
+import textwrap
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -35,11 +39,11 @@ from typing import Any
 
 from . import timing
 from .engine import UNKNOWN, differ, world
-from .experiment import CHANGES, Experiment, Refusal, groups_of, same_commit, text_hash
+from .experiment import CHANGES, Code, Experiment, Refusal, groups_of, same_commit, text_hash
 from .far import NOT_THE_PILOT, read_log
 from .figures import many, percentile, wilson
 from .ledger import CLOSED, HOW, ROW_LOST, Flight, LedgerError, fold, read
-from .pilot import RESUME_PROMPT
+from .pilot import RESUME_PROMPT, ROBOT_TOOLS
 from .rows import NAME, Row, RowError, rows
 from .stream import is_ours
 
@@ -137,8 +141,8 @@ class Checked:
     unfit: list[str] = field(default_factory=list)
     """Why it may not be sent though it is: not RoboLab, not Roboglot, or nothing a commit has."""
     practice: list[str] = field(default_factory=list)
-    """Why it is no entry for the form: `not_for_the_form`, and what its engines said besides. What
-    is in `unfit` is in here too, in the words of the other."""
+    """Why it is no entry for the form: `not_for_the_form`, and what its engines and the code here
+    say besides. What is in `unfit` is in here too, in the words of the other."""
     whole: list[tuple[Flight, Row]] = field(default_factory=list)
     """Every episode without a fault, with its row, in the order of the tasks."""
 
@@ -193,6 +197,7 @@ def check(experiment: Experiment) -> Checked:
             if not found:
                 whole.append((flight, by_run[run]))
     faults += _mixed(experiment, events, flights.values())
+    faults += _texts(experiment)
     return Checked(faults, _unfit(experiment, events), _practice(experiment, events), whole)
 
 
@@ -247,6 +252,17 @@ def _mixed(
     return found
 
 
+def _texts(experiment: Experiment) -> list[str]:
+    """The two texts that every session was given, held to what was frozen of them."""
+    texts = ((experiment.prompt, "prompt_sha256"), (experiment.contract, "glotfile_sha256"))
+    return [
+        f"{path.name} is not the text whose hash was frozen: it was changed since"
+        for path, name in texts
+        if path.is_file()
+        and text_hash(path.read_text("utf-8", errors="replace")) != experiment.frozen[name]
+    ]
+
+
 def _engines(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """What each engine said of itself as it started."""
     return [event for event in events if event["event"] == "engine_ready"]
@@ -297,7 +313,8 @@ def _unfit(experiment: Experiment, events: list[dict[str, Any]]) -> list[str]:
 
 def _practice(experiment: Experiment, events: list[dict[str, Any]]) -> list[str]:
     """Why it is no entry for the form: by its settings, by what its engines said that the settings
-    did not know, and by what it was called as it began."""
+    did not know, by what it was called as it began, and by the code this is packed with. The
+    answers on the harness are read from that, so it has to be the code that flew."""
     frozen = experiment.frozen
     found = not_for_the_form({**frozen, "robolab": {"commit": robolab_at(experiment, events)}})
     for name in _strangers(events):
@@ -313,6 +330,12 @@ def _practice(experiment: Experiment, events: list[dict[str, Any]]) -> list[str]
             )
     if frozen.get("practice"):
         found.append("it was called practice as it began, by --practice")
+    flew = frozen["roboglot"].get("code_sha256")
+    if flew and flew != Code().hash():
+        found.append(
+            "the code it is packed with is not the code that flew, and the answers on the harness "
+            f"are read from it: pack it from a checkout of {commit or 'what flew'}"
+        )
     return found
 
 
@@ -366,6 +389,9 @@ def pack(
         building / "episodes.jsonl",
         "".join(json.dumps(_account(f, row), ensure_ascii=False) + "\n" for f, row in ordered),
     )
+    for text in (experiment.prompt, experiment.contract):
+        if text.is_file():
+            _write(building / text.name, text.read_text("utf-8"))
     answers = form(experiment, whole, timing.measure(experiment), events, said, apart)
     if checked.practice:
         answers = {"not_to_be_sent": checked.practice, **answers}
@@ -482,7 +508,10 @@ MODEL = "model"
 It is put into them from here, so that they are the form's to the letter."""
 REPOSITORY = "https://github.com/rokbenko/roboglot"
 PROTOCOL = "docs/guides/robolab/protocol.md"
-"""The page that says what was practised on and by which rules."""
+"""The page that says what is practised on and by which rules."""
+GROUPS = "20261222:40,24,56"
+"""The seed and the sizes of the groups that page draws the benchmark's tasks into, as
+`experiment.groups_of` takes them: for practice, for one check of the finished system, the rest."""
 
 QUESTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     (
@@ -639,7 +668,9 @@ def form(
         **_results(frozen, ready, robolab, said),
         **_timing(times, events),
         **_links(frozen),
-        **_attestation(),
+        **_attestation(
+            (OPEN_SOURCE, PRACTICE, READ, *_how_it_went(frozen, whole), DETECTOR, REPEATABLE)
+        ),
     }
     answers = {name: given[name] for _section, asked in QUESTIONS for name, _title in asked}
     return {
@@ -1062,13 +1093,15 @@ def _links(frozen: Mapping[str, Any]) -> dict[str, Answer]:
     }
 
 
-def _attestation() -> dict[str, Answer]:
+def _attestation(notes: Iterable[str]) -> dict[str, Answer]:
     return {
         "attestation": _fill(
-            SUBMITTER, "all eight boxes, each once it was held to what stands beside it below"
+            SUBMITTER,
+            "all eight boxes, each once it was held to what stands beside it below, and once both "
+            "links of this form were opened with no sign-in",
         ),
         "data_license": _fill(SUBMITTER, "I Agree, once the terms above it were read"),
-        "notes": "\n\n".join((OPEN_SOURCE, DETECTOR, REPEATABLE)),
+        "notes": "\n\n".join(notes),
     }
 
 
@@ -1076,6 +1109,27 @@ OPEN_SOURCE = (
     f"Open source. The harness is: Roboglot, Apache-2.0, at {REPOSITORY}. The LLM is Anthropic's, "
     "and is not."
 )
+SEED, SIZES = GROUPS.partition(":")[0], GROUPS.partition(":")[2].split(",")
+PRACTICE = (
+    "Practice. The prompt and the tools were worked on in small worlds of our own, one of them "
+    "on MuJoCo, and then on RoboLab with layouts that its own `--init-pose-noise 0.1` moved. The "
+    f"rules for that are in {PROTOCOL}, written before the first of those flights. The seed "
+    f"{SEED} draws {SIZES[0]} of the {TASKS} tasks to practise on, {SIZES[1]} for one check of "
+    f"the finished system, and {SIZES[2]} that no pilot of ours flies before the scored run. No "
+    "LLM sees a layout that is scored before that run. RoboLab has no second set of tasks, so "
+    f"the {SIZES[0]} are among the {TASKS} that are scored. The page's log names every change "
+    "that came after the first practice flight. "
+    f"[{_fill(SUBMITTER, 'that it went so, by that log, or what went otherwise')}]"
+)
+READ = (
+    f"What the authors had read. The public files of all {TASKS} tasks, for a test that keeps "
+    "their words out of the prompt and the tools. And what other entries published, the records of "
+    "their episodes over the whole benchmark among it, for how the simulated hand behaves when it "
+    "closes, holds and lets go. Only what holds for any object was taken from there, and the same "
+    "log names each change that came of it."
+)
+"""Both are that page's word and nothing this program can see, so a person holds the first of them
+to how it went."""
 DETECTOR = (
     "Detector. Roboglot's server attaches a colour-blob detector to any robot with a camera, and "
     "its captions say so. This robot's verbs never call it, and no detection reaches the LLM."
@@ -1102,8 +1156,7 @@ def _boxes(
         "A person has to know: was another scored run begun? Then the notes have to say so.",
         f"RoboLab's own `run_evaluation` at {robolab or 'a commit nobody knows'}: one environment "
         f"at a time, seed {frozen['seed']}, the default instructions, the {layouts} layouts, "
-        f"{many(experiment.episodes, 'run')} of each of {many(len(experiment.tasks), 'task')}. "
-        "What differs is under Observation changes.",
+        f"{_runs(experiment)}. What differs is under Observation changes.",
         "No checkpoint is given. The LLM is hosted, and its answers vary from run to run.",
         f"One prompt (sha256 {frozen['prompt_sha256']}), one task contract (sha256 "
         f"{frozen['glotfile_sha256']}) and the same tools for every task. The runner knows a "
@@ -1111,9 +1164,10 @@ def _boxes(
         f"`tests/test_robolab_task_words.py` at {commit} keeps the names of the benchmark's tasks, "
         "scenes and objects out of the package. A person has to know: was any change in the log of "
         f"{PROTOCOL} made for one of them?",
-        "The LLM chose every target. The runner commands the arm nothing: where a session ended "
-        "with its episode still running, the arm held what it was told last until RoboLab's own "
-        "limit.",
+        "The LLM chose every target, and our code laid out the way there: a straight line, or home "
+        "by the joints, as Action generator name tells. The runner commands the arm nothing. Where "
+        "a session ended with its episode still running, the arm was held to what it was told "
+        "last, up to RoboLab's own limit.",
         "The answers above name the LLM, Claude Code, Roboglot's server, its inverse kinematics, "
         "the far end and RoboLab. A person has to know: were they pasted whole?",
     )
@@ -1167,59 +1221,189 @@ def _score(whole: Sequence[tuple[Flight, Row]]) -> dict[str, Any]:
     }
 
 
-def _undecided(whole: list[tuple[Flight, Row]]) -> list[str]:
+def _undecided(whole: Iterable[tuple[Flight, Row]]) -> list[str]:
     return [f"{flight.task} run {flight.run}" for flight, row in whole if not row.decided]
 
 
+def _runs(experiment: Experiment) -> str:
+    """`10 runs of each of 120 tasks`, `2 runs of 1 task`."""
+    tasks = many(len(experiment.tasks), "task")
+    each = "each of " if len(experiment.tasks) > 1 else ""
+    return f"{many(experiment.episodes, 'run')} of {each}{tasks}"
+
+
+# ── what a reader has to be told ──────────────────────────────────────────────────────────────
+
+
 def disclosures(
-    experiment: Experiment, whole: list[tuple[Flight, Row]], ready: Mapping[str, Any]
+    experiment: Experiment, whole: Sequence[tuple[Flight, Row]], ready: Mapping[str, Any]
 ) -> list[str]:
-    """What a reader has to be told, each from this run's own files."""
+    """What a reader has to be told, each in sentences of its own, and from this run's own files
+    wherever they know it. What did not happen is said too, so that nobody has to ask."""
     frozen = experiment.frozen
-    hows = Counter(flight.how for flight, _row in whole)
-    grounded = sum(len(flight.grounded) for flight, _row in whole)
-    said = [
-        f"Every episode is in: {many(len(experiment.tasks), 'task')} with "
-        f"{many(experiment.episodes, 'run')} each, flown once, none left out.",
-        f"One system for every task: {frozen['llm']} at effort {frozen['effort']}, one system "
-        f"prompt (sha256 {frozen['prompt_sha256']}), one task contract (sha256 "
-        f"{frozen['glotfile_sha256']}), Claude Code {frozen['claude_code']}.",
-        "A new Claude Code session for each episode, with an empty working folder and a new "
-        "configuration folder. Its memory, CLAUDE.md files and connectors are off, so nothing "
-        "carries over.",
+    noise = " ".join(f"{value:g}" for value in frozen["init_pose_noise"])
+    moved = f"Its layouts were moved, by --init-pose-noise {noise}." if noise else ""
+    return [
+        "Nothing is left out, and nothing was flown twice: "
+        f"{many(len(whole), 'episode')}, {_runs(experiment)}.",
+        *_one_system(experiment),
+        *_its_tools(),
+        f"The simulator is {ready['engine']} {json.dumps(ready['versions'], sort_keys=True)}. "
+        f"{moved or 'No layout was moved.'} It stands still while the LLM decides, and an "
+        "episode's time limit counts what is played and nothing else.",
+        PRACTICE,
+        READ,
+        *_how_it_went(frozen, whole),
+        _broke_off(whole),
+        f"Full sessions. {_summed_up(frozen, whole)}",
+        _other_llms(frozen, whole),
+        DETECTOR,
+        REPEATABLE,
+    ]
+
+
+def _one_system(experiment: Experiment) -> list[str]:
+    frozen, session = experiment.frozen, experiment.frozen["session"]
+    texts = [path.name for path in (experiment.prompt, experiment.contract) if path.is_file()]
+    here = f" In this folder: {_listed(texts)}." if texts else ""
+    folders = (
+        "an empty working folder. It is signed in as Claude Code is on that computer, and has what "
+        "else is set up for it there"
+        if session["own_sign_in"]
+        else "an empty working folder and a new configuration folder"
+    )
+    settings = ", ".join(f"{name}={value}" for name, value in session["environment"].items())
+    return [
+        f"One system for every task: {frozen['llm']} at effort {frozen['effort']}, Claude Code "
+        f"{frozen['claude_code']}, Roboglot {frozen['roboglot']['version']} at "
+        f"{frozen['roboglot']['commit'] or 'a commit nobody knows'}, one system prompt (sha256 "
+        f"{frozen['prompt_sha256']}) and one task contract (sha256 {frozen['glotfile_sha256']}). "
+        f"All of it was frozen before the first episode.{here}",
+        f"Each episode has a Claude Code session of its own, with {folders}. Its memory, CLAUDE.md "
+        "files and connectors are off, so nothing carries over from one episode to the next.",
         "Claude Code's system prompt is replaced by ours and its built-in tools are removed. Its "
-        f"only tools are Roboglot's, over MCP. Its flags: {' '.join(frozen['session']['flags'])}",
-        "Its settings: "
-        + ", ".join(f"{k}={v}" for k, v in frozen["session"]["environment"].items()),
-        f"Roboglot {frozen['roboglot']['version']} at {frozen['roboglot']['commit']}.",
-        f"The simulator: {ready['engine']} {json.dumps(ready['versions'], sort_keys=True)}.",
-        "The simulator stands still while the LLM decides.",
+        f"flags: {shlex.join(session['flags'])}. Its settings: {settings or 'none'}.",
     ]
-    if frozen["init_pose_noise"]:
-        said.append(f"Initial poses were randomized: --init-pose-noise {frozen['init_pose_noise']}")
-    said += [
-        f"{count} of {len(whole)} episodes: {HOW.get(how, how)}. Each counts as RoboLab's row says."
-        for how, count in hows.most_common()
+
+
+def _its_tools() -> list[str]:
+    """What the LLM can do, and what its tools do that it did not ask for."""
+    from roboglot_robolab import verbs
+
+    ours = verbs.robolab_verbs()
+    look = [f"`{name}`" for name, verb in ours.items() if verb.read_only]
+    move = [f"`{name}`" for name, verb in ours.items() if not verb.read_only]
+    return [
+        f"Its tools. The LLM has the {_word(len(ROBOT_TOOLS))} tools of Roboglot's MCP server and "
+        f"no other: {_listed([f'`{name}`' for name in ROBOT_TOOLS])}. Through `robot_run_verb` it "
+        f"has the arm's {_word(len(ours) + 1)} verbs. {_listed(look)} look, and cost no simulated "
+        f"time. {_listed(move)} play control steps. `stop` ends one that is running.",
+        "What the tools do by themselves. Nothing moves before the LLM has given a verdict on the "
+        "task. A call outside the task contract's limits, or a line that the arm cannot follow, is "
+        "refused before the start, with the reason. No verb picks a target, corrects one or tries "
+        f"anything twice. {HOME} Between two calls the arm is told nothing. Once a session has "
+        "ended, the arm is held to what it was told last, up to RoboLab's own limit.",
     ]
-    again = sum(flight.fault == ROW_LOST for flight, _row in whole)
-    if again:
-        said.append(
-            f"{many(again, 'episode')} of these had ended when the simulator failed, before it "
-            "wrote the row. The row there is now is of a second start of the run, which was ended "
-            "at once and flown by nobody."
-        )
+
+
+def _how_it_went(frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]]) -> list[str]:
+    """How the episodes ended, and what became of those where that was nobody's doing."""
+    flights = [flight for flight, _row in whole]
+    hows = Counter(flight.how for flight in flights)
+    first, total = hows.pop("episode_over", 0), many(len(flights), "episode")
+    again = [flight for flight in flights if flight.row_lost]
+    before = sum(flight.fault == ROW_LOST for flight in again)
     undecided = _undecided(whole)
-    if undecided:
-        said.append(
+    grounded = Counter(
+        textwrap.shorten(why.rstrip(". "), 200, placeholder=" ...")
+        for flight in flights
+        for why in flight.grounded
+    )
+    return [
+        "How the episodes ended. RoboLab ends an episode, by its success check or its time limit. "
+        f"In {first} of {total} it did so while the session still ran."
+        + "".join(f" {_times(n)} {HOW.get(how, how)}." for how, n in hows.most_common())
+        + " Whichever ended first, an episode counts as RoboLab's row says.",
+        f"Time. A session may take {frozen['session_minutes']:g} minutes of wall time, its waits "
+        f"for the service left out. {hows['out_of_time']} of {many(len(flights), 'session')} met "
+        "that limit.",
+        "Second starts. RoboLab begins a run again whose row it never wrote. "
+        + (
+            f"{many(before, 'episode')} of these had ended when the simulator failed, before it "
+            f"wrote the row, and {many(len(again) - before, 'episode')} had been cut off in the "
+            "air. The row there is now is of the second start, which was ended at once and flown "
+            "by nobody. It counts as it says."
+            if again
+            else "There was none: every row is of the run that the LLM flew."
+        ),
+        "Verdicts. "
+        + (
             f"{many(len(undecided), 'row')} with no verdict, as RoboLab wrote them (`success: "
-            f"null`): {', '.join(undecided)}. They count as failures, as in RoboLab's own reports."
-        )
-    if grounded:
-        said.append(
-            f"{grounded} sessions never got the robot's tools, because their MCP server did not "
-            "come up. No step had been played, and those episodes were flown by the next session."
-        )
-    return said
+            f"null`): {_some(undecided)}. They count as failures, as in RoboLab's own reports."
+            if undecided
+            else "Every row has one."
+        ),
+        "Sessions that could not act. "
+        + (
+            f"{many(grounded.total(), 'session')}, each before any step was played, so the next "
+            f"session flew the episode. The reasons: {_counted(grounded)}."
+            if grounded
+            else "There was none."
+        ),
+    ]
+
+
+def _broke_off(whole: Sequence[tuple[Flight, Row]]) -> str:
+    """The sessions that went on after a break, and those that waited without one."""
+    reasons = Counter(
+        str(wait["why"]).partition(":")[0]
+        for flight in _resumed(whole)
+        for wait in flight.waits
+        if wait["s"] > 0
+    )
+    said = f"Broken sessions. {_gone_on(whole)}"
+    if reasons:
+        said += f" The reasons: {_counted(reasons)}."
+    waited = sum(bool(flight.told.get("limit_waits")) for flight, _row in whole)
+    return (
+        f"{said} Claude Code waited for a usage limit by itself in {waited} of "
+        f"{many(len(whole), 'session')}, and nothing is said to the LLM then."
+    )
+
+
+def _other_llms(frozen: Mapping[str, Any], whole: Iterable[tuple[Flight, Row]]) -> str:
+    """Claude Code can turn to another LLM for work of its own, and its account then names it."""
+    asked = str(frozen["llm"])
+    beside = Counter(
+        str(name)
+        for flight, _row in whole
+        for name in flight.told.get("by_llm") or {}
+        if not is_ours(str(name), asked)
+    )
+    said = f"Other LLMs. Every answer in every session's record is {asked}'s, by the name on it"
+    if not beside:
+        return f"{said}, and Claude Code's accounts of the sessions name no other."
+    others = _some([f"{name} in {many(n, 'session')}" for name, n in beside.most_common()])
+    return (
+        f"{said}. Claude Code's accounts of the sessions name another beside it, for work of its "
+        f"own that is in no record: {others}."
+    )
+
+
+def _times(count: int) -> str:
+    return "Once" if count == 1 else f"{count} times"
+
+
+def _counted(reasons: Counter[str]) -> str:
+    """`2 times the one; once the other`, the most frequent first."""
+    return _some([f"{_times(count).lower()} {why}" for why, count in reasons.most_common()])
+
+
+def _some(listed: Sequence[str], most: int = 20) -> str:
+    """The first of them, and how many there are beyond."""
+    more = len(listed) - most
+    rest = [f"and {more} more, which episodes.jsonl has"] if more > 0 else []
+    return "; ".join([*listed[:most], *rest])
 
 
 def markdown(told: Mapping[str, Any]) -> str:
@@ -1236,7 +1420,7 @@ def markdown(told: Mapping[str, Any]) -> str:
         *(f"- {one}" for one in unfit),
         *([""] if unfit else []),
         f"{numbers['successes']} of {numbers['episodes']} episodes succeeded: "
-        f"{numbers['success_rate']:.1%} (Wilson 95% interval {low:.1%} to {high:.1%}), over "
+        f"{numbers['success_rate']:.1%} (Wilson 95% interval {low:.1%} to {high:.1%}), in "
         f"{many(numbers['tasks'], 'task')} with {many(numbers['episodes_per_task'], 'run')} each.",
         "",
         *_apart(numbers["groups"]),
