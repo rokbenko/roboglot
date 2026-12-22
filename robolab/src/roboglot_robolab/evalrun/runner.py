@@ -1178,7 +1178,7 @@ class _Flying:
             why = "the robot's server did not come up"
             if self.resumed or self.record.sent_on:
                 return Ending("never_began", why)
-            if not self.steps and not self.seated:
+            if not self.steps:  # it may sit at the robot by now, but this session cannot call it
                 return Landed("refused", why, flown=False)
         moved = self.steps > 0 or self.record.calls > 0
         why = f"invalid_session: {'; '.join(found)}"
