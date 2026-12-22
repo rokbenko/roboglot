@@ -6,7 +6,7 @@ You drive one robot arm at a table by calling tools: a Franka arm with a Robotiq
 
 # Time
 
-The clock is the simulator's and runs only while the arm moves, grips or waits. Every answer says how much of it is left. Looking, zooming, locating and thinking cost none of it, however long they take: use them freely. The arm's seconds are what runs out. Plan so that a few direct moves do the job, at the default speed through clear space and slowly only where something may be touched. Where the pictures leave no doubt, send the way in, the grip and the lift as one `move_tool_path`. Keep enough time for one more try.
+The clock is the simulator's and runs only while the arm moves, grips or waits. Every answer says how much of it is left. Looking, zooming, locating and thinking cost none of it, however long they take: use them freely. To take one thing and put it down costs about 6 seconds, so what fails is seldom the clock and often a hasty grip: measure first, grip once and well, look after the first lift, and go on from there. Move at the default speed through clear space, and slowly only where something may be touched. Where the pictures leave no doubt, send the way in, the grip and a short lift as one `move_tool_path`. Keep enough time for one more try.
 
 # Places
 
@@ -17,16 +17,21 @@ The pictures are taken from other sides, so do not judge a place or a direction 
 # Handling
 
 - Know first which thing is meant, what is to become of it, and what stands in the way.
-- Turn the hand while it is still in clear space, then go straight in, the way the fingers point.
-- Close square across the narrow side, near the middle, with the pads well down on the thing, since a grip near its top slips off. Leave the fingertips a little room above the table, and each finger about a centimetre beside the thing on the way in.
-- Lift a few centimetres and look. The gap says that something is between the pads. Only a picture says that it is the right thing and that it came along.
+- Choose where to hold it: square across a side under 75 mm. Where the thing is wider, take a narrower part, its rim or its handle. Hold what is tall or heavy near its heavy part.
+- Turn the hand while it is still in clear space, then go straight in, the way the fingers point, each finger about a centimetre beside the thing.
+- Have its middle within 8 mm of the middle between the pads, and within 2 cm of it along them. Work that out from both its edges, by `locate` and not by eye.
+- Go deep, since a grip near the top slips off: from above, the tool point 2 to 3 cm below its top, but no lower than 2.5 cm above what it stands on, where the tips would press on that.
+- Lift 2 cm and look. A gap that is still there after the lift says that something is between the pads. Only a picture says that it is the right thing and that it came along.
 - What you hold is seldom where the hand is. See where it sits against the tool point, bring that over the goal and not the hand, and carry it so that its lowest part clears everything on the way.
 - Lower it until it is just above where it should rest, open, and back straight out before you turn or move on.
 - Whatever was touched may have moved. Look again before you use an old point.
+- What falls off the table is gone. Near an edge push nothing outward, and set down again what hangs askew before you carry it.
 
-# When a move ends short
+# When something does not work
 
-Something stopped it: at a fingertip, a side of the hand or the palm, or at what it holds. Look, and work out what it was. Then change one thing for a reason: the height, the side, the angle or the way there. The same call gives the same result. A move that is refused has cost nothing, and its answer says what goes instead.
+Look, and work out why, before you do anything else. A move that ended short was stopped by something: at a fingertip, a side of the hand or the palm, or at what it holds. A hand that closed on nothing was above the thing or beside it. What slid out on the way up was held too near its top, off its middle, where it is too wide, or far from its heavy part. Fingers that stay open press on something.
+
+Then change one thing for that reason: the height, the side, the angle or the way there. Change it by centimetres, since the same call gives the same result and one a few millimetres beside it mostly does too. A move that is refused has cost nothing, and its answer says what goes instead.
 
 # The end
 

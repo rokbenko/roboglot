@@ -375,7 +375,7 @@ def test_a_long_move_and_a_grip_are_brisk() -> None:
     assert 1.2 <= fly.arm.t <= 1.5
     before = fly.arm.t
     assert "Closed on 40 mm" in fly.ok("gripper", action="close")
-    assert fly.arm.t - before <= 0.9
+    assert fly.arm.t - before <= 1.05
 
 
 # ── moving ───────────────────────────────────────────────────────────────────────────────────
@@ -865,13 +865,55 @@ def test_a_grip_that_slips_is_said_wherever_it_shows() -> None:
 def test_closing_says_what_the_gap_proves_and_what_it_does_not() -> None:
     fly = Pilot(FakeArm(thing_mm=31))
     said = fly.ok("gripper", action="close")
-    assert said.startswith("Closed on 31 mm, took ") and cost_in(said) <= 1.0
-    assert "something that thick is between the pads. Lift and look to see it hold." in said
+    assert said.startswith("Closed on 31 mm, took ") and cost_in(said) <= 1.1
+    assert "something that thick is between the pads, or the fingers stick until" in said
+    assert "Lift a little: the gap after that tells which, and a look tells what it is." in said
     assert "gripper closed at 31 mm" in said
     empty = Pilot()
     said = empty.ok("gripper", action="close")
     assert said.startswith("Closed to 2 mm, on nothing, took 1.")
     assert "or on something thinner than the reading can tell" in said
+
+
+class Sticks(FakeArm):
+    """Fingers that stop on nothing at a gap, as RoboLab's own do at times, stay there however long
+    they are waited for, and go on when the arm moves."""
+
+    def __init__(self, at_mm: float, **options: Any) -> None:
+        super().__init__(**options)
+        self.at = float(np.interp(at_mm / 1000, g.PAD_GAP_M[::-1], g.PAD_CLOSURE[::-1]))
+        self.free = False
+
+    def _step(self, target: np.ndarray) -> None:
+        was = self.tool.copy()
+        super()._step(target)
+        moved = float(np.linalg.norm(self.tool[:3] - was[:3])) > 3e-3
+        self.free = self.free or (self.closed and moved)
+        if self.closed and not self.free:
+            self.closure = min(self.closure, self.at)
+
+
+def test_fingers_that_stick_are_not_taken_for_a_grip() -> None:
+    fly = Pilot(Sticks(40))
+    said = fly.ok("gripper", action="close")
+    assert said.startswith("Closed on 40 mm, took ")
+    assert "or the fingers stick until the arm moves. Lift a little: the gap after that" in said
+    sent = len(fly.arm.sent)
+    said = fly.ok("gripper", action="close")
+    assert said.startswith("Nothing sent: it is closing already. Fingers that stick go on as ")
+    assert len(fly.arm.sent) == sent
+    said = fly.ok("move_tool", z=0.4)
+    assert "on the way the gap went from 40 to 2 mm" in said and "gripper closed at 2 mm" in said
+
+
+def test_fingers_that_hardly_move_are_not_called_closed() -> None:
+    fly = Pilot(Sticks(84))
+    said = fly.ok("gripper", action="close")
+    assert said.startswith("Told to close, still 84 mm open, took 0.3 s: no grip. The tips press ")
+    assert "or the fingers stick until the arm moves. Raise the hand a little." in said
+    fly = Pilot(Sticks(84))
+    said = fly.ok("move_tool_path", waypoints=[{"z": 0.2, "grip": "close"}, {"z": 0.7}])
+    assert "told to close, still 84 mm open at 1; on the way the gap went from 84 to 2 mm" in said
 
 
 def test_the_tool_point_moves_with_the_pads_as_they_close() -> None:
@@ -899,7 +941,7 @@ def test_fingers_that_begin_late_or_close_fast_are_judged_by_what_they_read(
 
     said = Pilot(Fingers()).ok("gripper", action="close")
     assert said.startswith("Closed to 2 mm, on nothing, took "), said
-    assert cost_in(said) == pytest.approx((late + quick + verbs.STILL_STEPS) * STEP, abs=0.08)
+    assert cost_in(said) == pytest.approx((late + quick + verbs.GRIP_STILL_STEPS) * STEP, abs=0.08)
 
 
 def test_a_gripper_already_told_so_is_not_told_again() -> None:
@@ -907,10 +949,10 @@ def test_a_gripper_already_told_so_is_not_told_again() -> None:
     assert fly.ok("gripper", action="open").startswith("Nothing sent: it is open already.")
     fly.ok("gripper", action="close")
     sent = len(fly.arm.sent)
-    assert fly.ok("gripper", action="close").startswith("Nothing sent: it is closed already.")
+    assert fly.ok("gripper", action="close").startswith("Nothing sent: it is closing already.")
     assert len(fly.arm.sent) == sent
     said = fly.ok("gripper", action="open")
-    assert said.startswith("Opened to 85 mm, took ") and cost_in(said) <= 1.0
+    assert said.startswith("Opened to 85 mm, took ") and cost_in(said) <= 1.1
 
 
 def test_waiting_costs_what_was_asked_for() -> None:

@@ -186,8 +186,10 @@ takes 1 to 4 s of processor time, while the simulator stands still."""
 
 GRIP_STILL = 0.005
 """The fingers have stopped when their closure, 0 to 1, changed by less than this in each of
-`STILL_STEPS` control steps. Closing on nothing they change by about 0.14 a step: they took 7 steps
-in the one episode RoboLab publishes, made with Isaac Sim 5.0."""
+`GRIP_STILL_STEPS` control steps. Closing on nothing they change by about 0.14 a step: they took 7
+steps in the one episode RoboLab publishes, made with Isaac Sim 5.0."""
+GRIP_STILL_STEPS = 4
+"""In 2 of that episode's 7 closes the fingers stood still for three readings and then went on."""
 GRIP_BEGIN_S = 0.4
 """How long a reading that has not moved at all is waited for before it counts as stopped."""
 GRIP_MAX_S = 2.0
@@ -204,9 +206,11 @@ TIPS_PAST, TIP_M = "1 to 2 cm", 0.019
 """How far the fingertips reach past the tool point. Robotiq gives 162.8 mm from flange to tip with
 the fingers closed, which is 19 mm past the pads' midpoint; silos-0 notes that in RoboLab its lowest
 close left the mount 0.151 m above the table, which leaves 7."""
-CLOSE_ABOVE_CM = 3
-"""Closed from nearer to a table than this, fingers that point down run into it: the 19 mm of
-Robotiq's drawing, and the 14 mm that closing carries the pads on."""
+CLOSE_ABOVE_CM = 2.5
+"""How far above a table the open tool point belongs for a thing that lies low on it. In 173 closes
+on MuJoCo, on blocks and cylinders 5 to 45 mm high and 25 to 65 mm wide, every one held from 1.5 to
+2.5 cm, and from 3 up the thinnest were lost. At 2.5 the closing tips push the hand up by 1 to 7 mm,
+at 1.5 by 11 to 17."""
 TIPS_ACROSS_CM, HAND_ACROSS_CM, HAND_BEHIND_CM = 11, 15, 2
 """How wide the open hand is, the way its pads part: at the fingertips, and from so far behind the
 tool point on. Measured on MuJoCo Menagerie's meshes of the 2F-85, 109 to 115 and 148 mm. They put
@@ -1273,16 +1277,40 @@ async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
         still = still + 1 if abs(arm.closure - before.closure) < GRIP_STILL else 0
         begun = abs(arm.closure - first.closure) >= GRIP_STILL
         held = arm.t - first.t + half_a_step
-        if held >= GRIP_MAX_S or (still >= STILL_STEPS and (begun or held >= GRIP_BEGIN_S)):
+        if held >= GRIP_MAX_S or (still >= GRIP_STILL_STEPS and (begun or held >= GRIP_BEGIN_S)):
             return arm
 
 
 def _gripped(arm: Arm) -> str:
+    """What the gripper did, as far as its reading goes. It says where the fingers stopped and not
+    why: the simulator's own hand, as it comes, sometimes stops on nothing at all, stays so however
+    long it is waited for, and goes on once the arm moves. In recordings of it that others have
+    published, a third of such stops had hardly left the open hand."""
     if not arm.closed:
         return f"opened to {arm.gap_mm:.0f} mm"
     if arm.gap_mm <= NOTHING_MM:
         return f"closed to {arm.gap_mm:.0f} mm, on nothing"
+    if arm.gap_mm > OPEN_MM:
+        return f"told to close, still {arm.gap_mm:.0f} mm open"
     return f"closed on {arm.gap_mm:.0f} mm"
+
+
+def _why_there(arm: Arm) -> str:
+    """What may have stopped the fingers where they are, and what tells one from the other. Tips
+    that press on a table do not close at all: 3 of 3 tries on MuJoCo, under 88 N and more."""
+    if not arm.closed:
+        return "" if arm.gap_mm > OPEN_MM else ": something holds the pads together"
+    if arm.gap_mm <= NOTHING_MM:
+        return ", or on something thinner than the reading can tell"
+    if arm.gap_mm > OPEN_MM:
+        return (
+            ": no grip. The tips press on something, or the fingers stick until the arm moves. "
+            "Raise the hand a little"
+        )
+    return (
+        ": something that thick is between the pads, or the fingers stick until the arm moves. "
+        "Lift a little: the gap after that tells which, and a look tells what it is"
+    )
 
 
 async def gripper(ctx: VerbContext, p: GripperParams) -> VerbResult:
@@ -1293,16 +1321,12 @@ async def gripper(ctx: VerbContext, p: GripperParams) -> VerbResult:
             arm = await _grip(ctx, before, opened=p.action == "open")
         except _Cut as cut:
             return await _stopped(ctx, cut, f"Stopped: {cut.why}.")
-        if arm is before:
-            said = f"Nothing sent: it is {'closed' if arm.closed else 'open'} already"
+        if arm is not before:
+            said = f"{_capital(_gripped(arm))}, took {arm.t - before.t:.1f} s{_why_there(arm)}"
+        elif arm.closed and arm.gap_mm > NOTHING_MM:
+            said = "Nothing sent: it is closing already. Fingers that stick go on as the arm moves"
         else:
-            said = f"{_capital(_gripped(arm))}, took {arm.t - before.t:.1f} s"
-            if not arm.closed:
-                said += "" if arm.gap_mm > OPEN_MM else ": something holds the pads together"
-            elif arm.gap_mm <= NOTHING_MM:
-                said += ", or on something thinner than the reading can tell"
-            else:
-                said += ": something that thick is between the pads. Lift and look to see it hold"
+            said = f"Nothing sent: it is {'closed' if arm.closed else 'open'} already"
         return VerbResult.success(f"{said}. {_line(ctx, await transport.get_state())}")
 
 
@@ -1632,10 +1656,12 @@ MOVE_TOOL_PATH = (
 )
 GRIPPER = (
     "action open or close, and wait until the fingers stop. The answer gives the gap between the "
-    "pads: 85 mm open, 2 mm closed on nothing. A gap that stays after closing proves that "
-    "something that thick is between them. It does not prove what it is, nor that it will hold. "
-    "Closing carries pads and tips up to 14 mm further the way the fingers point: with the tool "
-    f"point less than {CLOSE_ABOVE_CM} cm above a table, the tips run into it."
+    "pads: 85 mm open, 2 mm closed on nothing. It says where the fingers stopped, not why: on "
+    "the thing, on an edge or the table, or on nothing, since they sometimes stick until the arm "
+    "moves. A gap that is still there after a short lift proves that something that thick is "
+    "between them. It does not prove what it is, nor that it will hold. "
+    "Closing carries pads and tips up to 14 mm further the way the fingers point: from a tool "
+    f"point {CLOSE_ABOVE_CM:g} cm above a table they just touch it, from lower they press on it."
 )
 WAIT = (
     f"Hold still while the scene goes on, up to {MAX_WAIT_S:g} seconds, for something to stop "
