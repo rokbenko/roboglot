@@ -577,11 +577,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/bridges.xml"
 
-  # The half of roboglot-robolab that runs inside the simulator's process, `farend/`, on the Python
-  # Isaac Sim 5 has: 3.11, under Roboglot's own floor, so no other job runs these files on it. It has
-  # numpy and no Roboglot there, so here the folder `farend` sits in goes on the path by itself, and
-  # the tests that need it and not Roboglot run without the suite's conftest, which imports Roboglot.
-  # No simulator is here, and nothing this job runs asks for one.
+  # What runs inside the simulator's process, `farend/` and `bridge/robolab/`, on the Python Isaac
+  # Sim 5 has: 3.11, under Roboglot's own floor, so no other job runs these files on it. It has numpy
+  # and no Roboglot there, so here the folder `farend` sits in goes on the path by itself, and the
+  # tests that need it and not Roboglot run without the suite's conftest, which imports Roboglot. No
+  # simulator is here, and nothing this job runs asks for one.
   farend:
     name: farend · py3.11 · the simulator's half of roboglot-robolab, on numpy alone
     needs: changes # a pull request of pages alone runs none of this
@@ -607,7 +607,7 @@ jobs:
           # the whole path, since a test may start the far end's world in a folder of its own
           export PYTHONPATH="$GITHUB_WORKSPACE/robolab/src/roboglot_robolab"
           # `-c /dev/null`: the suite's own options in pyproject.toml name plugins that are not here
-          "$RUNNER_TEMP/farend/bin/python" -m pytest -c /dev/null --rootdir tests --noconftest -p no:cacheprovider tests/test_robolab_wirecodec.py tests/test_robolab_geometry.py tests/test_robolab_kinematics.py tests/test_robolab_farend.py tests/test_robolab_world.py --junitxml="${{ runner.temp }}/junit/farend.xml"
+          "$RUNNER_TEMP/farend/bin/python" -m pytest -c /dev/null --rootdir tests --noconftest -p no:cacheprovider tests/test_robolab_wirecodec.py tests/test_robolab_geometry.py tests/test_robolab_kinematics.py tests/test_robolab_farend.py tests/test_robolab_world.py tests/test_robolab_bridge.py --junitxml="${{ runner.temp }}/junit/farend.xml"
       - name: Failed tests, in the job's summary
         if: ${{ !cancelled() }}
         run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/farend.xml"
