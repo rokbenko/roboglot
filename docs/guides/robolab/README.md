@@ -68,8 +68,8 @@ The arm has nine verbs, which the pilot calls through the MCP server's `robot_ru
 Each does one thing the pilot asked for, or refuses it and says why. A move that is refused is
 answered with one that goes. None tries again, corrects an aim or picks a grasp. A move that is
 blocked ends there, and the arm holds where it stands. A path ends there too, and at a waypoint
-where what the hand held is gone. One move may go on a curve: back to the pose the arm started in,
-where no straight line leads there.
+where a grip closes on nothing or what the hand held is gone. One move may go on a curve: back to
+the pose the arm started in, where no straight line leads there.
 
 Nothing in the prompt, the verbs or the task file was written for one of RoboLab's tasks. But counts
 over what other entries published of the same 120 tasks have shaped the prompt's advice on gripping

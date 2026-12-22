@@ -30,7 +30,7 @@ from roboglot.verbs.core import CORE
 from roboglot.verbs.registry import STOP_ENDED, VerbRegistry, VerbResult
 from roboglot_robolab import verbs
 from roboglot_robolab.farend import geometry as g
-from roboglot_robolab.farend import kinematics
+from roboglot_robolab.farend import kinematics, play
 from roboglot_robolab.farend.wirecodec import Camera, State
 from roboglot_robolab.transport import EPISODE_OVER, MAX_SEGMENT_STEPS, Seen
 
@@ -43,17 +43,21 @@ BLOCK = (np.array([0.47, 0.08, 0.0]), np.array([0.53, 0.12, 0.05]))
 """The one thing on the table: its lowest and its highest corner."""
 
 
-def looking(name: str, at: tuple[float, ...], to: tuple[float, ...], f: float = 250.0) -> Camera:
-    """A camera at `at` that looks at `to` with the horizon level, 320 by 180, and what it sees of
-    the table (z = 0) and the block."""
-    eye, z = np.array(at), np.array(to) - np.array(at)
+def looking(name: str, at: tuple[float, ...], to: tuple[float, ...]) -> Camera:
+    """A camera at `at` that looks at `to` with the horizon level."""
+    z = np.array(to) - np.array(at)
     z = z / np.linalg.norm(z)
     x = np.cross(z, (0.0, 0.0, 1.0))
     x = np.array([0.0, -1.0, 0.0]) if np.linalg.norm(x) < 1e-6 else x / np.linalg.norm(x)
     pose = np.eye(4)
     pose[:3, :3] = np.column_stack((x, np.cross(z, x), z))
-    pose[:3, 3] = eye
-    wide, high = 320, 180
+    pose[:3, 3] = at
+    return seen_from(name, pose)
+
+
+def seen_from(name: str, pose: np.ndarray, f: float = 250.0) -> Camera:
+    """What a camera of 320 by 180 pixels sees from there of the table (z = 0) and the block."""
+    eye, wide, high = pose[:3, 3], 320, 180
     k = np.array([[f, 0.0, wide / 2], [0.0, f, high / 2], [0.0, 0.0, 1.0]])
     u, v = np.meshgrid(np.arange(wide), np.arange(high))
     rays = np.stack(((u - k[0, 2] + 0.5) / f, (v - k[1, 2] + 0.5) / f, np.ones(u.shape)), axis=-1)
@@ -609,8 +613,11 @@ def test_an_arm_that_runs_as_fast_as_it_can_is_not_called_blocked() -> None:
         ({"pitch": 0, "yaw": 0}, (1, 0, 0), (0, 1, 0)),
         ({"pitch": 0, "yaw": 90}, (0, 1, 0), (-1, 0, 0)),
         ({"pitch": 0, "yaw": 0, "roll": 90}, (1, 0, 0), (0, 0, 1)),
-        # past straight down they lean back toward the base
+        # straight down roll is one more yaw, and nothing is above or below
+        ({"pitch": 90, "yaw": 0, "roll": 90}, (0, 0, -1), (1, 0, 0)),
+        # past straight down they lean back from the way yaw faces, not always toward the base
         ({"pitch": 120, "yaw": 0}, (-0.5, 0, -math.sqrt(0.75)), (0, 1, 0)),
+        ({"pitch": 120, "yaw": 90}, (0, -0.5, -math.sqrt(0.75)), (-1, 0, 0)),
     ],
 )
 def test_the_angles_mean_what_the_card_says_at_both_extremes(
@@ -1224,6 +1231,33 @@ def test_closing_says_what_the_gap_proves_and_what_it_does_not() -> None:
     assert "or on something thinner than the reading can tell" in said
 
 
+def slippery_table(point: np.ndarray) -> np.ndarray:
+    """One 25 mm below the tool point of a hand that pushes it, on which the hand slides."""
+    into = max(0.0, 0.025 - point[2])
+    return np.array([point[0] + into, point[1], point[2] + into])
+
+
+def test_a_hand_pushed_away_by_its_own_closing_is_told_so() -> None:
+    """The pads go 11 mm down as they close on this thing, so what stops them moves the hand, and
+    the state line alone would read as if they had been aimed there."""
+    pushed = r"omething pushed the hand (\d+) mm forward and (\d+) mm up meanwhile"
+    fly = Pilot(FakeArm(thing_mm=31, wall=slippery_table))
+    fly.ok("move_tool", z=0.025)
+    fly.ok("wait", seconds=1)
+    said = fly.ok("gripper", action="close")
+    found = re.search(r"a look tells what it is\. S" + pushed + r"\. Tool point ", said)
+    assert found is not None, said
+    assert [int(mm) for mm in found.groups()] == pytest.approx([11, 11], abs=3)
+    assert "pushed" not in fly.ok("gripper", action="open"), "letting go pushes nothing"
+    way = [{"z": 0.025, "grip": "close"}, {"z": 0.2}]
+    fly = Pilot(FakeArm(thing_mm=31, wall=slippery_table))
+    said = fly.ok("move_tool_path", waypoints=way)
+    assert re.search(r"; closed on 31 mm at 1, and s" + pushed + r"\. Tool", said), said
+    # with room below it the hand stays, and all that moves is its fingers
+    said = Pilot(FakeArm(thing_mm=31)).ok("move_tool_path", waypoints=way)
+    assert "closed on 31 mm at 1. Tool" in said
+
+
 class Sticks(FakeArm):
     """Fingers that stop on nothing at a gap, as RoboLab's own do at times, stay there however long
     they are waited for, and go on when the arm moves."""
@@ -1439,6 +1473,26 @@ def test_a_look_names_the_pictures_and_says_where_the_tool_point_is_in_each() ->
     fly.ok("move_tool", x=0.5, y=0.1)
     said = fly.ok("observe")
     assert re.search(r"top: tool point at \[\d+, \d+\], \+x runs up, \+y left\.", said), said
+
+
+@pytest.mark.parametrize("name", [play.SHOULDER, play.WRIST])
+def test_the_tool_points_pixel_shows_a_place_well_beside_the_one_below(name: str) -> None:
+    """From 10 cm up, in both cameras where RoboLab has them, by as much as the card says or
+    more. A pilot who went by that pixel would come down beside the thing."""
+    fly = Pilot()
+    fly.ok("move_tool", z=0.1)
+    fly.ok("wait", seconds=1)
+    hand = np.eye(4)
+    hand[:3, :3], hand[:3, 3] = g.matrix(fly.arm.tool[3:]), fly.arm.tool[:3]
+    pose = play.SHOULDER_POSE if name == play.SHOULDER else hand @ play.WRIST_POSE
+    fly.arm.cameras = {name: seen_from(name, pose, play.FOCAL[name] / play.APERTURE[0] * 320)}
+    pixel = re.search(r"tool point at \[(\d+), (\d+)\]", fly.ok("observe"))
+    assert pixel is not None
+    there = point_in(fly.ok("locate", camera=name, points=[[int(v) for v in pixel.groups()]]))
+    assert there[2] == pytest.approx(0, abs=0.002), "it is the table's"
+    beside = float(np.linalg.norm(there[:2] - fly.arm.point[:2]))
+    assert beside >= verbs.BESIDE_CM / 100 - 0.005
+    assert f"10 cm above a table, that is {verbs.BESIDE_CM} cm beside or more" in verbs.OBSERVE
 
 
 def test_a_look_that_fails_says_why_and_what_to_do() -> None:
@@ -1692,7 +1746,11 @@ def test_the_cards_say_the_numbers_the_tools_work_by_and_stay_short() -> None:
     assert "move_tool {x, y, z, yaw, pitch, roll, speed}" in text
     assert "waypoints: [{x, y, z, yaw, pitch, roll, speed, grip}, ...]" in text
     assert "0.02 to 0.8 metres a second. Left out it is 0.5, and 0.3 with something in" in text
+    # what each angle means holds whichever way the hand faces
+    assert "over 90 leans back from the way yaw faces" in text
+    assert "level, at 90 the pads close from above and below" in text
+    assert "still 9 cm above it; from pitch 30 on it gets to 2 cm" in text
     # it is in every prompt of every episode: a word more here has to be worth it
-    assert len(text) < 5200
+    assert len(text) < 4800
     schemas = json.dumps([verb.tool_schema()["input_schema"] for verb in tools.values()])
     assert not re.search(r'anyOf|"title"|null', schemas), schemas

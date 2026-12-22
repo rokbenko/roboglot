@@ -230,6 +230,15 @@ CLOSE_ABOVE_CM = 2.5
 with fingers as weak as the ones in RoboLab's recordings, blocks and cylinders 5 to 45 mm high and
 25 to 65 mm wide were all held from 2.5 cm. From 2 cm the tips stood on the table until the lift,
 and the pads had risen past what is low and narrow; from 3 cm what is low and wide was lost."""
+PUSHED_M = 0.005
+"""A hand that moved further than this while its fingers closed was pushed: what an arm that has
+arrived may still have to go is less. On MuJoCo fingers that closed with the tool point 2 cm above
+a table pressed on it with 106 to 170 N, and the hand slid about a centimetre."""
+LEVEL_ABOVE_CM, LEANING_ABOVE_CM = 9, 2
+"""How low the tool point gets over a table: with level fingers 88 mm, where the arm's wrist meets
+it, rolled by 90 degrees or by 180, and 19 to 23 mm at pitch 30 to 90, where the fingertips do.
+Tried on MuJoCo with Menagerie's Panda and 2F-85, whose wrist carries no camera. RoboLab's hangs
+at one side of the hand and may meet a table sooner."""
 TIPS_ACROSS_CM, HAND_ACROSS_CM, HAND_BEHIND_CM = 11, 15, 2
 """How wide the open hand is, the way its pads part: at the fingertips, and from so far behind the
 tool point on. Measured on MuJoCo Menagerie's meshes of the 2F-85, 109 to 115 and 148 mm. They put
@@ -251,6 +260,10 @@ shoulder camera three pixels are 5 mm, and at the fingertips from the wrist came
 EDGE_M = 0.01
 """How far the depths around a pixel may lie off one plane before the pixel counts as on an edge.
 A slanted surface is a plane however steep it is, so only a step or a sharp bend counts."""
+BESIDE_CM = 7
+"""How far from the place below it the tool point's pixel shows a table that is 10 cm further down,
+the fingers pointing straight down: 67 mm in RoboLab's wrist camera, and 130 in the one that looks
+over the arm's left shoulder."""
 CLEAR_PX = 15
 """How far from a pixel on an edge `locate` looks for one that is clear of it."""
 
@@ -1296,13 +1309,17 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
 _WAYS = (("forward", "back"), ("left", "right"), ("up", "down"))
 
 
+def _ways(metres: np.ndarray) -> str:
+    """`12 mm left and 38 mm up`, in the robot's own directions, each of 2 mm and more."""
+    off = [round(1000.0 * float(v)) for v in metres]
+    said = [f"{abs(d)} mm {way[d < 0]}" for d, way in zip(off, _WAYS, strict=True) if abs(d) >= 2]
+    return " and ".join(filter(None, [", ".join(said[:-1]), *said[-1:]]))
+
+
 def _apart(at: np.ndarray, turn: np.ndarray, goal: _Goal) -> str:
     """`12 mm left and 38 mm up from there, turned 8 degrees off`: where the tool point and the hand
     are against where they were told to be, in the robot's own directions."""
-    off = [round(1000.0 * float(v)) for v in at - goal.at]
-    said = [f"{abs(d)} mm {way[d < 0]}" for d, way in zip(off, _WAYS, strict=True) if abs(d) >= 2]
-    listed = " and ".join(filter(None, [", ".join(said[:-1]), *said[-1:]]))
-    askew = angle_between(turn, goal.turn)
+    listed, askew = _ways(at - goal.at), angle_between(turn, goal.turn)
     if askew <= ARRIVED_RAD:
         return f"{listed or 'a few mm'} from there"
     where = f"{listed} from there" if listed else "at the point"
@@ -1359,7 +1376,8 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
                     grip, empty = arm, arm is not before and arm.closed and not arm.holds
                     if empty and i < len(goals) - 1:
                         return await _failed(ctx, _missed(goals, i, arm, began, done))
-                    done.append(f"{_gripped(arm)} at {i + 1}{_why_there(arm) if empty else ''}")
+                    said = f"{_gripped(arm)} at {i + 1}{_why_there(arm) if empty else ''}"
+                    done.append(", and ".join(filter(None, [said, _pushed(before, arm)])))
                 left = goals[i + 1 :]
                 if left and abs(arm.closure - legs[i + 1].closure) >= GRIP_STILL:
                     # the pads have moved along the fingers since the rest was laid out
@@ -1527,6 +1545,19 @@ def _why_there(arm: Arm) -> str:
     )
 
 
+def _pushed(before: Arm, after: Arm) -> str | None:
+    """What moved the hand while its fingers closed. The state line does not show it, since the
+    pads go forward too, and what they hold then sits elsewhere in them than was aimed for."""
+    if not after.closed:
+        return None
+    was, now = (
+        base_for_point(arm.at, arm.turn, pad_forward(arm.closure))[:3] for arm in (before, after)
+    )
+    if float(np.linalg.norm(now - was)) <= PUSHED_M:
+        return None
+    return f"something pushed the hand {_ways(now - was)} meanwhile"
+
+
 async def gripper(ctx: VerbContext, p: GripperParams) -> VerbResult:
     transport: Any = ctx.transport
     async with transport.move_lock:
@@ -1537,6 +1568,8 @@ async def gripper(ctx: VerbContext, p: GripperParams) -> VerbResult:
             return await _stopped(ctx, cut, f"Stopped: {cut.why}.")
         if arm is not before:
             said = f"{_capital(_gripped(arm))}, took {arm.t - before.t:.1f} s{_why_there(arm)}"
+            if (pushed := _pushed(before, arm)) is not None:
+                said += f". {_capital(pushed)}"
         elif arm.closed and arm.gap_mm > NOTHING_MM:
             said = "Nothing sent: it is closing already. Fingers that stick go on as the arm moves"
         else:
@@ -1835,44 +1868,43 @@ async def zoom(ctx: VerbContext, p: ZoomParams) -> VerbResult:
 # ── the cards ────────────────────────────────────────────────────────────────────────────────
 
 OBSERVE = (
-    "Take a picture with every camera. Takes no simulated time. Call it as robot_observe: a verb "
-    "cannot bring pictures. For each picture it says at which pixel the "
-    "tool point falls and which way +x and +y run in it. Right after zoom, with nothing moved "
-    f"since your last look, only {CLOSE_UP} comes: the others have not changed."
+    "Take a picture with every camera. Like locate, zoom and report_state it takes no simulated "
+    "time. Call it as robot_observe. For each picture it says which way +x and +y run in it and at "
+    "which pixel the tool point falls. That pixel shows what is behind the point, not below it: "
+    f"10 cm above a table, that is {BESIDE_CM} cm beside or more. For places use locate. Right "
+    f"after zoom, with nothing moved in between, only {CLOSE_UP} comes."
 )
 LOCATE = (
-    "Turn pixels of your last look into points (x, y, z) in metres, by the camera's own depth. "
-    f"Takes no simulated time. camera is a picture's name, {CLOSE_UP} included; points is up to "
-    f"{MAX_POINTS} pixels [u, v], u to the right and v down from the top left corner. A point is "
-    "on the surface seen at that pixel. It says nothing of the thing's middle, its far side or "
-    "what is hidden. A pixel on an edge may belong to either side: the answer says so and gives "
-    "the nearest clear pixel on the nearer side. After a move the picture is old, and the answer "
-    "says by how much."
+    "Turn pixels of your last look into points (x, y, z) in metres, by the camera's depth. "
+    f"camera is a picture's name, {CLOSE_UP} included; points is up to {MAX_POINTS} pixels [u, v], "
+    "u to the right and v down from the top left corner. A point is on the surface seen there, "
+    "and says nothing of the thing's middle, its far side or what is hidden. A pixel on an edge "
+    "may belong to either side: the answer says so and gives the nearest clear pixel on the "
+    "nearer side. After a move the answer says how old the picture is."
 )
 ZOOM = (
-    f"Enlarge part of a picture: the next observe brings it as {CLOSE_UP}. Takes no simulated "
-    "time. Give camera, the pixel u, v to centre on, and factor, 2 to 8. It stays on that part of "
-    "that camera's picture until you zoom elsewhere. With no parameters it ends."
+    f"Enlarge part of a picture: the next observe brings it as {CLOSE_UP}. Give camera, the pixel "
+    "u, v to centre on, and factor, 2 to 8. It stays on that part of that camera's picture until "
+    "you zoom elsewhere. With no parameters it ends."
 )
-REPORT_STATE = (
-    "The state line that ends every answer, and the instruction again. Takes no simulated time."
-)
+REPORT_STATE = "The state line that ends every answer, and the instruction again."
 MOVE_TOOL = (
-    "Move the tool point in a straight line and wait until it arrives. The tool point is midway "
-    f"between the finger pads; the fingertips reach {TIPS_PAST} past it, and the pads are 2 cm "
-    f"wide. Open, the hand is {TIPS_ACROSS_CM} cm wide at the tips and {HAND_ACROSS_CM} cm wide "
-    f"from {HAND_BEHIND_CM} cm behind the tool point on. {PALM_CM} cm behind it is the palm, and "
-    "nothing fits between the fingers deeper than that.\n"
+    "Move the tool point in a straight line and wait until it arrives. It is midway between the "
+    f"finger pads; the fingertips reach {TIPS_PAST} past it, and the pads are 2 cm wide. "
+    f"Open, the hand is {TIPS_ACROSS_CM} cm wide at the tips and {HAND_ACROSS_CM} cm from "
+    f"{HAND_BEHIND_CM} cm behind the point on. {PALM_CM} cm behind it is the palm: nothing "
+    "fits between the fingers deeper than that.\n"
     "x, y, z: metres, x forward from the robot's base, y to its left, z up.\n"
     "pitch, yaw, roll: degrees, which way the fingers point. pitch 90 is straight down, 0 is "
-    "level, 45 halfway, over 90 leans back toward the base. yaw is where they face, seen from "
-    "above: 0 forward, 90 left, -90 right. The pads close along a level line across the way yaw "
-    "faces, also when the fingers point straight down: at yaw 0 they close from left and right, at "
-    "yaw 90 from front and back. So to grip something long across its narrow side, set yaw to the "
-    "direction its length runs, atan2(dy, dx) of two points along it. Straight down, yaw + 180 is "
-    "the same grip: take the one nearer to the present yaw. roll twists the hand about its "
-    "fingers: at 90 the pads close from above and below, and roll + 180 is the same grip at any "
-    "pitch.\n"
+    "level, 45 halfway, over 90 leans back from the way yaw faces. Level, the wrist meets a table "
+    f"with the point still {LEVEL_ABOVE_CM} cm above it; from pitch 30 on it gets to "
+    f"{LEANING_ABOVE_CM} cm. yaw is where the fingers face, seen from above: 0 forward, 90 left, "
+    "-90 right. The pads close along a level line across that, straight down too: at yaw 0 from "
+    "left and right, at yaw 90 from front and back. To grip something long across its narrow "
+    "side, set yaw to the way its length runs, atan2(dy, dx) of two points along it. "
+    "Straight down, yaw + 180 is the same grip: take the one nearer to the present yaw. roll "
+    "twists the hand about its fingers: level, at 90 the pads close from above and below. "
+    "roll + 180 is the same grip at any pitch.\n"
     'Whatever you leave out stays as it is: {"z": 0.3} goes straight up.\n'
     f"speed: the most it goes, {SPEED_MIN_M_S:g} to {SPEED_MAX_M_S:g} metres a second. Left out it "
     f"is {SPEED_M_S:g}, and {HOLDING_M_S:g} with something in the hand. Use 0.1 to 0.2 where the "
@@ -1882,11 +1914,10 @@ MOVE_TOOL = (
     f"Reached means measured, within {1000 * ARRIVED_M:.0f} mm and "
     f"{math.degrees(ARRIVED_RAD):.0f} degrees. A weight in the hand bends the arm by up to "
     f"{100 * SAG_M:.0f} cm, mostly down: that is reached too, and the answer says by how much. "
-    "NOT reached says where it stopped against the point "
-    "you asked for: it holds there and tries nothing further. A pose the arm cannot hold, or not "
-    "get to in a straight line, is refused before anything moves, and the answer says what goes "
-    f"instead. The start pose, {_named(START)}, always goes, on a curve where no straight line "
-    "leads there."
+    "NOT reached says where it stopped: it holds there and tries nothing further. A pose the arm "
+    "cannot hold, or not get to in a straight line, is refused before anything moves, and the "
+    f"answer says what goes instead. The start pose, {_named(START)}, always goes, on a curve "
+    "where no straight line leads there."
 )
 MOVE_TOOL_PATH = (
     f"Up to {MAX_WAYPOINTS} moves in one call: waypoints, each with move_tool's parameters, and "
@@ -1899,11 +1930,12 @@ MOVE_TOOL_PATH = (
 GRIPPER = (
     "action open or close, and wait until the fingers stop. The answer gives the gap between the "
     "pads: 85 mm open, 2 mm closed on nothing. It says where the fingers stopped, not why: on "
-    "the thing, on an edge or the table, or on nothing, since they sometimes stick until the arm "
+    "the thing, an edge or the table, or on nothing, since they sometimes stick until the arm "
     "moves. A gap that is still there after a short lift proves that something that thick is "
-    "between them. It does not prove what it is, nor that it will hold. "
+    "between them, not what it is nor that it will hold. "
     "Closing carries pads and tips up to 14 mm further the way the fingers point: from a tool "
-    f"point {CLOSE_ABOVE_CM:g} cm above a table they just touch it, from lower they press on it."
+    f"point {CLOSE_ABOVE_CM:g} cm above a table they just touch it, from lower they press on it "
+    "and shift the hand."
 )
 WAIT = (
     f"Hold still while the scene goes on, up to {MAX_WAIT_S:g} seconds, for something to stop "
