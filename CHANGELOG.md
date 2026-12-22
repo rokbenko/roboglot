@@ -106,6 +106,17 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   a program, `--jpeg-quality` among them. A server started again under the same name that has
   loaded something else, as one of programs does on edited files, is now said to be that when the
   arm's next segment is refused.
+- **`robot_run_verbs` runs several verbs in one MCP call and ends at the first that fails.** The
+  LLM in the chat sends up to 12 steps, each a verb and its params, and each goes through the
+  executor as a call of its own, with every gate, a step of the budget and its own lines in the
+  log. The chain ends at the first step that does not do what it was asked, and the answer gives
+  the result of each step that ran and says which one ended the chain and which were not tried.
+  Nothing is retried or changed. An LLM that sent its next moves in the same turn as one that failed
+  had them played all the same. Every step is read before the first one runs, so a verb the robot
+  lacks or may not run, or a wrong param, refuses the whole chain with nothing moved. `observe` can
+  be the last step, and its pictures come with the answer. `stop` cannot be a step, and one sent
+  while a chain runs ends the chain
+  ([docs/guides/mcp.md](docs/guides/mcp.md#several-verbs-in-one-call)).
 
 ### Changed
 
