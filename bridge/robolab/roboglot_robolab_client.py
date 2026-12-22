@@ -10,11 +10,13 @@ before it steps, so an episode's first command is the first row the pilot sent, 
 simulation stands where RoboLab's reset left it. After that, the pilot's rows, one a step. Once the
 pilot has ended its episode the row commanded last is commanded again at every step, until RoboLab's
 own loop ends the episode. A pilot that ended without a move has the arm held at the reading the
-episode began with, which is where it already stands.
+episode began with, which is where it already stands. Where that reading is no number it is zeros
+until one is, which is what RoboLab's loop commands an environment without a policy.
 
-**When an episode begins.** At the first action asked for after a reset. RoboLab resets the
-environment twice before that and resets this client once afterwards (`robolab/eval/episode.py`), so
-neither of those can begin one.
+**When an episode begins.** At the first action asked for once the one before is over, which
+`fly` in `run.py` says. RoboLab's resets are neither: it resets the environment twice before it asks
+for anything, and this client while the reading after the last step is still to be told
+(`robolab/eval/episode.py`).
 
 **What is read.** The arm's own terms (`proprio_obs`), the cameras' (`image_obs`), the instruction's
 default wording and the pose of the robot's root: no other observation, no object's state, and
@@ -167,15 +169,12 @@ class _Episode:
     """How many of `targets` have been commanded."""
     trace: list[np.ndarray] = field(default_factory=list)
     """The reading after each of those, but for the last one's until it is there."""
-    last: np.ndarray | None = None
-    """The row commanded last."""
-    still: np.ndarray | None = None
-    """The row that holds the arm where it was first read."""
+    held: np.ndarray | None = None
+    """What the arm is commanded once the pilot has ended: the row it sent last, or the one that
+    asks the arm to stay as it was first read."""
     ended: bool = False
     """The pilot has ended it, or the far end has closed."""
     looks: int = 0
-    left: bool = False
-    """RoboLab has reset the client since."""
 
 
 class RoboglotClient(InferenceClient):
@@ -241,25 +240,15 @@ class RoboglotClient(InferenceClient):
         which between two of the pilot's moves is as long as the pilot thinks."""
         if env_id != 0:
             raise ValueError(f"environment 0 alone is flown, not {env_id}")
-        episode = self._episode
-        if episode is None or episode.left:
-            episode = self._begin(instruction)
+        episode = self._episode or self._begin(instruction)
         state = self._read(obs, episode.steps)
-        if episode.still is None and state.readable:
-            episode.still = self._holding(state)
         if episode.at > len(episode.trace):
             episode.trace.append(state.row())
         if not episode.ended and episode.at == len(episode.targets):
             self._ask(episode, obs, state)
-        episode.last = row = self._next_row(episode)
+        row = self._next_row(episode, state)
         episode.steps += 1
         return {"action": row.astype(np.float32), "viz": None}
-
-    def reset(self, *, env_id: int | None = None) -> None:
-        """RoboLab has left the episode. The next action asked for begins another."""
-        super().reset(env_id=env_id)
-        if self._episode is not None:
-            self._episode.left = True
 
     def close(self) -> None:
         """The task is done. Its environment is let go of, so that RoboLab can take it down."""
@@ -308,18 +297,13 @@ class RoboglotClient(InferenceClient):
         episode.at = 0
         episode.trace = []
 
-    def _next_row(self, episode: _Episode) -> np.ndarray:
+    def _next_row(self, episode: _Episode, state: State) -> np.ndarray:
         if not episode.ended:
-            row = episode.targets[episode.at]
+            episode.held = episode.targets[episode.at]
             episode.at += 1
-            return row
-        if episode.last is not None:
-            return episode.last
-        if episode.still is not None:
-            return episode.still
-        # No move was made and no reading was ever a number, so there is nowhere to hold. Zeros are
-        # what RoboLab's own loop commands an environment that no policy answered for.
-        return np.zeros(TARGET_WIDTH)
+        elif episode.held is None and state.readable:
+            episode.held = self._holding(state)
+        return np.zeros(TARGET_WIDTH) if episode.held is None else episode.held
 
     def _holding(self, state: State) -> np.ndarray:
         """The row that asks the arm to stay as this reading has it."""

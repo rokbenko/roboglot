@@ -11,6 +11,9 @@ skipped, so an engine that died is started again with the same words. It ends wi
 has a row, and with 1 on any error.
 
 `--dry-run-config` prints what it would run as JSON, RoboLab's commit included, and starts nothing.
+`--list-tasks` prints the names of the benchmark's 120 tasks, one a line, as RoboLab's checkout has
+them written down, and starts nothing either: any Python from 3.11 on answers it, with nothing
+installed. `--robolab DIR` names that checkout where this Python would find none by itself.
 
 **What differs from a default RoboLab run**, `policies/pi0_family/run.py --headless` with a task and
 a number of runs. This is all of it, because each of these is told to the benchmark's organizers:
@@ -68,6 +71,10 @@ from typing import Any
 CHECKOUT = Path(__file__).resolve().parents[2]
 READ_AT = "364f1b88"
 """The commit of RoboLab this was written against."""
+TASKS = 120
+"""How many tasks the benchmark has, by its name, RoboLab-120."""
+TASK_LIST = Path("robolab", "tasks", "_metadata", "task_metadata.json")
+"""RoboLab's own list of its tasks, which its `generate_task_metadata.py` writes."""
 POLICY = "roboglot"
 """What RoboLab's rows call the policy."""
 ENGINE = "robolab"
@@ -97,8 +104,9 @@ def _flags(argv: Sequence[str] | None) -> argparse.Namespace:
         description="RoboLab's own evaluation, flown through Roboglot's far end.",
         allow_abbrev=False,
     )
-    parser.add_argument("--task", nargs="+", required=True, help="tasks, by RoboLab's names")
-    parser.add_argument("--output-dir", type=Path, required=True, metavar="D")
+    flies = "--list-tasks" not in (sys.argv[1:] if argv is None else argv)
+    parser.add_argument("--task", nargs="+", required=flies, help="tasks, by RoboLab's names")
+    parser.add_argument("--output-dir", type=Path, required=flies, metavar="D")
     parser.add_argument("--num-runs", type=int, metavar="N", help="episodes of each task")
     parser.add_argument("--run-index-offset", type=int, metavar="K", help="the first run's index")
     parser.add_argument("--seed", type=int, metavar="S")
@@ -115,7 +123,15 @@ def _flags(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--farend-log", type=Path, metavar="L")
     parser.add_argument("--device", help="Isaac Lab's own flag: the GPU, such as cuda:1")
     parser.add_argument(
+        "--robolab", type=Path, metavar="DIR", help="RoboLab's checkout, if not found without it"
+    )
+    parser.add_argument(
         "--dry-run-config", action="store_true", help="print what would run, and start nothing"
+    )
+    parser.add_argument(
+        "--list-tasks",
+        action="store_true",
+        help=f"print the names of the benchmark's {TASKS} tasks, one a line, and start nothing",
     )
     args = parser.parse_args(argv)
     for name, least in (("num_runs", 1), ("run_index_offset", 0), ("seed", 0)):
@@ -179,17 +195,45 @@ def _robolab_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _robolab_root() -> Path:
-    """RoboLab's checkout, by where this Python would import it from."""
+def _robolab_root(told: Path | None = None) -> Path:
+    """RoboLab's checkout, by where this Python would import it from. That is `told`, from here on,
+    where one was."""
+    if told is not None:
+        if not (told / "robolab" / "__init__.py").is_file():
+            raise SystemExit(f"{told} is no checkout of RoboLab: it has no robolab/__init__.py")
+        sys.path.insert(0, str(told.resolve()))
     spec = importlib.util.find_spec("robolab")
     # This repository has a folder of the same name, which Python takes for an empty package where
     # it finds no better one. Such a package has no file of its own.
     if spec is None or not spec.origin:
         raise SystemExit(
             f"there is no RoboLab for {sys.executable} to import: run this with the Python of its "
-            "own environment, or put its checkout on PYTHONPATH"
+            "own environment, or name its checkout with --robolab"
         )
     return Path(spec.origin).resolve().parents[1]
+
+
+def benchmark_tasks(robolab: Path) -> list[str]:
+    """The benchmark's tasks by the names `--task` takes, in the order of RoboLab's own list of
+    them, which is by name.
+
+    A RoboLab that is given no `--task` has no order to copy. It takes the files under
+    `tasks/benchmark` as a walk of that folder meets them (`_discover_tasks_in_subdirs` in
+    `robolab/core/environments/factory.py`), and that is up to the file system."""
+    path = robolab / TASK_LIST
+    try:
+        listed = json.loads(path.read_text(encoding="utf-8"))
+        names = [e["task_name"] for e in listed if e["filename"].startswith("benchmark/")]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        raise SystemExit(f"RoboLab's list of its tasks cannot be read, {path}: {e!r}") from e
+    twice = sorted({name for name in names if names.count(name) > 1})
+    if len(names) != TASKS or twice:
+        raise SystemExit(
+            f"{path} names {len(names)} tasks of the benchmark, and it has {TASKS}"
+            + (f"; more than once: {', '.join(twice)}" if twice else "")
+            + f". RoboLab at {READ_AT} names each once: is this checkout another, or changed?"
+        )
+    return names
 
 
 def commit_of(folder: Path, said_in: str) -> dict[str, Any]:
@@ -414,7 +458,11 @@ def versions(planned: dict[str, Any]) -> dict[str, str]:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _flags(argv)
-    _robolab_root()  # says in words that this Python has none, before anything looks for a part
+    # says in words that this Python has none, before anything looks for a part of it
+    robolab = _robolab_root(args.robolab)
+    if args.list_tasks:
+        sys.stdout.write("".join(f"{name}\n" for name in benchmark_tasks(robolab)))
+        return 0
     if args.dry_run_config:
         sys.stdout.write(json.dumps(plan(args), indent=2) + "\n")
         return 0
