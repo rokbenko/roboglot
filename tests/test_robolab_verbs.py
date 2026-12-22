@@ -547,7 +547,7 @@ def test_only_a_weight_is_taken_for_one() -> None:
     arm = SolvedArm("joint", kilos=0.7, thing_mm=36)
     fly = Pilot(arm)
     fly.ok("move_tool", x=0.5, z=0.15)
-    fly.ok("gripper", action="close")
+    assert "pushed" not in fly.ok("gripper", action="close"), "it went down by the weight"
     fly.ok("move_tool", z=0.15)
     state = fly.run(arm.get_state())
     reads = verbs.Arm.of(state)
@@ -1271,11 +1271,12 @@ def slippery_table(point: np.ndarray) -> np.ndarray:
     return np.array([point[0] + into, point[1], point[2] + into])
 
 
-def test_a_hand_pushed_away_by_its_own_closing_is_told_so() -> None:
+@pytest.mark.parametrize("space", [None, "joint"])
+def test_a_hand_pushed_away_by_its_own_closing_is_told_so(space: str | None) -> None:
     """The pads go 11 mm down as they close on this thing, so what stops them moves the hand, and
     the state line alone would read as if they had been aimed there."""
     pushed = r"omething pushed the hand (\d+) mm forward and (\d+) mm up meanwhile"
-    fly = Pilot(FakeArm(thing_mm=31, wall=slippery_table))
+    fly = Pilot(FakeArm(thing_mm=31, wall=slippery_table, space=space))
     fly.ok("move_tool", z=0.025)
     fly.ok("wait", seconds=1)
     said = fly.ok("gripper", action="close")
@@ -1284,11 +1285,11 @@ def test_a_hand_pushed_away_by_its_own_closing_is_told_so() -> None:
     assert [int(mm) for mm in found.groups()] == pytest.approx([11, 11], abs=3)
     assert "pushed" not in fly.ok("gripper", action="open"), "letting go pushes nothing"
     way = [{"z": 0.025, "grip": "close"}, {"z": 0.2}]
-    fly = Pilot(FakeArm(thing_mm=31, wall=slippery_table))
+    fly = Pilot(FakeArm(thing_mm=31, wall=slippery_table, space=space))
     said = fly.ok("move_tool_path", waypoints=way)
     assert re.search(r"; closed on 31 mm at 1, and s" + pushed + r"\. Tool", said), said
     # with room below it the hand stays, and all that moves is its fingers
-    said = Pilot(FakeArm(thing_mm=31)).ok("move_tool_path", waypoints=way)
+    said = Pilot(FakeArm(thing_mm=31, space=space)).ok("move_tool_path", waypoints=way)
     assert "closed on 31 mm at 1. Tool" in said
 
 
