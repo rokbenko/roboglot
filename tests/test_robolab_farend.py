@@ -48,7 +48,7 @@ DOWN = (0.7071067811865476, 0.0, 0.7071067811865476, 0.0)
 
 
 def rows(count: int, at: float = 0.4) -> np.ndarray:
-    listed = [[at + 0.01 * i, 0.0, 0.3, *DOWN, 0.0] for i in range(count)]
+    listed = [[at + 0.01 * i, -0.6, 0.0, -2.5, 0.0, 1.9, 0.0, 0.0] for i in range(count)]
     return np.array(listed, dtype=np.float64).reshape(-1, wire.TARGET_WIDTH)
 
 
@@ -202,7 +202,7 @@ def refused(answer: Any, code: str) -> str:
 def far_end(**kwargs: Any) -> Any:
     said = {
         "engine": "a clock",
-        "action_space": "abs_ik",
+        "action_space": "joint",
         "step_s": 1 / 15,
         "cameras": CAMERAS,
         "versions": {"clock": "1"},
@@ -281,7 +281,7 @@ def test_the_welcome_says_what_this_far_end_is(far: Any, clients: Any) -> None:
     assert welcome.header["wire"] == wire.WIRE
     assert welcome.header["engine"] == "a clock"
     assert welcome.header["versions"] == {"clock": "1"}
-    assert welcome.header["action_space"] == "abs_ik"
+    assert welcome.header["action_space"] == "joint"
     assert welcome.header["step_s"] == pytest.approx(1 / 15)
     assert welcome.header["max_act_steps"] == server.MAX_ACT_STEPS
     assert [wire.CameraSpec(**c) for c in welcome.header["cameras"]] == list(CAMERAS)
@@ -702,7 +702,6 @@ def test_a_watcher_watches(far: Any, engine: Engine, clients: Any) -> None:
         (np.zeros((2, 7)), "shape"),
         (np.zeros(8), "shape"),
         (np.zeros((2, 8), dtype=np.float32), "float32"),
-        (np.array([[0.4, 0, 0.3, *DOWN, 0], [0.4, 0, 0.3, 0.9, 0, 0, 0, 0]]), "target 1"),
     ],
 )
 def test_an_act_that_is_none_is_refused_and_the_next_is_played(
@@ -718,16 +717,22 @@ def test_an_act_that_is_none_is_refused_and_the_next_is_played(
     assert len(engine.played) == 1
 
 
-def test_joint_targets_are_not_held_to_a_quaternion(clients: Any) -> None:
-    far = far_end(action_space="joint")
+@pytest.mark.parametrize("space", ["joint", "abs_ik"])
+def test_a_pose_has_to_have_a_rotation_and_joints_are_none(clients: Any, space: str) -> None:
+    """The same numbers are two poses, the second turned by no rotation, or two sets of joints."""
+    far = far_end(action_space=space)
     far.start()
     engine = Engine(far)
+    sent = np.array([[0.4, 0, 0.3, *DOWN, 0], [0.4, 0, 0.3, 0.9, 0, 0, 0, 0]])
     try:
         engine.start()
         running(far)
-        joints = np.array([[0.1, -0.6, 0.0, -2.5, 0.0, 1.9, 0.0, 1.0]])
-        assert clients(far.port).act(1, joints).header["played"] == 1
-        np.testing.assert_array_equal(np.array(engine.played), joints)
+        pilot = clients(far.port)
+        if space == "abs_ik":
+            assert "target 1's rotation" in refused(pilot.act(1, sent), "bad_request")
+            sent = sent[:1]
+        assert pilot.act(1, sent).header["played"] == len(sent)
+        np.testing.assert_array_equal(np.array(engine.played), sent)
     finally:
         far.close()
         engine.done()
@@ -995,9 +1000,11 @@ def test_the_log_says_how_long_a_library_kept_this_end_from_its_turn(
     far.begin("do the thing", 60.0, run=1)
     clock.now += 7.0
     far.over()
-    begun, _, _, over = log_of(tmp_path)
+    far.begin("do the thing", 60.0, run=2)
+    begun, _, _, over, after = log_of(tmp_path)
     assert 0.4 < begun["stalled_s"] < HANG_S
     assert over["stalled_s"] == pytest.approx(7.0 - server.TICK_S)
+    assert after["stalled_s"] == 0.0, "it has been said already"
 
 
 def test_a_pilot_that_never_reads_its_answers_stops_nothing_but_itself(

@@ -47,7 +47,7 @@ from roboglot_robolab import (
 from roboglot_robolab import transport as end
 from roboglot_robolab.farend import kinematics, play, server
 from roboglot_robolab.farend import wirecodec as wire
-from roboglot_robolab.farend.geometry import Window, multiply, segment, turned
+from roboglot_robolab.farend.geometry import Window, multiply, segment, slerp, turned
 from roboglot_robolab.mock import FakeWorld
 from roboglot_robolab.transport import (
     CLOSE_UP,
@@ -154,6 +154,20 @@ class Arm:
         else:
             self.tool = row[:7].copy()
         return self.state().row()
+
+
+class Trailing(Arm):
+    """An arm that follows as the simulator's drives do. It makes up the same share of what is
+    left at every step, and so runs a fifth of a second behind a target that moves."""
+
+    def step(self, row: np.ndarray) -> np.ndarray:
+        share = 1 - math.exp(-STEP_S / kinematics.LAG_S)
+        if self.space == "joint":
+            there = self.q + share * (row[:7] - self.q)
+        else:
+            at, turn = self.tool[:3], self.tool[3:]
+            there = np.append(at + share * (row[:3] - at), slerp(turn, row[3:7], share))
+        return super().step(np.append(there, row[7]))
 
 
 class Far:
@@ -1495,6 +1509,46 @@ async def test_a_verb_ended_in_a_segment_leaves_it_playing_and_the_books_right()
         assert state.t == pytest.approx(5 * STEP_S)
 
 
+@pytest.mark.parametrize("space", ["abs_ik", "joint"])
+@pytest.mark.parametrize("ended", ["by its verb", "with its verb", "for want of an answer"])
+async def test_after_a_move_that_ends_early_the_arm_is_held_where_it_stands(
+    ended: str, space: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is on its way there, and the pose sent last is ahead of it. A hold of that one would
+    take it on."""
+    far = Far(space=space)
+    far.arm = Trailing(space)
+
+    def plays_and_says_nothing(message: wire.Message) -> bytes:
+        far.plays(message)
+        return b""
+
+    async with flown(far) as (_, arm):
+        if ended == "by its verb":
+            assert (await arm.send_intent(pose(ASIDE))).accepted
+            arm.let_off()
+        elif ended == "with its verb":
+            far.go.clear()
+            move = asyncio.create_task(arm.send_intent(pose(ASIDE)))
+            await far.playing.wait()
+            move.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await move
+            far.go.set()
+        else:
+            far.script["act"] = [plays_and_says_nothing]
+            with monkeypatch.context() as hurried, pytest.raises(TransportError):
+                hurried.setattr(end, "ACT_S", 0.05)
+                await arm.send_intent(pose(ASIDE))
+        extras = await read(arm)
+        stood = far.arm.tool.copy()
+        assert math.dist(stood[:3], HOME[:3]) > 0.03 < math.dist(stood[:3], ASIDE[:3])
+        assert extras["commanded"] == pytest.approx(extras["tool"])
+        assert extras["q_sent"] == (extras["q"] if space == "joint" else None)
+        await arm.sleep(1.0)
+        assert far.arm.steps == 20 and far.arm.tool == pytest.approx(stood)
+
+
 async def test_a_segment_that_has_not_gone_out_when_its_verb_ends_does_not_go() -> None:
     async with flown() as (far, arm):
         far.go.clear()
@@ -1698,6 +1752,10 @@ async def test_everything_a_verb_is_promised_is_the_transports_own() -> None:
         await arm.sleep(STEP_S)
         await arm.stop()
         assert len(far.acts) == 1 and arm.last_trace is flown_by.last_trace is not None
+        far.arm.short = off(x=0.01) - HOME
+        await arm.look()
+        arm.let_off()
+        assert (await arm.get_state()).extras["commanded"][0] == pytest.approx(HOME[0] - 0.01)
         assert await arm.go_to_rest() == RestResult.none(NO_REST_POSE)
         assert arm.close_bound_s == flown_by.close_bound_s
         assert (arm.mobility, arm.supports_hand_off, arm.supports_rest_pose) == (

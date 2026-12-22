@@ -108,7 +108,7 @@ STEP_S = 8 / 120
 """One control step: both of RoboLab's registrations for this robot say physics at 120 Hz and one
 action every 8 steps of it. Each environment is held to it as it is bound."""
 GRIPPER_BODY = "base_link"
-"""The body both action spaces command, whose pose is `ee_pos` and `ee_quat`."""
+"""The body whose pose `ee_pos` and `ee_quat` are, and which `abs_ik` commands."""
 LOOKS_SAID = 2
 """How many of an episode's looks are written about on stdout: one before the arm has moved, and
 one that is likely to come after it has."""

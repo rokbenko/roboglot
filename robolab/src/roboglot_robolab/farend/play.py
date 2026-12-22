@@ -3,12 +3,12 @@
 `World` knows of no socket and no clock. `world.py` is the program around it.
 
 **What it does like the simulator.** The arm follows its targets late and no faster than it can: the
-hand in `abs_ik` and the joints in `joint`, and in both the joints and the hand are one arm, the
-chain of `kinematics.py`, which goes on from how it is folded and never jumps. What the fingers, the
-palm or a held thing meet stops them or is pushed: nothing goes through the table or through
-another thing, so a move that ends inside something is read short of it. The gripper closes in
-time, stops at the width of what it caught and reads that width. The cameras are the two the tools
-use, where RoboLab has them, with its names and lenses.
+joints in `joint`, which is the default, and the hand in `abs_ik`. In both the joints and the hand
+are one arm, the chain of `kinematics.py`, which goes on from how it is folded and never jumps.
+What the fingers, the palm or a held thing meet stops them or is pushed: nothing goes through the
+table or through another thing, so a move that ends inside something is read short of it. The
+gripper closes in time, stops at the width of what it caught and reads that width. The cameras are
+the two the tools use, where RoboLab has them, with its names and lenses.
 
 **What it does by rule and not by physics.** Nothing here has a mass, a friction or an inertia.
 
@@ -239,7 +239,7 @@ class World:
         *,
         seed: int = 0,
         run: int = 0,
-        action_space: str = "abs_ik",
+        action_space: str = "joint",
         noise: Sequence[float] | None = None,
         time_limit_s: float | None = None,
         step_s: float = STEP_S,

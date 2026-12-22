@@ -62,6 +62,8 @@ START_Q = np.array([0.1, -0.6, 0.2, -2.2, 0.3, 1.6, 0.4])
 SHORT = np.array([0.0, 0.0, 0.001, 0.0, 0.0, 0.0, 0.0])
 """How far from where it was told the arm stops."""
 SHORT_Q = 0.002
+SPACES = ("joint", "abs_ik")
+"""What the arm is commanded, RoboLab's own default first."""
 
 RATE_LIMITER = "/app/runLoops/main/rateLimitEnabled"
 HANG_DETECTOR = "/app/hangDetector/enabled"
@@ -97,10 +99,21 @@ LOOKS_AHEAD = np.diag([1.0, -1.0, -1.0, 1.0])
 x right, y down, z ahead."""
 
 
-def rows(count: int, *, closed: float = 0.0, ahead: float = 0.0) -> np.ndarray:
-    """A chunk of targets in absolute poses, each a centimetre on from the one before."""
-    x = START[0] + ahead + 0.01 * np.arange(1, count + 1)
-    return np.column_stack([x, np.tile([*START[1:], closed], (count, 1))])
+def hand(q: np.ndarray) -> np.ndarray:
+    """Where the arm here has its hand with these joints. It is made up, and no arm's: the first
+    three move it a metre a radian, and the last turns it."""
+    *moved, _, _, _, turned = q - START_Q
+    half = np.array([np.cos(turned / 2), 0.0, np.sin(turned / 2), 0.0])
+    return np.concatenate((START[:3] + moved, after(START[3:], half)))
+
+
+def rows(
+    count: int, *, closed: float = 0.0, ahead: float = 0.0, space: str = SPACES[0]
+) -> np.ndarray:
+    """A chunk of targets, the first number of each a hundredth on from the one before."""
+    start = START_Q if space == "joint" else START
+    first = start[0] + ahead + 0.01 * np.arange(1, count + 1)
+    return np.column_stack([first, np.tile([*start[1:], closed], (count, 1))])
 
 
 # ── stand-ins for RoboLab, each under the name and with the signature it has there ───────────
@@ -542,6 +555,7 @@ class Env:
             self.tool = told[:7] + SHORT
         else:
             self.q = told[:7] + SHORT_Q
+            self.tool = hand(self.q)
         self.closure = 0.75 if told[7] > 0.5 else 0.0
         self.steps += 1
         if self.steps == self.put_back_at:
@@ -872,7 +886,7 @@ class Flight:
     """RoboLab's loop over one task's runs through `fly`, and a pilot beside it."""
 
     def __init__(
-        self, world: RoboLab, *, runs: Sequence[int] = (0,), action_space: str = "abs_ik"
+        self, world: RoboLab, *, runs: Sequence[int] = (0,), action_space: str = SPACES[0]
     ) -> None:
         cameras = world.run.register(action_space, task=[TASK], task_dirs=["benchmark"])
         self.world = world
@@ -1061,21 +1075,29 @@ def test_nothing_is_commanded_before_the_pilots_first_move_and_then_exactly_that
     np.testing.assert_array_equal(flight.env.commanded, first.astype(np.float32))
 
 
-def test_a_chunk_is_played_a_row_a_step_and_every_reading_comes_back(world: RoboLab) -> None:
-    flight = world.fly()
+@pytest.mark.parametrize("space", SPACES)
+def test_a_chunk_is_played_a_row_a_step_and_every_reading_comes_back(
+    world: RoboLab, space: str
+) -> None:
+    flight = world.fly(action_space=space)
     flight.pilot.sees(1)
-    sent = np.concatenate((rows(3), rows(2, closed=1.0, ahead=0.03)))
+    sent = np.concatenate((rows(3, space=space), rows(2, closed=1.0, ahead=0.03, space=space)))
+    if space == "joint":
+        joints = sent[:, :7] + SHORT_Q
+        tools = np.array([hand(q) for q in joints])
+    else:
+        joints, tools = np.tile(START_Q, (5, 1)), sent[:, :7] + SHORT
     played = flight.pilot.act(1, sent)
     assert (played.count, played.over) == (5, False)
     np.testing.assert_array_equal(flight.env.commanded, sent.astype(np.float32))
     np.testing.assert_allclose(played.trace[:, 0], np.arange(1, 6) * STEP_S)
     assert played.trace[:, 1].tolist() == [1, 2, 3, 4, 5]
-    np.testing.assert_allclose(played.trace[:, 2:9], sent[:, :7] + SHORT, atol=1e-6)
-    np.testing.assert_allclose(played.trace[:, 9:16], np.tile(START_Q, (5, 1)), atol=1e-6)
+    np.testing.assert_allclose(played.trace[:, 2:9], tools, atol=1e-6)
+    np.testing.assert_allclose(played.trace[:, 9:16], joints, atol=1e-6)
     assert played.trace[:, 16].tolist() == [0, 0, 0, 0.75, 0.75]
     np.testing.assert_array_equal(played.state, played.trace[-1])
     # and the next chunk goes on from there
-    assert flight.pilot.act(1, rows(2)).trace[:, 1].tolist() == [6, 7]
+    assert flight.pilot.act(1, rows(2, space=space)).trace[:, 1].tolist() == [6, 7]
 
 
 def test_after_the_pilots_end_its_last_command_is_held_to_robolabs_own_end(world: RoboLab) -> None:
@@ -1138,8 +1160,8 @@ def test_a_simulator_that_hangs_stands_still_in_the_status(world: RoboLab) -> No
 
 @pytest.mark.parametrize(
     "action_space, stood, closure, closed",
-    [("abs_ik", START, 0.2, 0.0), ("joint", START_Q, 0.7, 1.0)],
-    ids=["abs_ik, open", "joint, closed"],
+    [("joint", START_Q, 0.7, 1.0), ("abs_ik", START, 0.2, 0.0)],
+    ids=["joint, closed", "abs_ik, open"],
 )
 def test_a_pilot_that_never_moved_leaves_the_arm_where_it_stood(
     world: RoboLab, action_space: str, stood: np.ndarray, closure: float, closed: float
@@ -1155,15 +1177,6 @@ def test_a_pilot_that_never_moved_leaves_the_arm_where_it_stood(
     np.testing.assert_allclose(flight.env.commanded, held, atol=1e-6)
 
 
-def test_the_joints_are_played_as_they_are_sent(world: RoboLab) -> None:
-    flight = world.fly(action_space="joint")
-    flight.pilot.sees(1)
-    sent = np.column_stack([START_Q + 0.01 * np.arange(1, 4)[:, None], np.zeros(3)])
-    played = flight.pilot.act(1, sent)
-    np.testing.assert_array_equal(flight.env.commanded, sent.astype(np.float32))
-    np.testing.assert_allclose(played.trace[:, 9:16], sent[:, :7] + SHORT_Q, atol=1e-6)
-
-
 def test_the_reading_after_the_step_that_ended_the_episode_reaches_the_pilot(
     world: RoboLab,
 ) -> None:
@@ -1175,7 +1188,7 @@ def test_the_reading_after_the_step_that_ended_the_episode_reaches_the_pilot(
     played = flight.pilot.act(1, sent)
     assert (played.count, played.over) == (3, True)
     assert played.trace[:, 1].tolist() == [1, 2, 3]
-    np.testing.assert_allclose(played.state[2:9], sent[2, :7] + SHORT, atol=1e-6)
+    np.testing.assert_allclose(played.state[9:16], sent[2, :7] + SHORT_Q, atol=1e-6)
 
 
 def test_the_time_limit_is_the_environments_own(world: RoboLab) -> None:
@@ -1206,7 +1219,7 @@ def test_a_reset_in_the_middle_is_read_as_it_is_and_the_time_goes_on(world: Robo
     played = flight.pilot.act(1, sent)
     np.testing.assert_allclose(played.trace[:, 0], np.arange(3, 6) * STEP_S)
     assert played.trace[:, 1].tolist() == [3, 4, 5]
-    np.testing.assert_allclose(played.trace[:, 2:9], sent[:, :7] + SHORT, atol=1e-6)
+    np.testing.assert_allclose(played.trace[:, 9:16], sent[:, :7] + SHORT_Q, atol=1e-6)
     status = flight.pilot.status()
     assert status.time_limit_s - status.t == pytest.approx(7 * STEP_S)
     played = flight.pilot.act(1, rows(20))
@@ -1240,7 +1253,7 @@ def test_an_arm_that_cannot_be_read_is_commanded_zeros_until_it_can(
 ) -> None:
     """And is held where that reading has it, not sent on to zero."""
     world.lasts, world.blind = 4, blind
-    flight = world.fly(action_space="joint")
+    flight = world.fly()
     flight.pilot.sees(1)
     flight.pilot.end(1)
     flight.done()
@@ -1321,10 +1334,11 @@ def test_the_wrist_cameras_pose_goes_with_the_gripper_though_robolabs_own_does_n
 
     before = flight.pilot.look(1)[WRIST].pose
     np.testing.assert_allclose(before, worked_out(START), atol=1e-5)
-    turned = [0.5, 0.1, 0.3, np.cos(0.6), 0.0, np.sin(0.6), 0.0, 0.0]
+    turned = np.append(START_Q + np.array([0.05, 0.08, -0.05, 0.0, 0.0, 0.0, -0.4]), 0.0)
     tool = flight.pilot.act(1, [turned]).state[2:9]
     seen = flight.pilot.look(1)[WRIST].pose
     np.testing.assert_allclose(seen, worked_out(tool), atol=1e-5)
+    assert np.linalg.norm(seen[:3, 3] - before[:3, 3]) > 0.05, "it has not moved"
     flight.pilot.look(1)
 
     lines = said(capsys, "camera")
@@ -1434,7 +1448,7 @@ def test_an_episode_robolab_has_judged_is_kept_though_the_pilot_cannot_be_told(
 
 
 def test_a_client_that_was_bound_to_no_environment_says_who_binds_one(world: RoboLab) -> None:
-    client = world.client.RoboglotClient(None, [], action_space="abs_ik")
+    client = world.client.RoboglotClient(None, [], action_space="joint")
     with pytest.raises(RuntimeError, match=r"run\.py's `fly` binds one"):
         client.infer({}, "do the thing")
     with pytest.raises(ValueError, match="environment 0 alone"):
@@ -1444,7 +1458,7 @@ def test_a_client_that_was_bound_to_no_environment_says_who_binds_one(world: Rob
 # ── what is registered ───────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("action_space", ["abs_ik", "joint"])
+@pytest.mark.parametrize("action_space", SPACES)
 def test_both_cameras_render_depth_and_the_sensors_are_read_at_every_step(
     world: RoboLab, action_space: str
 ) -> None:
@@ -1478,7 +1492,7 @@ def test_a_robolab_whose_wrist_camera_cannot_be_given_depth_so_is_refused(world:
     droid = world.modules["robolab.robots.droid"]
     droid.DroidCfg = config_class("DroidCfg", wrist_cam=copy.deepcopy(droid._WRIST_CAM))
     with pytest.raises(RuntimeError, match="DroidCfg no longer copies the wrist camera's config"):
-        world.run.register("abs_ik", task=[TASK], task_dirs=["benchmark"])
+        world.run.register("joint", task=[TASK], task_dirs=["benchmark"])
 
 
 # ── the program ──────────────────────────────────────────────────────────────────────────────
@@ -1495,7 +1509,7 @@ def test_a_whole_evaluation_from_the_command_line_to_the_exit_code(
     )
     pilot = program.connect()
     welcome = pilot.welcome.header
-    assert (welcome["engine"], welcome["action_space"]) == ("robolab", "abs_ik")
+    assert (welcome["engine"], welcome["action_space"]) == ("robolab", "joint")
     assert welcome["step_s"] == pytest.approx(STEP_S)
     assert welcome["versions"]["robolab"] == "abc123 with changes"
     # one far end for both tasks, whose pilot stays connected from the first to the last
@@ -1526,6 +1540,27 @@ def test_a_whole_evaluation_from_the_command_line_to_the_exit_code(
     assert [line["kind"] for line in lines] == ["plan", "listening", *["kit", "episode"] * 4]
     found = [(line["rate_limiter"], line["hang_detector"]) for line in lines[2::2]]
     assert found == [(True, False), (False, False)] * 2
+
+
+@pytest.mark.parametrize("words", [(), ("--action-space", "abs_ik")], ids=SPACES)
+def test_the_arm_is_commanded_in_joints_unless_poses_are_asked_for(
+    world: RoboLab, monkeypatch: pytest.MonkeyPatch, words: Sequence[str]
+) -> None:
+    """What RoboLab registers, what the pilot is told and what the client holds have to be one and
+    the same: the numbers of a pose, taken for joints, would fold the arm up."""
+    space, stood = ("abs_ik", START) if words else ("joint", START_Q)
+    world.lasts = 2
+    program = Program(world, monkeypatch, "--task", TASK, *words)
+    pilot = program.connect()
+    assert pilot.welcome.header["action_space"] == space
+    assert world.registered[TASK]["actions_cfg"] == space
+    pilot.sees(1)
+    pilot.end(1)
+    pilot.close()
+    program.pilot = None
+    assert program.engine.done() == 0
+    held = np.tile([*stood, 0.0], (2, 1))
+    np.testing.assert_allclose(world.envs[0].commanded, held, atol=1e-6)
 
 
 @pytest.mark.parametrize("where", ["in the simulator", "at the start"])
@@ -1802,7 +1837,7 @@ def test_a_dry_run_prints_what_would_run_and_starts_nothing(checkout: Path, tmp_
     assert planned["robolab"]["commit"] == git(checkout, "rev-parse", "HEAD")
     assert planned["robolab"]["changed"] is False
     assert planned["roboglot"]["path"] == str(REPO)
-    assert (planned["policy"], planned["action_space"]) == ("roboglot", "abs_ik")
+    assert (planned["policy"], planned["action_space"]) == ("roboglot", "joint")
     flown = planned["robolab_args"]
     assert (flown["task"], flown["num_runs"], flown["num_envs"]) == ([TASK], 10, 1)
     assert flown["enable_gt_state"] is False and flown["init_pose_noise"] is None
@@ -1898,6 +1933,17 @@ def _calls(function: ast.FunctionDef, *on: str) -> list[ast.Call]:
     calls = [node for node in ast.walk(function) if isinstance(node, ast.Call)]
     calls.sort(key=lambda call: (call.lineno, call.col_offset))
     return [call for call in calls if ast.unparse(call.func).split(".")[0] in on]
+
+
+def _set(where: ast.AST) -> dict[str, str]:
+    """What each name is set to in there, or in the call that makes the environments."""
+    found = {}
+    for node in ast.walk(where):
+        if isinstance(node, ast.Assign):
+            found[ast.unparse(node.targets[0])] = ast.unparse(node.value)
+        elif isinstance(node, ast.Call) and ast.unparse(node.func).startswith("auto_discover"):
+            found |= {k.arg: ast.unparse(k.value) for k in node.keywords if k.arg}
+    return found
 
 
 def _flags(function: ast.FunctionDef) -> list[tuple[list[str], dict[str, str]]]:
@@ -2010,6 +2056,41 @@ def test_the_stand_ins_are_what_robolabs_source_says() -> None:
     text = ast.unparse(droid)
     for term in ("arm_joint_pos", "gripper_pos", "ee_pos", "ee_quat"):
         assert f"{term} = ObsTerm(func={term}" in text, term
+
+
+@pytest.mark.skipif(not os.environ.get("ROBOLAB_SRC"), reason="ROBOLAB_SRC names no RoboLab")
+def test_robolabs_two_ways_to_command_the_arm_differ_in_nothing_else() -> None:
+    """The same cameras, observations, robot, light, background and control step, and the same
+    gripper: open below a half and closed above it, read as a share of the same angle."""
+    source = Path(os.environ["ROBOLAB_SRC"]) / "robolab"
+    registrations = source / "registrations" / "droid"
+    joint, poses = (
+        _set(_functions(registrations / f"auto_env_registrations_{file}.py")[name])
+        for file, name in (
+            ("jointpos", "auto_register_droid_envs"),
+            ("abs_ik", "auto_register_droid_abs_ik_envs"),
+        )
+    )
+    # the one that takes the camera of RoboLab's videos as an argument has the other's by default
+    assert joint.pop("viewport_camera") == "EgocentricMirroredCameraCfg"
+    joint = {
+        k: v.replace("viewport_camera", "EgocentricMirroredCameraCfg") for k, v in joint.items()
+    }
+    given = {k for k in joint.keys() | poses.keys() if joint.get(k) != poses.get(k)}
+    assert given == {"actions_cfg", "env_postfix", "lazy_sensor_update", "object_state_obs"}
+    assert {"observations_cfg", "robot_cfg", "camera_cfg", "contact_gripper"} <= poses.keys()
+    assert (joint["actions_cfg"], poses["actions_cfg"]) == (
+        "DroidJointPositionActionCfg()",
+        "DroidIKActionCfg()",
+    )
+
+    droid = ast.parse((source / "robots" / "droid.py").read_text(encoding="utf-8"))
+    actions = {node.name: _set(node) for node in droid.body if isinstance(node, ast.ClassDef)}
+    joint, poses = actions["DroidJointPositionActionCfg"], actions["DroidIKActionCfg"]
+    assert joint["finger_joint"] == poses["finger_joint"]
+    # neither scales what it is told, nor adds the pose the arm starts in
+    assert "scale" not in joint["body"] and "use_default_offset=False" in joint["body"]
+    assert "scale=1.0" in poses["arm_action"]
 
 
 # ── on the simulator's Python ────────────────────────────────────────────────────────────────

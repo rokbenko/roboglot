@@ -18,7 +18,7 @@ import pytest
 pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab.evalrun import engine, pack
-from roboglot_robolab.evalrun.experiment import Experiment
+from roboglot_robolab.evalrun.experiment import Experiment, Refusal
 from roboglot_robolab.evalrun.rows import NAME
 
 LLM = "claude-opus-5-6"
@@ -46,6 +46,7 @@ def settings(**changes: Any) -> dict[str, Any]:
         "tasks": TASKS,
         "draw": None,
         "episodes": pack.RUNS,
+        "practice": False,
         "roboglot": {"version": "0.37.0", "commit": ROBOGLOT, "code_sha256": "2" * 64},
         "robolab": {"commit": ROBOLAB},
         "engine": {"command": ["python", "run.py"], "env": {}, "cwd": ""},
@@ -233,6 +234,42 @@ def test_what_an_engine_said_of_itself_counts_as_well(
     checked = pack.check(flown.land())
     assert checked.faults == []
     assert sorted(checked.practice) == sorted([*size, *words])
+
+
+def test_a_run_that_was_called_practice_stays_it(tmp_path: Path) -> None:
+    assert pack.not_for_the_form(settings(practice=True)) == []
+    flown = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1, practice=True)
+    checked = pack.check(flown.land())
+    assert checked.practice[-1] == "it was called practice as it began, by --practice"
+    assert checked.unfit == []
+
+
+@pytest.mark.parametrize(
+    ("named", "words"),
+    [
+        ("robolab", ""),
+        ("world", "it was flown in the small world of this package and not in RoboLab"),
+        ("another", "it was flown in an engine named 'another' and not in RoboLab"),
+    ],
+)
+def test_only_robolab_leaves_a_folder_for_its_environment(
+    tmp_path: Path, named: str, words: str
+) -> None:
+    """The small world never did, and none of its flights could be packed, not even to look at."""
+    flown = Flown(tmp_path / "run", named=named, tasks=TASKS[:1], episodes=1)
+    experiment = flown.land()
+    (flown.folder(TASKS[0]) / "output" / f"{TASKS[0]}Env").rmdir()
+    checked = pack.check(experiment)
+    if not words:
+        [fault] = checked.faults
+        assert "with its logs and videos, is not there" in fault
+        return
+    assert checked.faults == []
+    assert checked.unfit == [words]
+    with pytest.raises(Refusal, match="may not be sent"):
+        pack.pack(experiment, tmp_path / "out", {})
+    pack.pack(experiment, tmp_path / "out", {}, rehearsal=True)
+    assert "A rehearsal, not to be sent" in (tmp_path / "out" / "form.md").read_text("utf-8")
 
 
 def test_robolabs_commit_may_be_its_engines_word(tmp_path: Path) -> None:
