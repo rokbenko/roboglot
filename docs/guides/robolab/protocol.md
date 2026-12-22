@@ -55,7 +55,7 @@ an order that the seed 20261222 alone decides, and takes them from the front:
 | Date | What went wrong | What was changed | Commit |
 |---|---|---|---|
 | 22 December 2026 | Read in others' episodes: with RoboLab's own hand, a third of the closes that looked finished were shut on nothing once the arm had moved | The gripper's answer says where the fingers stopped and not why, and that a short lift tells. It waits for four still readings and not for two | `693851dc` |
-| 22 December 2026 | Read in others' episodes: grips held in 94% of the closes that were deep, centred and square across a side that fits, and in 58% of the others | The prompt gives numbers for how wide, how centred and how deep to grip. The height over a table is from 173 closes in a small world of our own on MuJoCo | `693851dc` |
+| 22 December 2026 | Read in others' episodes: grips held in 94% of the closes that were deep, centred and square across a side that fits, and in 58% of the others | The prompt gives numbers for how wide, how centred and how deep to grip. The height over a table is from some 250 closes in a small world of our own on MuJoCo | `693851dc` |
 | 22 December 2026 | Read in others' episodes: a grip tried again a centimetre or two from where it missed held in one case of four | The prompt says to find the cause first, and to change a grip that failed by centimetres | `693851dc` |
 
 No practice flight has been flown on RoboLab's simulator yet.

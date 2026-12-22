@@ -212,10 +212,10 @@ TIPS_PAST, TIP_M = "1 to 2 cm", 0.019
 the fingers closed, which is 19 mm past the pads' midpoint; silos-0 notes that in RoboLab its lowest
 close left the mount 0.151 m above the table, which leaves 7."""
 CLOSE_ABOVE_CM = 2.5
-"""How far above a table the open tool point belongs for a thing that lies low on it. In 173 closes
-on MuJoCo, on blocks and cylinders 5 to 45 mm high and 25 to 65 mm wide, every one held from 1.5 to
-2.5 cm, and from 3 up the thinnest were lost. At 2.5 the closing tips push the hand up by 1 to 7 mm,
-at 1.5 by 11 to 17."""
+"""How far above a table the open tool point belongs for a thing that lies low on it. On MuJoCo,
+with fingers as weak as the ones in RoboLab's recordings, blocks and cylinders 5 to 45 mm high and
+25 to 65 mm wide were all held from 2.5 cm. From 2 cm the tips stood on the table until the lift,
+and the pads had risen past what is low and narrow; from 3 cm what is low and wide was lost."""
 TIPS_ACROSS_CM, HAND_ACROSS_CM, HAND_BEHIND_CM = 11, 15, 2
 """How wide the open hand is, the way its pads part: at the fingertips, and from so far behind the
 tool point on. Measured on MuJoCo Menagerie's meshes of the 2F-85, 109 to 115 and 148 mm. They put

@@ -29,7 +29,13 @@ from roboglot.adapters.base import AdapterError, RestResult
 from roboglot.adapters.factory import RobotSpec, info, refusal
 from roboglot.mcp_server import build_team_server
 from roboglot.safety import Aborted, Executor, allow_all
-from roboglot.transport.base import Ack, HeartbeatError, Intent, TransportError
+from roboglot.transport.base import (
+    Ack,
+    HeartbeatError,
+    Intent,
+    TransportError,
+    picture_format_of,
+)
 from roboglot.verbs.registry import Verb, VerbContext, VerbResult, registry_from_manifest
 from roboglot_robolab import (
     BACKENDS,
@@ -1246,6 +1252,13 @@ async def test_a_look_is_every_camera_with_its_depth_and_lens_and_costs_no_time(
                 assert np.array_equal(getattr(got, part), getattr(was, part)), part
         assert arm.last_look is seen
         assert arm.now() == 0.0 and not far.acts
+
+
+async def test_the_mcp_server_is_asked_for_jpeg_by_the_adapter_it_holds() -> None:
+    """The server reads it off the adapter, and not off the transport inside it."""
+    async with flown() as (_, arm):
+        assert picture_format_of(arm) == "jpeg"
+        assert picture_format_of(RoboLabAdapter(arm)) == "jpeg"
 
 
 async def test_the_pilots_pictures_are_the_looks_the_first_camera_first() -> None:
