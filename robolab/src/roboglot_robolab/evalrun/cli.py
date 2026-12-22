@@ -453,7 +453,7 @@ def _shown(recipe: Recipe, root: Path, asked: Mapping[str, Any]) -> list[str]:
         f"started in   {air.work}",
         "command      " + shlex.join(command),
         "",
-        "robot.json   " + json.dumps(recipe.servers(air, 0), indent=2).replace(":0", ":PORT"),
+        "robot.json   " + json.dumps(recipe.servers(air, "127.0.0.1:PORT/EPISODE"), indent=2),
         "",
         "environment",
         *(f"  {name}={value}" for name, value in given.items()),

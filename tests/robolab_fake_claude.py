@@ -632,11 +632,14 @@ class Pilot:
         from farend.wirecodec import WIRE, encode, receive
 
         self._encode, self._receive = encode, receive
-        host, _, port = address.rpartition(":")
+        place, _, only = address.partition("/")
+        host, _, port = place.rpartition(":")
         self.sock = socket.create_connection((host, int(port)), 60)
         self._asked = 0
         said = self.ask("hello", {"wire": WIRE, "role": "pilot", "who": "roboglot stand-in"})
         self.episode = said.header["status"]["episode"]
+        if only != str(self.episode):
+            raise SystemExit(f"this server is for episode {only}, and {self.episode} runs")
         self.tool = None
 
     def ask(self, kind: str, header: Mapping[str, Any], arrays: Any = None) -> Any:
@@ -729,9 +732,11 @@ def robot(argv: Sequence[str]) -> int:
 
 def engine(argv: Sequence[str]) -> int:
     """`--steps N` is an episode's length. `--fault KIND@RUN` happens once in each output folder:
-    `die` as the pilot's first move is played, `tear` in the middle of the row's line, `hang` once
-    the episode is over and before its row, `skip` leaves the row out."""
+    `die` as the pilot's first move is played, `mute` keeps Python's lock to itself for a second
+    there, `tear` ends in the middle of the row's line, `hang` once the episode is over and before
+    its row, `skip` leaves the row out."""
     import argparse
+    import ctypes
     import itertools
 
     sys.path.insert(0, str(FAREND))
@@ -809,6 +814,12 @@ def engine(argv: Sequence[str]) -> int:
                     steps += 1
                     if fault("die", run):
                         os._exit(9)
+                    if fault("mute", run):
+                        # `PyDLL` calls a function without letting go of the lock
+                        if sys.platform == "win32":
+                            ctypes.PyDLL("kernel32").Sleep(1000)
+                        else:
+                            ctypes.PyDLL(None).sleep(1)
                     success = bool(target[7] > 0.5)
                     rows.append(state(steps).row())
                     if success or steps >= args.steps:

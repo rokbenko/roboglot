@@ -19,8 +19,10 @@ import os
 import random
 import re
 import signal
+import socket
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -61,7 +63,7 @@ from roboglot_robolab.evalrun.runner import (
     Slot,
 )
 from roboglot_robolab.evalrun.stream import Expected, Record, ending_of
-from roboglot_robolab.farend.wirecodec import Status
+from roboglot_robolab.farend.wirecodec import Status, encode, receive
 from tests.robolab_fake_claude import VERSION, Events, calls, png
 
 FAKE = Path(__file__).with_name("robolab_fake_claude.py")
@@ -482,7 +484,7 @@ def test_the_robots_server_is_roboglot_held_to_its_contract(
     recipe: pilot.Recipe, tmp_path: Path
 ) -> None:
     air = pilot.Air(tmp_path / "air")
-    servers = recipe.servers(air, 4242)["mcpServers"]
+    servers = recipe.servers(air, "127.0.0.1:4242/3")["mcpServers"]
     assert list(servers) == ["robot"]
     robot = servers["robot"]
     assert [robot["command"], *robot["args"]] == [
@@ -493,7 +495,7 @@ def test_the_robots_server_is_roboglot_held_to_its_contract(
         "--robot",
         "robolab:sim",
         "--address",
-        "127.0.0.1:4242",
+        "127.0.0.1:4242/3",
         "--glotfile",
         str(tmp_path / "contract.glot"),
         "--lock-glotfile",
@@ -579,6 +581,8 @@ def test_a_row_cut_short_is_no_row_and_is_taken_out_of_the_way(tmp_path: Path) -
     whole = {"env_name": "AEnv", "run": 0, "episode": 0, "success": True, "episode_step": 9}
     path = output / results.NAME
     path.write_bytes(json.dumps(whole).encode() + b'\n{"env_name": "AEnv", "ru')
+    if sys.platform != "win32":
+        path.chmod(0o444)  # as one of root's is to everybody else
     assert [row.run for row in results.rows(output)] == [0]
     assert results.row_of(output, 1) is None
     assert results.mend(output) == '{"env_name": "AEnv", "ru'
@@ -765,6 +769,8 @@ class SimEngine:
         self.phase, self.episode, self.run = "idle", 0, -1
         self.steps, self.success, self.ended, self.written = 0, False, False, True
         self.pilot = False
+        self.in_the_air = 0
+        self.holds_until = 0.0
 
     # what the runner asks of an engine
 
@@ -829,6 +835,14 @@ class SimEngine:
 
     def status(self) -> Status:
         self.sim.instant()
+        if self.running and self.sim.quiet():
+            session = self.sim.session
+            if session is not None and session.running:
+                if session.plan[:1] in (["act"], ["win"]):
+                    session.feed(session.events.thinking())  # its move is not answered either
+                else:
+                    session.step()
+            raise far.Gone("timed out")
         if self.running:
             self.advance()
         if not self.running:
@@ -842,7 +856,7 @@ class SimEngine:
             t=self.steps / 15,
             steps=self.steps,
             pilot=self.pilot,
-            waiting=self.phase == "running" and not self.ended,
+            waiting=self.phase == "running" and not self.ended and not self.in_the_air,
             ended_by_pilot=self.ended,
         )
 
@@ -850,7 +864,11 @@ class SimEngine:
         session = self.sim.session
         if session is not None and session.running:
             session.step()
-        if self.phase == "running":
+        if self.in_the_air or time.time() < self.holds_until:
+            if self.in_the_air == 1:
+                self.steps = self.sim.steps  # the move played on to the time limit
+            self.in_the_air = max(0, self.in_the_air - 1)
+        elif self.phase == "running":
             if self.sim.fault("dies in the air", self.steps > 0):
                 self.running = False
                 self.pilot = False
@@ -906,7 +924,8 @@ class SimEngine:
 
 class SimSession:
     """A session whose steps are words: `act`, `win`, `think`, `talk` and `silent` for ever,
-    `limit`, `outage`, `error`, `crash`, and an end by itself after the last."""
+    `limit`, `outage`, `error`, `crash`, `cut N`, which is an outage with a move in the air for N
+    more looks that ends the episode, and an end by itself after the last."""
 
     def __init__(
         self,
@@ -916,11 +935,12 @@ class SimSession:
         record: Record,
         session: str,
         instruction: str,
-        port: int,
+        address: str,
         folder: Path,
     ) -> None:
         self.sim = sim
         self.id = session
+        self.address = address
         self.record = record
         self.events = Events(session, LLM)
         self.expected = Expected(
@@ -978,6 +998,9 @@ class SimSession:
             self.feed(self.events.limits(shares, overage=overage))
         elif what.startswith("llm "):
             self.events.llm = what.removeprefix("llm ")
+        elif what.startswith("cut "):
+            engine.in_the_air = int(what.removeprefix("cut "))
+            self.end("outage")
         else:
             self.end(what)
 
@@ -1018,8 +1041,10 @@ class Sim:
     Each session flies by the next of `plans`, and the last one again after that: what its opening
     event says that it should not, or None, and then its steps. `faults` are what the engine does
     wrong, each once, and one that `leaves` is gone with its task's last row before anyone looks
-    again. `crash_at` is the instant the runner dies at: before a line of the ledger, in the
-    middle of it, after it, and at everything it asks of an engine or a session."""
+    again. It shows no change for `hold_s` after an `end`. From the look `quiet_from` on it answers
+    nothing for `quiet_for` looks, each a minute long. `crash_at` is the instant the runner dies at:
+    before a line of the ledger, in the middle of it, after it, and at everything it asks of an
+    engine or a session."""
 
     def __init__(
         self,
@@ -1031,6 +1056,9 @@ class Sim:
         crash_at: int = 0,
         lingers: bool = True,
         leaves: bool = False,
+        hold_s: float = 0.0,
+        quiet_from: int = 0,
+        quiet_for: int = 0,
         **settings: Any,
     ) -> None:
         self.experiment = Experiment.freeze(root, frozen(**settings))
@@ -1040,6 +1068,9 @@ class Sim:
         self.crash_at = crash_at
         self.lingers = lingers
         self.leaves = leaves
+        self.hold_s = hold_s
+        self.quiet_from, self.quiet_for = quiet_from, quiet_for
+        self.looks = 0
         self.versions = {"isaac": "1"}
         self.instants = 0
         self.dead = False
@@ -1075,14 +1106,25 @@ class Sim:
                     self.engine.running = False
         raise Crash
 
+    def quiet(self) -> bool:
+        """Whether the far end answers nothing at this look, though its engine lives."""
+        self.looks += 1
+        if not self.quiet_from <= self.looks < self.quiet_from + self.quiet_for:
+            return False
+        time.sleep(60.0)
+        return True
+
     def say_end(self, port: int, episode: int, why: str) -> bool:
         self.instant()
+        if self.quiet():
+            raise far.Gone("timed out")
         engine = self.engine
         assert engine is not None
         self.ends.append(engine.run)
         if engine.episode != episode or engine.phase != "running":
             return False
         engine.ended = True
+        engine.holds_until = time.time() + self.hold_s
         return True
 
     def new_engine(self, **given: Any) -> SimEngine:
@@ -1147,7 +1189,15 @@ class Sim:
 
 
 @pytest.fixture
-def sims(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Sim]:
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    made = Clock()
+    for name in ("time", "monotonic", "sleep"):
+        monkeypatch.setattr(time, name, getattr(made, name))
+    return made
+
+
+@pytest.fixture
+def sims(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock) -> Callable[..., Sim]:
     """Makes a `Sim` in a folder of its own, and has the runner say its `end` to the last one."""
     made: list[Sim] = []
 
@@ -1157,9 +1207,6 @@ def sims(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Sim]:
 
     monkeypatch.setattr(runner, "say_end", lambda *said, **more: made[-1].say_end(*said, **more))
     monkeypatch.setattr(os, "fsync", lambda _fd: None)  # nothing here loses its power
-    clock = Clock()
-    for name in ("time", "monotonic", "sleep"):
-        monkeypatch.setattr(time, name, getattr(clock, name))
     return make
 
 
@@ -1175,6 +1222,8 @@ def test_a_run_from_its_first_episode_to_its_last(sims: Callable[..., Sim]) -> N
     ]
     assert sim.flight(0).how == "episode_over"
     assert sim.flight(1).how == "pilot_done"
+    # each session is for one episode, by its engine's own count
+    assert [one.address for one in sim.sessions] == [f"127.0.0.1:1/{n}" for n in (1, 2, 1, 2)]
     # the pilot left an episode running, and only then is it ended for it
     assert sim.ends == [1, 0, 1]
     assert sim.flight(1).steps == sim.steps
@@ -1323,6 +1372,24 @@ def test_a_limit_is_waited_for_until_it_resets(
     late = resume["time"] - soon[0]
     assert runner.RESET_MARGIN_S <= late < runner.RESET_MARGIN_S + 5
     assert wait["for_s"] == pytest.approx(600 + runner.RESET_MARGIN_S, abs=5)
+
+
+@pytest.mark.parametrize("looks", [1, 50])
+def test_a_session_never_goes_on_into_the_next_episode(
+    sims: Callable[..., Sim], looks: int
+) -> None:
+    """Its connection was lost with a move in the air, and the move ended the episode. Such a
+    session was resumed all the same, and played five steps of the next run (22 December 2026).
+    The second move here is in the air for longer than the wait itself. What a session's server is
+    told would keep it out of the next run too (`Recipe.servers`)."""
+    plan = [None, "act", f"cut {looks}", "act", "act"]
+    sim = sims(plans=[plan, [None, "win"]], steps=9)
+    assert sim.fly() == DONE
+    sim.check()
+    assert [session.starts for session in sim.sessions] == [[False], [False]]
+    first, second = sim.flight(0), sim.flight(1)
+    assert (first.how, first.success, first.steps) == ("episode_over", False, 9)
+    assert (second.success, second.steps) == (True, 1)
 
 
 @pytest.mark.parametrize("what", ["outage", "silent"])
@@ -1641,6 +1708,113 @@ def test_the_brake(tmp_path: Path, flights: list[tuple[int, str, int]], stops: s
     assert why.endswith(f"The last one's word was: word {len(flights) - 1}" if stops else "")
 
 
+@pytest.mark.parametrize(("hold_s", "hangs"), [(3600.0, False), (7100.0, False), (7300.0, True)])
+def test_an_engine_that_holds_still_for_the_rest_of_a_long_task_does_not_hang(
+    sims: Callable[..., Sim], hold_s: float, hangs: bool
+) -> None:
+    """240 simulated seconds are 3,600 steps, an hour or more where RoboLab is slow, and the status
+    does not move meanwhile. Such an engine was stopped after half an hour, and the next one too,
+    so the episode could never get its row (22 December 2026)."""
+    sim = sims(plans=[[None, "act"]], steps=3600, hold_s=hold_s)
+    code = sim.fly(poll_s=20.0)
+    if not hangs:
+        assert code == DONE
+        sim.check()
+        assert (len(sim.engines), sim.flight(0).steps) == (1, 3600)
+    else:
+        assert code == WRONG
+        assert "nothing has changed in it for 120 minutes" in sim.events("row_lost")[0]["why"]
+
+
+def test_an_engine_that_answers_nothing_for_a_while_is_waited_for(
+    sims: Callable[..., Sim],
+) -> None:
+    """A library of the simulator's that keeps Python's lock to itself leaves nobody there to
+    answer. Such an engine was taken for dead after 15 seconds (22 December 2026). Here it is
+    silent for 25 minutes, once in each run, from every look there is."""
+    plans = [[None, "act", "outage", "win"], [None, "act"]]
+
+    def flown(sim: Sim) -> list[tuple[Any, ...]]:
+        assert sim.fly() == DONE, sim.said
+        sim.check()
+        assert (len(sim.engines), len(sim.sessions)) == (1, 2)
+        flights = [sim.flight(run) for run in (0, 1)]
+        return [(f.how, f.success, f.steps, f.told["tool_calls"], len(f.waits)) for f in flights]
+
+    undisturbed = sims(plans=[*plans])
+    told = flown(undisturbed)
+    assert undisturbed.looks > 10
+    for at in range(1, undisturbed.looks + 1):
+        assert flown(sims(plans=[*plans], quiet_from=at, quiet_for=25)) == told, at
+
+
+def test_an_engine_that_answers_nothing_for_too_long_is_stopped(sims: Callable[..., Sim]) -> None:
+    sim = sims(plans=[[None, "act", "win"]], quiet_from=3, quiet_for=40)
+    assert sim.fly() == LOST
+    sim.check()
+    first, second = sim.flight(0), sim.flight(1)
+    assert (first.how, second.how, second.success) == ("engine_died", "episode_over", True)
+    assert "answered nothing for 30 minutes" in first.why
+
+
+def test_a_late_answer_is_not_taken_for_the_next_one() -> None:
+    """What had no answer in time is asked again over another connection."""
+    late = threading.Event()
+    listener = socket.create_server(("127.0.0.1", 0))
+    listener.settimeout(20)
+
+    def answer(sock: socket.socket, kind: str, steps: int) -> None:
+        asked = receive(sock)
+        assert asked is not None
+        status = Status("running", 1, 0, "Do it.", 20.0, 0.0, steps, False, True, False).header()
+        said = {"status": status} if kind == "welcome" else status
+        if steps == 2:
+            late.wait(20)
+        with contextlib.suppress(OSError):  # nobody waits for the late one any more
+            sock.sendall(encode(kind, asked.id, said))
+
+    def serve() -> None:
+        for steps in (1, 3):
+            sock, _ = listener.accept()
+            sock.settimeout(20)
+            with sock:
+                answer(sock, "welcome", steps)
+                answer(sock, "status", steps + 1)
+
+    serving = threading.Thread(target=serve)
+    serving.start()
+    try:
+        with far.Line(listener.getsockname()[1], timeout=0.2) as line:
+            assert line.first.steps == 1
+            with pytest.raises(far.Gone):
+                line.status()
+            late.set()
+            assert [line.status().steps for _ in range(2)] == [3, 4]
+    finally:
+        late.set()
+        serving.join(20)
+        listener.close()
+
+
+def test_a_keeper_lingers_for_as_long_as_the_task_may_take(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, clock: Clock
+) -> None:
+    ready = tmp_path / "ready.json"
+    ready.write_text('{"port": 1}', "utf-8")
+    options = keeper.parser().parse_args(
+        ["--linger-s", "1800", "--ready-file", str(ready), "--results", str(tmp_path / "none")]
+    )
+    made = keeper.Keeper(options, ["an engine"])
+    monkeypatch.setattr(keeper, "LOOK_S", 30.0)
+    monkeypatch.setattr(made, "_engine_runs", lambda: True)
+    for limit_s, lingers_s in ((20.0, 1800.0), (240.0, 7200.0)):
+        said = {"episode": 3, "phase": "running", "time_limit_s": limit_s}
+        monkeypatch.setattr(made, "_say_end", lambda port, episode, said=said: said)
+        began = clock.now
+        made._linger(3, 0)
+        assert clock.now - began == pytest.approx(lingers_s, abs=30)
+
+
 def test_a_task_whose_engine_will_not_start_is_set_aside_and_the_others_flown(
     sims: Callable[..., Sim],
 ) -> None:
@@ -1948,6 +2122,7 @@ def test_a_small_experiment_from_its_first_start_to_its_submission(
     assert won.told["pictures"] == 1
     robot = json.loads((folder / "robot.json").read_text("utf-8"))["mcpServers"]["robot"]
     assert "--lock-glotfile" in robot["args"]
+    assert robot["args"][robot["args"].index("--address") + 1].endswith(f"/{won.episode}")
     for path in field.folder.rglob("*"):
         if path.is_file():
             assert TOKEN.encode() not in path.read_bytes(), path
@@ -2044,8 +2219,11 @@ def test_the_small_world_is_flown_through_the_real_server(
 def test_sessions_that_go_wrong_each_in_its_own_way(
     field: Field, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """And an engine that keeps its far end from answering for a second, in the first of them."""
     monkeypatch.setattr(runner, "RESET_MARGIN_S", 0.1)
     monkeypatch.setattr(runner, "ASK_S", 1.0)
+    monkeypatch.setattr(far, "ANSWER_S", 0.2)
+    field.engine += ["--fault", "mute@0"]
     fails = field.folder / "fails"
     fails.write_text("1", "utf-8")
     field.robot += ["--fails", str(fails)]

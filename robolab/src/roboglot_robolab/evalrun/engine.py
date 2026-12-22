@@ -21,8 +21,9 @@ START_S = 1800.0
 """How long an engine may take until its port listens. Isaac Sim compiles its shaders the first
 time it is started, which its own pages put at many minutes (reading)."""
 LINGER_S = 1800.0
-"""How long an engine whose runner died may take to write the row of the episode it had in the
-air. It stands still until the task's own time limit, which is a few simulated minutes at most."""
+"""How long an engine whose runner died may take at least to write the row of the episode it had in
+the air. It stands still until the task's own time limit, and a long one gets longer
+(`keeper.HOLD`)."""
 LEAVE_S = 60.0
 """How long an engine may take to close by itself after its last row. Every file is written by
 then, so one that does not is ended."""
