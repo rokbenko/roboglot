@@ -182,7 +182,7 @@ def robolab_manifest(
     return RobotManifest(
         id=robot_id or DEFAULT_ID,
         vendor="Franka Robotics",
-        model="DROID Franka (RoboLab)",
+        model="DROID Franka",
         embodiment="arm",
         mobility="none",
         intents=["pose", "gripper"],

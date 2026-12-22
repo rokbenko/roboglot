@@ -132,7 +132,8 @@ STATUS_S = 20.0
 """How long it has to answer a `status`, by wall clock. Its wire's own thread answers one whatever
 the engine is doing, so this long without an answer is a process that hangs. Patient, since the
 heartbeat that gives up ends the session, and the arm stands still meanwhile. From reading: Gate 0
-measures how long the simulator can hold its own threads."""
+measures how long the simulator can hold its own threads, which the far end's log says as
+`stalled_s`."""
 OBSERVE_S = 120.0
 """How long an `observe` may take: every camera rendered, and any segment still playing before it.
 From reading, for Gate 0 to measure."""
@@ -145,7 +146,7 @@ BUSY_WAIT_S = 10.0
 one's own dropped connection, whose end it may not have noticed yet."""
 BUSY_POLL_S = 0.2
 CLOSE_S = 2.0
-"""How long a close waits for the socket, and then for its reader."""
+"""How long a close waits for the socket and its reader to be gone."""
 IDLE_S = 0.05
 """What `sleep` waits by wall clock once no simulated time can pass, so a loop that waits on the
 clock does not hold the event loop."""
@@ -354,7 +355,7 @@ def _welcome_in(message: Message) -> _Welcome:
         raise Refused(
             "wire",
             f"it speaks version {_said(said.get('wire'), 20)} of the wire and this Roboglot "
-            f"version {WIRE}: run both from the same release of roboglot-robolab",
+            f"version {WIRE}: run both from the same release",
         )
     space, step_s, most = said.get("action_space"), said.get("step_s"), said.get("max_act_steps")
     if space not in ACTION_SPACES:
@@ -421,10 +422,10 @@ class _Silent(Exception):
     """The connection stands and an answer did not come in time."""
 
 
-def _why_closed(error: OSError) -> str:
+def _why_closed(error: Exception) -> str:
     if isinstance(error, ConnectionRefusedError):
         return "nothing listens there"
-    return _said(error.strerror or error or type(error).__name__)
+    return _said(getattr(error, "strerror", None) or str(error) or type(error).__name__)
 
 
 class _Link:
@@ -442,6 +443,7 @@ class _Link:
         self.lost: str | None = None
         """Why it is of no more use, or None while it is."""
         self._task = asyncio.create_task(self._read(), name="roboglot-robolab-wire")
+        self._gone = asyncio.create_task(self._watch(), name="roboglot-robolab-socket")
 
     @classmethod
     async def open(cls, host: str, port: int) -> _Link:
@@ -468,6 +470,19 @@ class _Link:
             why = _why_closed(e)
         except Exception as e:  # a hostile message can fail in ways no list here would name
             why = f"what arrived could not be read ({type(e).__name__}: {e})"
+        self.end(why)
+
+    async def _watch(self) -> None:
+        """End it once the socket is gone. The reader hears of that too, but not always: a loss
+        that comes in one turn of the loop with a part of a message leaves it waiting for the
+        rest for ever, since `StreamReader.readexactly` looks for a loss only as it begins.
+        Windows' own loop hands the two over like that. Never cancelled, as that would cancel
+        what it waits for: `end` closes the socket, and with it this is done."""
+        try:
+            await self._writer.wait_closed()
+            why = "the far end closed it"
+        except Exception as e:
+            why = _why_closed(e)
         self.end(why)
 
     def _hand_over(self, message: Message) -> None:
@@ -541,10 +556,7 @@ class _Link:
 
     async def close(self) -> None:
         self.end("closed from here")
-        with contextlib.suppress(Exception):
-            async with asyncio.timeout(CLOSE_S):
-                await self._writer.wait_closed()
-        await asyncio.wait({self._task}, timeout=CLOSE_S)
+        await asyncio.wait({self._task, self._gone}, timeout=CLOSE_S)
 
 
 # ── the transport ────────────────────────────────────────────────────────────────────────────
@@ -635,15 +647,20 @@ class RoboLabTransport:
 
     async def connect(self) -> None:
         """Say hello, wait for an episode to be running, bind to it, and take the first reading.
-        Whatever was opened is closed again when that fails or is cancelled."""
+        Whatever was opened is closed again when that fails or is cancelled.
+
+        What this raises opens with the adapter's name, for the person who gave the address. The
+        pilot reads whatever is raised later, and no word it is given names the benchmark."""
         if self._closed or self._link is not None:
             raise TransportError("robolab: a transport connects once, and this one has")
         try:
             if self.world is not None:
                 self.host, self.port = "127.0.0.1", await self.world.start()
             await self._bind(await self._greet())
-        except BaseException:
+        except BaseException as e:
             await self.close()
+            if isinstance(e, TransportError):
+                raise TransportError(f"robolab: {e}") from e
             raise
 
     async def _greet(self) -> Status:
@@ -686,17 +703,15 @@ class RoboLabTransport:
         try:
             return await self._welcomed()
         except Refused as e:
-            raise TransportError(
-                f"robolab: the far end at {self.where} cannot be used: {e.why}"
-            ) from e
+            raise TransportError(f"the far end at {self.where} cannot be used: {e.why}") from e
         except _Lost as e:
             if self.world is not None:
-                why = await self._with_last_words(f"robolab: no connection: {e}")
+                why = await self._with_last_words(f"no connection: {e}")
                 raise TransportError(why) from e
             raise TransportError(
-                f"robolab: no connection to a simulator at {self.where}: {e}. Start RoboLab with "
-                "this package's far end first (docs/guides/robolab/README.md), and give --address "
-                "its port"
+                f"no connection to a simulator at {self.where}: {e}. Start RoboLab with this "
+                "package's far end first (docs/guides/robolab/README.md), and give --address its "
+                "port"
             ) from e
 
     async def _bind(self, status: Status) -> None:
@@ -707,7 +722,7 @@ class RoboLabTransport:
             if status.phase == "closing":
                 if self.world is not None and self._link is not None:
                     await self._link.close()  # which a world on its way out waits for
-                said = f"robolab: the simulator at {self.where} is shutting down"
+                said = f"the simulator at {self.where} is shutting down"
                 raise TransportError(await self._with_last_words(said))
             if self._ours(status):
                 if self._role == "watch":
@@ -724,8 +739,8 @@ class RoboLabTransport:
             if time.monotonic() >= until:
                 none = "no episode" if self.only is None else f"no episode {self.only}"
                 raise TransportError(
-                    f"robolab: {none} began at {self.where} within {EPISODE_WAIT_S:g} s: "
-                    "start one there, then connect again"
+                    f"{none} began at {self.where} within {EPISODE_WAIT_S:g} s: start one "
+                    "there, then connect again"
                 )
             await asyncio.sleep(EPISODE_POLL_S)
             status = await self._status()
@@ -742,7 +757,7 @@ class RoboLabTransport:
         now = "running" if runs else "over too"
         later = f" and episode {status.episode} is {now}" if status.episode > self.only else ""
         raise TransportError(
-            f"robolab: episode {self.only} is over{later}: this session was started for episode "
+            f"episode {self.only} is over{later}: this session was started for episode "
             f"{self.only} and takes no other. Start another session for another episode"
         )
 
@@ -752,11 +767,11 @@ class RoboLabTransport:
 
     def _linked(self) -> _Link:
         if self._closed:
-            raise TransportError("robolab: the connection was closed from here")
+            raise TransportError("the connection to the simulator was closed from here")
         if self._failed is not None:
             raise TransportError(self._failed)
         if self._link is None:
-            raise TransportError("robolab: not connected yet")
+            raise TransportError("not connected yet")
         return self._link
 
     async def _open_again(self, dropped: _Link, why: str) -> None:
@@ -774,8 +789,8 @@ class RoboLabTransport:
                     self._over = True
                     return
                 self._failed = await self._with_last_words(
-                    f"robolab: the connection to the simulator at {self.where} was lost ({why}), "
-                    f"and opening it again failed: {e}"
+                    f"the connection to the simulator at {self.where} was lost ({why}), and "
+                    f"opening it again failed: {e}"
                 )
                 raise TransportError(self._failed) from e
             if self._closed:  # while this waited
@@ -837,11 +852,11 @@ class RoboLabTransport:
             link = self._linked()
             return await self._once(link, kind, header, answer=answer, within=within, read=read)
         except _Silent as e:
-            raise TransportError(f"robolab: the simulator at {self.where} gave {e}") from e
+            raise TransportError(f"the simulator at {self.where} gave {e}") from e
         except _Lost as e:
             raise TransportError(
-                f"robolab: the connection to the simulator at {self.where} was opened again and "
-                f"lost again: {e}"
+                f"the connection to the simulator at {self.where} was opened again and lost "
+                f"again: {e}"
             ) from e
 
     async def _status(self) -> Status:
@@ -854,7 +869,7 @@ class RoboLabTransport:
                 read=lambda message: _status_in(message.header),
             )
         except Refused as e:
-            raise TransportError(f"robolab: the far end gives no status: {e.why}") from e
+            raise TransportError(f"the simulator gives no status: {e.why}") from e
 
     def _note(self, status: Status) -> None:
         """Whether this connection's episode is still the one running."""
@@ -881,7 +896,7 @@ class RoboLabTransport:
             if e.code in _GONE:
                 self._over = True
                 raise EpisodeOver() from e
-            raise TransportError(f"robolab: {e.why}") from e
+            raise TransportError(e.why) from e
         if self._reading is not None and seen.state.steps < self._reading.steps:
             self._over = True
             raise EpisodeOver()
@@ -957,10 +972,10 @@ class RoboLabTransport:
                         await self._ready()
         reading = self._reading
         if reading is None:
-            raise TransportError("robolab: not connected yet")
+            raise TransportError("not connected yet")
         limit = float(self._bound.time_limit_s)
         extras: dict[str, Any] = {
-            "tool": _numbers(reading.tool),
+            "tool": _measured(reading.tool),
             "commanded": None if self._commanded is None else _numbers(self._commanded),
             "closed": self._told_to_close,
             "gripper": float(reading.gripper) if math.isfinite(reading.gripper) else None,
@@ -1038,7 +1053,7 @@ class RoboLabTransport:
             raise _No(f"the simulator would not play it: {e.why}") from e
         except _Silent as e:
             raise TransportError(
-                f"robolab: the simulator at {self.where} gave {e}, so the move may still be playing"
+                f"the simulator at {self.where} gave {e}, so the move may still be playing"
             ) from e
         except _Lost as e:
             await self._open_again(link, str(e))
@@ -1110,7 +1125,7 @@ class RoboLabTransport:
             now = min(steps, MAX_SEGMENT_STEPS)
             ack = await self._play(_Segment(steps=now))
             if not ack.accepted and not self._over:
-                raise TransportError(f"robolab: the arm was not held: {ack.reason}")
+                raise TransportError(f"the arm was not held: {ack.reason}")
             steps -= now
         await asyncio.sleep(IDLE_S if self._over else 0)
 
@@ -1231,9 +1246,9 @@ class RoboLabTransport:
 
     @property
     def close_bound_s(self) -> float:
-        """How long a close can take: the socket's end, its reader's, and the far end's own where
-        this transport started it."""
-        return 2 * CLOSE_S + (self.world.close_bound_s if self.world is not None else 0.0)
+        """How long a close can take: the connection's, and the far end's own where this
+        transport started it."""
+        return CLOSE_S + (self.world.close_bound_s if self.world is not None else 0.0)
 
     async def close(self) -> None:
         """Let go of the connection, and end the far end where this transport started it. The
@@ -1255,6 +1270,16 @@ class RoboLabTransport:
 def _numbers(values: np.ndarray) -> list[float] | None:
     """Plain floats, or None where any is not a number."""
     return [float(v) for v in values] if np.isfinite(values).all() else None
+
+
+def _measured(tool: np.ndarray) -> list[float] | None:
+    """A measured pose as it was read, or None where it is none: not all of it is numbers, or
+    its quaternion has no length and is no rotation."""
+    try:
+        as_pose(tool)
+    except ValueError:
+        return None
+    return _numbers(tool)
 
 
 def _segment_in(intent: Intent) -> _Segment:

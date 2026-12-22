@@ -12,6 +12,7 @@ import contextlib
 import dataclasses
 import json
 import math
+import re
 import socket
 import sys
 import threading
@@ -75,6 +76,8 @@ ASIDE = off(0.06, -0.03, -0.09)
 ASIDE_AND_TURNED = np.array([*ASIDE[:3], *multiply(ASIDE[3:], turned([1.0, 0.0, 0.0], 0.1))])
 """The same place, with the hand turned six degrees about its fingers."""
 INSTRUCTION = "move the arm"
+NAMED = re.compile("robolab|benchmark", re.IGNORECASE)
+"""What nothing says that the pilot is handed."""
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -103,6 +106,10 @@ def truth(_message: wire.Message) -> bytes | None:
 
 def silence(_message: wire.Message) -> bytes | None:
     return b""
+
+
+def another_wire(message: wire.Message) -> bytes | None:
+    return wire.encode("welcome", message.id, {"wire": wire.WIRE + 1})
 
 
 def refusing(code: str, why: str) -> Step:
@@ -628,6 +635,7 @@ async def test_an_address_nothing_listens_on_says_what_to_start() -> None:
     with pytest.raises(TransportError) as refused:
         await RoboLabTransport(f"127.0.0.1:{unused_port()}").connect()
     said = str(refused.value)
+    assert said.startswith("robolab: no connection to a simulator at 127.0.0.1:")
     assert "nothing listens there" in said and "docs/guides/robolab/README.md" in said
 
 
@@ -644,18 +652,19 @@ async def test_nothing_is_asked_before_a_connection_and_after_a_close() -> None:
     async with listening(Far()) as address:
         arm = RoboLabTransport(address)
         assert arm.now() == 0.0, "which a session asks before it connects"
-        with pytest.raises(TransportError, match="not connected yet"):
+        with pytest.raises(TransportError, match=r"^not connected yet"):
             await arm.get_state()
-        with pytest.raises(HeartbeatError, match="not connected yet"):
+        with pytest.raises(HeartbeatError, match=r"^not connected yet"):
             await arm.heartbeat()
         await arm.connect()
-        with pytest.raises(TransportError, match="connects once"):
+        with pytest.raises(TransportError, match=r"^robolab: a transport connects once"):
             await arm.connect()
         await arm.close()
         await arm.close()
-        with pytest.raises(TransportError, match="closed from here"):
+        closed = r"^the connection to the simulator was closed from here"
+        with pytest.raises(TransportError, match=closed):
             await arm.send_intent(pose())
-        with pytest.raises(HeartbeatError, match="closed from here"):
+        with pytest.raises(HeartbeatError, match=closed):
             await arm.heartbeat()
 
 
@@ -678,6 +687,23 @@ async def test_a_reading_that_is_no_number_is_none_and_starts_no_move() -> None:
         extras = await read(arm)
         assert extras["commanded"] == pytest.approx(HOME.tolist()) and "state_stale" not in extras
         assert (await arm.send_intent(pose())).accepted
+
+
+@pytest.mark.parametrize("turn", [math.nan, 0.0])
+async def test_the_tools_say_so_where_the_arm_cannot_be_read(turn: float) -> None:
+    """What a simulator has lost reads as zeros as easily as NaN, and a quaternion of zeros is
+    seven good numbers and no pose. The tools answer in words all the same, where their own
+    arithmetic would raise."""
+    far = Far()
+    far.arm.tool[3:] = turn
+    async with piloted(far) as (_, arm, executor):
+        extras = (await arm.get_state()).extras
+        assert (extras["tool"], extras["commanded"], extras["state_stale"]) == (None, None, True)
+        assert extras["q"] == pytest.approx(START_Q.tolist()), "which is read as well as ever"
+        for verb, params in (("observe", {}), ("report_state", {}), ("move_tool", {"z": 0.3})):
+            said = await executor.run_verb(verb, params)
+            assert said.ok is (verb != "move_tool") and "raised" not in said.summary
+        assert not far.acts
 
 
 async def test_the_clock_goes_on_by_the_steps_where_the_time_is_no_number() -> None:
@@ -1061,7 +1087,7 @@ async def test_pictures_that_cannot_be_had_are_none_and_say_why() -> None:
     async with flown() as (far, arm):
         far.script["observe"] = [refusing("bad_request", "the simulator could not take them")]
         assert await arm.get_frames() == []
-        assert arm.camera_error == "robolab: the simulator could not take them"
+        assert arm.camera_error == "the simulator could not take them"
         assert len(await arm.get_frames()) == 2 and arm.camera_error is None
 
 
@@ -1229,6 +1255,28 @@ async def test_a_connection_that_dropped_while_nothing_was_asked_costs_no_move()
         assert far.kinds() == ["hello", "observe", "hello", "observe", "act"]
 
 
+async def test_a_reset_that_comes_with_a_part_of_the_answer_is_noticed() -> None:
+    """Both in one turn of the loop, as Windows' own loop hands them over: the reader has been
+    woken for the bytes by the time it is told of the loss, and goes on waiting for the rest of
+    the answer."""
+    async with flown() as (far, arm):
+        far.go.clear()
+        move = asyncio.create_task(arm.send_intent(pose()))
+        await far.playing.wait()
+        assert arm._link is not None
+        heard = arm._link._writer.transport.get_protocol()
+        assert isinstance(heard, asyncio.Protocol)
+        answer = wire.encode("played", 1, {"played": 5, "over": False})
+        heard.data_received(answer[: wire.HEAD.size])
+        for _ in range(3):
+            await asyncio.sleep(0)  # the reader's turn: it waits for the header now
+        heard.data_received(answer[wire.HEAD.size : wire.HEAD.size + 3])
+        heard.connection_lost(ConnectionResetError("reset"))
+        far.go.set()
+        assert (await move).accepted
+        assert len(far.acts) == 1 and far.kinds().count("hello") == 2
+
+
 async def test_two_that_notice_a_drop_at_once_open_one_connection() -> None:
     async with flown() as (far, arm):
         far.go.clear()
@@ -1284,6 +1332,33 @@ async def test_a_far_end_that_cannot_be_reached_again_stays_lost_in_words() -> N
             await arm.send_intent(pose())
         assert str(beat.value) == str(moved.value) == said
         assert len(far.asked) == asked, "and nobody tries again"
+
+
+@pytest.mark.parametrize(
+    ("script", "hurried", "asks"),
+    [
+        ({"status": [hang_up, hang_up]}, "", "heartbeat"),
+        ({"status": [hang_up], "hello": [hang_up]}, "", "heartbeat"),
+        ({"status": [hang_up], "hello": [another_wire]}, "", "heartbeat"),
+        ({"status": [refusing("bad_request", "no")]}, "", "heartbeat"),
+        ({"status": [silence]}, "STATUS_S", "heartbeat"),
+        ({"observe": [refusing("bad_request", "no")]}, "", "look"),
+        ({"act": [refusing("bad_request", "no")]}, "", "sleep"),
+        ({"act": [silence]}, "ACT_S", "sleep"),
+    ],
+)
+async def test_what_goes_wrong_in_a_session_is_said_without_the_adapters_name(
+    script: dict[str, list[Step]], hurried: str, asks: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pilot reads it, and is not told whose benchmark it flies in."""
+    async with flown() as (far, arm):
+        far.script = {kind: list(steps) for kind, steps in script.items()}
+        if hurried:
+            monkeypatch.setattr(end, hurried, 0.05)
+        ask = {"heartbeat": arm.heartbeat, "look": arm.look, "sleep": lambda: arm.sleep(1.0)}
+        with pytest.raises(TransportError) as said:
+            await ask[asks]()
+    assert not NAMED.search(str(said.value))
 
 
 # ── peers that are not what they say ────────────────────────────────────────────────────────
@@ -1506,10 +1581,10 @@ async def test_a_dry_run_sends_nothing() -> None:
         assert not far.acts
 
 
-async def test_a_session_that_looks_judges_and_stops_lets_no_simulated_time_pass() -> None:
-    """Over the MCP server, as a pilot flies it: what costs the episode time is a move, and
-    nothing the server does by itself."""
-    far = Far()
+@contextlib.asynccontextmanager
+async def served(far: Far) -> AsyncIterator[tuple[RoboLabAdapter, ClientSession, str]]:
+    """The arm behind the MCP server, a pilot's session with it, and the server's first
+    words."""
     async with listening(far) as address:
         arm = make("sim", address=address)
         serving, _team = build_team_server(
@@ -1526,29 +1601,65 @@ async def test_a_session_that_looks_judges_and_stops_lets_no_simulated_time_pass
             task = asyncio.create_task(low.run(theirs[0], theirs[1], options))
             try:
                 async with ClientSession(ours[0], ours[1]) as client:
-                    hello = await client.initialize()
-                    assert "Simulated time passes only while a move plays" in (
-                        hello.instructions or ""
-                    )
-                    listed = await client.call_tool("robot_list_verbs", {})
-                    names = [verb.name for verb in describe("sim").verbs]
-                    assert all(name in json.dumps(listed.structured_content) for name in names)
-                    judged = {"verdict": "feasible", "reason": "in reach"}
-                    await client.call_tool("robot_assess_task", judged)
-                    looked = await client.call_tool("robot_observe", {})
-                    assert [part.type for part in looked.content].count("image") == 2
-                    for verb in ("report_state", "stop"):
-                        ran = await client.call_tool("robot_run_verb", {"verb": verb})
-                        assert ran.structured_content is not None
-                        assert ran.structured_content["ok"], ran.structured_content
-                    beats = far.kinds().count("status")
-                    await until_async(lambda: far.kinds().count("status") > beats + 2)
+                    yield arm, client, (await client.initialize()).instructions or ""
             finally:
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError, Exception):
                     await task
+
+
+async def test_a_session_that_looks_judges_and_stops_lets_no_simulated_time_pass() -> None:
+    """Over the MCP server, as a pilot flies it: what costs the episode time is a move, and
+    nothing the server does by itself."""
+    far = Far()
+    async with served(far) as (arm, client, instructions):
+        assert "Simulated time passes only while a move plays" in instructions
+        listed = await client.call_tool("robot_list_verbs", {})
+        names = [verb.name for verb in describe("sim").verbs]
+        assert all(name in json.dumps(listed.structured_content) for name in names)
+        judged = {"verdict": "feasible", "reason": "in reach"}
+        await client.call_tool("robot_assess_task", judged)
+        looked = await client.call_tool("robot_observe", {})
+        assert [part.type for part in looked.content].count("image") == 2
+        for verb in ("report_state", "stop"):
+            ran = await client.call_tool("robot_run_verb", {"verb": verb})
+            assert ran.structured_content is not None
+            assert ran.structured_content["ok"], ran.structured_content
+        beats = far.kinds().count("status")
+        await until_async(lambda: far.kinds().count("status") > beats + 2)
     assert "act" not in far.kinds() and arm.now() == 0.0
     assert (far.now.phase, far.kinds().count("end")) == ("running", 0), "and it ends no episode"
+
+
+async def test_no_word_the_server_hands_the_pilot_names_the_benchmark() -> None:
+    """Not its instructions, its tools, the arm's data or an answer, also where the connection
+    is lost for good. What is left is `robot_list`'s `adapter`, which is the core's word and
+    the name this robot goes by."""
+    far = Far()
+    far.welcome |= {"engine": "robolab", "versions": {"robolab": "1"}}
+    async with served(far) as (_arm, client, instructions):
+        said = {"instructions": instructions}
+        said["tools"] = (await client.list_tools()).model_dump_json()
+
+        async def ask(tool: str, **given: Any) -> None:
+            answer = await client.call_tool(tool, given)
+            texts = [part.text for part in answer.content if part.type == "text"]
+            said[f"{tool} {given}"] = " ".join(texts)
+
+        await ask("robot_list_verbs")
+        await ask("robot_assess_task", verdict="feasible", reason="in reach")
+        await ask("robot_observe")
+        for verb, params in (("move_tool", {"z": 0.3}), ("move_tool", {"z": 3.0}), ("pick", {})):
+            await ask("robot_run_verb", verb=verb, params=params)
+        far.script = {"act": [hang_up], "hello": [hang_up]}
+        await ask("robot_run_verb", verb="wait", params={"seconds": 1})
+        listed = (await client.call_tool("robot_list", {})).structured_content
+        assert listed is not None
+        [row] = listed["robots"]
+        assert row.pop("adapter") == "robolab"
+        assert "opening it again failed" in row["health_reason"]
+        said["robot_list"] = json.dumps(listed)
+    assert not {what for what, words in said.items() if NAMED.search(words)}
 
 
 async def test_everything_a_verb_is_promised_is_the_transports_own() -> None:

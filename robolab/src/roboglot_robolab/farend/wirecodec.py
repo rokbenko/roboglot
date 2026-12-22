@@ -84,6 +84,9 @@ CODES = (
 STATE_WIDTH = 17
 """One reading as a row: time, steps, the tool's pose, the joints, the gripper (`State.row`)."""
 TARGET_WIDTH = 8
+NO_TURN = 1e-9
+"""A quaternion shorter than this is no rotation, by the bound `geometry.unit` has: a body that
+was never set reads as four zeros."""
 
 
 class WireError(Exception):
@@ -104,8 +107,9 @@ class Refused(Exception):
 class State:
     """One reading of the arm, with the episode's own clock.
 
-    Any number but `steps` may be NaN, since a simulator's physics can blow up and what it then
-    reads is what crosses: `readable` says whether this one can be acted on."""
+    Any number but `steps` may be NaN, and the pose's quaternion may have no length, since a
+    simulator's physics can blow up and what it then reads is what crosses: `readable` says
+    whether this one can be acted on."""
 
     t: float
     """Simulated seconds since the episode began."""
@@ -123,6 +127,7 @@ class State:
         return bool(
             math.isfinite(self.t)
             and np.isfinite(self.tool).all()
+            and NO_TURN <= float(np.linalg.norm(self.tool[3:])) < math.inf
             and np.isfinite(self.q).all()
             and math.isfinite(self.gripper)
         )

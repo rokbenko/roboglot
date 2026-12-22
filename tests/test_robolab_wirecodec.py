@@ -8,6 +8,7 @@ Roboglot's environment, and on Python 3.11 with numpy alone, as Isaac Sim's is, 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import math
 import socket
@@ -19,8 +20,10 @@ import numpy as np
 import pytest
 
 try:
+    from roboglot_robolab.farend import geometry
     from roboglot_robolab.farend import wirecodec as wire
 except ModuleNotFoundError:  # a simulator's Python, which has `farend` and no Roboglot
+    from farend import geometry  # type: ignore[no-redef]
     from farend import wirecodec as wire  # type: ignore[no-redef]
 
 
@@ -172,6 +175,20 @@ def test_a_state_is_one_row_and_says_whether_it_can_be_acted_on() -> None:
     for wrong in (row[:-1], np.full(wire.STATE_WIDTH, math.nan), uncounted):
         with pytest.raises(wire.WireError):
             wire.State.from_row(wrong)
+
+
+@pytest.mark.parametrize(
+    ("length", "readable"),
+    [(0.0, False), (0.99e-9, False), (1.01e-9, True), (1.0, True), (1e200, False)],
+)
+def test_a_quaternion_of_no_length_cannot_be_acted_on(length: float, readable: bool) -> None:
+    """Whatever makes a pose of it raises, by the same bound. The wire has a copy of that one,
+    since `geometry` imports the wire."""
+    tool = np.array([0.3, 0.0, 0.2, 0.0, length, 0.0, 0.0])
+    state = wire.State(t=0.0, steps=0, tool=tool, q=np.zeros(7), gripper=0.0)
+    assert state.readable is readable
+    with contextlib.nullcontext() if readable else pytest.raises(ValueError):
+        geometry.as_pose(tool)
 
 
 def test_a_status_crosses_whole_and_an_unknown_phase_is_refused() -> None:
