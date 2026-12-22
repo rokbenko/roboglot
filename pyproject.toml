@@ -264,11 +264,12 @@ packages = ["roboglot"]
 "tasks" = "roboglot/tasks"
 
 # `bridge/` is the code Roboglot ships for another machine: the Open Duck Mini v2's daemons on its
-# Raspberry Pi, the AlohaMini's host on that robot, the ToddlerBot's daemon on its Jetson, and
-# the Jetson host daemon (`bridge/jetson/`), which
-# serves a board's camera, detections and health to a Roboglot running elsewhere. All of it ships
-# in the sdist and the repository, never in the wheel: Roboglot must not import it, and a robot or
-# a board copies the file it needs rather than installing Roboglot's whole dependency tree.
+# Raspberry Pi, the AlohaMini's host on that robot, the ToddlerBot's daemon on its Jetson, the
+# Jetson host daemon (`bridge/jetson/`), which serves a board's camera, detections and health to
+# a Roboglot running elsewhere, and RoboLab's own evaluation with Roboglot's far end in it
+# (`bridge/robolab/`), for the machine a simulator is on. All of it ships in the sdist and the
+# repository, never in the wheel: Roboglot must not import it, and a robot or a board copies the
+# file it needs rather than installing Roboglot's whole dependency tree.
 #
 # The rest of the sdist is what a wheel is built from and nothing else. The tests cannot run
 # without the whole repository, and the docs, the examples' logs and the changelog are read on
