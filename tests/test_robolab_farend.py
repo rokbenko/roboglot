@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import ctypes
 import itertools
 import json
 import os
@@ -811,6 +812,36 @@ def test_a_connection_that_has_said_hello_may_idle_for_ever(
     assert "no hello" in refused(silent.read(), "bad_request")
     assert silent.gone()
     assert watcher.ask("status").header["phase"] == "idle"
+
+
+def test_what_arrived_while_the_process_stood_still_is_read_though_its_time_is_up(
+    far: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server, "MESSAGE_S", -1.0)
+    here, there = socket.socketpair()
+    with here, there:
+        here.settimeout(HANG_S)
+        there.sendall(wire.encode("hello", 1, {"wire": wire.WIRE, "role": "watch", "who": "me"}))
+        assert far._read(server._Peer(here, 1), -1.0).header["who"] == "me"
+
+
+def test_the_log_says_how_long_a_library_kept_this_end_from_its_turn(
+    far: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One that holds Python's lock, as Isaac Sim's may while it loads a scene."""
+    if sys.platform == "win32":
+        ctypes.PyDLL("kernel32").Sleep(500)
+    else:
+        ctypes.PyDLL(None).usleep(500_000)
+    far.begin("do the thing", 60.0, run=0)
+    far.over()
+    clock = Clock(monkeypatch)
+    far.begin("do the thing", 60.0, run=1)
+    clock.now += 7.0
+    far.over()
+    begun, _, _, over = log_of(tmp_path)
+    assert 0.4 < begun["stalled_s"] < HANG_S
+    assert over["stalled_s"] == pytest.approx(7.0 - server.TICK_S)
 
 
 def test_a_pilot_that_never_reads_its_answers_stops_nothing_but_itself(

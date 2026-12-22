@@ -27,6 +27,10 @@ inside `next_targets` in the order they came. An answer the engine makes goes in
 connection's outbox, and a second thread of the pilot's connection sends it. Whatever a peer does,
 or stops doing, holds its own threads and never the engine's.
 
+The engine can hold theirs. A simulator's library that works without letting go of Python's lock
+stops every thread of the process, and until it is done nobody here is answered. What came
+meanwhile is still read, though its time is up by then, and the log says how long that took.
+
 **The pilot's seat.** One pilot at a time, and watchers up to `MAX_WATCHERS`. A pilot that hangs up
 frees the seat: an act already being played is played to its end and its answer dropped, and what
 it had asked and the engine had not taken up is forgotten, but for an `end`, which holds. The next
@@ -60,8 +64,9 @@ and `who`, what that pilot called itself, and `dropped`, whether it had gone bef
 ready. An `act` also has `asked` and `played`, the rows it carried and the rows that were played,
 and `over`, whether the episode ended during it. An `observe` has `cameras`, the names it showed,
 and `failed`, in words, where the engine could not take them. An `end` has `why`, in the pilot's
-words. `begin` has `instruction`, `time_limit_s` and `pid`, and `over` has `ended_by_pilot`. How an
-episode ended is not known here and is in no row.
+words. `begin` has `instruction`, `time_limit_s` and `pid`, and `over` has `ended_by_pilot`. Both
+have `stalled_s`: the longest that this end's threads were kept from their turn since the last row
+of these two. How an episode ended is not known here and is in no row.
 """
 
 from __future__ import annotations
@@ -254,6 +259,9 @@ class FarEnd:
         self._steps = 0
         self._waiting = False
         self._ended_by_pilot = False
+        self._turn = math.inf
+        """When the thread that accepts last had its turn, which it asks for every tick."""
+        self._stalled_s = 0.0
 
         self._still_since = 0.0
         """When the last play ended or the episode began: what `stood_s` counts from. The engine's
@@ -324,6 +332,7 @@ class FarEnd:
             instruction=str(instruction),
             time_limit_s=limit,
             pid=os.getpid(),
+            stalled_s=self._stalled(),
         )
         return episode
 
@@ -389,7 +398,7 @@ class FarEnd:
             self._landed(flying, here, reading, rows, played, over=True)
         for request in left:
             self._refuse_later(request, "episode_over", _over_words(episode))
-        self._note("over", time.time(), ended_by_pilot=ended_by_pilot)
+        self._note("over", time.time(), ended_by_pilot=ended_by_pilot, stalled_s=self._stalled())
 
     def status(self) -> Status:
         """What a watcher may know, now. Any thread may ask."""
@@ -599,6 +608,7 @@ class FarEnd:
         listener = self._listener
         assert listener is not None
         while not self._closing.is_set():
+            self._take_turn()
             try:
                 sock, _ = listener.accept()
             except TimeoutError:
@@ -613,6 +623,20 @@ class FarEnd:
                 logger.exception("a connection could not be taken up")
                 sock.close()
         listener.close()
+
+    def _take_turn(self) -> None:
+        """Notes by how much more than a tick the last turn is ago."""
+        with self._changed:
+            now = time.monotonic()
+            self._stalled_s = max(self._stalled_s, now - self._turn - TICK_S)
+            self._turn = now
+
+    def _stalled(self) -> float:
+        """The longest of those since this was last asked, one that has only just ended too."""
+        with self._changed:
+            self._take_turn()
+            stalled, self._stalled_s = self._stalled_s, 0.0
+        return stalled
 
     def _take(self, sock: socket.socket) -> None:
         """A new connection, and a thread for it where there is room."""
@@ -869,13 +893,11 @@ class FarEnd:
         with peer.sending:
             while left:
                 self._still(peer)
-                if time.monotonic() > by:
+                late = time.monotonic() > by
+                with contextlib.suppress(TimeoutError):
+                    left = left[peer.sock.send(left[: 1 << 20]) :]
+                if late and left:
                     raise _Hangup("it does not read its answers")
-                try:
-                    sent = peer.sock.send(left[: 1 << 20])
-                except TimeoutError:
-                    continue
-                left = left[sent:]
 
     def _read(self, peer: _Peer, idle_s: float | None) -> Message | None:
         """The next request, or None when the peer hung up between two. `idle_s` is how long it
@@ -894,25 +916,25 @@ class FarEnd:
         by = math.inf if idle_s is None else time.monotonic() + idle_s
         while True:
             self._still(peer)
-            if time.monotonic() > by:
-                raise WireError(f"no hello in {idle_s:g} s")
+            late = time.monotonic() > by
             with contextlib.suppress(TimeoutError):
                 return peer.sock.recv(1)
+            if late:
+                raise WireError(f"no hello in {idle_s:g} s")
 
     def _exactly(self, peer: _Peer, count: int, by: float) -> bytes:
         """`count` bytes, kept as they come: what a header only claims is never allocated."""
         got = bytearray()
         while len(got) < count:
             self._still(peer)
-            if time.monotonic() > by:
-                raise WireError(f"a message that had not all arrived in {MESSAGE_S:g} s")
-            try:
+            late = time.monotonic() > by
+            with contextlib.suppress(TimeoutError):
                 some = peer.sock.recv(min(count - len(got), 1 << 16))
-            except TimeoutError:
-                continue
-            if not some:
-                raise WireError(f"the connection ended {count - len(got)} bytes into a message")
-            got += some
+                if not some:
+                    raise WireError(f"the connection ended {count - len(got)} bytes into a message")
+                got += some
+            if late and len(got) < count:
+                raise WireError(f"a message that had not all arrived in {MESSAGE_S:g} s")
         return bytes(got)
 
     def _still(self, peer: _Peer) -> None:
