@@ -281,7 +281,7 @@ uv run --no-sync roboglot-robolab status scored --groups 20261222:40,24,56
   breaks off is resumed where it was, in the same episode.
 - **A pilot that stops too early is sent on.** RoboLab ends an episode the moment its success check
   passes, so a pilot whose turn ends before that has stopped too early. The same session is then
-  told one sentence, which is the same for every task: "The episode is still running, N s are left.
+  told one thing, which is the same for every task: "The episode is still running, N s are left.
   Look and go on until a tool says that it is over." After three times in a row without a move it
   ends. `--no-send-on` leaves this out.
 - **Practice and score are told apart.** `--init-pose-noise` moves the layouts, for practice, and
