@@ -1,9 +1,12 @@
 """`roboglot-robolab status`: where an experiment stands, from its settings and its ledger alone.
 
-It reads and writes nothing, so it may be asked at any time, while a runner flies too."""
+It writes nothing, so it may be asked at any time, while a runner flies too. A run may take days
+and be looked at from a phone, so the first line has in short whether all is well, how much is done,
+when the rest will be, and what to do where it is not well."""
 
 from __future__ import annotations
 
+import time
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from itertools import takewhile
@@ -13,7 +16,11 @@ from .experiment import Experiment, groups_of
 from .figures import in_words, many, mean, percentile, wilson
 from .ledger import CLOSED, ENDED, FLYING, HOW, Flight, fold, read, stamp
 from .pack import not_for_the_form
+from .runner import WRONG
 
+QUIET_H = 3.0
+"""How many hours a runner may write nothing until something is wrong with it. An engine's start, a
+session's 90 minutes, the simulator's own time and the wait for the row are less than that."""
 NAMED = 5
 """How many episodes a line names before it counts the rest. `--json` names all of them."""
 SAME_WINDOW_S = 3600.0
@@ -47,7 +54,7 @@ def survey(experiment: Experiment, groups: str | None = None) -> dict[str, Any]:
     runner = next((e for e in reversed(events) if e["event"] == "runner"), None)
     finished = next((e for e in reversed(events) if e["event"] in ("runner", "runner_end")), None)
     left = sum(t["left"] for t in tasks)
-    return {
+    said: dict[str, Any] = {
         "experiment": str(experiment.root),
         "llm": experiment.frozen["llm"],
         "effort": experiment.frozen["effort"],
@@ -96,6 +103,64 @@ def survey(experiment: Experiment, groups: str | None = None) -> dict[str, Any]:
         "grounded": sum(len(f.grounded) for f in flights.values()),
         "hours_left": _hours_left(events, left),
     }
+    code = finished.get("code") if finished else None
+    air = [f for f in flights.values() if f.state == FLYING]
+    return {"in_short": _in_short(said, code, _waits(events, air), events), **said}
+
+
+def _in_short(
+    said: dict[str, Any], code: int | None, waits: str, events: list[dict[str, Any]]
+) -> str:
+    """The first line of `status`. `code` is what the last runner ended with, where it did."""
+    episodes, runner, hours = said["episodes"], said["runner"], said["hours_left"]
+    asked, done, again = episodes["asked"], episodes["done"], "start the same command again"
+    if not episodes["left"]:
+        return f"all {asked:,} episodes are flown. Next are `timing` and `pack`"
+    # rounded down, or it would be 100% with some of them left
+    share = f"{done:,} of {asked:,} episodes are done ({100 * done // asked}%)"
+    if hours is not None:
+        share += ", and the rest takes about "
+        share += f"{hours:.0f} h" if hours >= 2 else f"{hours * 60:.0f} min"
+    if runner["pid"] is None:
+        return "nothing has been flown yet"
+    if not runner["flying"]:
+        why = runner["stopped_because"]
+        if why is None:
+            return f"it has stopped, since the runner or its computer died: {again}. {share}"
+        if code == WRONG:
+            return (
+                f"something is wrong, and it has stopped: {why}. Put that right, and then {again}. "
+                f"{share}"
+            )
+        return f"it has stopped: {why}. To go on, {again}. {share}"
+    if waits:
+        return f"it waits, and goes on by itself: {waits}. {share}"
+    now = time.time()
+    quiet_h = (now - events[-1]["time"]) / 3600
+    if quiet_h > QUIET_H:
+        return (
+            f"something is wrong: the runner has written nothing for {quiet_h:.1f} h. Stop it, and "
+            f"then {again}. {share}"
+        )
+    if said["aside"]:
+        return (
+            f"something is wrong with {many(len(said['aside']), 'task')}, set aside for the reason "
+            f"below, and the others are flown. Put that right, and once this has ended {again}. "
+            f"{share}"
+        )
+    if hours is None:
+        return f"all is well: {share}"
+    until = stamp(now + hours * 3600)[:16].replace("T", " ")
+    return f"all is well: {share}, until {until} UTC if no usage limit stops it before"
+
+
+def _waits(events: list[dict[str, Any]], air: list[Flight]) -> str:
+    """What the whole run stands still for, or nothing: a limit's reset, before which no episode is
+    begun, or a limit or an outage that each one in the air waits out."""
+    if events and events[-1]["event"] == "waiting":
+        return str(events[-1]["why"])
+    stand = [f.waits[-1]["why"] for f in air if f.waits and not f.waits[-1]["s"]]
+    return str(stand[0]) if stand and len(stand) == len(air) else ""
 
 
 def _aside(events: list[dict[str, Any]]) -> dict[str, str]:
@@ -185,14 +250,18 @@ def _waited(flight: Flight) -> float:
 
 
 def _hours_left(events: list[dict[str, Any]], left: int) -> float | None:
-    """At the pace of the last runner that finished an episode, its engines' starts included."""
+    """At the pace of the last runner that finished an episode it had begun, its engines' starts
+    included. What the runner before had left in the air is closed in its first second, and says
+    nothing of a pace. What is in the air counts as half done: were it nothing, eight slots would
+    seem several times slower than they are until each had finished a few."""
     begun = [i for i, event in enumerate(events) if event["event"] == "runner"]
     for i, at in reversed(list(enumerate(begun))):
-        until = begun[i + 1] if i + 1 < len(begun) else len(events)
-        closed = [e for e in events[at:until] if e["event"] == "closed"]
+        its = events[at : begun[i + 1] if i + 1 < len(begun) else len(events)]
+        flown = {(e["task"], e["run"]) for e in its if e["event"] == "begin"}
+        closed = flown & {(e["task"], e["run"]) for e in its if e["event"] == "closed"}
         if closed:
-            took = float(closed[-1]["time"]) - float(events[at]["time"])
-            return left * took / len(closed) / 3600
+            took, air = float(its[-1]["time"]) - float(its[0]["time"]), len(flown - closed) / 2
+            return max(0.0, left - air) * took / (len(closed) + air) / 3600
     return None
 
 
@@ -235,6 +304,7 @@ def table(said: dict[str, Any]) -> list[str]:
     episodes, runner, minutes = said["episodes"], said["runner"], said["minutes"]
     noise = " ".join(f"{value:g}" for value in said["init_pose_noise"]) or "none"
     lines = [
+        f"in short     {said['in_short']}",
         f"experiment   {said['experiment']}",
         f"flown by     {said['llm']}, effort {said['effort']}, {said['action_space']}, "
         f"pose noise {noise}",

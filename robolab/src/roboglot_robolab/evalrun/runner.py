@@ -446,7 +446,7 @@ class Runner:
         if wrong:
             self.halt(wrong, code=WRONG)
             return False
-        told = False
+        told = ""
         while True:
             with self._lock:
                 if self.level:
@@ -464,9 +464,10 @@ class Runner:
                 if self.options.when_limited != "wait" or not until:
                     self.halt(why)
                     return False
-            if not told:
+            if why != told:  # for the first time, or another limit holds it now
                 self.say(f"waiting: {why}", slot)
-                told = True
+                self.ledger.say("waiting", slot=slot, why=why)
+                told = why
             time.sleep(min(self.options.poll_s, max(0.0, until - time.time()) + 0.01))
 
     def _no_room(self) -> str:

@@ -680,7 +680,7 @@ def parser() -> argparse.ArgumentParser:
     _free_flags(run)
 
     for name, do, words in (
-        ("status", _status, "what is done, running and left"),
+        ("status", _status, "whether all is well, and what is done, running and left"),
         ("timing", _timing, "the form's two times"),
     ):
         reads = commands.add_parser(name, help=words)

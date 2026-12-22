@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import heapq
 import itertools
 import json
 import os
@@ -1055,6 +1056,133 @@ def test_status_tells_the_success_of_a_draw_and_of_each_group(
     assert "group        tasks 4 to 4: none is done\n" in said
     assert cli.main(["status", str(sim.experiment.root), "--groups", "7:3"]) == REFUSED
     assert "have 3 tasks, and this experiment has 4" in capsys.readouterr().err
+
+
+def in_short(sim: Sim, flying: bool = True) -> str:
+    """The first line of `status`, as it is while a runner has the folder, or while none does."""
+    with contextlib.ExitStack() as held:
+        if flying:
+            held.enter_context(sim.experiment.held())
+        line = statuses.table(statuses.survey(sim.experiment))[0]
+    assert line.startswith("in short     ")
+    return line.removeprefix("in short     ")
+
+
+@pytest.fixture
+def looks(clock: Clock, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """That line at every moment a runner sleeps, as from a second terminal."""
+    seen: list[str] = []
+    fly = Sim.fly
+
+    def flies(sim: Sim, **options: Any) -> int:
+        def sleep(seconds: float) -> None:
+            seen.append(in_short(sim))
+            clock.sleep(seconds)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(time, "sleep", sleep)
+            return fly(sim, **options)
+
+    monkeypatch.setattr(Sim, "fly", flies)
+    return seen
+
+
+def test_the_first_line_of_status_says_whether_all_is_well(
+    sims: Callable[..., Sim], clock: Clock, looks: list[str]
+) -> None:
+    again = "start the same command again"
+    sim = sims(episodes=4, plans=[[None, "act", "win"], [None, "outage", "win"], [None, "win"]])
+    assert in_short(sim, flying=False) == "nothing has been flown yet"
+    assert sim.fly(max_sessions=3) == STOPPED
+    assert looks[0] == "all is well: 0 of 4 episodes are done (0%)"
+    waits = [look for look in looks if look.startswith("it waits, and goes on by itself: ")]
+    assert len(waits) >= 25, "the outage is waited for half a minute"
+    assert "Overloaded. 1 of 4 episodes are done (25%), and the rest takes about " in waits[0]
+    assert re.fullmatch(
+        r"all is well: 2 of 4 episodes are done \(50%\), and the rest takes about \d min, until "
+        r"2027-01-15 08:0\d UTC if no usage limit stops it before",
+        looks[-1],
+    )
+    ends = "it has stopped: --max-sessions 3 have been started. To go on, "
+    assert in_short(sim, flying=False).startswith(f"{ends}{again}. 3 of 4 episodes are done (75%)")
+
+    sim.crash_at = sim.instants + 25
+    with pytest.raises(Crash):
+        sim.fly()
+    assert sim.flight(3).state == FLYING
+    died = "it has stopped, since the runner or its computer died: "
+    assert in_short(sim, flying=False).startswith(f"{died}{again}. 3 of 4 episodes are done (75%)")
+    clock.sleep(2.9 * 3600)
+    assert in_short(sim).startswith("all is well: 3 of 4 ")
+    clock.sleep(0.2 * 3600)
+    hangs = "something is wrong: the runner has written nothing for 3.1 h. Stop it, and then "
+    assert in_short(sim).startswith(f"{hangs}{again}. 3 of 4 episodes are done (75%)")
+    assert sim.fly() == LOST
+    assert in_short(sim, flying=False) == "all 4 episodes are flown. Next are `timing` and `pack`"
+
+
+def test_the_first_line_of_status_says_what_is_wrong(
+    sims: Callable[..., Sim], looks: list[str]
+) -> None:
+    lost = [None, "act", "error"]
+    sim = sims(tasks=["A", "B"], episodes=3, plans=[lost, lost, [None, "act", "win"]])
+    assert sim.fly() == WRONG
+    before = list(itertools.takewhile(lambda look: look.startswith("all is well: "), looks))
+    apart = (
+        "something is wrong with 1 task, set aside for the reason below, and the others are flown. "
+        "Put that right, and once this has ended start the same command again. "
+    )
+    assert before and all(look.startswith(apart) for look in looks[len(before) :])
+    assert "4 of 6 episodes are done (66%)" in looks[-1]
+    ends = in_short(sim, flying=False)
+    assert ends.startswith("something is wrong, and it has stopped: A was set aside: 2 in a row")
+    assert "Put that right, and then start the same command again. 5 of 6 episodes are" in ends
+
+
+def test_the_time_that_is_left_is_told_from_the_first_episodes_on(
+    sims: Callable[..., Sim], clock: Clock
+) -> None:
+    """Eight slots, whose episodes take 5 to 15 minutes. Their runner dies after an hour, and the
+    next one closes in its first second what was in the air. What is told is held against the time
+    it takes then. By the episodes closed alone it was four times too long at first, and nothing at
+    all after such a start."""
+    draw = random.Random(20261222)
+    sim = sims(tasks=[f"T{n}" for n in range(12)], episodes=10)
+    ledger = Ledger(sim.experiment.ledger)
+    left, began, runners = list(sim.experiment.keys), time.time(), 0
+    air: list[tuple[float, tuple[str, int]]] = []
+    told: list[tuple[float, float]] = []
+
+    def lands(key: tuple[str, int], how: str) -> None:
+        task, run = key
+        ledger.say("ended", task=task, run=run, how=how, why="", played=1, told={})
+        ledger.say("closed", task=task, run=run, success=True, steps=1, row="")
+
+    try:
+        while left or air:
+            closed = len(sim.experiment.keys) - len(left) - len(air) + bool(air)
+            asks = closed < 12 or closed % 8 == 0
+            if runners < 1 + (time.time() > began + 3600):
+                runners, asks = runners + 1, runners > 0
+                ledger.say("runner", pid=runners, slots=8, max_sessions=999)
+                for _, key in air:
+                    lands(key, "runner_died")
+                air = []
+            else:
+                ends, key = heapq.heappop(air)
+                clock.sleep(ends - time.time())
+                lands(key, "episode_over")
+            if asks:
+                told.append((time.time(), statuses.survey(sim.experiment)["hours_left"] * 3600))
+            while left and len(air) < 8:
+                key = left.pop(0)
+                ledger.say("begin", task=key[0], run=key[1], session="s")
+                heapq.heappush(air, (time.time() + draw.uniform(300, 900), key))
+    finally:
+        ledger.close()
+    minutes = [((time.time() - at) / 60, said / 60) for at, said in told]
+    assert len(minutes) > 20 and minutes[0][0] > 140
+    assert all(abs(said - took) < max(took / 4, 15) for took, said in minutes), minutes
 
 
 def test_a_window_that_began_anew_does_not_take_away_what_was_used() -> None:
@@ -2370,19 +2498,26 @@ def test_the_newest_word_on_a_limit_counts_whoever_is_asked_last() -> None:
 
 
 def test_a_run_may_wait_for_the_limit_to_reset(
-    sims: Callable[..., Sim], monkeypatch: pytest.MonkeyPatch
+    sims: Callable[..., Sim], monkeypatch: pytest.MonkeyPatch, looks: list[str]
 ) -> None:
-    sim = sims(plans=[[None, ({"five_hour": 0.95}, False), "act", "win"]])
+    """And for the next one, where two are used up. `status` says for which of them."""
+    sim = sims(plans=[[None, ({"five_hour": 0.95, "seven_day": 0.9}, False), "act", "win"]])
     resets = []
     plain = Events.limits
 
     def limits(self: Events, shares: Any, **given: Any) -> dict[str, Any]:
-        resets.append(time.time() + 600)
-        return plain(self, shares, **{**given, "resets": resets[-1]})
+        resets.append(time.time() + 1200)
+        event = plain(self, shares, **{**given, "resets": resets[-1]})
+        event["rate_limit_info"]["unifiedWindows"]["five_hour"]["resetsAt"] -= 600
+        return event
 
     monkeypatch.setattr(Events, "limits", limits)
-    assert sim.fly(when_limited="wait") == DONE
+    assert sim.fly(when_limited="wait", poll_s=60.0) == DONE
     assert 0 <= sim.events("begin")[1]["time"] - resets[0] < 5
+    waits = "it waits, and goes on by itself: "
+    told = [look.removeprefix(waits)[:20] for look in looks if look.startswith(waits)]
+    assert list(dict.fromkeys(told)) == ["95% of the five_hour", "90% of the seven_day"]
+    assert len(sim.events("waiting")) == 2
 
 
 @pytest.mark.parametrize(
