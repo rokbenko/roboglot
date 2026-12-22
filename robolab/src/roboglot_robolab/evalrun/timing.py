@@ -93,7 +93,9 @@ def decisions(
             decided = max(0.0, stood - pictures)
             pictures = 0.0
             arrived = float(row["wall"])
-            waited = any(a < arrived and b > arrived - stood for a, b in waits)
+            # looked for in all the time the robot stood, or the first decision of a session that
+            # was lost and resumed would be only what it thought since it sat down again
+            waited = any(a < arrived and b > arrived - float(row["stood_s"]) for a, b in waits)
             if moved and decided < SAME_MOVE_S and not waited:
                 continue
             if waited:

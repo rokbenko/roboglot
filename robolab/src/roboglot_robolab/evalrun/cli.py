@@ -120,7 +120,7 @@ def _run(args: argparse.Namespace) -> int:
         experiment.keep(recipe.prompt, contract)
         # Flown from the folder's own copy, so nothing edited meanwhile reaches a later episode.
         recipe = dataclasses.replace(recipe, glotfile=experiment.contract)
-        ledger = Ledger(experiment.ledger)
+        ledger = Ledger(experiment.ledger, secrets=recipe.secrets(base))
         try:
             return _fly(args, experiment, ledger, recipe, base)
         finally:

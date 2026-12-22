@@ -6,8 +6,10 @@ nothing."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -99,6 +101,23 @@ def row_of(output: Path, run: int) -> Row | None:
     return found[0] if found else None
 
 
+def sync(output: Path) -> None:
+    """Returns once the results are on the disk. RoboLab leaves that to the system, and a verdict in
+    the ledger must not outlive its row where the power fails: RoboLab would begin a run again that
+    this runner holds for closed."""
+    windows = sys.platform == "win32"
+    # Windows syncs only what is open for writing, and elsewhere the file may be somebody else's
+    with open(output / NAME, "r+b" if windows else "rb") as f:
+        os.fsync(f.fileno())
+    if not windows:
+        with contextlib.suppress(OSError):  # not every file system can, and it is for a new file
+            fd = os.open(output, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+
+
 def mend(output: Path) -> str:
     """Takes a line an engine was killed in the middle of out of the results, and answers it.
 
@@ -127,4 +146,4 @@ def mend(output: Path) -> str:
     return cut.decode("utf-8", "replace")
 
 
-__all__ = ["NAME", "Row", "RowError", "mend", "row_of", "rows"]
+__all__ = ["NAME", "Row", "RowError", "mend", "row_of", "rows", "sync"]
