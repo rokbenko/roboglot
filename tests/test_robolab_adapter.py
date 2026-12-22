@@ -1390,7 +1390,9 @@ async def test_what_is_known_before_a_connection_is_what_is_known_after_one() ->
             "versions": {"scripted": "1"},
             "action_space": "abs_ik",
             "step_s": STEP_S,
-            "cameras": [dataclasses.asdict(camera) for camera in CAMERAS],
+            # as every robot's: the core reads names here, and joins them
+            "cameras": [camera.name for camera in CAMERAS],
+            "camera_sizes": {c.name: [c.width, c.height] for c in CAMERAS},
         }
 
 
