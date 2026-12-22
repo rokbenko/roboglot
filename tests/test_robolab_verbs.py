@@ -1821,7 +1821,8 @@ def test_fingers_that_hardly_move_are_not_called_closed() -> None:
     fly = Pilot(Sticks(84))
     said = fly.ok("gripper", action="close")
     assert said.startswith("Told to close, still 84 mm open, took 0.3 s: the tips press on ")
-    assert "or something as wide as the hand is between them. Raise the hand 2 cm and look." in said
+    assert "or something as wide as the hand is jammed between them, which opening may not" in said
+    assert " let go. Raise the hand 2 cm and look. Tool point" in said
     fly = Pilot(Sticks(84))
     said = fly.no("move_tool_path", waypoints=[{"z": 0.2, "grip": "close"}, {"z": 0.7}])
     assert "on the way to waypoint 2 the gap went from 84 to 2 mm, so the path ends there" in said
