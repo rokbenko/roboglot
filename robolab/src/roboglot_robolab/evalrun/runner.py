@@ -15,6 +15,10 @@ Everything after that counts as it stands, whoever is to blame, and RoboLab's ro
 begins such a run again when it is started again, as it does for anyone. This runner then says `end`
 at once instead of flying it a second time, RoboLab stands still until the task's time limit and
 writes its row, and the ledger says what happened.
+
+**What repeats is stopped.** One episode may be lost to an accident. Two in a row in one slot, or
+three in a row over all of them, are no accident, and would go on until every episode is lost: the
+run stops there and says what repeated (`Runner._brake`). What was lost stays lost and is counted.
 """
 
 from __future__ import annotations
@@ -27,9 +31,10 @@ import threading
 import time
 import traceback
 import uuid
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable
 from dataclasses import dataclass
+from itertools import takewhile
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -38,6 +43,7 @@ from roboglot_robolab.farend.wirecodec import Refused, Status
 from .engine import UNKNOWN, Engine, EngineFailed, differ
 from .experiment import Experiment, Refusal
 from .far import Gone, Line, say_end
+from .figures import in_words, many
 from .ledger import CLOSED, ENDED, FLYING, OPEN, Flight, Key, Ledger, LedgerError, stamp
 from .pilot import Air, Session
 from .rows import Row, RowError, mend, row_of, rows
@@ -47,23 +53,35 @@ SESSION_TRIES = 3
 """How often an episode's session is started where the earlier ones could not act. The robot's
 server failed to come up once on a machine under load, and nothing had moved."""
 ENGINE_TRIES = 3
-"""How many engines in a row may fail on one task without finishing an episode, before the task is
-set aside for this run."""
-ASIDE_IN_A_ROW = 3
-"""How many tasks may be set aside with no episode finished in between. It is the box then, and not
-the tasks."""
+"""How many engines in a row may fail on one task without finishing an episode that was flown in
+them, before the task is set aside for this run."""
+LOST_IN_A_ROW = 3
+"""How many episodes may be lost one after the other, over all slots, until the run stops. A task
+that is set aside counts as one."""
+LOST_IN_A_SLOT = 2
+"""And within one slot. The good flights of the others would hide that this one burns its task."""
+LOSES = ("engine_died", "session_failed", "outage", "refused")
+"""The ends that count as such a loss. One whose pilot never played a step does too, however it
+ended: then the pilot could not act, or nothing it was told made it."""
+WELL = ("pilot_done", "episode_over")
+"""And those that say all is well again."""
 UNSEATED_S = 2.0
 """How long a session whose episode is over may live on without its robot server. Claude Code
 starts a server that has gone again at the next tool call, and that one would find the engine's
 next episode."""
 ASK_S = 10.0
 """How long a session may take to end its turn when it is asked to, and say its last account."""
+LAST_WORDS_S = 5.0
+"""How long an engine that dropped the connection is given to be gone. Its exit code and the end of
+its log say what happened, and the connection does not."""
 RESET_MARGIN_S = 30.0
 """How long after a limit's reset the session goes on."""
 
-DONE, REFUSED, STOPPED, WRONG = 0, 2, 3, 4
-"""How `run` exits: everything is flown, it would not start, it stopped with episodes left as it
-was told to, it stopped because something is wrong. A usage limit is the third."""
+DONE, REFUSED, STOPPED, WRONG, LOST = 0, 2, 3, 4, 5
+"""How `run` exits: every episode is flown and none was lost to a fault that was not the pilot's;
+it would not start; it stopped with episodes left as it was told to, and a usage limit tells it to;
+it stopped because something is wrong and a person has to look; every episode is flown, and some
+were lost so."""
 
 GO, NO_MORE, LAND, DROP = range(4)
 """How far the run is being stopped: not at all; no new episode; those in the air are ended now and
@@ -135,6 +153,19 @@ class Landed:
     """Why the whole run has to stop, where every episode would end the same way."""
 
 
+@dataclass
+class Outcome:
+    """What came of one thing a slot did, for the brake."""
+
+    slot: int
+    what: str
+    """In a few words, such as `A run 3 (engine died)`."""
+    why: str
+    lost: bool | None
+    """None says neither that something is wrong nor that all is well, as with a session that ran
+    out of time or that was stopped by hand."""
+
+
 class Limits:
     """The account's usage limits as the sessions last reported them."""
 
@@ -202,8 +233,8 @@ class Runner:
         self._asked = GO
         self._lock = threading.RLock()
         self._queue: deque[str] = deque()
-        self._aside: list[str] = []
-        self._aside_in_a_row = 0
+        self._outcomes: list[Outcome] = []
+        self._braked = False
 
     # ── the run ──────────────────────────────────────────────────────────────────────────────
 
@@ -246,10 +277,17 @@ class Runner:
         for flight in list(self.ledger.flights.values()):
             if flight.state == FLYING:
                 # its session died with the runner that watched it, whatever it was doing
-                self.ended(flight.key, "runner_died", "", self._account(flight))
-        begun = [task for task in self.experiment.tasks if self.folder(task) is not None]
-        rest = [task for task in self.experiment.tasks if task not in begun]
-        self._queue = deque(task for task in (*begun, *rest) if self.left(task))
+                task, run = flight.key
+                told = self._account(flight)
+                self.ledger.say(
+                    "ended", task=task, run=run, how="runner_died", why="", played=None, told=told
+                )
+        # what was begun is finished first, and what would not start is tried again after the rest
+        aside = {line["task"] for line in self.ledger.all("aside")}
+        order = sorted(
+            self.experiment.tasks, key=lambda task: (task in aside, self.folder(task) is None)
+        )
+        self._queue = deque(task for task in order if self.left(task))
         shutil.rmtree(self.experiment.air, ignore_errors=True)
         left = sum(len(self.left(task)) for task in self._queue)
         self.say(f"{len(self.experiment.keys) - left} episodes are done and {left} are left")
@@ -263,13 +301,25 @@ class Runner:
         left = sum(len(self.left(task)) for task in self.experiment.tasks)
         if left and self.code == DONE:
             self.halt("no task is left that can be flown now", code=WRONG)
+        flown = [self.ledger.flight(key) for key in self.experiment.keys]
+        faults = Counter(flight.fault for flight in flown if flight.fault)
+        lost = sum(faults.values())
+        if not left and self.code in (DONE, STOPPED):
+            self.code = LOST if lost else DONE
         why = "; ".join(self.reasons)
-        self.ledger.say("runner_end", code=self.code, why=why, left=left)
+        self.ledger.say("runner_end", code=self.code, why=why, left=left, lost=lost)
         if left:
             self.say(f"stopped with {left} episodes left: {why}")
-            self.say("start the same command again to go on from here")
         else:
-            self.say("every episode is flown")
+            wrong = f", and something is wrong: {why}" if self.code == WRONG else ""
+            self.say(f"every episode is flown{wrong}")
+        if lost:
+            self.say(
+                f"lost to a fault that was not the pilot's: {many(lost, 'episode')} "
+                f"({in_words(faults)}). Each counts as its row says"
+            )
+        if left:
+            self.say("start the same command again to go on from here")
         return self.code
 
     def interrupted(self) -> None:
@@ -359,11 +409,35 @@ class Runner:
                 told = True
             time.sleep(min(self.options.poll_s, max(0.0, until - time.time()) + 0.01))
 
-    def ended(self, key: Key, how: str, why: str, told: dict[str, Any]) -> None:
-        self.ledger.say("ended", task=key[0], run=key[1], how=how, why=why, told=told)
+    def ended(
+        self, key: Key, how: str, why: str, told: dict[str, Any], *, slot: int, played: int
+    ) -> Outcome:
+        """Writes down how a flight ended, after so many control steps of its pilot's, and stops
+        the run where it is one loss too many."""
+        lost: bool | None = None
+        if how in LOSES or (how != "stopped" and not played):
+            lost = True
+        elif how in WELL:
+            lost = False
+        what = how.replace("_", " ") + ("" if played else " with no step played")
+        with self._lock:
+            self.ledger.say(
+                "ended", task=key[0], run=key[1], how=how, why=why, played=played, told=told
+            )
+            return self._note(Outcome(slot, f"{key[0]} run {key[1]} ({what})", why, lost))
+
+    def row_lost(self, key: Key, outcome: Outcome, why: str) -> None:
+        """A flight had ended, and its engine failed before it wrote the row."""
+        with self._lock:
+            self.ledger.say("row_lost", task=key[0], run=key[1], why=why)
+            if not outcome.lost:
+                outcome.what += ", whose row was never written"
+                outcome.why, outcome.lost = why, True
+                self._brake(outcome.slot)
 
     def closed(self, key: Key, row: Row) -> None:
-        """Writes down the verdict RoboLab gave."""
+        """Writes down the verdict RoboLab gave. It says nothing to the brake: the row may be of a
+        run that nobody flew (`Slot._episode`)."""
         self.ledger.say(
             "closed",
             task=key[0],
@@ -372,22 +446,42 @@ class Runner:
             steps=row.steps,
             env_name=row.env_name,
             row=row.sha256,
+            **({} if row.decided else {"no_verdict": True}),
         )
-        with self._lock:
-            self._aside_in_a_row = 0
 
-    def set_aside(self, task: str, why: str) -> None:
+    def set_aside(self, task: str, why: str, slot: int) -> None:
         with self._lock:
-            self._aside.append(task)
-            self._aside_in_a_row += 1
             self.ledger.say("aside", task=task, why=why)
-            self.say(f"{task} is set aside for this run: {why}")
+            self.say(f"{task} is set aside for this run: {why}", slot)
+            self.reasons.append(f"{task} was set aside: {why}")
             self.code = max(self.code, WRONG)
-            if self._aside_in_a_row >= ASIDE_IN_A_ROW:
+            self._note(Outcome(slot, f"{task} (set aside)", why, lost=True))
+
+    def _note(self, outcome: Outcome) -> Outcome:
+        self._outcomes.append(outcome)
+        self._brake(outcome.slot)
+        return outcome
+
+    def _brake(self, slot: int) -> None:
+        """Stops the run where one loss follows the other. What they share costs the next episode
+        too, whatever it is, and only a person can find it."""
+        if self._braked:
+            return
+        told = [one for one in self._outcomes if one.lost is not None]
+        for seen, limit, where in (
+            ([one for one in told if one.slot == slot], LOST_IN_A_SLOT, f" in slot {slot}"),
+            (told, LOST_IN_A_ROW, ""),
+        ):
+            lost = list(takewhile(lambda one: one.lost, reversed(seen)))
+            if len(lost) >= limit:
+                self._braked = True
+                each = ", ".join(one.what for one in reversed(lost))
                 self.halt(
-                    f"{ASIDE_IN_A_ROW} tasks in a row were set aside, the last because {why}",
+                    f"{len(lost)} in a row were lost{where}: {each}. The last one's word was: "
+                    f"{lost[0].why or 'none'}",
                     code=WRONG,
                 )
+                return
 
 
 class Slot:
@@ -396,6 +490,8 @@ class Slot:
     def __init__(self, runner: Runner, number: int) -> None:
         self.runner = runner
         self.number = number
+        self.landed = 0
+        """How many flights got the row of the engine they were flown in."""
 
     def run(self) -> None:
         try:
@@ -420,17 +516,17 @@ class Slot:
         runner = self.runner
         folder = runner.place(task, self.number)
         barren = 0
-        while left := runner.left(task):
+        while runner.left(task):
             if runner.level:
                 return
+            landed = self.landed
             why = self._engine(task, folder)
-            if len(runner.left(task)) < len(left):
+            if self.landed > landed:
                 barren = 0
             elif why:
                 barren += 1
-                self.say(f"{task}: the engine failed: {why}")
             if barren >= ENGINE_TRIES:
-                runner.set_aside(task, why)
+                runner.set_aside(task, why, self.number)
                 return
 
     def _engine(self, task: str, folder: Path) -> str:
@@ -457,6 +553,8 @@ class Slot:
         finally:
             code = engine.stop()
             ledger.say("engine_end", task=task, start=start, code=code, why=why)
+        if why:
+            self.say(f"{task}: engine {start} failed: {why}")
         return "" if runner.level else why
 
     def _wait_for(self, engine: Engine, task: str) -> None:
@@ -552,16 +650,30 @@ class Slot:
         flight = runner.ledger.flight(key)
         if flight.state == CLOSED:
             self._wrong(f"the engine began run {key[1]} of {key[0]} again, which has its verdict")
-        if flight.state == OPEN:
-            self._fly(engine, line, key, status, start)
-        else:
+        if flight.state != OPEN:
             self.say(f"{key[0]} run {key[1]}: flown before and without a row, so it is ended now")
+            if not flight.row_lost:
+                why = "its engine died, or the runner did before it could tell"
+                runner.ledger.say("row_lost", task=key[0], run=key[1], why=why)
             engine.fly(status.episode)
             say_end(engine.port, status.episode, "it was flown before and its row was lost")
-        self._land(engine, line, key, status.episode)
+            self._land(engine, line, key, status.episode)
+            return
+        landed, outcome = self._fly(engine, line, key, status, start)
+        try:
+            if landed.how != "episode_over":
+                say_end(engine.port, status.episode, landed.how)
+            self._land(engine, line, key, status.episode)
+        except (EngineFailed, Gone, Refused) as e:
+            runner.row_lost(key, outcome, str(e))
+            raise
+        self.landed += 1
 
-    def _fly(self, engine: Engine, line: Line, key: Key, status: Status, start: int) -> None:
-        """Starts the episode's session, and once more where that one could not act."""
+    def _fly(
+        self, engine: Engine, line: Line, key: Key, status: Status, start: int
+    ) -> tuple[Landed, Outcome]:
+        """Starts the episode's session, and once more where that one could not act. Answers how
+        the one that could has ended."""
         runner, ledger = self.runner, self.runner.ledger
         folder = runner.experiment.episode(key)
         record = Record(
@@ -594,11 +706,14 @@ class Slot:
                 )
                 engine.fly(status.episode)
                 self.say(f"{key[0]} run {key[1]}: flying, session {session_id}")
+                flying = _Flying(self, engine, line, session, key, status)
+                ends = {"slot": self.number, "played": 0}
                 try:
-                    landed = _Flying(self, engine, line, session, key, status).run()
+                    landed = flying.run()
                 except (EngineFailed, Gone, Refused) as e:
                     session.stop()
-                    runner.ended(key, "engine_died", str(e), record.totals())
+                    ends["played"] = flying.steps
+                    runner.ended(key, "engine_died", str(e), record.totals(), **ends)
                     raise
                 finally:
                     session.stop()
@@ -618,13 +733,15 @@ class Slot:
                         code=WRONG,
                     )
                     raise _Enough
-            runner.ended(key, landed.how, landed.why, record.totals())
+            # The simulator moves only as it is asked to, so an episode that came to its own end
+            # was played, also where that was over before anyone looked.
+            ends["played"] = flying.steps or int(landed.how == "episode_over")
+            outcome = runner.ended(key, landed.how, landed.why, record.totals(), **ends)
             if landed.halt:
                 runner.halt(landed.halt, code=WRONG)
             if runner.level >= DROP:
                 raise _Enough
-            if landed.how != "episode_over":
-                say_end(engine.port, status.episode, landed.how)
+            return landed, outcome
         finally:
             record.close()
 
@@ -654,20 +771,23 @@ class Slot:
     def _told(self, key: Key, row: Row) -> None:
         flight = self.runner.ledger.flight(key)
         minutes = max(0.0, flight.ended - flight.began) / 60
+        said = f"{'success' if row.success else 'failure'} after {row.steps} steps"
+        if not row.decided:
+            said = "no verdict in its row, which counts as a failure,"
         self.say(
-            f"{key[0]} run {key[1]}: {'success' if row.success else 'failure'} after {row.steps} "
-            f"steps and {minutes:.1f} min ({flight.how.replace('_', ' ')})"
+            f"{key[0]} run {key[1]}: {said} and {minutes:.1f} min ({flight.how.replace('_', ' ')})"
         )
 
 
 def _status(engine: Engine, line: Line) -> Status:
-    """The far end's word, or why there is none: an engine that ended says more by its exit code
-    and its log than by the connection it dropped."""
+    """The far end's word, or why there is none, from the engine itself where it ended."""
     try:
         return line.status()
     except Gone:
-        time.sleep(0.2)
-        engine.check()
+        by = time.monotonic() + LAST_WORDS_S
+        while time.monotonic() < by:
+            engine.check()
+            time.sleep(0.1)
         raise
 
 
@@ -810,7 +930,7 @@ class _Flying:
                 return Landed("out_of_time", f"it had {self.options.session_s / 60:g} minutes")
             if self.waited_s > self.options.wait_s:
                 self.session.stop(ask_s=ASK_S)
-                return Landed("outage", f"it had waited {self.waited_s / 60:.0f} minutes")
+                return self._outlasted(f"it had waited {self.waited_s / 60:.0f} minutes")
             quiet_s = now - max(self.record.heard, self.record.waits_until)
             if quiet_s > self.options.silent_s:
                 self.session.stop()
@@ -855,6 +975,10 @@ class _Flying:
             return Landed("refused", ending.why, flown=False)
         return Landed("session_failed", ending.why)
 
+    def _outlasted(self, why: str) -> Landed:
+        """The wait allowed is used up. The next episode would be begun into the same outage."""
+        return Landed("outage", why, halt=f"{self.key[0]} run {self.key[1]} was given up: {why}")
+
     def _wait_out(self, ending: Ending) -> Landed | None:
         """Waits until the session may go on, or says why it may not. The engine stands still."""
         if ending.kind == "never_began":
@@ -869,7 +993,7 @@ class _Flying:
             wait_s = self.options.backoff_s[min(self.outages, len(self.options.backoff_s) - 1)]
         self.outages += 1
         if self.waited_s + wait_s > self.options.wait_s:
-            return Landed("outage", f"{ending.why}, and it may wait no longer")
+            return self._outlasted(f"{ending.why}, and it may wait no longer")
         task, run = self.key
         self.runner.ledger.say("wait", task=task, run=run, why=ending.why, for_s=round(wait_s, 1))
         self.say(f"{task} run {run}: waiting {wait_s / 60:.1f} min: {ending.why}")
@@ -892,6 +1016,7 @@ __all__ = [
     "DROP",
     "GO",
     "LAND",
+    "LOST",
     "NO_MORE",
     "REFUSED",
     "STOPPED",
@@ -899,6 +1024,7 @@ __all__ = [
     "Landed",
     "Limits",
     "Options",
+    "Outcome",
     "Pilot",
     "Runner",
     "Session",

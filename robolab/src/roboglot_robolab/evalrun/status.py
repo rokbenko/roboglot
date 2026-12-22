@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from .experiment import Experiment
-from .figures import many, mean, percentile, wilson
+from .figures import in_words, many, mean, percentile, wilson
 from .ledger import CLOSED, ENDED, FLYING, HOW, Flight, fold, read, stamp
 
 SAME_WINDOW_S = 3600.0
@@ -80,6 +80,8 @@ def survey(experiment: Experiment) -> dict[str, Any]:
         "cost_usd": sum(float(t["cost_usd"] or 0) for t in told),
         "limits": limits(flown),
         "ended": dict(Counter(f.how for f in flown).most_common()),
+        "lost": dict(Counter(f.fault for f in flown if f.fault).most_common()),
+        "no_verdict": [f"{f.task} run {f.run}" for f in closed if f.no_verdict],
         "grounded": sum(len(f.grounded) for f in flights.values()),
         "hours_left": _hours_left(events, left),
     }
@@ -213,6 +215,16 @@ def table(said: dict[str, Any]) -> list[str]:
     total = sum(said["ended"].values())
     for how, count in said["ended"].items():
         lines.append(f"ended        {count / total:4.0%}  {count:4d}  {HOW.get(how, how)}")
+    if said["lost"]:
+        lines.append(
+            f"lost         {sum(said['lost'].values())} of {total} to a fault that was not the "
+            f"pilot's: {in_words(said['lost'])}"
+        )
+    if said["no_verdict"]:
+        lines.append(
+            f"no verdict   {many(len(said['no_verdict']), 'row')}, counted as failures as RoboLab "
+            f"counts them: {', '.join(said['no_verdict'])}"
+        )
     if said["grounded"]:
         lines.append(f"grounded     {said['grounded']} sessions that could not act, flown again")
     begun = [t for t in said["tasks"] if t["done"] or t["in_the_air"]]

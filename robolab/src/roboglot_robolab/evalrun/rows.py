@@ -30,6 +30,8 @@ class Row:
     steps: int
     text: str
     """The line as it stands in the file."""
+    decided: bool = True
+    """Whether RoboLab gave a verdict at all. Without one the episode is a failure (`_verdict`)."""
     said: dict[str, Any] = field(default_factory=dict, compare=False)
 
     @property
@@ -64,6 +66,7 @@ def rows(output: Path) -> list[Row]:
                     success=_verdict(said["success"]),
                     steps=int(said.get("episode_step") or 0),
                     text=text,
+                    decided=said["success"] is not None,
                     said=said,
                 )
             )
@@ -73,6 +76,15 @@ def rows(output: Path) -> list[Row]:
 
 
 def _verdict(said: Any) -> bool:
+    """RoboLab's verdict, and a failure where it says `null`.
+
+    It writes that itself. An episode that ends in its first two steps is taken for a fault of the
+    physics (`_reset_idx` in `robolab/core/environments/env.py` at 364f1b88): the scene is reset,
+    the episode plays on to its last step, and its row has neither a verdict nor a step. RoboLab
+    takes that run for done, and its reports count it as failed. Anything else that is no bool is
+    no row of RoboLab's."""
+    if said is None:
+        return False
     if not isinstance(said, bool):
         raise ValueError(f"success is {said!r}, which is no verdict")
     return said

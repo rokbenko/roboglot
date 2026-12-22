@@ -170,7 +170,7 @@ class Engine:
             except (OSError, ValueError, KeyError, TypeError, Gone):
                 pass
             if given_up():
-                raise EngineFailed("it was given up while it started")
+                raise EngineFailed("the run was stopped while it started")
             if time.monotonic() > by:
                 raise EngineFailed(
                     f"it was not ready after {self._start_s / 60:g} minutes: {self.last_words()}"
