@@ -697,12 +697,6 @@ class _Leg:
         at = self.from_at + upto * (self.goal.at - self.from_at)
         return at, slerp(self.from_turn, self.goal.turn, upto)
 
-    def begins(self, arm: Arm) -> bool:
-        """Whether it was laid out from where the arm was sent last. The pads move ahead as they
-        close, so after a grip it was not."""
-        far = float(np.linalg.norm(self.from_at - arm.sent_at))
-        return max(far, angle_between(self.from_turn, arm.sent_turn)) < 1e-4
-
     def rows(self, closure: float) -> np.ndarray:
         """The mount's pose at every control step, as the transport will lay them out."""
         ahead, rows = pad_forward(closure), [np.empty((0, 7))]
@@ -801,6 +795,21 @@ def _reckoned(leg: _Leg, closure: float, q: np.ndarray, step: float) -> _Leg:
     raise _No(f"the way it is folded now the arm would end {_apart(at, turn, goal)}{limits}")
 
 
+def _laid(arm: Arm, goals: Sequence[_Goal], step: float, joint: bool) -> list[_Leg]:
+    """The legs to these goals, one after the other, for the pads as far ahead as they are now, or
+    `_No` with the first of the goals that the arm cannot go to."""
+    legs: list[_Leg] = []
+    at, turn, q = arm.leaves()
+    for goal in goals:
+        try:
+            legs.append(_leg(at, turn, q, goal, arm.closure, step, joint))
+        except _No as no:
+            no.waypoint = len(legs)
+            raise
+        at, turn, q = goal.at, goal.turn, legs[-1].q
+    return legs
+
+
 def _planned(
     arm: Arm, asked: Sequence[MoveToolParams], like: Angles | None, step: float, joint: bool
 ) -> tuple[list[_Goal], list[_Leg]]:
@@ -811,15 +820,10 @@ def _planned(
     turns = [told, arm.turn] if angle_between(told, arm.turn) > ARRIVED_RAD else [told]
     refused: _No | None = None
     for keeps in turns:
-        goals, legs = _goals(stays, keeps, asked, like), list[_Leg]()
-        at, turn, q = arm.leaves()
+        goals = _goals(stays, keeps, asked, like)
         try:
-            for goal in goals:
-                legs.append(_leg(at, turn, q, goal, arm.closure, step, joint))
-                at, turn, q = goal.at, goal.turn, legs[-1].q
-            return goals, legs
+            return goals, _laid(arm, goals, step, joint)
         except _No as no:
-            no.waypoint = len(legs)
             refused = refused or no
     assert refused is not None
     raise refused
@@ -1181,7 +1185,7 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
     transport: Any = ctx.transport
     memory, step = _memory(ctx), _step_s(ctx)
     done: list[str] = []  # what the gripper did on the way
-    i = 0
+    where = ""
     async with transport.move_lock:
         try:
             began = arm = grip = await _read(ctx)
@@ -1195,11 +1199,10 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
                 return await _failed(ctx, f"Not moved. {_capital(which + no.wrong)}. {way}")
             if not arm.as_sent:
                 arm = await _let_off(ctx)
-            for i, (goal, leg) in enumerate(zip(goals, legs, strict=True)):
+            for i, goal in enumerate(goals):
+                where = f" on the way to waypoint {i + 1}"
                 memory.angles = goal.angles
-                if not leg.begins(arm):
-                    leg = _leg(*arm.leaves(), goal, arm.closure, step, joint)
-                arm, there = await _go(ctx, arm, leg)
+                arm, there = await _go(ctx, arm, legs[i])
                 if (slipped := _slipped(grip, arm)) is not None:
                     done.append(slipped)
                     grip = arm
@@ -1208,11 +1211,21 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
                     said = _not_reached(goals, i, arm, began, done, path=path, joint=joint)
                     return await _failed(ctx, said)
                 if goal.grip is not None:
+                    where = f" at waypoint {i + 1}"
                     arm = grip = await _grip(ctx, arm, opened=goal.grip == "open")
                     done.append(f"{_gripped(arm)} at {i + 1}")
+                    # the pads move along the fingers as they close: the rest is laid out anew
+                    left = goals[i + 1 :]
+                    try:
+                        legs[i + 1 :] = await asyncio.to_thread(_laid, arm, left, step, joint)
+                    except _No as no:
+                        n = i + 2 + no.waypoint
+                        raise _Cut(
+                            f"from here the arm cannot go to waypoint {n}, {no.wrong}"
+                        ) from no
         except _Cut as cut:
-            where = f" on the way to waypoint {i + 1}" if path else ""
-            return await _stopped(ctx, cut, f"Stopped{where}: {cut.why}.{_before(done)}")
+            stopped = f"Stopped{where if path else ''}: {cut.why}.{_before(done)}"
+            return await _stopped(ctx, cut, stopped)
         took = f"took {arm.t - began.t:.1f} s{how}"
         reached = f"All {len(goals)} reached" if path else "Reached"
         said = "; ".join([f"{reached}, {took}", *done])
