@@ -44,6 +44,11 @@ somebody had seen something. So `next_targets` raises, on the engine's own threa
 look in a row that failed (`FAILED_LOOKS`), in one episode or over several, and where a pilot ends
 its episode with the last look failed. The engine is to end by that, with no row for the episode.
 
+A renderer that has gone black raises nothing, as one may do that is out of the card's memory. So a
+look at two or more cameras has failed as well where each of its pictures is one single colour. One
+camera alone may be pressed against a surface: its plain picture is given like any other, and it
+says nothing of the renderer, so it is no failed look and does not end a row of them either.
+
 **The pilot's seat.** One pilot at a time, and watchers up to `MAX_WATCHERS`. A pilot that hangs up
 frees the seat: an act already being played is played to its end and its answer dropped, and what
 it had asked and the engine had not taken up is forgotten, but for an `end`, which holds. The next
@@ -510,8 +515,12 @@ class FarEnd:
     def _observe(self, request: _Request, reading: np.ndarray, look: Look) -> None:
         failed = ""
         names: list[str] = []
+        plain = False
         try:
             listed, arrays = cameras_out(look(request.cameras) if request.cameras != [] else ())
+            plain = all(_one_colour(arrays[f"{entry['name']}.rgb"]) for entry in listed)
+            if plain and len(listed) > 1:
+                raise RuntimeError(f"each of the {len(listed)} pictures is one single colour")
             names = [entry["name"] for entry in listed]
             data = encode(
                 "observation", request.id, {"cameras": listed}, {"state": reading, **arrays}
@@ -534,8 +543,8 @@ class FarEnd:
             **({"failed": failed} if failed else {}),
         )
         self._free_since = time.monotonic()
-        if request.cameras == []:
-            return  # the reading alone, for which nothing was looked at
+        if request.cameras == [] or (plain and not failed):
+            return  # the reading alone, or one plain picture: neither tells of the renderer
         self._failed_looks = self._failed_looks + 1 if failed else 0
         if self._failed_looks >= FAILED_LOOKS:
             raise RuntimeError(
@@ -1020,6 +1029,16 @@ def _rows(trace: np.ndarray | None) -> np.ndarray:
     if trace is None or np.size(trace) == 0:
         return np.empty((0, STATE_WIDTH))
     return np.asarray(trace, dtype=np.float64).reshape(-1, STATE_WIDTH)
+
+
+def _one_colour(picture: np.ndarray) -> bool:
+    """Whether every pixel is like the first. Nearly every picture is told by its first row, in no
+    time. A plain one is read to its end, 40 rows at a time: 1280 x 720 took 2 ms on a busy PC, and
+    25 ms where each pixel was held to the first."""
+    row = picture[0]
+    if (row != row[0]).any():
+        return False
+    return all((picture[at : at + 40] == row).all() for at in range(0, len(picture), 40))
 
 
 def _short(value: Any) -> str:

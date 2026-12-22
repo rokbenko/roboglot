@@ -592,6 +592,7 @@ class Env:
         for name, config in self.observed.items():
             shape = (config.height, config.width)
             image[name] = np.full((*shape, 3), self.steps % 256, dtype=np.uint8)
+            image[name][-1, -1] += 1  # each of one single colour, they would be no pictures
             if "depth" not in config.data_types:
                 continue
             depth = np.full((*shape, 1), 0.5 + 0.01 * self.steps if name in self.has_depth else 0.0)
@@ -1239,7 +1240,7 @@ def test_a_reset_in_the_middle_is_read_as_it_is_and_the_time_goes_on(world: Robo
     np.testing.assert_allclose(played.state[2:9], START, atol=1e-6)
     np.testing.assert_allclose(played.state[9:], [*START_Q, 0.0], atol=1e-6)
     seen = flight.pilot.look(1)[WRIST]
-    assert (seen.rgb == 0).all(), "a picture from before it"
+    assert (seen.rgb[:-1] == 0).all(), "a picture from before it"
     there = placed(START[:3], START[3:]) @ placed(*WRIST_ON) @ LOOKS_AHEAD
     np.testing.assert_allclose(seen.pose, there, atol=1e-5)
 
@@ -1329,7 +1330,7 @@ def test_a_picture_is_of_now_and_a_pixel_that_was_never_drawn_is_no_distance(
     flight.pilot.act(1, rows(4))
     for name, seen in flight.pilot.look(1).items():
         assert (seen.rgb.shape, seen.depth.shape) == ((HIGH, WIDE, 3), (HIGH, WIDE)), name
-        assert (seen.rgb == 4).all()
+        assert (seen.rgb[:-1] == 4).all()
         assert np.isinf(seen.depth[0, :2]).all(), "a zero is what RoboLab has before the first draw"
         np.testing.assert_allclose(seen.depth.reshape(-1)[2:], 0.54)
         np.testing.assert_allclose(seen.k, [[10, 0, WIDE / 2], [0, 11, HIGH / 2], [0, 0, 1]])
