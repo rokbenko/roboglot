@@ -17,6 +17,7 @@ import random
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
+from itertools import pairwise
 from typing import Any, ClassVar
 
 import numpy as np
@@ -305,6 +306,7 @@ class SolvedArm(FakeArm):
         q: Any = kinematics.START_RAD,
         kilos: float = 0.0,
         inertia: float = 0.0,
+        lag: float = kinematics.LAG_S,
         **options: Any,
     ) -> None:
         super().__init__(space=space, limit=1e6, **options)
@@ -313,6 +315,8 @@ class SolvedArm(FakeArm):
         self.inertia = inertia
         """What every joint has to turn, kg m2. One with nothing to turn goes at once as fast as its
         drive's spring and damper say, and never runs past what it is sent."""
+        self.lag = lag
+        """What such a joint trails its row by, seconds: its damper against its spring."""
         self.turning = np.zeros(7)
         self.q = np.array(q, dtype=float)
         self.tool = kinematics.forward(self.q)
@@ -335,9 +339,9 @@ class SolvedArm(FakeArm):
             if self.kilos and self.closed and self.closure > 0.1:
                 way = way + self.levers(q)[2] * -9.81 * self.kilos / 400
             most = kinematics.SPEED_RAD_S
-            speed = way / 0.2
+            speed = way / self.lag
             if self.inertia:  # a spring of 400 and a damper of 80, solved as PhysX solves them
-                held = 80 / 120 + 400 / 120**2
+                held = 400 * self.lag / 120 + 400 / 120**2
                 speed = (self.inertia * self.turning + 400 * way / 120) / (self.inertia + held)
             self.turning = np.clip(speed, -most, most)
             q = np.clip(q + self.turning / 120, *kinematics.LIMITS_RAD.T)
@@ -792,6 +796,30 @@ def test_joints_that_are_sent_ahead_keep_to_their_rows_and_do_not_run_past_the_e
     middle = [i for i, row in enumerate(rows) if -0.05 < row < 0.10]
     assert len(middle) >= 2 and first + len(rows) == len(arm.sent)
     assert max(abs(went[i] - rows[i]) for i in middle) < 0.01
+
+
+@pytest.mark.parametrize("asked", [{"y": 0.2}, {"yaw": 90}], ids=["a way", "a turn"])
+def test_an_arm_that_runs_past_its_point_is_not_called_blocked(asked: dict[str, float]) -> None:
+    """Drives that trail by less than was read bring a heavy arm ahead of where it was due, and
+    past its point, from where it comes back by itself. While it goes further off nothing holds
+    it."""
+    off: list[tuple[float, float]] = []
+    arm = SolvedArm("joint", inertia=HEAVY, lag=0.14)
+    fly = Pilot(arm)
+    assert fly.ok("move_tool", x=0.5, y=-0.2, z=0.3).startswith("Reached")
+    fly.ok("wait", seconds=1)
+    goal = np.array([0.5, 0.2 if "y" in asked else -0.2, 0.3])
+    turn = verbs.rotation_of(asked.get("yaw", 0), 90, 0)
+
+    async def beside() -> None:
+        gone = g.angle_between(arm.tool[3:], turn)
+        off.append((float(np.linalg.norm(arm.point - goal)), gone))
+
+    arm.beside = beside
+    assert fly.ok("move_tool", speed=0.5, **asked).startswith("Reached")
+    which = 0 if "y" in asked else 1
+    away = [b[which] - a[which] for a, b in pairwise(off)]
+    assert max(away) > (0.005, 0.02)[which], ("it never went away from there again", off)
 
 
 def test_a_move_of_the_joints_is_as_long_as_its_way_and_a_little_more() -> None:

@@ -857,6 +857,15 @@ def _leg(
     raise _No(why)
 
 
+def _turn(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """What takes the rotation `a` to `b`, the short way: its axis, as long as its angle."""
+    turn = multiply(b, conjugate(a))
+    turn = turn if turn[0] >= 0 else -turn
+    half = float(np.linalg.norm(turn[1:]))
+    about = 2.0 * math.atan2(half, float(turn[0])) / half if half > 1e-12 else 2.0
+    return np.asarray(about * turn[1:])
+
+
 def _solved(q: np.ndarray, pose: np.ndarray, step: float) -> np.ndarray:
     """The joints one control step on, as RoboLab's own solver takes them to a pose in `abs_ik`:
     damped least squares, worked out again from where the joints are while they move, and drives
@@ -865,11 +874,7 @@ def _solved(q: np.ndarray, pose: np.ndarray, step: float) -> np.ndarray:
     low, high = kinematics.LIMITS_RAD.T
     for _ in range(SOLVER_ROUNDS):
         here, columns = kinematics.forward(q), kinematics.jacobian(q)
-        turn = multiply(pose[3:], conjugate(here[3:]))
-        turn = turn if turn[0] >= 0 else -turn
-        half = float(np.linalg.norm(turn[1:]))
-        about = 2.0 * math.atan2(half, float(turn[0])) / half if half > 1e-12 else 2.0
-        missing = np.concatenate((pose[:3] - here[:3], about * turn[1:]))
+        missing = np.concatenate((pose[:3] - here[:3], _turn(here[3:], pose[3:])))
         damped = columns @ columns.T + SOLVER_DAMPING**2 * np.eye(6)
         speed = columns.T @ np.linalg.solve(damped, missing) / kinematics.LAG_S
         most = kinematics.SPEED_RAD_S
@@ -1265,6 +1270,25 @@ def _driven(q: np.ndarray, sent: np.ndarray, step: float) -> np.ndarray:
     return q
 
 
+_Place = tuple[np.ndarray, np.ndarray]
+"""Where the tool point is, and how the hand is turned."""
+
+
+def _behind(arm: Arm, was: _Place, due: _Place) -> tuple[float, float]:
+    """How far the arm is off where it is due by now, metres and radians, behind it or beside. What
+    it is ahead by, on the way from where it `was` due before, does not count: nothing holds up an
+    arm whose drives trail by less than was read, or whose weight carries it past its point for a
+    moment."""
+    offs = []
+    for off, way in (
+        (arm.at - due[0], due[0] - was[0]),
+        (_turn(due[1], arm.turn), _turn(was[1], due[1])),
+    ):
+        ahead = max(0.0, float(off @ way)) / max(float(way @ way), 1e-12)
+        offs.append(float(np.linalg.norm(off - ahead * way)))
+    return offs[0], offs[1]
+
+
 async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
     """Send a leg's segments, and say whether the arm got there: near enough to stop at, or to pass
     where the path goes on.
@@ -1284,25 +1308,25 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
         for one, more in zip(leg.stride, stalls, strict=True)
     ]
     share, sent, last = 0.0, 0, arm
-    trailed = arm.off(leg.from_at, leg.from_turn) if due is None else (0.0, 0.0)
+    was = (leg.from_at, leg.from_turn) if due is None else (arm.at, arm.turn)
+    trailed = arm.off(*was)
     for upto, steps in leg.parts:
         last, before, row = arm, arm.off(goal.at, goal.turn), slice(sent, sent + steps)
         given = [None if rows is None else rows[row] for rows in (leg.joints, leg.speeds)]
         arm = await _played(ctx, _pose_intent(leg.mount(upto), arm.closed, steps, *given))
-        if due is None or sends is None:
-            at, turn = arm.sent_at, arm.sent_turn
-        else:
+        by_now = arm.sent_at, arm.sent_turn
+        if due is not None and sends is not None:
             due = _driven(due, sends[row], step)
             pose = kinematics.forward(due)
-            at, turn = point_ahead(pose, pad_forward(arm.closure)), pose[3:]
-        now, trails = arm.off(goal.at, goal.turn), arm.off(at, turn)
+            by_now = point_ahead(pose, pad_forward(arm.closure)), pose[3:]
+        now, trails = arm.off(goal.at, goal.turn), _behind(arm, was, by_now)
         told = ((upto - share) * leg.metres, (upto - share) * leg.radians)
         if not (due is None and _hurried(last, arm)) and any(
             trails[i] > max(may_trail[i], trailed[i]) and before[i] - now[i] < STALL_SHARE * told[i]
             for i in (0, 1)
         ):
             return arm, False
-        share, sent, trailed = upto, sent + steps, trails
+        share, sent, trailed, was = upto, sent + steps, trails, by_now
     near, still, slow, until = goal.near, 0, False, arm.t + SETTLE_S
     while True:
         off = arm.off(goal.at, goal.turn)
