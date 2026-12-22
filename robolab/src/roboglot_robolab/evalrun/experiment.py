@@ -350,7 +350,8 @@ class Code:
     """The files that fly: those of the packages, and the bridge's where this is a checkout.
 
     A commit says what was meant to run, and their hash says what did. It is asked for again
-    before every session, so files whose size and time are as they were are not read again."""
+    before every session, and all of it, about 2 MB, is read each time. A file's size and time say
+    less: a change within the same tick of the clock can leave both as they were."""
 
     def __init__(self) -> None:
         self._roots: dict[str, str] = {}
@@ -363,10 +364,8 @@ class Code:
         bridge = Path(self._roots["roboglot_robolab"], *[os.pardir] * 3, BRIDGE).resolve()
         if (bridge / "run.py").is_file():
             self._roots[BRIDGE] = str(bridge)
-        self._seen: list[tuple[str, int, int]] = []
-        self._hash = ""
 
-    def _files(self, folder: str, inside: str) -> Iterator[tuple[str, str, int, int]]:
+    def _files(self, folder: str, inside: str) -> Iterator[tuple[str, str]]:
         with os.scandir(folder) as entries:
             found = sorted(entries, key=lambda entry: entry.name)
         for entry in found:
@@ -375,22 +374,18 @@ class Code:
                 if entry.name != "__pycache__":
                     yield from self._files(entry.path, name)
             elif flies(name):
-                about = entry.stat()
-                yield name, entry.path, about.st_size, about.st_mtime_ns
+                yield name, entry.path
 
     def hash(self) -> str:
-        files = [f for package, root in self._roots.items() for f in self._files(root, package)]
-        seen = [(name, size, changed) for name, _path, size, changed in files]
-        if seen != self._seen:
-            whole = hashlib.sha256()
-            for name, path, _size, _changed in files:
+        whole = hashlib.sha256()
+        for package, root in self._roots.items():
+            for name, path in self._files(root, package):
                 with open(path, "rb") as f:
                     data = f.read()
                 # by its text and not its bytes, or a checkout on Windows is other code than one
                 # on Linux
                 whole.update(name.encode() + b"\0" + data.replace(b"\r\n", b"\n") + b"\0")
-            self._seen, self._hash = seen, whole.hexdigest()
-        return self._hash
+        return whole.hexdigest()
 
 
 def installed(needs: Iterable[str] = ("roboglot", "roboglot-robolab")) -> dict[str, str]:

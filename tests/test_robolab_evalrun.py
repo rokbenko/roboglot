@@ -2167,16 +2167,19 @@ def test_an_engine_of_another_version_stops_the_run(sims: Callable[..., Sim]) ->
     sim.check()
 
 
-def test_an_engine_is_the_robolab_that_was_frozen(sims: Callable[..., Sim]) -> None:
+@pytest.mark.parametrize("practice", [False, True], ids=["an entry", "practice"])
+def test_an_engine_is_the_robolab_that_was_frozen(sims: Callable[..., Sim], practice: bool) -> None:
+    """Another commit stops either. Changes on the same one stop an entry, and practice is told."""
     ours = "b" * 40
     for commit, says, code in (
         (ours, ours, DONE),
-        (ours[:10], f"{ours} with changes", DONE),
+        (ours[:10], ours, DONE),
+        (ours[:10], f"{ours} with changes", DONE if practice else WRONG),
         (ours, "unknown", DONE),
         ("", "c" * 40, DONE),
         (ours, "c" * 40, WRONG),
     ):
-        sim = sims(robolab={"commit": commit}, episodes=1, plans=[[None, "win"]])
+        sim = sims(robolab={"commit": commit}, episodes=1, plans=[[None, "win"]], practice=practice)
         sim.versions = {"robolab": says}
         assert sim.fly() == code, (commit, says)
         assert len(sim.sessions) == (code == DONE)
