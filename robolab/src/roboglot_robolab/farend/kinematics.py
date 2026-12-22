@@ -817,7 +817,6 @@ def _why_not(goals: Sequence[_Goal], start: Joints, stuck: int) -> Unreachable:
         if _by_way_of([here, twin], start):
             return Unreachable(f"{where} the wrist runs out of turn: {TWIN}")
     for between, how in (
-        (np.array([*here[:3], *end.pose[3:]]), "turn on the spot first, and then go there"),
         (np.array([*end.at, *here[3:]]), "go there first with the fingers as they are, then turn"),
         (
             forward(START_RAD),

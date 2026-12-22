@@ -21,7 +21,7 @@ def survey(experiment: Experiment) -> dict[str, Any]:
     """Everything `status` tells, as numbers."""
     events = read(experiment.ledger)
     flights = fold(events)
-    tasks = []
+    tasks: list[dict[str, Any]] = []
     for task in experiment.tasks:
         of = [flights.get((task, run), Flight(task, run)) for run in range(experiment.episodes)]
         done = [f for f in of if f.state == CLOSED]

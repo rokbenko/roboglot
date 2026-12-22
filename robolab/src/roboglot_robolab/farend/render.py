@@ -468,22 +468,22 @@ def _light_table(
             np.copyto(direct[window], F(0), where=dark & (canvas.whose[window] == top))
         near = shape.around(3 * CLOSE_M)
         if float(near[:, 2].min()) < 0:
-            window = lens.window(near * (1.0, 1.0, 0.0))
-            if window is None:
+            under = lens.window(near * (1.0, 1.0, 0.0))
+            if under is None:
                 continue
-            rows, cols = np.nonzero(canvas.whose[window] == top)
-            rows, cols = rows + window[0].start, cols + window[1].start
+            rows, cols = np.nonzero(canvas.whose[under] == top)
+            rows, cols = rows + under[0].start, cols + under[1].start
             own = _own(shape, lens.points(rows, cols, canvas.depth[rows, cols]))
             soft[rows, cols] *= _nearness(shape, own)
-    window = lens.window(shapes[number - 1].around())
-    if window is None:
+    whole = lens.window(shapes[number - 1].around())
+    if whole is None:
         return
-    x, y, z = lens.rays(window, np.eye(3))
+    x, y, z = lens.rays(whole, np.eye(3))
     t = F(-lens.at[2]) / z
     grain = _grain(x * t + F(lens.at[0]), y * t + F(lens.at[1]))
-    on = canvas.whose[window] == top
-    np.multiply(soft[window], grain, out=soft[window], where=on)
-    np.multiply(direct[window], grain, out=direct[window], where=on)
+    on = canvas.whose[whole] == top
+    np.multiply(soft[whole], grain, out=soft[whole], where=on)
+    np.multiply(direct[whole], grain, out=direct[whole], where=on)
 
 
 def _through_the_hole(ring: Shape, lens: _Lens, window: Window) -> np.ndarray:
@@ -534,12 +534,12 @@ def _light_thing(
             away = other.at - shape.at
             both = reach + float(np.linalg.norm(other.half()))
             along = float(away @ LIGHT)
-            own = None
+            theirs = None
             if along > -both and float(away @ away) - along * along < both * both:
-                own = _own(other, points)
-                np.copyto(key, F(0), where=_shaded(other, own))
+                theirs = _own(other, points)
+                np.copyto(key, F(0), where=_shaded(other, theirs))
             if other.role == "thing" and float(np.linalg.norm(away)) < both + 3 * CLOSE_M:
-                base *= _nearness(other, own or _own(other, points))
+                base *= _nearness(other, theirs or _own(other, points))
     soft[rows, cols], direct[rows, cols] = base, key
 
 

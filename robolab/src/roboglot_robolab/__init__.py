@@ -231,10 +231,10 @@ class RoboLabAdapter:
             "versions": dict(self.transport.versions),
             "action_space": self.transport.action_space,
             "step_s": self.transport.step_s,
-            "cameras": [
-                {"name": camera.name, "width": camera.width, "height": camera.height}
-                for camera in self.transport.cameras
-            ],
+            "cameras": [camera.name for camera in self.transport.cameras],
+            "camera_sizes": {
+                camera.name: [camera.width, camera.height] for camera in self.transport.cameras
+            },
         }
 
     async def disconnect(self) -> None:

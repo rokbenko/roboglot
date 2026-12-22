@@ -231,13 +231,20 @@ def joints_at(there) -> np.ndarray:
     return found.q
 
 
+def inside(q) -> bool:
+    """Whether every joint is inside its limits, and still is once it went over a wire as 32
+    bits."""
+    sent = np.asarray(q).astype(np.float32).astype(np.float64)
+    return bool((sent > LOW).all() and (sent < HIGH).all())
+
+
 def assert_follows(path, poses, start) -> None:
     """Every step on the line, inside the limits, and no joint asked to turn faster than it can."""
     assert not isinstance(path, K.Unreachable), path.why
     assert path.shape == (len(poses), 7)
     metres, radians = misses(path, poses)
     assert metres <= 0.001 and radians <= 0.01
-    assert (path >= LOW).all() and (path <= HIGH).all()
+    assert inside(path)
     speeds = np.abs(np.diff(np.array([start, *path]), axis=0)) * 15.0
     assert (speeds <= K.SPEED_RAD_S * (1 + 1e-9)).all()
 
@@ -304,7 +311,7 @@ def test_every_pose_the_arm_can_hold_is_solved_from_where_it_starts():
     q = np.array([f.q for f in found])
     metres, radians = misses(q, poses)
     assert metres <= 0.001 and radians <= 0.01
-    assert (q >= LOW).all() and (q <= HIGH).all()
+    assert inside(q)
     assert max(f.position_error_m for f in found) == pytest.approx(metres, abs=1e-6)
     assert max(f.rotation_error_rad for f in found) == pytest.approx(radians, abs=1e-6)
 
@@ -398,6 +405,8 @@ LINES = {
     "turning": (pose(0.45, -0.2, 0.3, yaw=-45), pose(0.5, 0.2, 0.15, yaw=45)),
     "tilting": (pose(0.4, 0.2, 0.3), pose(0.6, -0.1, 0.1, tilt=30, bearing=0)),
     "turning on the spot": (pose(0.5, 0.0, 0.2, yaw=-80), pose(0.5, 0.0, 0.2, yaw=80)),
+    # letting the elbow drift does not follow this one: it has to make for a posture of the end
+    "reaching out and turning": (pose(0.45, -0.25, 0.05), pose(0.7, -0.35, 0.1, yaw=-60)),
 }
 
 
@@ -505,16 +514,49 @@ def test_a_line_through_a_place_out_of_reach_says_where_and_why():
     assert isinstance(K.inverse(place, start), K.Solved)
 
 
-def test_an_arm_folded_the_wrong_way_is_sent_by_where_it_started():
-    here, there = pose(0.15, -0.3, 0.3), pose(0.15, 0.3, 0.3)
+WAYS_ROUND = {
+    "times as long for the move": (
+        pose(0.7, -0.25, 0.1, yaw=-30, tilt=20, bearing=180),
+        pose(0.3, -0.05, 0.45, yaw=-90),
+    ),
+    "go there first with the fingers as they are, then turn": (
+        pose(0.4, 0.0, 0.3, yaw=30, tilt=45, bearing=0),
+        pose(0.55, 0.25, 0.4, yaw=-150, tilt=60, bearing=-45),
+    ),
+    "go first to where the arm started": (pose(0.15, -0.3, 0.3), pose(0.15, 0.3, 0.3)),
+}
+"""Moves the arm does not make in one straight line, by what is suggested. A wrist at its stop has
+its own test below."""
+
+
+@pytest.mark.parametrize("how", WAYS_ROUND)
+def test_the_way_round_that_a_refused_move_names_gets_there(how):
+    here, there = WAYS_ROUND[how]
     start = joints_at(here)
+    here = K.forward(start)
+    poses = line(here, there)
+    answer = K.follow(poses, start)
+    assert isinstance(answer, K.Unreachable)
+    assert re.match(r"[\d.]+ m along the straight line ", answer.why)
+    assert how in answer.why
+    if answer.slower is not None:
+        longer = G.segment(here, there, math.ceil(answer.slower * len(poses)))
+        assert_follows(K.follow(longer, start), longer, start)
+    elif "then turn" in how:
+        assert_goes_by_way_of([here, np.concatenate((there[:3], here[3:])), there], start)
+    else:
+        assert_goes_by_way_of([here, K.forward(K.START_RAD), there], start)
+    # the place itself is refused only where the arm could not bend from here into holding it
+    assert K.reach_refusal(there, start) in (None, answer.why)
+
+
+def test_a_way_round_that_does_not_get_there_is_not_named(monkeypatch):
+    here, there = WAYS_ROUND["go first to where the arm started"]
+    start = joints_at(here)
+    monkeypatch.setattr(K, "_by_way_of", lambda poses, start: False)
     answer = K.follow(line(here, there), start)
-    assert isinstance(answer, K.Unreachable) and answer.slower is None
-    assert "m along the straight line the arm runs into a joint's limit" in answer.why
-    assert "go first to where the arm started, 0.36 m in front of its base" in answer.why
-    assert_goes_by_way_of([here, K.forward(K.START_RAD), there], start)
-    # the place itself is not refused: the arm can bend from here into holding it
-    assert K.reach_refusal(there, start) is None
+    assert isinstance(answer, K.Unreachable)
+    assert "and no way round it was found: ask for another angle of the grasp" in answer.why
 
 
 def assert_goes_by_way_of(poses, start) -> None:
@@ -680,6 +722,19 @@ def test_reach_refusal_is_silent_where_the_arm_can_go():
 
 
 # ── what it is built to be ───────────────────────────────────────────────────────────────────
+
+
+def test_the_limits_are_the_ones_robolab_writes_itself():
+    """The module has Franka's. These are out of RoboLab at 364f1b88: the angles in
+    `policies/ai_native/direct_api/client.py`, the speeds and the start in
+    `robolab/robots/droid.py`."""
+    reach = 2.8973
+    lower = [-reach, -1.7628, -reach, -3.0718, -reach, -0.0175, -reach]
+    upper = [reach, 1.7628, reach, -0.0698, reach, 3.7525, reach]
+    start = [0.0, -1 / 5 * np.pi, 0.0, -4 / 5 * np.pi, 0.0, 3 / 5 * np.pi, 0.0]
+    assert np.array_equal(LOW, lower) and np.array_equal(HIGH, upper)
+    assert np.array_equal(K.SPEED_RAD_S, [2.175] * 4 + [2.61] * 3)
+    assert np.allclose(K.START_RAD, start, rtol=0.0, atol=1e-12)
 
 
 def test_the_tables_cannot_be_written_to_and_have_the_shapes_they_say():
