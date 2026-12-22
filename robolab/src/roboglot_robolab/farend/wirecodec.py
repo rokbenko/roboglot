@@ -127,7 +127,7 @@ class State:
         return bool(
             math.isfinite(self.t)
             and np.isfinite(self.tool).all()
-            and NO_TURN <= float(np.linalg.norm(self.tool[3:])) < math.inf
+            and math.hypot(*self.tool[3:]) >= NO_TURN
             and np.isfinite(self.q).all()
             and math.isfinite(self.gripper)
         )
