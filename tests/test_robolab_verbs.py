@@ -1446,6 +1446,23 @@ def test_a_joint_at_its_limit_is_named_where_a_move_ends_short() -> None:
     assert "limit" not in Pilot(arm).no("move_tool", z=0.05)
 
 
+def test_the_forearm_hangs_as_low_behind_a_level_hand_as_the_card_says() -> None:
+    rng, under = np.random.default_rng(5), {0: [0.0], 45: [0.0]}
+    for pitch in [0, 45] * 60:
+        x, y, z = rng.uniform((0.35, -0.4, 0.12), (0.7, 0.4, 0.4))
+        turn = verbs.rotation_of(math.degrees(math.atan2(y, x)) + rng.uniform(-90, 90), pitch, 90)
+        pose = g.base_for_point(np.array([x, y, z]), turn, g.pad_forward(0.0))
+        solved = kinematics.inverse(pose, kinematics.START_RAD)
+        if isinstance(solved, kinematics.Solved):
+            fore, wrist = kinematics.link_points(solved.q)[4:6]
+            # its skin is 6.5 cm from its middle, and near the elbow it is no longer behind the hand
+            line = [fore + share * (wrist - fore) for share in np.linspace(0, 1, 21)]
+            low = min(p[2] for p in line if math.dist(p[:2], (x, y)) < 0.45)
+            under[pitch].append(100 * (z - low + 0.065))
+    assert verbs.FOREARM_UNDER_CM - 6 < max(under[0]) <= verbs.FOREARM_UNDER_CM + 1
+    assert max(under[45]) == 0.0
+
+
 @pytest.mark.parametrize(
     ("verb", "params", "words"),
     [
@@ -2223,6 +2240,7 @@ def test_the_cards_say_the_numbers_the_tools_work_by_and_stay_short() -> None:
     assert "over 90 leans back from the way yaw faces" in text
     assert "level, at 90 the pads close from above and below" in text
     assert "still 9 cm above it; from pitch 30 on it gets to 2 cm" in text
+    assert "behind a level hand, can hang 15 cm lower than the point; from pitch 45 on it" in text
     assert "makes up for a weight in the hand, up to 3 kg, and the answer says" in text
     # it is in every prompt of every episode: a word more here has to be worth it
     assert len(text) < 5300

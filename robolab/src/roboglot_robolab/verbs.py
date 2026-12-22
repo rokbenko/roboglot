@@ -264,6 +264,11 @@ LEVEL_ABOVE_CM, LEANING_ABOVE_CM = 9, 2
 it, rolled by 90 degrees or by 180, and 19 to 23 mm at pitch 30 to 90, where the fingertips do.
 Tried on MuJoCo with Menagerie's Panda and 2F-85, whose wrist carries no camera. RoboLab's hangs
 at one side of the hand and may meet a table sooner."""
+FOREARM_UNDER_CM = 15
+"""How far under the tool point the forearm's skin can hang behind a level hand. Of 1,166 poses over
+the table, drawn at random and solved, it was at most 15 cm at pitch 0 and 12 at pitch 30, and none
+hung under the point from pitch 45 on. In flights on our own engine 7 of the 11 moves that the arm
+behind the hand stopped were stopped by a forearm that hung so."""
 TIPS_ACROSS_CM, HAND_ACROSS_CM, HAND_BEHIND_CM = 11, 15, 2
 """How wide the open hand is, the way its pads part: at the fingertips, and from so far behind the
 tool point on. Measured on MuJoCo Menagerie's meshes of the 2F-85, 109 to 115 and 148 mm. They put
@@ -2097,7 +2102,9 @@ MOVE_TOOL = (
     "pitch, yaw, roll: degrees, which way the fingers point. pitch 90 is straight down, 0 is "
     "level, 45 halfway, over 90 leans back from the way yaw faces. Level, the wrist meets a table "
     f"with the point still {LEVEL_ABOVE_CM} cm above it; from pitch 30 on it gets to "
-    f"{LEANING_ABOVE_CM} cm. yaw is where the fingers face, seen from above: 0 forward, 90 left, "
+    f"{LEANING_ABOVE_CM} cm. The forearm, 20 to 40 cm behind a level hand, can hang "
+    f"{FOREARM_UNDER_CM} cm lower than the point; from pitch 45 on it stays above. "
+    "yaw is where the fingers face, seen from above: 0 forward, 90 left, "
     "-90 right. The pads close along a level line across that, straight down too: at yaw 0 from "
     "left and right, at yaw 90 from front and back. To grip something long across its narrow "
     "side, set yaw to the way its length runs, atan2(dy, dx) of two points along it. "
