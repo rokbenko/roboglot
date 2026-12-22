@@ -73,7 +73,7 @@ smallest episode, which has no pilot and takes five steps.
 * **One step at a time** works as well: `check`, `driver`, `docker`, `robolab`, `roboglot`, `claude`
   and `smoke` are subcommands of their own, and `help` lists them.
 * **`bash setup_box.sh roboglot`** brings the checkout on the machine up to date. With
-  `--branch NAME` behind it, it brings it to another branch.
+  `--branch NAME` behind it, it brings it to another branch, or to a tag.
 * **Ubuntu's upgrades by night go off**, because a new driver or a new Docker ends every episode
   that is running. `sudo systemctl enable --now apt-daily-upgrade.timer` switches them on again.
 
@@ -110,8 +110,10 @@ This asks Claude for one word on that subscription, to see that the sign-in work
   `--engine "bash $HOME/setup_box.sh python /workspace/roboglot/bridge/robolab/run.py"`.
   Its folder has to lie under `~/robolab-run/output`, the one place that a container writes to and
   that has the same path on both sides.
-* **RoboLab's files belong to root**, because its container runs as root. To move or delete them as
-  yourself: `sudo chown -R "$USER" ~/robolab-run/output`.
+* **RoboLab's files belong to root**, because its container runs as root. What `python` starts
+  leaves its files open to every user of the machine, since the runner has to shorten one whose
+  last row a dead engine left half written. To move or delete the others as yourself:
+  `sudo chown -R "$USER" ~/robolab-run/output`.
 * **Claude Code's updates are off**, so that every episode has the same version. A session that is
   given a config folder of its own does not read that setting: whatever starts it sets
   `DISABLE_UPDATES=1`. It also leaves out `ANTHROPIC_API_KEY`, which `claude -p` would take before
@@ -196,8 +198,9 @@ listed in full at the top of the file, because all of that is told to the benchm
 **A person starts it by hand only for Gate 0**, above. Otherwise `roboglot-robolab run` starts it,
 one engine per task, and ends it.
 
-* **It says when a pilot may connect.** `--port 0`, the default, takes a free port. The file that
-  `--ready-file` names appears then, whole, with `{"port": P, "pid": N}` in it.
+* **It says when a pilot may connect**, which is when the first task's scene stands. `--port 0`,
+  the default, takes a free port. The file that `--ready-file` names appears then, whole, with
+  `{"port": P, "pid": N}` in it.
 * **It goes on where it stopped.** A run that has its row in `episode_results.jsonl`, in the folder
   of `--output-dir`, is skipped, so an engine that died is started again with the same words. It
   ends with 0 once every run has a row, and with 1 on any error.
