@@ -41,7 +41,7 @@ END_S = 5.0
 """How long it has to end by itself once its stdin is closed, before it is killed."""
 KILL_S = 5.0
 """How long the system has to take a killed one away."""
-WORDS_S = 1.0
+WORDS_S = 3.0
 """How long a world whose connection has just dropped has to be gone, for its last words to be read
 as last ones: a process that is ending closes its sockets before it is over."""
 POLL_S = 0.02
