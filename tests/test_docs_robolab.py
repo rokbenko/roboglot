@@ -256,7 +256,7 @@ def test_the_runners_examples_would_start(
 
 
 def test_the_guide_says_when_a_run_stops_by_itself() -> None:
-    """The counts and the exit code are the runner's."""
+    """The counts, the exit code, the share of a limit and the wait are the runner's."""
     from roboglot_robolab.evalrun import runner
 
     counted = ("none", "one", "two", "three", "four", "five")
@@ -266,6 +266,10 @@ def test_the_guide_says_when_a_run_stops_by_itself() -> None:
         f"{counted[runner.LOST_IN_A_ROW]} in a row over all of them, stop the run with exit "
         f"code {runner.WRONG}."
     ) in said
+    asked = runner.Options(max_sessions=1)
+    assert (asked.stop_at, asked.wait_s) == (0.9, 6 * 3600)
+    assert "once nine tenths of one of the account's limits are used" in said
+    assert "waits for the reset either way, up to six hours," in said
 
 
 def test_the_guide_quotes_the_arms_row_as_list_adapters_prints_it() -> None:
