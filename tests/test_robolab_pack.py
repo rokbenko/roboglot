@@ -902,3 +902,46 @@ def test_answers_that_are_read_from_other_code_than_flew_are_not_for_the_form(
         "the code it is packed with is not the code that flew, and the answers on the harness are "
         f"read from it: pack it from a checkout of {ROBOGLOT}",
     ]
+
+
+# ── the groups of the protocol ────────────────────────────────────────────────────────────────
+
+
+def test_the_whole_benchmark_is_told_by_the_protocols_groups(scored: SimpleNamespace) -> None:
+    numbers, notes = scored.told["numbers"], scored.told["answers"]["notes"]
+    assert numbers["successes"] == 540
+    groups = (
+        ("Practice, 1 to 40", 40, 0),
+        ("Check, 41 to 64", 24, 40),
+        ("Rest, 65 to 120", 56, 64),
+    )
+    assert list(numbers["groups"]) == [name for name, _count, _skip in groups]
+    for name, count, skip in groups:
+        members = draw(TASKS, 20261222, count, skip)
+        won, of = sum(TASKS.index(task) % 10 for task in members), 10 * count
+        assert numbers["groups"][name] == {
+            "tasks": count,
+            "names_sha256": pack.names_hash(members),
+            "episodes": of,
+            "successes": won,
+            "success_rate": won / of,
+            "wilson_95": wilson(won, of),
+        }
+        low, high = wilson(won, of)
+        assert (
+            f"{name}: {won} of {of} episodes, {won / of:.1%} (Wilson 95% interval {low:.1%} to "
+            f"{high:.1%})"
+        ) in notes
+        assert f"| {name} | {count} | {won} of {of}, {won / of:.1%} |" in scored.form
+    assert "Success. 540 of 1200 episodes, 45.0% (Wilson 95% interval 42.2% to 47.8%)." in notes
+    # ten runs of one task say less than ten tasks do
+    assert "The runs of one task are none, so they are narrower than they should be." in notes
+
+
+def test_other_groups_go_by_their_numbers_alone() -> None:
+    benchmark: Any = SimpleNamespace(tasks=TASKS)
+    practice: Any = SimpleNamespace(tasks=TASKS[:3])
+    assert list(pack.grouped(benchmark, None)) == list(pack.grouped(benchmark, pack.GROUPS))
+    assert list(pack.grouped(benchmark, "7:60,60")) == ["1 to 60", "61 to 120"]
+    assert pack.grouped(practice, None) == {}
+    assert list(pack.grouped(practice, "7:2,1")) == ["1 to 2", "3 to 3"]
