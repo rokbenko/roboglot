@@ -441,6 +441,7 @@ async def test_connecting_is_a_hello_and_one_reading_and_moves_nothing() -> None
             "closed": False,
             "gripper": 0.0,
             "q": START_Q.tolist(),
+            "q_sent": None,
             "time_limit_s": 60.0,
             "seconds_left": 60.0,
             "step_s": STEP_S,
