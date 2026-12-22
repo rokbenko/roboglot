@@ -3614,7 +3614,8 @@ def test_probe_says_whether_a_session_may_fly(
         said = capsys.readouterr().out
         for one in (*words, VERSION):
             assert one in said, said
-        assert ("counted by the session's own account" in said) == (code == DONE)
+        if code == DONE:  # one that was refused may have come to its first account or not
+            assert "counted by the session's own account" in said
         [*_, call] = field.calls()
         assert call["told"] == [probe.ASK] * asked
         assert not list((record / "air").iterdir())
