@@ -6,9 +6,9 @@
 Run it with the Python that runs RoboLab. It starts Isaac Sim, registers the tasks as RoboLab's own
 runners do, opens the far end, and hands over to RoboLab's `run_evaluation`, which makes the
 environments, plays the episodes, judges them and writes every record. `F` appears, whole, once a
-pilot may connect: `{"port": P, "pid": N}`. A run that has its row in `D/episode_results.jsonl` is
-skipped, so an engine that died is started again with the same words. It ends with 0 once every run
-has a row, and with 1 on any error.
+pilot may connect, which is when the first task's scene stands: `{"port": P, "pid": N}`. A run that
+has its row in `D/episode_results.jsonl` is skipped, so an engine that died is started again with
+the same words. It ends with 0 once every run has a row, and with 1 on any error.
 
 `--dry-run-config` prints what it would run as JSON, RoboLab's commit included, and starts nothing.
 `--list-tasks` prints the names of the benchmark's 120 tasks, one a line, as RoboLab's checkout has
@@ -427,19 +427,24 @@ def _evaluate(args: argparse.Namespace, launch: argparse.Namespace) -> None:
         port=args.port,
         log=args.farend_log,
     )
-    far.start()
+    told = False
+
+    def client(_: argparse.Namespace) -> Any:
+        """RoboLab asks for one as soon as it has made a task's environment, and at the first of
+        them the port is told. To make one Isaac Sim loads a scene and compiles its shaders, which
+        takes minutes the first time, and it may hold Python's lock all the while. Whoever asked
+        the far end something then would have no answer, and take this engine for one that hangs."""
+        nonlocal told
+        if not told:
+            told = True
+            if args.ready_file:
+                bridge.write_ready(args.ready_file, far.port)
+            bridge.say("listening", port=far.port, pid=os.getpid())
+        return bridge.RoboglotClient(far, rig, action_space=args.action_space)
+
+    far.start()  # before anything slow, so that a port somebody else has is known at once
     try:
-        if args.ready_file:
-            bridge.write_ready(args.ready_file, far.port)
-        bridge.say("listening", port=far.port, pid=os.getpid())
-        run_evaluation(
-            launch,
-            policy=POLICY,
-            client_factory=lambda _: bridge.RoboglotClient(
-                far, rig, action_space=args.action_space
-            ),
-            episode_runner=fly,
-        )
+        run_evaluation(launch, policy=POLICY, client_factory=client, episode_runner=fly)
     finally:
         far.close()
 
