@@ -1742,7 +1742,7 @@ def test_what_a_session_that_ends_so_means_for_its_episode(
 
 
 def told_on(left: float) -> str:
-    """The one sentence there is, with so many seconds left."""
+    """The one message there is, with so many seconds left."""
     return (
         f"The episode is still running, {left:.1f} s are left. Look and go on until a tool says "
         "that it is over."
@@ -1750,8 +1750,8 @@ def told_on(left: float) -> str:
 
 
 def test_a_pilot_that_stops_while_its_episode_runs_is_sent_on(sims: Callable[..., Sim]) -> None:
-    """In the same session and the same process, by the same sentence each time, and what it came
-    to is one account. The simulator plays 15 steps a second."""
+    """In the same session and the same process, by the same message each time, and what it came to
+    is one account. The simulator plays 15 steps a second."""
     acts = ["act"] * 15
     sim = sims(
         episodes=1, steps=60, plans=[[None, *acts, "stop", "think", *acts, "stop", "act", "win"]]

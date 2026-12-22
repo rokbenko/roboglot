@@ -40,11 +40,11 @@ with its turn all the same, and one with `"opens_once": true` prints no opening 
 **Where the shapes come from.** `init`, `thinking_tokens`, `assistant`, `rate_limit_event`, the last
 `result`, and the `user` event that carries a tool's answer with its pictures are two real sessions'
 of Claude Code 2.1.353 and 2.1.354, of 21 and 22 December 2026, key for key where a runner reads
-them. The shape of a message on standard input, a `result` for each turn, and that its `modelUsage`
-runs on over turns and processes are documented (agent-sdk/typescript and agent-sdk/cost-tracking).
-GUESSED from the documentation and the SDK's published types, and never seen: `system/api_retry`,
-the `result` of a session that failed, an opening event for each turn, and the exit code once
-standard input has closed.
+them. A probe of 2.1.354 on the second day took two turns in one process: each opened with an event
+of its own and ended with a `result`, the second of which held the first turn too, and the exit code
+was 0 once standard input had closed. That `modelUsage` runs on over processes as well is documented
+(agent-sdk/cost-tracking) and not seen. GUESSED from the documentation and the SDK's published
+types, and never seen: `system/api_retry`, and the `result` of a session that failed.
 
 **`robot`** is a quick robot server with the nine tools' names, on the real far end's wire. The real
 one takes seconds to start. **`engine`** is a quick engine behind the real far end: an episode
