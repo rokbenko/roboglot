@@ -21,7 +21,7 @@ pytest.importorskip("roboglot_robolab")
 
 import roboglot_robolab
 from roboglot_robolab import verbs
-from roboglot_robolab.evalrun import engine, far, pack, pilot
+from roboglot_robolab.evalrun import engine, far, pack
 from roboglot_robolab.evalrun.experiment import Experiment, Refusal, draw, text_hash
 from roboglot_robolab.evalrun.figures import wilson
 from roboglot_robolab.evalrun.ledger import HOW
@@ -546,15 +546,17 @@ def test_how_the_llm_was_paid_for_and_named_is_told_as_it_was(tmp_path: Path) ->
         (
             "joint",
             "Joint positions",
-            "our own inverse kinematics turns it into joint positions, and RoboLab's stock joint "
-            "position control follows those",
+            "RoboLab's stock joint position control follows those. So that the arm itself keeps to "
+            "the line, each joint is commanded ahead of it by what RoboLab's own drives, with "
+            "their damping, make it trail: by its speed there times 0.17 s, and never past its "
+            "limits.",
             "AbsIK",
         ),
         (
             "abs_ik",
             "End-effector pose",
-            "RoboLab's stock differential inverse kinematics follows it",
-            "our own inverse kinematics turns it",
+            "RoboLab's stock differential inverse kinematics follows it.",
+            "each joint is commanded ahead",
         ),
     ],
 )
@@ -591,13 +593,11 @@ def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> 
     ):
         assert words in said
     said = scored.told["answers"]["lm_action_gen_name"]
-    # a default that is no number depends on something, and the form has to say on what
-    default = verbs.MoveToolParams.model_fields["speed"].default
-    assert ("with something in the hand" in said) == (default is None)
     for words in (
-        "a speed, which is 0.5 m/s",
+        "a speed, which is 0.5 m/s, or 0.3 with something in the hand, where it gives none, and",
         "with how far short it stopped, and the arm holds there",
-        'Of a path of several moves its tool says: "It ends at the first waypoint not reached',
+        'Of a path of several moves its tool says: "It ends at the first waypoint not reached, '
+        'and at one where what the hand held is gone, and says which."',
         "until the fingers have stopped, 2 s at most",
     ):
         assert words in said
@@ -775,10 +775,14 @@ def test_what_a_reader_has_to_be_told_is_told_of_the_scored_run(scored: SimpleNa
     )
     # what happened to no episode is said as well
     assert told_of(told, "How the episodes ended.").endswith(
-        "In 1200 of 1200 episodes it did so while the session still ran. Whichever ended first, an "
-        "episode counts as RoboLab's row says."
+        "In 1200 of 1200 episodes it did so before the session had ended. Whichever ended first, "
+        "an episode counts as RoboLab's row says."
     )
-    assert "90 minutes" in told_of(told, "Time.") and "0 of 1200 sessions" in told_of(told, "Time.")
+    assert told_of(told, "Time.") == (
+        "Time. In one episode the robot stands and waits for its pilot for 90 minutes at most, all "
+        "together. What the simulator takes to play a move is not counted, and neither is a wait "
+        "for a limit or an outage. 0 of 1200 sessions used them up."
+    )
     assert "every row is of the run that the LLM flew" in told_of(told, "Second starts.")
     assert told_of(told, "Verdicts.") == "Verdicts. Every row has one."
     assert told_of(told, "Sessions that could not act.").endswith("There was none.")
@@ -814,13 +818,17 @@ def test_what_went_wrong_is_told_in_sentences(tmp_path: Path) -> None:
         task,
         6,
         grounded=["the robot's server did not come up"],
-        waits=[("rate_limit: over", 60.0), ("rate_limit: over again", 60.0)],
+        waits=[
+            ("rate_limit: over", 60.0),
+            ("it ended with exit code 1 and no result: no memory", 30.0),
+            ("rate_limit: over again", 60.0),
+        ],
         limit_waits=[[1.0, 2.0]],
         by_llm={LLM: {}, f"{LLM}-20261001": {}, "claude-haiku-4-5-20251001": {}},
     )
     told = pack.pack(flown.land(), tmp_path / "out", {})
     said = told_of(told, "How the episodes ended.")
-    assert "In 4 of 7 episodes it did so while the session still ran. " in said
+    assert "In 4 of 7 episodes it did so before the session had ended. " in said
     for how in ("pilot_done", "out_of_time", "engine_died"):
         assert f" Once {HOW[how]}." in said
     assert told_of(told, "Time.").endswith(" 1 of 7 sessions used them up.")
@@ -837,9 +845,11 @@ def test_what_went_wrong_is_told_in_sentences(tmp_path: Path) -> None:
     ) in told_of(told, "Sessions that could not act.")
     said = told_of(told, "Broken sessions.")
     assert (
-        "in 1 of 7 sessions. The reasons: 2 times rate_limit. Claude Code waited for a usage limit "
-        "by itself in 1 of 7 sessions, and nothing is said to the LLM then."
+        "in 1 of 7 sessions. The reasons: 2 times rate_limit; once it ended with exit code 1 and "
+        "no result. Claude Code waited for a usage limit by itself in 1 of 7 sessions, and nothing "
+        "is said to the LLM then."
     ) in said
+    assert "a lost connection or a crash of Claude Code, went on with its own history" in said
     assert told_of(told, "Other LLMs.").endswith(": claude-haiku-4-5-20251001 in 1 session.")
     # what no other question of the form has room for is in the notes that are sent
     for lead in ("How the episodes ended.", "Second starts.", "Verdicts.", "Other LLMs."):
@@ -898,6 +908,10 @@ def test_the_practice_that_is_told_is_the_protocols(scored: SimpleNamespace) -> 
         "the tools' defaults. Only what holds for any object was taken from there",
     ):
         assert words in said and words in pack.READ
+    # and what the harness does since then has its row in the page's log
+    log = [row for row in page.splitlines() if "| Read in others' episodes" in row]
+    assert any("LLM ends its turn while the episode still runs" in row for row in log)
+    assert "The message for a pilot that ends its turn too early is one of" in pack.READ
     notes, disclosed = scored.told["answers"]["notes"], scored.told["disclosures"]
     for one in (pack.PRACTICE, pack.READ):
         assert one in notes and one in disclosed
@@ -1072,9 +1086,8 @@ def test_the_scored_run_is_called_nothing_else(scored: SimpleNamespace) -> None:
 
 
 def test_what_the_runner_says_to_a_pilot_that_stops_too_early_is_told_word_for_word(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(pilot, "SENT_IN_A_ROW", 3, raising=False)
     words = "It still runs, N s are left. Go on."
     flown = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=4, session={"send_on": words})
     flown.fly(TASKS[0], 0, sent_on=2)
@@ -1084,15 +1097,22 @@ def test_what_the_runner_says_to_a_pilot_that_stops_too_early_is_told_word_for_w
     said = told["answers"]["lm_harness_name"]
     assert 'It is the same for every task and every episode: "It still runs, N s are left.' in said
     assert said.endswith(
-        "The simulated seconds left are the only thing in it that changes. After three times in a "
-        "row without a move the session ends."
+        "The simulated seconds left are the only thing in it that changes. It is sent at most "
+        "three times in a row without a move or a wait in between, and then the session ends."
     )
     said = told_of(told, "Turns that ended too early.")
     assert words in said
-    assert said.endswith(
-        "That happened 3 times, in 2 of 3 sessions. 1 session had no count of this."
-    )
+    assert said.endswith("It was sent 3 times, in 2 of 3 sessions. 1 session had no count of this.")
     assert said in told["answers"]["notes"]
+
+
+def test_a_run_in_which_no_pilot_stopped_too_early_says_so(tmp_path: Path) -> None:
+    flown = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=2, session={"send_on": "Go on."})
+    for run in range(2):
+        flown.fly(TASKS[0], run, sent_on=0)
+    told = pack.pack(flown.land(), tmp_path / "out", {})
+    said = told_of(told, "Turns that ended too early.")
+    assert said.endswith("It was sent in none of 2 sessions.")
 
 
 @pytest.mark.parametrize("session", [{}, {"send_on": ""}])
@@ -1103,32 +1123,3 @@ def test_a_pilot_that_is_told_nothing_is_not_said_to_be(
     told = pack.pack(experiment, tmp_path / "out", {})
     assert told["answers"]["lm_harness_name"].endswith("over MCP.")
     assert not any(said.startswith("Turns that ended too early.") for said in told["disclosures"])
-
-
-@pytest.mark.parametrize(
-    ("space", "text", "told"),
-    [
-        ("joint", 'params["speeds"] = rows', True),
-        ("joint", 'params["joints"] = rows', False),
-        ("abs_ik", 'params["speeds"] = rows', False),
-    ],
-)
-def test_a_joint_that_is_sent_ahead_of_the_line_is_told_where_the_verbs_have_it_so(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, space: str, text: str, told: bool
-) -> None:
-    """`text` stands in for the verbs' own. The transport leads a joint by the speed they send."""
-    monkeypatch.setattr(pack, "inspect", SimpleNamespace(getsource=lambda _module: text))
-    said = answers_of(tmp_path, action_space=space)["lm_action_gen_name"]
-    words = (
-        "each joint is commanded ahead of it by what RoboLab's own drives, with their damping, "
-        "make it trail: by its speed there times 0.17 s, and never past its limits."
-    )
-    assert (words in said) == told
-
-
-def test_how_fast_a_move_goes_that_was_given_no_speed(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delattr(verbs, "HOLDING_M_S", raising=False)
-    assert pack._how_it_moves(True).count("a speed, which is 0.5 m/s where it gives none,") == 1
-    monkeypatch.setattr(verbs, "HOLDING_M_S", 0.3, raising=False)
-    words = "a speed, which is 0.5 m/s, or 0.3 with something in the hand, where it gives none, and"
-    assert words in pack._how_it_moves(True)

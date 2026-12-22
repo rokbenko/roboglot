@@ -149,7 +149,9 @@ class Engine:
             world.step(target)
             if self.faults.die_at is not None and world.steps >= self.faults.die_at:
                 os._exit(DIED)
-            rows.append(self._read(world).row())
+            state = self._read(world)
+            self.far.stepped(state)
+            rows.append(state.row())
             if lasts:
                 due = began + lasts * i / len(targets)
                 self.stopping.wait(max(0.0, due - time.monotonic()))
@@ -164,6 +166,7 @@ class Engine:
             last = np.append(still, 0.0)
         while not world.over and not self.stopping.is_set():
             world.step(last)
+            self.far.stepped(self._read(world))
 
     def _read(self, world: World) -> State:
         state = world.state()

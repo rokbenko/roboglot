@@ -34,8 +34,8 @@ A verb plays its move as several `act`s that follow each other at once. They are
 so what lies between them is no decision (`SAME_MOVE_S`).
 
 A pilot that stops and is sent on (`pilot.SEND_ON`) has not moved, and the robot waits on. So its
-last words, the runner's sentence and what the LLM makes of it are in one decision, the one whose
-move comes next, and the sentence begins no decision of its own.
+last words, the runner's message and what the LLM makes of it are in one decision, the one whose
+move comes next, and the message begins no decision of its own.
 
 An episode's value is the mean over its decisions, as RoboLab's own row averages the calls of its
 policy (`policy_inference_avg_ms`). P50 and P90 are then taken over the episodes.
@@ -184,7 +184,8 @@ def notes(said: Mapping[str, Any]) -> str:
         "connected; replan delay counts all but the first. An episode's value is the mean over "
         f"its decisions. {many(said['decisions'], 'decision')} in "
         f"{many(said['latency']['episodes'], 'episode')}. {said['left_out']} more are left out "
-        "because a usage limit, an outage or a lost connection fell in them, and "
+        "because a usage limit, an outage, a lost connection or a crash of Claude Code fell in "
+        "them, and "
         f"{many(said['episodes_without'], 'episode')} had none to measure."
     )
 
@@ -194,8 +195,8 @@ def table(said: Mapping[str, Any]) -> list[str]:
     return [
         f"inference time  {answer(first)}  ({many(first['episodes'], 'episode')})",
         f"replan delay    {answer(later)}  ({many(later['episodes'], 'episode')})",
-        f"decisions       {said['decisions']}, and {said['left_out']} left out for a limit or an "
-        "outage in them",
+        f"decisions       {said['decisions']}, and {said['left_out']} left out for a limit, an "
+        "outage or a crash in them",
         f"without any     {many(said['episodes_without'], 'episode')}",
         "",
         "timing_notes    " + notes(said),

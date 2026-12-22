@@ -12,7 +12,8 @@
 #     smoke       RoboLab's own smallest episode, then a list of what is ready
 #   bash setup_box.sh token        the owner of the Claude subscription saves its token, unseen
 #   bash setup_box.sh measure N    N simulator processes at once: card memory, RAM and speed.
-#                                  Also --steps M, --colour-only and --stock-rate-limit.
+#                                  Also --steps M, --views wrist,left,right, --colour-only and
+#                                  --stock-rate-limit.
 #   bash setup_box.sh python F     a Python file in RoboLab's container, which ends with whoever
 #                                  started it. The benchmark's runner starts its simulators so.
 #
@@ -399,9 +400,13 @@ import traceback
 import cv2  # noqa: F401  RoboLab's scripts import it before Isaac Lab and say to leave it there
 from isaaclab.app import AppLauncher
 
+# The same words and RoboLab's same presets as in run.py, and the same default.
+VIEWS = {"wrist,left": "WRIST_LEFT", "wrist,left,right": "WRIST_LEFT_RIGHT"}
+
 parser = argparse.ArgumentParser()
 parser.add_argument("--slot", type=int, required=True)
 parser.add_argument("--steps", type=int, default=300)
+parser.add_argument("--views", choices=tuple(VIEWS), default="wrist,left")
 parser.add_argument("--colour-only", action="store_true")
 parser.add_argument("--stock-rate-limit", action="store_true")
 AppLauncher.add_app_launcher_args(parser)
@@ -419,12 +424,12 @@ def measure():
     from robolab.constants import TASK_DIR, set_output_dir
     from robolab.core.environments.factory import get_envs
     from robolab.core.environments.runtime import create_env
+    from robolab.registrations.droid import camera_presets
     from robolab.registrations.droid.auto_env_registrations_jointpos import auto_register_droid_envs
-    from robolab.registrations.droid.camera_presets import WRIST_LEFT
     from robolab.robots import droid
     from robolab.variations.camera import with_depth
 
-    cameras = list(WRIST_LEFT)
+    cameras = list(getattr(camera_presets, VIEWS[args.views]))
     if not args.colour_only:
         # with_depth() does not reach the wrist camera, which belongs to the robot's own config.
         droid._WRIST_CAM.data_types = ["rgb", "depth"]

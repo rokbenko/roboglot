@@ -14,10 +14,10 @@ session that a limit, an outage, a lost connection or a crash of Claude Code's o
 ended: it is resumed where it was, in the same episode.
 
 **A pilot that stops while its episode runs on is sent on.** Its turn has ended by itself, and
-RoboLab ends an episode the moment it counts, so it stopped too early. The same session is told the
-one sentence there is for it (`pilot.SEND_ON`) and goes on, with its robot's server and its seat as
-they were. It is not told so after a refusal, a limit, a lost connection or an error, nor once it
-has been told three times in a row and the robot has not moved since: then its word stands.
+RoboLab ends an episode the moment it counts, so it stopped too early. The same session is told so
+in one fixed message (`pilot.SEND_ON`) and goes on, with its robot's server and its seat as they
+were. It is not told so after a refusal, a limit, a lost connection or an error, nor once it has
+been told three times in a row and the robot has not moved since: then its word stands.
 
 **An episode whose engine died** (or whose machine did) has no row, and no hand writes one. RoboLab
 begins such a run again when it is started again, as it does for anyone. This runner then says `end`
@@ -142,12 +142,13 @@ class Options:
     """How long a session may say nothing at all. While the LLM thinks and while a tool runs,
     Claude Code says so every few seconds."""
     still_s: float = 1800.0
-    """How long an engine may answer nothing at all while its process runs, and how long at least it
-    may show no change while it is not waiting for the pilot. After an `end` it plays what is left
-    of the task's time and need not say how far it is, so a task with a long limit gets longer
+    """How long an engine may answer nothing at all while its process runs, and how long it may show
+    no change while it is not waiting for the pilot. After an `end` it plays what is left of the
+    task's time. One that tells of none of those steps gets the time they may take it
     (`keeper.HOLD`)."""
     backoff_s: tuple[float, ...] = (30.0, 60.0, 120.0, 240.0, 480.0, 600.0)
-    """How long to wait after each outage in a row that names no end."""
+    """How long to wait after each outage in a row that names no end, and before another session is
+    started where one could not act."""
     poll_s: float = 0.25
     keep_pictures: bool = False
     air: Path | None = None
@@ -359,7 +360,8 @@ class Runner:
                 f"({in_words(faults)}). Each counts as its row says"
             )
         if left:
-            self.say("start the same command again to go on from here")
+            first = "put that right, and then " if self.code == WRONG else ""
+            self.say(f"{first}start the same command again to go on from here")
         return self.code
 
     def interrupted(self) -> None:
@@ -827,6 +829,7 @@ class Slot:
                         code=WRONG,
                     )
                     raise _Enough
+                self._pause(engine, attempt)
             # The simulator moves only as it is asked to, so an episode that came to its own end
             # was played, also where that was over before anyone looked.
             ends["played"] = flying.steps or int(landed.how == "episode_over")
@@ -838,6 +841,16 @@ class Slot:
             return landed, outcome
         finally:
             record.close()
+
+    def _pause(self, engine: Engine, tried: int) -> None:
+        """Between two sessions that could not act: what kept the first from it may pass, as where a
+        computer is short of memory. Nothing is in the air, so an engine that dies now costs none
+        of its episodes."""
+        waits = self.runner.options.backoff_s
+        until = time.monotonic() + waits[min(tried, len(waits)) - 1]
+        while time.monotonic() < until and not self.runner.level:
+            engine.check()
+            time.sleep(self.runner.options.poll_s)
 
     def _land(self, engine: Engine, line: Line, key: Key, episode: int) -> None:
         """Waits for the episode's row and writes the verdict down."""
@@ -931,6 +944,8 @@ class _Still:
         self._limit_s = limit_s
         self._seen: tuple[Any, ...] = ()
         self._since = self._heard = time.monotonic()
+        self._held: int | None = None
+        """How many steps there were at the first look after the pilot's `end`."""
 
     def look(self, status: Status | None) -> None:
         now = time.monotonic()
@@ -943,7 +958,11 @@ class _Still:
             return
         self._heard = now
         seen = (status.phase, status.episode, status.steps, status.t, status.ended_by_pilot)
-        limit_s = max(self._limit_s, HOLD * status.time_limit_s)
+        limit_s = self._limit_s
+        if status.ended_by_pilot:
+            self._held = status.steps if self._held is None else self._held
+            if status.steps == self._held:  # it may be one that does not tell of what it holds
+                limit_s = max(limit_s, HOLD * status.time_limit_s)
         if status.waiting or seen != self._seen:
             self._seen, self._since = seen, now
         elif now - self._since > limit_s:
@@ -986,7 +1005,7 @@ class _Flying:
         self._calls = 0
         """How many tools the pilot had called when its session broke off the last time."""
         self.resumed = False
-        self._sentence = str(slot.runner.experiment.frozen["session"].get("send_on") or "")
+        self._message = str(slot.runner.experiment.frozen["session"].get("send_on") or "")
         """What it is told where it stops too early, or nothing where the experiment has it end."""
         self._sent = self._sent_at = 0
         """How often in a row it was told so with no step in between, and the steps there were."""
@@ -1129,7 +1148,7 @@ class _Flying:
     def _goes_on(self, ending: Ending) -> bool:
         """Whether a pilot whose turn ended so is sent on."""
         return (
-            bool(self._sentence)
+            bool(self._message)
             and ending.kind == "done"
             and not self.over
             and self.runner.level < LAND
@@ -1137,11 +1156,11 @@ class _Flying:
         )
 
     def _told_on(self) -> str:
-        """The sentence as it is now, counted and written down."""
+        """The message as it is now, counted and written down."""
         self._sent = 1 if self.steps > self._sent_at else self._sent + 1
         self._sent_at = self.steps
         left = f"{max(0.0, self.status.time_limit_s - self.status.t):.1f} s"
-        words = self._sentence.replace("N s", left, 1)
+        words = self._message.replace("N s", left, 1)
         self.record.send_on(self.session.id, words)
         self.say(f"{self.key[0]} run {self.key[1]}: it stopped with {left} left, and is sent on")
         return words

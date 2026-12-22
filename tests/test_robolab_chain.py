@@ -246,3 +246,40 @@ async def test_gate_0_finds_the_small_world_to_be_what_it_says_it_is() -> None:
     for one in ("the chain, position", "arrival after a second, worst", "closed fingertips reach"):
         assert one in names, names
     assert said[0] == "the first look" and said[-1] == "the touch"
+
+
+@pytest.mark.parametrize("sticks", [False, True], ids=["as it is", "with fingers that stick"])
+async def test_gate_0_tells_a_thing_that_is_held_from_a_close_that_only_looked_it(
+    monkeypatch: pytest.MonkeyPatch, sticks: bool
+) -> None:
+    """The small world's fingers stop at what they meet and hold it. Fingers that stick are made of
+    them by their reading: it stays where they stopped until the arm moves, and says then that they
+    have shut."""
+    command = [sys.executable, "-P", "-u", *WORLD, "--time-limit", "120"]
+    robot = RoboLabAdapter(RoboLabTransport(name="mock", world=FakeWorld(command)))
+    go = gate0.Arm.go
+    lowest = {True: np.inf, False: np.inf}
+
+    async def goes(self: gate0.Arm, target: Any, *, closed: bool, steps: int) -> np.ndarray:
+        lowest[closed] = min(lowest[closed], target[2])
+        rows = (await go(self, target, closed=closed, steps=steps)).copy()
+        if sticks and closed:
+            rows[:, 16] = 1.0
+        return rows
+
+    monkeypatch.setattr(gate0.Arm, "go", goes)
+    said: list[str] = []
+    await robot.connect()
+    try:
+        report = await gate0.grips(robot, closes=1 if sticks else 2, say=said.append)
+    finally:
+        await robot.close()
+    done = report.raw["grips"]
+    assert [one["word"] for one in done] == (["shut"] if sticks else ["held", "held"])
+    assert all(one["bare"] is True for one in done), "by the picture it went along each time"
+    assert [one["lift_m_s"] for one in done] == [0.1, 0.3][: len(done)]
+    wrong = [check.name for check in report.checks if check.ok is False]
+    assert bool(wrong) is sticks, "\n".join(report.lines())
+    # what is held is put down where it stood, and shut fingers never go down there
+    assert lowest[True] - lowest[False] == pytest.approx(gate0.LIFT_M if sticks else 0.0)
+    assert len(said) == len(done)

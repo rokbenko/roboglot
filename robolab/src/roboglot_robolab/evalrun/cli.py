@@ -713,7 +713,7 @@ def _session_flags(asked: argparse._ActionsContainer) -> None:
         "--no-send-on",
         action="store_true",
         help="let a pilot that stops while its episode runs end there. By default it is told that "
-        "the episode runs on, up to three times in a row without a move in between",
+        "the episode runs on, up to three times in a row without a move or a wait in between",
     )
 
 
@@ -848,7 +848,8 @@ def _free_flags(run: argparse.ArgumentParser) -> None:
         nargs="+",
         default=list(clocks.backoff_s),
         metavar="S",
-        help="how long to wait after each outage in a row that names no end",
+        help="how long to wait after each outage in a row that names no end, and before another "
+        "session is started where one could not act",
     )
 
 

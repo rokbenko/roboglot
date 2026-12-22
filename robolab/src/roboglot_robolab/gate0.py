@@ -7,6 +7,10 @@ wrong:
 
     python -m roboglot_robolab.gate0 --address 127.0.0.1:8795 --out gate0
 
+With `--closes 8` it does something else instead, in an episode of its own that has 2 minutes: it
+closes the hand on things that stand there, with the arm at rest, and sees whether the reading that
+looked finished still stands once the arm has moved.
+
 It is a calibration and no pilot. Its motions are its own, drawn from a seed inside a box above the
 table, it never reads the instruction, and it runs on a randomized layout, never in an episode that
 counts. Nothing the pilot is given knows of it.
@@ -33,6 +37,13 @@ import numpy as np
 from roboglot.transport.base import Intent
 from roboglot_robolab.farend import geometry as geo
 from roboglot_robolab.farend.wirecodec import Camera, State
+from roboglot_robolab.verbs import (
+    GRIP_BEGIN_S,
+    GRIP_STILL,
+    GRIP_STILL_STEPS,
+    NOTHING_MM,
+    SLIPPED_MM,
+)
 
 SPEED_M_S = 0.4
 TURN_RAD_S = math.radians(90)
@@ -53,8 +64,25 @@ TOUCH_GAP_M = 0.010
 """The table has been touched once the arm is this far short of where it was sent, which is more
 than twice its lag at the speed of the touch."""
 SEGMENT_STEPS = 15
+LAG_READS_S = 0.15
+"""What drives that trail by `kinematics.LAG_S`, 0.2 s, read as here. It is less, since a reading is
+of the end of the step its row was sent for. A lag of 0.15 s reads as 0.11, and 0.25 as 0.19."""
 CLOSED_REACH_M = 0.1628
 """From `base_link` to the closed fingertips, by Robotiq's drawing of the 2F-85."""
+WIDE_M, HIGH_M = (0.012, 0.062), (0.035, 0.20)
+"""How wide and how high a thing may be to be closed on here: with room left between the open pads,
+and reaching up between them where the fingertips are still clear of the table."""
+ABOVE_M, DEEP_M = 0.030, 0.030
+"""The pads' midpoint goes no lower than this over the table, and this far below a thing's top."""
+ROOM_M = (0.085, 0.030)
+"""Nothing else may stand so near a thing's middle: the way the pads part, and across it."""
+REST_S, HOLD_S = 2.0, 0.5
+"""How long the pads close with the arm at rest, and how long it is held after each motion."""
+LIFT_M, LIFTS_M_S = 0.02, (0.1, 0.3)
+"""How far up the first motion after a close goes, and how fast, in turn. A control step at 0.3 m/s
+is 2 cm long, so one centimetre would not be 0.3."""
+CARRY_M, CARRIES_M_S = 0.20, (0.3, 0.5, 0.5)
+"""How far the hand is carried to the side then, and how fast: there, back, and there again."""
 
 
 @dataclass
@@ -220,6 +248,66 @@ def flat_spot(points: np.ndarray, table: float) -> np.ndarray | None:
     return None if best is None else best[1]
 
 
+@dataclass
+class Thing:
+    """Something that stands by itself on the table, as a picture from above shows it."""
+
+    at: np.ndarray
+    """The middle of its top, in the robot's frame."""
+    wide: float
+    """Across the side the pads would close on."""
+    yaw: float
+    """How far the hand turns about the vertical, from pointing straight down, to close on that."""
+    room: float
+    """To whatever else stands nearest."""
+
+
+def things(points: np.ndarray, table: float, cell: float = 0.004) -> list[Thing]:
+    """What the pads could close on in reach of the arm, the one with the most room first."""
+    corner = np.array([0.30, -0.35])
+    high = points[:, 2] - table
+    here = points[
+        (high > 0.012)
+        & (high < HIGH_M[1] + 0.05)
+        & (points[:, 0] > corner[0])
+        & (points[:, 0] < 0.72)
+        & (np.abs(points[:, 1]) < -corner[1])
+    ]
+    cells, at = np.unique(
+        np.floor((here[:, :2] - corner) / cell).astype(int), axis=0, return_inverse=True
+    )
+    tops = np.full(len(cells), -np.inf)
+    np.maximum.at(tops, at.ravel(), here[:, 2])
+    middles = (cells + 0.5) * cell + corner
+    left = {(int(x), int(y)): i for i, (x, y) in enumerate(cells)}
+    found = []
+    while left:
+        spot, first = left.popitem()
+        queue, group = [spot], [first]
+        for x, y in queue:  # which grows as it is gone through
+            for near in ((x + i, y + j) for i in (-1, 0, 1) for j in (-1, 0, 1)):
+                if near in left:
+                    queue.append(near)
+                    group.append(left.pop(near))
+        spots, others = middles[group], np.delete(middles, group, axis=0)
+        top = float(np.percentile(tops[group], 90))
+        best: tuple[float, int, np.ndarray] | None = None
+        for turn in range(-90, 90, 5):
+            across = np.array([-math.sin(math.radians(turn)), math.cos(math.radians(turn))])
+            axes = np.stack((across, [across[1], -across[0]]))
+            reach = spots @ axes.T
+            wide = float(np.ptp(reach[:, 0])) + cell
+            middle = (reach.max(axis=0) + reach.min(axis=0)) / 2 @ axes
+            free = (np.abs((others - middle) @ axes.T) >= ROOM_M).any(axis=1).all()
+            if free and WIDE_M[0] <= wide <= WIDE_M[1] and (best is None or wide < best[0]):
+                best = wide, turn, middle
+        if best is not None and HIGH_M[0] <= top - table <= HIGH_M[1]:
+            wide, turn, middle = best
+            room = float(np.min(np.linalg.norm(others - middle, axis=1))) if len(others) else 1.0
+            found.append(Thing(np.append(middle, top), wide, math.radians(turn), room))
+    return sorted(found, key=lambda thing: -thing.room)
+
+
 # ── what the rows say about the drives ───────────────────────────────────────────────────────
 
 
@@ -247,6 +335,51 @@ def settled_after(errors: np.ndarray, within: float, step_s: float) -> float:
     if outside[-1] == len(errors) - 1:
         return math.nan
     return float((outside[-1] + 1) * step_s)
+
+
+@dataclass
+class Grip:
+    """One close and what became of it, by the closure's own reading. Gaps are in millimetres."""
+
+    finished_s: float
+    """When the pilot's own tool would have said that the close is finished."""
+    finished_mm: float
+    rest_mm: float
+    """After `REST_S`, the arm still at rest."""
+    moved_mm: list[float]
+    """At the end of each motion after that."""
+    word: str
+    """`held`; `went on` or `shut` where the fingers closed further once the close had looked
+    finished, the second down to nothing; `gave` where they were pushed apart; and `on nothing`
+    where they had shut before the arm moved."""
+
+
+def gripped(closing: np.ndarray, moved: Sequence[np.ndarray], step_s: float) -> Grip:
+    """What a close was worth, from the closure before it and at each step of it, and at each step
+    of every motion after it."""
+    still = np.abs(np.diff(closing)) < GRIP_STILL
+    begun = np.abs(closing - closing[0]) >= GRIP_STILL
+    late = (np.arange(len(closing)) + 0.5) * step_s >= GRIP_BEGIN_S
+    after = next(
+        (
+            i
+            for i in range(GRIP_STILL_STEPS, len(closing))
+            if still[i - GRIP_STILL_STEPS : i].all() and (begun[i] or late[i])
+        ),
+        len(closing) - 1,
+    )
+    ends = [closing[after], closing[-1], *(m[-1] for m in moved)]
+    finished, rest, *gaps = (1000 * geo.pad_gap(float(end)) for end in ends)
+    off = [gap - finished for gap in (rest, *gaps)]
+    if rest <= NOTHING_MM:
+        word = "on nothing"
+    elif min(gaps, default=rest) <= NOTHING_MM:
+        word = "shut"
+    elif min(off) <= -SLIPPED_MM:
+        word = "went on"
+    else:
+        word = "gave" if max(off) >= SLIPPED_MM else "held"
+    return Grip(after * step_s, finished, rest, [round(gap, 2) for gap in gaps], word)
 
 
 # ── the program ──────────────────────────────────────────────────────────────────────────────
@@ -364,7 +497,8 @@ async def _poses(arm: Arm, report: Report, targets: list[np.ndarray], hold_chain
         "arrival, height", float(off[:, 2].mean()), "mm", "near 0", None, "a mean below 0 sags"
     )
     report.add("arrival, rotation, worst", max(turns), "deg", "under 2", max(turns) < 2)
-    report.add("lag on the way", float(np.nanmedian(lags)), "s", "about 0.2", None)
+    behind, trails = float(np.nanmedian(lags)), "as drives read that trail by kinematics.LAG_S"
+    report.add("lag on the way", behind, "s", f"about {LAG_READS_S:g}", None, trails)
     for name, values in (("5 mm", after_5), ("2 mm", after_2)):
         worst = math.nan if any(math.isnan(v) for v in values) else max(values)
         report.add(f"within {name} after, worst", worst, "s", "", None)
@@ -398,7 +532,8 @@ async def _wrist(robot: Any, arm: Arm, report: Report, table: float) -> None:
         await arm.go(target, closed=False, steps=arm.steps_for(await arm.commanded(), target, 0.2))
         # read while it still moves as well as at rest: a pose from another instant shows here
         seen = await robot.look()
-        shoulder, wrist = list(seen.cameras.values())[:2]
+        every = list(seen.cameras.values())
+        shoulder, wrist = every[0], every[-1]  # the wrist's is the last, whether of two or three
         base = geo.pose_matrix(seen.state.tool)
         mounts.append(np.linalg.inv(base) @ wrist.pose)
         gaps += _disagreement(shoulder, wrist, table)
@@ -458,6 +593,142 @@ async def _touch(robot: Any, arm: Arm, report: Report) -> None:
     report.add("closed fingertips reach", 1000 * reach, "mm", f"{1000 * CLOSED_REACH_M:.1f}", near)
 
 
+async def grips(robot: Any, *, closes: int, say: Callable[[str], None] = lambda _: None) -> Report:
+    """Whether what a close says of a thing between the pads still stands once the arm has moved.
+
+    The pads close on something that stands by itself, with the arm at rest. Then the hand goes up,
+    slowly and quickly in turn, and is carried to and fro. The closure is read at every control step
+    of it, and at the end the shoulder's camera says whether the thing's place is bare. A close on
+    nothing says nothing here: it is not counted, and that place is not tried again."""
+    report, arm = Report(), Arm(robot)
+    done: list[dict[str, Any]] = []
+    passed: list[np.ndarray] = []
+    hold = round(HOLD_S / arm.step_s)
+    try:
+        joints = np.asarray((await arm.extras())["q"], dtype=np.float64)
+        table = table_height(cloud(next(iter((await robot.look()).cameras.values()))))
+        over = np.array([0.46, 0.0, table + 0.42 + geo.pad_forward(0), *geo.DOWN])
+        while sum(one["word"] != "on nothing" for one in done) < closes:
+            await arm.go(over, closed=False, steps=arm.steps_for(await arm.commanded(), over))
+            await arm.go(over, closed=False, steps=hold)
+            before = list((await robot.look()).cameras.values())
+            found = things(cloud(before[-1], every=2), table)
+            if (chosen := _reachable(found, table, joints, passed)) is None:
+                why = "nothing more that stands by itself, in reach and narrow enough, is seen"
+                report.add("things to close on", len(done), "", f"{closes}", False, why)
+                break
+            thing, above, grasp = chosen
+            speed = LIFTS_M_S[len(done) % len(LIFTS_M_S)]
+            closing, moved, side = await _close_and_carry(arm, above, grasp, speed)
+            grip = gripped(closing, moved, arm.step_s)
+            after = next(iter((await robot.look()).cameras.values()))
+            bare = _bare(before[0], after, thing.at)
+            done.append(
+                {
+                    **asdict(grip),
+                    "bare": bare,
+                    "lift_m_s": speed,
+                    "thing_mm": round(1000 * thing.wide, 1),
+                    "closing": closing.round(4).tolist(),
+                    "moving": [m.round(4).tolist() for m in moved],
+                }
+            )
+            place = {None: "not seen", True: "bare", False: "NOT BARE"}[bare]
+            say(
+                f"close {len(done)}: {grip.word}. Finished after {grip.finished_s:.2f} s on "
+                f"{grip.finished_mm:.1f} mm, at {REST_S:g} s {grip.rest_mm:.1f}, and after "
+                f"{speed:g} m/s up, on up, there, back and there {grip.moved_mm}. Where it "
+                f"stood is {place}"
+            )
+            if grip.word == "on nothing":
+                passed.append(thing.at)
+            await arm.go(above, closed=True, steps=arm.steps_for(side, above))
+            if _in_hand(grip, bare):  # or shut fingers would come down on what stands there
+                await arm.go(grasp, closed=True, steps=arm.steps_for(above, grasp, 0.15))
+            await arm.grip(opened=True, steps=2 * hold)
+            await arm.go(above, closed=False, steps=arm.steps_for(grasp, above))
+    except Over:
+        report.add("time", 0, "", "", False, "the episode ended first: give it a longer one")
+    report.raw["grips"] = done
+    real = [one for one in done if one["word"] != "on nothing"]
+    count = len(real)
+    report.add("closes that looked finished on a thing", count, "", f"{closes}", None)
+    if count:
+        for words, name in (
+            (("shut",), "of them shut on nothing once it moved"),
+            (("shut", "went on"), "of them closed further than they had"),
+        ):
+            stuck = sum(one["word"] in words for one in real)
+            report.add(name, stuck, "", "0", stuck == 0)
+        firm = sum(one["word"] == "held" and one["bare"] is not False for one in real)
+        report.add("of them held through every motion", firm, "", f"{count}", firm == count)
+        worst = max(abs(gap - one["finished_mm"]) for one in real for gap in one["moved_mm"])
+        report.add("the gap after, off what it was, worst", worst, "mm", "under 2", worst < 2)
+        late = max(one["finished_s"] for one in real)
+        report.add("such a close looks finished after, worst", late, "s", "", None)
+    return report
+
+
+def _in_hand(grip: Grip, bare: bool | None) -> bool:
+    """Whether there is something between the pads, as far as the reading and the picture go."""
+    return grip.moved_mm[-1] > NOTHING_MM and bare is not False
+
+
+def _reachable(
+    found: Sequence[Thing], table: float, joints: np.ndarray, passed: Sequence[np.ndarray]
+) -> tuple[Thing, np.ndarray, np.ndarray] | None:
+    """The first of them the hand can get to, and where it is above that and around it."""
+    from roboglot_robolab.farend import kinematics
+
+    for thing in found:
+        if any(np.linalg.norm(thing.at[:2] - place[:2]) < 0.03 for place in passed):
+            continue
+        low = max(table + ABOVE_M, thing.at[2] - DEEP_M)
+        turn = geo.multiply(geo.turned([0, 0, 1], thing.yaw), geo.DOWN)
+        grasp = geo.base_for_point(np.append(thing.at[:2], low), turn, geo.pad_forward(0.5))
+        above = grasp + np.array([0, 0, thing.at[2] - low + 0.10, 0, 0, 0, 0])
+        if not any(kinematics.reach_refusal(pose, joints) for pose in (above, grasp)):
+            return thing, above, grasp
+    return None
+
+
+async def _close_and_carry(
+    arm: Arm, above: np.ndarray, grasp: np.ndarray, lift_m_s: float
+) -> tuple[np.ndarray, list[np.ndarray], np.ndarray]:
+    """Down, a close with the arm at rest, up, and to and fro. Returns the closure before the close
+    and at each control step of it, at each step of every motion, and where the last one ended."""
+    hold = round(HOLD_S / arm.step_s)
+    start = await arm.commanded()
+    await arm.go(above, closed=False, steps=arm.steps_for(start, above))
+    await arm.go(grasp, closed=False, steps=arm.steps_for(above, grasp, 0.15))
+    before = await arm.go(grasp, closed=False, steps=2 * hold)
+    rows = await arm.grip(opened=False, steps=round(REST_S / arm.step_s))
+    closing = np.append(before[-1, 16], rows[:, 16])
+    up, side = grasp.copy(), above.copy()
+    up[2] += LIFT_M
+    side[1] -= math.copysign(CARRY_M, side[1])
+    moved, start = [], grasp
+    ways = zip((up, above, side, above, side), (lift_m_s, 0.3, *CARRIES_M_S), strict=True)
+    for to, speed in ways:
+        going = await arm.go(to, closed=True, steps=arm.steps_for(start, to, speed))
+        moved.append(np.concatenate((going, await arm.go(to, closed=True, steps=hold)))[:, 16])
+        start = to
+    return closing, moved, side
+
+
+def _bare(before: Camera, after: Camera, at: np.ndarray) -> bool | None:
+    """Whether what `before` shows at this point is gone in `after`, or None where the point was
+    not to be seen."""
+    u, v, depth = geo.pixel_of(before, at)
+    height, width = before.depth.shape
+    if not (depth > 0 and 0 <= u < width - 0.5 and 0 <= v < height - 0.5):
+        return None
+    was, now = (float(camera.depth[round(v), round(u)]) for camera in (before, after))
+    if not abs(was - depth) < 0.02 or now < was - 0.01:  # something stands in front of it
+        return None
+    return now > was + 0.02
+
+
 async def until_over(robot: Any, report: Report) -> None:
     """Hold still until the episode times out, and say when it did."""
     state = await robot.get_state()
@@ -476,13 +747,18 @@ def _say(what: str) -> None:
     sys.stderr.flush()
 
 
-async def run(address: str | None, *, poses: int, seed: int, touch: bool, time_out: bool) -> Report:
+async def run(
+    address: str | None, *, poses: int, seed: int, touch: bool, time_out: bool, closes: int = 0
+) -> Report:
     import roboglot_robolab
 
     robot = roboglot_robolab.make("sim" if address else "mock", address=address)
     await robot.connect()
     try:
-        report = await measure(robot, poses=poses, seed=seed, touch=touch, say=_say)
+        if closes:
+            report = await grips(robot, closes=closes, say=_say)
+        else:
+            report = await measure(robot, poses=poses, seed=seed, touch=touch, say=_say)
         if time_out:
             _say("holding still until the time-out")
             await until_over(robot, report)
@@ -497,6 +773,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--poses", type=int, default=10)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--no-touch", action="store_true", help="leave the table untouched")
+    parser.add_argument(
+        "--closes",
+        type=int,
+        default=0,
+        metavar="N",
+        help="instead of all that, close on things N times and see whether they stay held",
+    )
     parser.add_argument("--time-out", action="store_true", help="then hold until the episode ends")
     parser.add_argument("--out", type=Path, help="a folder for gate0.json")
     args = parser.parse_args(argv)
@@ -507,6 +790,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             seed=args.seed,
             touch=not args.no_touch,
             time_out=args.time_out,
+            closes=args.closes,
         )
     )
     sys.stdout.write("\n".join(report.lines()) + "\n")

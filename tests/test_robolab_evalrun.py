@@ -1160,6 +1160,10 @@ class SimEngine:
         }
 
     def check(self) -> None:
+        if self.sim.fault(
+            "dies with nobody there", self.flying is None and bool(self.sim.sessions)
+        ):
+            self.running = False
         if not self.running:
             raise engine.EngineFailed("it ended with exit code 9")
 
@@ -1221,6 +1225,9 @@ class SimEngine:
         elif self.in_the_air or time.time() < self.holds_until:
             if self.in_the_air == 1:
                 self.steps = self.sim.steps  # the move played on to the time limit
+            elif self.sim.tells:
+                self.sim.tells -= 1
+                self.steps += 1
             self.in_the_air = max(0, self.in_the_air - 1)
         elif self.phase == "running":
             if self.sim.fault("dies in the air", self.steps > 0):
@@ -1462,8 +1469,9 @@ class Sim:
     Each session flies by the next of `plans`, and the last one again after that: what its opening
     event says that it should not, or None, and then its steps. `faults` are what the engine does
     wrong, each once, and one that `leaves` is gone with its task's last row before anyone looks
-    again. It shows no change for `hold_s` after an `end`. From the look `quiet_from` on it answers
-    nothing for `quiet_for` looks, each a minute long. `crash_at` is the instant the runner dies at:
+    again. It holds still for `hold_s` after an `end`, and tells of the first `tells` steps of that.
+    From the look `quiet_from` on it answers nothing for `quiet_for` looks, each a minute long.
+    `crash_at` is the instant the runner dies at:
     before a line of the ledger, in the middle of it, after it, and at everything it asks of an
     engine or a session."""
 
@@ -1478,6 +1486,7 @@ class Sim:
         lingers: bool = True,
         leaves: bool = False,
         hold_s: float = 0.0,
+        tells: int = 0,
         quiet_from: int = 0,
         quiet_for: int = 0,
         **settings: Any,
@@ -1490,6 +1499,7 @@ class Sim:
         self.lingers = lingers
         self.leaves = leaves
         self.hold_s = hold_s
+        self.tells = tells
         self.quiet_from, self.quiet_for = quiet_from, quiet_for
         self.looks = 0
         self.versions = {"isaac": "1"}
@@ -1742,7 +1752,7 @@ def test_what_a_session_that_ends_so_means_for_its_episode(
 
 
 def told_on(left: float) -> str:
-    """The one sentence there is, with so many seconds left."""
+    """The one message there is, with so many seconds left."""
     return (
         f"The episode is still running, {left:.1f} s are left. Look and go on until a tool says "
         "that it is over."
@@ -1750,8 +1760,8 @@ def told_on(left: float) -> str:
 
 
 def test_a_pilot_that_stops_while_its_episode_runs_is_sent_on(sims: Callable[..., Sim]) -> None:
-    """In the same session and the same process, by the same sentence each time, and what it came
-    to is one account. The simulator plays 15 steps a second."""
+    """In the same session and the same process, by the same message each time, and what it came to
+    is one account. The simulator plays 15 steps a second."""
     acts = ["act"] * 15
     sim = sims(
         episodes=1, steps=60, plans=[[None, *acts, "stop", "think", *acts, "stop", "act", "win"]]
@@ -2021,11 +2031,24 @@ def test_a_process_that_will_not_start_is_no_death_of_the_runner(
     assert (flight.tries, len(flight.waits)) == (tries, waits)
     words = "its process could not be started: there is no memory for it"
     assert flight.grounded == ([] if waits else [words] * len(fails))
+    # what kept it from starting may pass, so the next one is not started at once
+    begun = [event["time"] for event in sim.events("begin")]
+    assert all(after - before >= 30.0 for before, after in itertools.pairwise(begun))
     if code == WRONG:  # and nothing was lost: the episode is still to be flown
         assert flight.state == OPEN
     else:
         sim.check()
         assert flight.how == ("episode_over" if code == DONE else "session_failed")
+
+
+def test_an_engine_that_dies_between_two_sessions_costs_no_episode(
+    sims: Callable[..., Sim],
+) -> None:
+    """The first session could not act, and nothing was in the air as the engine went."""
+    sim = sims(episodes=1, faults=("dies with nobody there",), plans=[[DOWN], [None, "win"]])
+    assert sim.fly() == DONE
+    sim.check()
+    assert (len(sim.engines), sim.flight(0).tries, sim.flight(0).how) == (2, 2, "episode_over")
 
 
 def test_a_limit_is_waited_for_until_it_resets(
@@ -2487,22 +2510,27 @@ def test_the_brake(tmp_path: Path, flights: list[tuple[int, str, int]], stops: s
     assert why.endswith(f"The last one's word was: word {len(flights) - 1}" if stops else "")
 
 
-@pytest.mark.parametrize(("hold_s", "hangs"), [(3600.0, False), (7100.0, False), (7300.0, True)])
+@pytest.mark.parametrize(
+    ("hold_s", "tells", "hangs"),
+    [(3600, 0, 0), (7100, 0, 0), (7300, 0, 120), (3600, 5, 30), (7300, 999, 0)],
+)
 def test_an_engine_that_holds_still_for_the_rest_of_a_long_task_does_not_hang(
-    sims: Callable[..., Sim], hold_s: float, hangs: bool
+    sims: Callable[..., Sim], hold_s: float, tells: int, hangs: int
 ) -> None:
     """240 simulated seconds are 3,600 steps, an hour or more where RoboLab is slow, and the status
-    does not move meanwhile. Such an engine was stopped after half an hour, and the next one too,
-    so the episode could never get its row (22 December 2026)."""
-    sim = sims(plans=[[None, "act"]], steps=3600, hold_s=hold_s)
+    need not move meanwhile. Such an engine was stopped after half an hour, and the next one too,
+    so the episode could never get its row (22 December 2026). One that told of some of its steps
+    and tells of no more does hang, and that is seen after the half hour."""
+    sim = sims(plans=[[None, "act"]], steps=3600, hold_s=float(hold_s), tells=tells)
     code = sim.fly(poll_s=20.0)
     if not hangs:
         assert code == DONE
         sim.check()
         assert (len(sim.engines), sim.flight(0).steps) == (1, 3600)
     else:
-        assert code == WRONG
-        assert "nothing has changed in it for 120 minutes" in sim.events("row_lost")[0]["why"]
+        assert code == (WRONG if hangs == 120 else LOST)
+        why = sim.events("row_lost")[0]["why"]
+        assert f"nothing has changed in it for {hangs} minutes" in why
 
 
 def test_an_engine_that_answers_nothing_for_a_while_is_waited_for(
@@ -2625,6 +2653,9 @@ def test_an_engine_of_another_version_stops_the_run(sims: Callable[..., Sim]) ->
     sim.versions = {"isaac": "2"}
     assert sim.fly() == WRONG
     assert "'isaac': '2'" in sim.events("runner_end")[-1]["why"]
+    assert sim.said[-1].endswith(
+        "put that right, and then start the same command again to go on from here"
+    )
     assert len(sim.sessions) == 2
     # one that could not find out says nothing against the others
     sim.versions = {"isaac": "unknown"}

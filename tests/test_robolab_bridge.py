@@ -26,6 +26,7 @@ import importlib.util
 import inspect
 import json
 import os
+import runpy
 import socket
 import subprocess
 import sys
@@ -463,14 +464,14 @@ def auto_register_droid_abs_ik_envs(
     auto_discover_and_create_cfgs(**_the_scene(task, cameras), actions_cfg="abs_ik")
 
 
-def _the_scene(task: list[str], cameras: list[type]) -> dict[str, Any]:
+def _the_scene(task: str | list[str], cameras: list[type]) -> dict[str, Any]:
     """What both registrations make of a list of cameras. The wrist's is on the robot already, and
     is known from the others by being that very class."""
     from robolab.robots.droid import DroidCfg, WristCameraCfg
 
     viewport = config_class("Viewport", viewport=camera("{ENV_REGEX_NS}/viewport"))
     return {
-        "tasks": task,
+        "tasks": [task] if isinstance(task, str) else task,
         "observations_cfg": {k: v for made in cameras for k, v in vars(made()).items()},
         "robot_cfg": DroidCfg,
         "camera_cfg": [*(c for c in cameras if c is not WristCameraCfg), viewport],
@@ -491,6 +492,7 @@ class Env:
     it is told but for `SHORT`."""
 
     num_envs = 1
+    device = "cuda:0"
 
     def __init__(self, world: RoboLab, made: dict[str, Any]) -> None:
         self.world = world
@@ -517,11 +519,15 @@ class Env:
         body = self.scene["robot"].data
         body.root_pos_w = self._card("scene/root_pos_w", world.origin + world.root[:3])
         body.root_quat_w = self._card("scene/root_quat_w", world.root[3:])
+        body.joint_pos = np.array([[*START_Q, *np.zeros(6)]], dtype=np.float32)
 
         self.observed = made["observations_cfg"]
         in_the_scene = {k: v for c in made["camera_cfg"] for k, v in vars(c()).items()}
         assert WRIST not in in_the_scene, "it would be made before the arm it hangs on"
         renders = {**in_the_scene, **vars(made["robot_cfg"]())}
+        contact = SimpleNamespace(cfg=SimpleNamespace())  # a sensor that draws nothing
+        cameras = {name: SimpleNamespace(cfg=config) for name, config in renders.items()}
+        self.scene.sensors = {"contact": contact, **cameras}
         lazy = made.get("lazy_sensor_update", True)
         self.has_depth = {k for k, v in renders.items() if "depth" in v.data_types and not lazy}
         # Where each camera is, the place in the environment's frame and the turn in the world's.
@@ -627,6 +633,7 @@ class Env:
 
 class _Scene(dict):
     env_origins: OnTheCard
+    sensors: dict[str, SimpleNamespace]
 
 
 class RoboLab:
@@ -752,11 +759,13 @@ class RoboLab:
             "isaaclab.app": {"AppLauncher": AppLauncher},
             "robolab.constants": {
                 "PACKAGE_DIR": str(self.folder / "RoboLab"),
+                "TASK_DIR": str(self.folder / "RoboLab" / "robolab" / "tasks"),
                 "ENABLE_SUBTASK_PROGRESS_CHECKING": None,
+                "set_output_dir": lambda path: None,
             },
             "robolab.core.environments.factory": {
                 "auto_discover_and_create_cfgs": self.factory,
-                "get_envs": lambda task=None, env=None, tag=None: list(task),
+                "get_envs": lambda task=None, env=None, tag=None: list(task or self.registered),
             },
             "robolab.core.environments.runtime": {"create_env": self.create_env},
             "robolab.core.task.instruction": {"instruction_text": instruction_text},
@@ -1609,6 +1618,53 @@ def test_the_pilot_has_robolabs_default_two_views_unless_a_third_is_asked_for(
     assert program.engine.done() == 0
     (planned,) = said(capsys, "plan")
     assert planned["views"] == views
+
+
+@pytest.mark.parametrize(
+    ("words", "views"), [((), TWO), (("--views", TWO), TWO), (("--views", THREE), THREE)]
+)
+def test_measuring_the_card_draws_what_a_run_with_the_same_views_draws(
+    world: RoboLab, monkeypatch: pytest.MonkeyPatch, words: tuple[str, ...], views: str
+) -> None:
+    """`setup_box.sh measure` brings a program of its own, which makes a scene and steps it with
+    nobody deciding. Its numbers count for a run where both draw the same."""
+    script = (BRIDGE / "setup_box.sh").read_text(encoding="utf-8")
+    program = script.split("measure_py() {\n  cat << 'EOF'\n")[1].split("\nEOF\n")[0]
+    here = world.folder / "measure"
+    here.mkdir()
+    (here / "measure.py").write_text(program, encoding="utf-8")
+    (here / "go").touch()  # nobody else is waited for
+    task = Path(world.modules["robolab.constants"].TASK_DIR, "benchmark", "one.py")
+    task.parent.mkdir(parents=True)
+    task.touch()
+
+    def leave(code: int) -> None:
+        raise Left(code)
+
+    def zeros(shape: tuple[int, ...], device: str) -> np.ndarray:
+        return np.zeros(shape, dtype=np.float32)
+
+    monkeypatch.setattr(os, "_exit", leave)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(zeros=zeros))
+    flags = ["--headless", "--slot", "0", "--steps", "3", *words]
+    monkeypatch.setattr(sys, "argv", ["measure.py", *flags])
+    with pytest.raises(Left) as left:
+        runpy.run_path(str(here / "measure.py"), run_name="__main__")
+    assert left.value.code == 0
+
+    said = (here / "result.0").read_text(encoding="utf-8")
+    drew = ast.literal_eval(said.partition("drawing ")[2])
+    assert drew == {**{k: ["rgb", "depth"] for k in VIEWS[views]}, "viewport": ["rgb"]}
+    [env] = world.envs
+    assert env.has_depth == set(VIEWS[views])
+    copied = [f"image_obs/{name}" for name in VIEWS[views]]
+    assert [env.copied.count(name) for name in copied] == [3] * len(copied)
+
+    world.run.register("joint", views, task=[TASK], task_dirs=["benchmark"])
+    flown = world.create_env(TASK)[0]
+    assert {k: v.cfg for k, v in flown.scene.sensors.items() if k != "contact"} == {
+        k: v.cfg for k, v in env.scene.sensors.items() if k != "contact"
+    }
 
 
 @pytest.mark.parametrize("where", ["in the simulator", "at the start"])
