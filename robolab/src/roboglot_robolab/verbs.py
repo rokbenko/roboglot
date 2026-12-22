@@ -160,6 +160,9 @@ would be right for an arm that trails by exactly the lag that was read, and it d
 LOAD_NEAR_N, LOAD_QUIET_M = 1.0, 0.001
 """A weight is known when the drives miss no more of it than 100 g, which is 1.5 mm, and the hand
 went up or down by no more than this in the last step."""
+HUNG_STEPS = 6
+"""How many steps at the most a hand that grips nothing is watched for something that hangs on it.
+Where nothing does, the first one says so."""
 LOAD_BESIDE = 0.5
 """How far beside the way a weight bends the arm it may still be one, as a share of how far down. A
 thing that drags on something, or hangs far off the pads, pulls aside too. In a flight on our own
@@ -264,6 +267,10 @@ LEVEL_ABOVE_CM, LEANING_ABOVE_CM = 9, 2
 it, rolled by 90 degrees or by 180, and 19 to 23 mm at pitch 30 to 90, where the fingertips do.
 Tried on MuJoCo with Menagerie's Panda and 2F-85, whose wrist carries no camera. RoboLab's hangs
 at one side of the hand and may meet a table sooner."""
+LEVEL_LOW_M = 0.3
+"""How high the point has to be for a level hand to go there along the line from the base: of 42
+poses 0.4 to 0.7 m out, 1 of 14 goes at 0.1 to 0.2 m, 9 at 0.2 to 0.3 and 12 above that. With yaw 40
+degrees and more off that line it is 12 to 14 at every height."""
 FOREARM_UNDER_CM = 15
 """How far under the tool point the forearm's skin can hang behind a level hand. Of 1,166 poses over
 the table, drawn at random and solved, it was at most 15 cm at pitch 0 and 12 at pitch 30, and none
@@ -609,7 +616,8 @@ class _Memory:
     """The part of a picture that came enlarged with it, if one did."""
     weight: tuple[float, float] | None = None
     """When what hangs from the hand was weighed, by the simulated time, and how many newtons that
-    are. None from when the hand closes until the arm has come to rest with it."""
+    are. None from when the hand closes until the arm has come to rest with it, and for a hand that
+    grips nothing unless something hung on it at the end of the last move (`_hung`)."""
 
 
 _MEMORIES: WeakKeyDictionary[asyncio.Lock, _Memory] = WeakKeyDictionary()
@@ -1313,12 +1321,11 @@ def _carries(weight: tuple[float, float] | None, arm: Arm, since: float) -> str 
     """What an answer says of the weight in the hand, which shows that something hangs there. Where
     it was weighed before this call, the call has shown so again only if the arm would not have
     arrived without it: it would stand too high."""
-    if weight is None or not arm.holds:
+    if weight is None or (kilos := round(weight[1] / G_M_S2, 1)) < 0.1:
         return None
+    if not arm.holds:
+        return f"something of about {kilos:.1f} kg hangs on the hand, or holds it down"
     if weight[0] < since and weight[1] * float(np.linalg.norm(arm.bend)) <= ARRIVED_M:
-        return None
-    kilos = round(weight[1] / G_M_S2, 1)
-    if kilos < 0.1:
         return None
     slides = 1000.0 * SLIDE_M_S_N * (weight[1] - SLIDE_FROM_N)
     if slides < 2.0 or abs(float(matrix(arm.turn)[2, 1])) > SLIDE_LEAN:
@@ -1339,27 +1346,53 @@ def _without(off: np.ndarray, way: np.ndarray) -> np.ndarray:
     return np.asarray(off - min(max(share, 0.0), 1.0) * way)
 
 
-def _weighed(
-    last: Arm, arm: Arm, goal: _Goal, step: float, least_n: float
-) -> tuple[float, float | None]:
-    """How many newtons more hang from the hand than the drives were told to hold up, and what they
-    are to be told instead, or None where that would change nothing or it is no weight that keeps
-    the arm from its place.
+def _sags(last: Arm, arm: Arm, goal: _Goal, step: float) -> tuple[float, bool]:
+    """How many newtons more hang from the hand than the drives were told to hold up, and whether
+    it is a weight at all that keeps the arm from its place.
 
     By two readings a step apart, while the arm was held at `goal`: in each step a drive makes up a
     share of what is left, so they say where the arm will come to rest. A weight leaves it below its
     place: along `bend` once the thing hangs, and straight down while it stands on something that
     holds it fast, for the drives pull at it then with less than it weighs. What stops the hand
     from in front or beside leaves it another way."""
-    assert arm.load_n is not None
     share = 1.0 - math.exp(-step / kinematics.LAG_S)
     rest = last.at + (arm.at - last.at) / share - goal.at
     more = float(rest[2] / arm.bend[2])
     beside = float(np.linalg.norm(_without(rest[:2], more * arm.bend[:2])))
-    if abs(more) <= LOAD_NEAR_N or beside > max(ARRIVED_M, LOAD_BESIDE * abs(float(rest[2]))):
+    return more, beside <= max(ARRIVED_M, LOAD_BESIDE * abs(float(rest[2])))
+
+
+def _weighed(
+    last: Arm, arm: Arm, goal: _Goal, step: float, least_n: float
+) -> tuple[float, float | None]:
+    """The same, and what the drives are to be told to hold up instead, or None where that would
+    change nothing or it is no weight."""
+    assert arm.load_n is not None
+    more, weight = _sags(last, arm, goal, step)
+    if abs(more) <= LOAD_NEAR_N or not weight:
         return more, None
     load = min(max(arm.load_n + LOAD_SHARE * more, least_n), kinematics.LOAD_MAX_N)
     return more, None if math.isclose(load, arm.load_n, abs_tol=0.01) else load
+
+
+async def _hung(ctx: VerbContext, arm: Arm, goal: _Goal) -> Arm:
+    """Look whether something hangs on a hand that grips nothing, where a move ends that did not go
+    down, and keep how heavy it is.
+
+    A thing as wide as the open hand jams in it, and a handle or a rim hooks onto a finger. The gap
+    reads then as it does without: 85 mm in 199 of 205 such cases that were counted in 1,200
+    episodes of another entry, where one in four lasted over 10 s. The arm bears it all the same."""
+    calm, step = 0, _step_s(ctx)
+    for _ in range(HUNG_STEPS):
+        last, arm = arm, await _played(ctx, _held(arm, goal, _dropped(arm)))
+        more, weight = _sags(last, arm, goal, step)
+        if more <= LOAD_NEAR_N or not weight:
+            break
+        calm = calm + 1 if abs(float(arm.at[2] - last.at[2])) <= LOAD_QUIET_M else 0
+        if calm == 2:
+            _memory(ctx).weight = (arm.t, more)
+            break
+    return arm
 
 
 def _step_s(ctx: VerbContext) -> float:
@@ -1431,7 +1464,8 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
     In `joint` the first one after the hand closed ends with a weight that is known. What hangs from
     the hand bends the arm, so the drives are told to hold up more, step by step, until the arm
     stands where it was sent. That also takes up a thing which stands on something and is heavier
-    than the move alone pulls. A later move does so again only where the arm does not arrive. Where
+    than the move alone pulls. A later move does so again only where the arm does not arrive, and
+    takes two quiet readings for it, since a heavy arm swings a little past its place. Where
     the hand hangs low even so, what was added is taken off again. One that was sent down and stands
     above its place is held up by something, so there the drives are never told less than before."""
     goal, step = leg.goal, _step_s(ctx)
@@ -1466,7 +1500,7 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
             return arm, False
         share, sent, trailed, was = upto, sent + steps, trails, by_now
     near, still, slow, until = goal.near, 0, False, arm.t + SETTLE_S
-    memory, held, more = _memory(ctx), False, 0.0
+    memory, held, more, quiet = _memory(ctx), False, 0.0, 0
     knew, least_n = memory.weight, began_n if goal.at[2] < leg.from_at[2] else 0.0
     while True:
         off = arm.off(goal.at, goal.turn)
@@ -1479,7 +1513,9 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
             known = False
             if held:
                 more, load = _weighed(last, arm, goal, step, least_n)
-                known = load is None and abs(float(arm.at[2] - last.at[2])) <= LOAD_QUIET_M
+                calm = load is None and abs(float(arm.at[2] - last.at[2])) <= LOAD_QUIET_M
+                quiet = quiet + 1 if calm else 0
+                known = quiet > (knew is not None)
                 if load is not None:
                     memory.weight = None
                 elif known and abs(more) <= LOAD_NEAR_N:
@@ -1501,6 +1537,9 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
         transport: Any = ctx.transport
         transport.let_off(began_n)
         memory.weight = knew
+    rose = goal.at[2] >= leg.from_at[2]
+    if goal.to_rest and rose and not weighs and arm.load_n is not None:
+        arm = await _hung(ctx, arm, goal)
     return arm, there
 
 
@@ -1562,8 +1601,9 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
                     done.append(slipped)
                     grip = arm
                 if not there:
+                    hung = None if arm.holds else _carries(memory.weight, arm, began.t)
                     arm = await _let_off(ctx)
-                    said = _not_reached(goals, i, arm, began, done, path=path, joint=joint)
+                    said = _not_reached(goals, i, arm, began, done, hung, path=path, joint=joint)
                     return await _failed(ctx, said)
                 if legs[i].radians >= math.pi - HALF_TURN_RAD:
                     by = f"the hand turned by way of {_facing(legs[i].where(0.5)[1], goal.angles)}"
@@ -1620,11 +1660,13 @@ def _not_reached(
     arm: Arm,
     began: Arm,
     done: Sequence[str],
+    hung: str | None,
     *,
     path: bool,
     joint: bool,
 ) -> str:
     named = f"Waypoint {i + 1} NOT reached" if path else "NOT reached"
+    bears = "" if hung is None else f" {_capital(hung)}."
     _, turn = arm.keeps(goals[i].angles)
     askew = (
         " The hand is not turned as asked: give pitch, yaw and roll with the next move, or it "
@@ -1634,7 +1676,7 @@ def _not_reached(
     )
     return (
         f"{named}, took {arm.t - began.t:.1f} s: the arm stopped "
-        f"{_apart(arm.at, arm.turn, goals[i])}, and holds there."
+        f"{_apart(arm.at, arm.turn, goals[i])}, and holds there.{bears}"
         f"{askew}{'' if joint else _folded(arm)}{_untried(goals, i)}{_before(done)}"
     )
 
@@ -1741,7 +1783,8 @@ def _why_there(arm: Arm) -> str:
     if arm.gap_mm > OPEN_MM:
         return (
             ": the tips press on something, the fingers stick until the arm moves, or something as "
-            "wide as the hand is between them. Raise the hand 2 cm and look"
+            "wide as the hand is jammed between them, which opening may not let go. Raise the hand "
+            "2 cm and look"
         )
     return (
         ": something that thick is between the pads, or the fingers stick until the arm moves. "
@@ -1918,7 +1961,8 @@ async def observe(ctx: VerbContext, _: NoParams) -> VerbResult:
             )
         seen, before = transport.last_look, memory.shown
         closer = [frame for frame in frames if frame.name == CLOSE_UP]
-        if closer and before is not None and before.state.steps == seen.state.steps:
+        still = before is not None and before.state.steps == seen.state.steps
+        if closer and still and memory.whole:
             # the simulator has stood still since the pilot saw the others
             frames = [CameraFrame(CLOSE_UP, closer[0].image, primary=True)]
         words = _picture_words(seen, [frame.name for frame in frames], window)
@@ -2124,8 +2168,8 @@ MOVE_TOOL = (
     "cannot hold, or not get to in a straight line, is refused before anything moves, and the "
     "answer says what goes instead. Straight down the arm reaches 0.78 m from its base, 0.7 m at "
     "z 0.45, and 8 cm more with the fingers leaning 15 degrees outward. Nearer to level than "
-    "pitch 30, keep yaw 40 to 90 degrees off the line from the base to the point: along it hardly "
-    "any way leads there. "
+    f"pitch 30 and under z {LEVEL_LOW_M:g}, keep yaw 40 to 90 degrees off the line from the base "
+    "to the point: along it hardly any way leads that low. "
     f"The start pose, {_named(START)}, always goes, on a curve "
     "where no straight line leads there."
 )

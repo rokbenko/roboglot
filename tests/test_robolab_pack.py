@@ -628,7 +628,8 @@ def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> 
     said = scored.told["answers"]["lm_context"]
     for words in (
         "within 5 mm and 3 degrees; about how much the hand carries, and how fast that slides out "
-        "in motion, reckoned and not measured; how far short",
+        "in motion, reckoned and not measured; about how much hangs on a hand that grips nothing; "
+        "how far short",
         "and words in their place where nothing has moved since it last looked",
     ):
         assert words in said

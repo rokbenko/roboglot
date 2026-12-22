@@ -1113,7 +1113,7 @@ def _context(
     stops, _passes, hangs = _arrivals()
     arrived = (
         f"within {stops}; about how much the hand carries, and how fast that slides out in "
-        "motion, reckoned and not measured"
+        "motion, reckoned and not measured; about how much hangs on a hand that grips nothing"
         if _by_joints(frozen)
         else f"within {stops}, or within {hangs} where only the weight in the hand bends the arm, "
         "and by how much it then does"

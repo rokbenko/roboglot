@@ -106,6 +106,8 @@ class FakeArm:
             "top": looking("top", (0.5, 0.1, 0.6), (0.5, 0.1, 0.0)),
         }
         self.camera_error: str | None = None
+        self.blind = ""
+        """The one camera of which `camera_error` tells, where the others still give pictures."""
         """Why no picture comes, for as long as none does."""
         self.beside: Callable[[], Any] | None = None
         """Run after each intent, as something that happens beside the tool."""
@@ -291,12 +293,13 @@ class FakeArm:
     async def get_frames(self) -> list[CameraFrame]:
         from PIL import Image
 
-        if self.camera_error is not None:
+        if self.camera_error is not None and not self.blind:
             return []
         seen = await self.look()
         frames = [
             CameraFrame(name, Image.fromarray(camera.rgb), primary=i == 0)
             for i, (name, camera) in enumerate(seen.cameras.items())
+            if name != self.blind
         ]
         if self.window is not None:
             frames.append(CameraFrame("close_up", Image.new("RGB", (320, 180))))
@@ -331,6 +334,7 @@ class SolvedArm(FakeArm):
         *,
         q: Any = kinematics.START_RAD,
         kilos: float = 0.0,
+        hung: float = 0.0,
         inertia: float = 0.0,
         lag: float = kinematics.LAG_S,
         stands: bool = False,
@@ -339,6 +343,8 @@ class SolvedArm(FakeArm):
         super().__init__(space=space, limit=1e6, **options)
         self.kilos = kilos
         """How heavy the thing is that the pads hold, whose weight the arm's springs give way to."""
+        self.hung = hung
+        """And what hangs on the hand however wide it is open."""
         if stands:
             self.wall = self._stands
         self.inertia = inertia
@@ -365,8 +371,8 @@ class SolvedArm(FakeArm):
                 angle = 2 * math.atan2(half, abs(float(turn[0]))) * math.copysign(1, turn[0])
                 error = np.append(target[:3] - here[:3], turn[1:] / max(half, 1e-12) * angle)
                 way = columns.T @ np.linalg.solve(columns @ columns.T + 1e-4 * np.eye(6), error)
-            if self.kilos and self.grips:
-                way = way + self.levers(q)[2] * -9.81 * self.kilos / 400
+            if bears := self.hung + (self.kilos if self.grips else 0.0):
+                way = way + self.levers(q)[2] * -9.81 * bears / 400
             most = kinematics.SPEED_RAD_S
             speed = way / self.lag
             if self.inertia:  # a spring of 400 and a damper of 80, solved as PhysX solves them
@@ -653,6 +659,71 @@ def test_an_answer_says_how_fast_a_weight_slides_out_until_the_hand_leans(
     assert carries(over) == pytest.approx(kilos, abs=0.15) and "slides" not in over
     along = fly.ok("move_tool", z=0.25, pitch=60, yaw=0, roll=0)
     assert carries(along) == pytest.approx(kilos, abs=0.15) and "slides out" in along
+
+
+def hangs(said: str) -> float | None:
+    """How many kilograms an answer says hang on a hand that grips nothing."""
+    found = re.search(r"omething of about (\d\.\d) kg hangs on the hand, or holds it down", said)
+    assert (found is None) is ("hangs" not in said), said
+    return float(found[1]) if found else None
+
+
+@pytest.mark.parametrize(
+    ("kilos", "closed", "inertia"), [(0.2, False, 0.0), (0.3, True, 1.0), (0.7, False, HEAVY)]
+)
+def test_an_answer_says_that_something_hangs_on_a_hand_that_grips_nothing(
+    kilos: float, closed: bool, inertia: float
+) -> None:
+    fly = Pilot(SolvedArm("joint", inertia=inertia, lag=0.155 if inertia else kinematics.LAG_S))
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.05)
+    if closed:
+        fly.ok("gripper", action="close")
+    fly.arm.hung = kilos  # a handle that has hooked onto a finger
+    for ask in ({"z": 0.2}, {"x": 0.55, "y": 0.0}):
+        answer = fly("move_tool", **ask)
+        assert hangs(answer.summary) == pytest.approx(kilos, abs=0.11), answer.summary
+        # over 5 mm lower than it was sent the hand has not arrived, and is told why
+        assert answer.ok or ("mm down from there" in answer.summary and kilos > 0.3)
+    fly.arm.hung = 0.0
+    assert hangs(fly.ok("move_tool", z=0.25)) is None
+
+
+def test_nothing_hangs_on_a_hand_that_is_free_or_pushed() -> None:
+    """Over fast moves of an arm that swings a little past its place, and against a wall."""
+    fly = Pilot(SolvedArm("joint", inertia=HEAVY, lag=0.155))
+    for x, y, z, speed in ((0.6, 0.2, 0.1, 0.8), (0.45, -0.1, 0.3, 0.8), (0.5, 0.0, 0.2, 0.5)):
+        assert hangs(fly.ok("move_tool", x=x, y=y, z=z, speed=speed)) is None
+    fly.arm.wall = lambda point: np.minimum(point, [0.54, 9, 9])
+    assert hangs(fly.no("move_tool", x=0.55)) is None
+
+
+def test_a_free_hand_is_watched_for_one_step_and_not_where_it_went_down(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def steps(**ask: float) -> int:
+        fly = Pilot(SolvedArm("joint"))
+        seen = every_step(fly.arm)
+        fly.ok("move_tool", **ask)
+        return len(seen)
+
+    asked = ({"z": 0.36}, {"y": 0.02}, {"z": 0.32})
+    watched = [steps(**ask) for ask in asked]
+    monkeypatch.setattr(verbs, "HUNG_STEPS", 0)
+    assert [more - steps(**ask) for more, ask in zip(watched, asked, strict=True)] == [1, 1, 0]
+
+
+def test_a_weight_that_was_known_is_weighed_anew_by_two_quiet_readings_in_a_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A heavy arm swings a few millimetres past its place, which reads as more weight and then as
+    less, and for a moment in between as rest: half a kilogram was kept as 0.8 after a fast move."""
+    fly = holding(0.5, lag=0.2)
+    fly.ok("move_tool", z=0.2)
+    told = fly.arm.load_n
+    swing = [(3.0, told + 1.5), (0.5, None), (-3.0, told), (0.2, None), (0.1, None)]
+    monkeypatch.setattr(verbs, "_weighed", lambda *_: swing.pop(0))
+    fly.ok("move_tool", x=0.6, y=0.1, z=0.3, speed=0.8)
+    assert not swing and fly.arm.load_n == told
 
 
 def test_the_prompt_leans_the_hand_over_a_finger_and_turns_it_no_other_way() -> None:
@@ -1953,6 +2024,16 @@ def test_a_look_that_fails_says_why_and_what_to_do() -> None:
         assert "side: tool point at" in fly.ok("observe")
         fly.ok("wait", seconds=0.2)
         fly.arm.camera_error = "the simulator would not show it"
+
+
+def test_a_close_up_does_not_hide_a_camera_that_gave_no_picture_the_last_time() -> None:
+    fly = Pilot()
+    fly.arm.camera_error, fly.arm.blind = "no picture came from top", "top"
+    assert "No picture came from top." in fly.ok("observe") and fly.pictures[-1] == ["side"]
+    fly.arm.camera_error, fly.arm.blind = None, ""
+    fly.ok("zoom", camera="side", u=150, v=90, factor=3)
+    fly.ok("observe")
+    assert fly.pictures[-1] == ["side", "top", "close_up"]
 
 
 def test_readings_that_are_no_numbers_are_called_unknown() -> None:
