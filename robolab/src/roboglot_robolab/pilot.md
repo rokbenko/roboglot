@@ -16,7 +16,7 @@ The pictures are taken from other sides, so do not judge a place or a direction 
 
 # Handling
 
-- Know first which thing is meant, where it has to end up, and what stands in the way.
+- Know first which thing is meant, what is to become of it, and what stands in the way.
 - Turn the hand while it is still in clear space, then go straight in, the way the fingers point.
 - Close square across the narrow side, near the middle, with the pads well down on the thing, since a grip near its top slips off. Leave the fingertips a little room above the table, and each finger about a centimetre beside the thing on the way in.
 - Lift a few centimetres and look. The gap says that something is between the pads. Only a picture says that it is the right thing and that it came along.
