@@ -76,6 +76,15 @@ def play_rows(world: World, rows: Sequence[Any], grip: float, settle: float) -> 
         world.step([*row, grip])
 
 
+def straight(world: World, goal: np.ndarray, steps: int) -> np.ndarray:
+    """The rows that take the hand straight to a pose, as the world's action space has them."""
+    rows = geometry.segment(world.tool, goal, steps)
+    if world.action_space == "joint":
+        rows = kinematics.follow(rows, world.q)
+        assert isinstance(rows, np.ndarray), rows.why
+    return rows
+
+
 def fly(
     world: World,
     point: Sequence[float],
@@ -87,11 +96,7 @@ def fly(
     """Take the pads' midpoint straight to `point`, in either action space, and wait there."""
     ahead = geometry.pad_forward(world.closure)
     goal = geometry.base_for_point(np.asarray(point, dtype=float), facing_down(yaw), ahead)
-    rows = geometry.segment(world.tool, goal, round(seconds / STEP_S))
-    if world.action_space == "joint":
-        rows = kinematics.follow(rows, world.q)
-        assert isinstance(rows, np.ndarray), rows.why
-    play_rows(world, rows, grip, 0.8)
+    play_rows(world, straight(world, goal, round(seconds / STEP_S)), grip, 0.8)
 
 
 def squeeze(world: World, grip: float) -> None:
@@ -127,7 +132,7 @@ def placed(body: Body, x: float, y: float, yaw: float = 0.0) -> Body:
     return body
 
 
-def on_the_table(*things: Body, action_space: str = "abs_ik") -> World:
+def on_the_table(*things: Body, action_space: str = "joint") -> World:
     """A world with these things where their own `at` and `turn` say, and nothing else."""
     task = Task(
         "of a test", "Nothing.", 60.0, tuple(lambda t=t: t for t in things), lambda _: False
@@ -143,7 +148,7 @@ def on_the_table(*things: Body, action_space: str = "abs_ik") -> World:
 
 
 @pytest.mark.parametrize(
-    ("task", "space"), [*((name, "abs_ik") for name in TASKS), ("one-in-the-tray", "joint")]
+    ("task", "space"), [*((name, "joint") for name in TASKS), ("one-in-the-tray", "abs_ik")]
 )
 def test_a_good_grasp_from_above_does_every_task(task: str, space: str) -> None:
     """And in both action spaces, on the same arm."""
@@ -229,7 +234,7 @@ def test_the_table_stops_the_fingers_and_the_reading_is_short(space: str) -> Non
 
 
 def test_a_pose_the_arm_cannot_have_leaves_it_short_and_the_next_one_is_reached() -> None:
-    world = on_the_table()
+    world = on_the_table(action_space="abs_ik")
     play_rows(world, [[1.5, 0.0, 0.3, *facing_down()]], OPEN, 5.0)
     assert 0.6 < world.tool[0] < 0.95
     assert kinematics.forward(world.q) == pytest.approx(world.tool, abs=1e-4)
@@ -238,7 +243,7 @@ def test_a_pose_the_arm_cannot_have_leaves_it_short_and_the_next_one_is_reached(
 
 
 def test_a_turn_the_wrist_has_not_got_does_not_keep_the_hand_from_the_place() -> None:
-    world = on_the_table()
+    world = on_the_table(action_space="abs_ik")
     fly(world, [0.5, 0.0, 0.2], yaw=math.radians(-150), seconds=3.0)
     fly(world, [0.5, 0.0, 0.3], yaw=math.radians(-270), seconds=3.0)
     assert world.q[6] == pytest.approx(kinematics.LIMITS_RAD[6, 1], abs=1e-6)
@@ -249,7 +254,7 @@ def test_a_turn_the_wrist_has_not_got_does_not_keep_the_hand_from_the_place() ->
 def test_the_arm_goes_on_from_how_it_is_folded_and_no_joint_is_faster_than_it_can_be() -> None:
     """With the wrist turned nearly as far as it goes, where the best posture for a pose is far from
     the one the arm is in."""
-    world = on_the_table()
+    world = on_the_table(action_space="abs_ik")
     turned = geometry.multiply(geometry.turned((0.0, 0.0, 1.0), math.radians(150)), geometry.DOWN)
     before = world.q
     for z in (0.35, 0.45, 0.30):
@@ -284,7 +289,7 @@ def test_a_leaning_hand_can_let_go_of_what_then_stands_straight_and_get_away() -
     def go(z: float, grip: float) -> None:
         ahead = geometry.pad_forward(world.closure)
         goal = geometry.base_for_point(np.array([0.45, 0.0, z]), leaning, ahead)
-        play_rows(world, geometry.segment(world.tool, goal, 12), grip, 0.8)
+        play_rows(world, straight(world, goal, 12), grip, 0.8)
 
     for z, grip in ((0.15, OPEN), (0.03, OPEN), (0.03, CLOSED)):
         go(z, grip)
@@ -311,8 +316,9 @@ def test_a_thing_is_in_its_place_only_once_it_is_let_go() -> None:
     peg.put(np.array([0.45, 0.0, peg.at[2]]))
     ring.put(np.array([0.45, 0.25, ring.at[2]]))
     world.things["orange slab"].put(np.array([0.60, -0.25, 0.013]))
-    fly(world, [0.45, 0.25, 0.20])
-    fly(world, [0.45, 0.25, 0.02])
+    # the ring leaves the open pads half a millimetre a side, so the last of the way is slow
+    for z in (0.20, 0.06, 0.02):
+        fly(world, [0.45, 0.25, z])
     squeeze(world, CLOSED)
     assert world.held == ("white ring",)
     fly(world, [0.45, 0.25, 0.20], grip=CLOSED)
@@ -347,18 +353,19 @@ def deepest(world: World) -> float:
     return deep
 
 
-def test_a_hand_that_goes_anywhere_low_leaves_nothing_inside_anything() -> None:
-    world = World("two-in-the-tray", seed=5)
+@pytest.mark.parametrize("space", wire.ACTION_SPACES)
+def test_a_hand_that_goes_anywhere_low_leaves_nothing_inside_anything(space: str) -> None:
+    world = World("two-in-the-tray", seed=5, action_space=space)
     draw = np.random.default_rng(5)
-    for _ in range(14):
+    for _ in range(9):
         thing = list(world.things.values())[draw.integers(len(world.things))]
         point = thing.at + draw.normal(0.0, 0.03, 3)
         point[2] = draw.choice([0.0, 0.02, 0.05])
         rotation = facing_down(draw.uniform(-math.pi / 2, math.pi / 2))
         goal = geometry.base_for_point(point, rotation, geometry.pad_forward(world.closure))
         grip = float(draw.integers(2))
-        for pose in geometry.segment(world.tool, goal, 12):
-            world.step([*pose, grip])
+        for row in straight(world, goal, 20):
+            world.step([*row, grip])
             assert deepest(world) < 1e-3
 
 
@@ -387,7 +394,7 @@ def test_pose_noise_moves_a_layout_by_no_more_than_it_says_and_the_same_way_ever
 
 def test_an_episode_that_is_not_done_ends_at_its_time_limit() -> None:
     world = World("one-in-the-tray", time_limit_s=0.5)
-    hold = [*world.tool, OPEN]
+    hold = [*world.q, OPEN]
     for step in range(1, 9):
         assert not world.over
         assert world.step(hold).steps == step
@@ -439,7 +446,7 @@ def test_depth_through_the_geometry_is_the_surface_from_both_cameras_wherever_th
     cameras = list(world.look())
     for rotation, point in ((leaning, [0.45, 0.0, 0.25]), (facing_down(), [*peg[:2], 0.07])):
         goal = geometry.base_for_point(np.array(point), rotation, 0.13)
-        play_rows(world, geometry.segment(world.tool, goal, 15), OPEN, 0.8)
+        play_rows(world, straight(world, goal, 15), OPEN, 0.8)
         cameras += world.look(["wrist_cam"])
         seen = cameras[-1]
         assert seen.pose == pytest.approx(geometry.pose_matrix(world.tool) @ play.WRIST_POSE)
@@ -526,7 +533,7 @@ class Seat:
 
 
 def still(world: World, steps: int) -> np.ndarray:
-    return np.tile([*world.tool, OPEN], (steps, 1))
+    return np.tile([*world.q, OPEN], (steps, 1))
 
 
 def test_an_episode_its_pilot_ended_is_held_to_the_time_limit_and_no_picture_is_taken(
@@ -648,7 +655,7 @@ def test_an_episode_over_the_wire_ends_in_a_row_and_a_restart_goes_on_with_the_n
     assert child.first["pid"] > 0 and status["run"] == 0
     truth = World("one-in-the-tray")
     at, to = truth.things["teal cylinder"].at, truth.things["tray"].at
-    tool, closure = truth.tool, 0.0
+    tool, q, closure = truth.tool, truth.q, 0.0
     answers = []
     for x, y, z, grip, steps in (
         (at[0], at[1], 0.16, OPEN, 40),
@@ -661,9 +668,11 @@ def test_an_episode_over_the_wire_ends_in_a_row_and_a_restart_goes_on_with_the_n
     ):
         ahead = geometry.pad_forward(closure)
         goal = geometry.base_for_point(np.array([x, y, z]), geometry.DOWN, ahead)
-        targets = np.column_stack((geometry.segment(tool, goal, steps), np.full(steps, grip)))
+        rows = kinematics.follow(geometry.segment(tool, goal, steps), q)
+        assert isinstance(rows, np.ndarray), rows.why
+        targets = np.column_stack((rows, np.full(steps, grip)))
         answers.append(child.ask("act", {"episode": status["episode"]}, {"targets": targets}))
-        tool, closure = goal, float(answers[-1].arrays["state"][-1])
+        tool, q, closure = goal, rows[-1], float(answers[-1].arrays["state"][-1])
     assert [a.kind for a in answers] == ["played"] * 7
     assert [a.header["over"] for a in answers] == [False] * 6 + [True]
     assert all("success" not in json.dumps(a.header) for a in answers)

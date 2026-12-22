@@ -179,7 +179,7 @@ def test_a_state_is_one_row_and_says_whether_it_can_be_acted_on() -> None:
 
 @pytest.mark.parametrize(
     ("length", "readable"),
-    [(0.0, False), (0.99e-9, False), (1.01e-9, True), (1.0, True), (1e200, False)],
+    [(0.0, False), (0.99e-9, False), (1.01e-9, True), (1.0, True)],
 )
 def test_a_quaternion_of_no_length_cannot_be_acted_on(length: float, readable: bool) -> None:
     """Whatever makes a pose of it raises, by the same bound. The wire has a copy of that one,

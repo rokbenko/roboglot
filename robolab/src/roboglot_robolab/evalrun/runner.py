@@ -130,6 +130,8 @@ class Options:
     """How long to wait after each outage in a row that names no end."""
     poll_s: float = 0.25
     keep_pictures: bool = False
+    air: Path | None = None
+    """Where the sessions fly from, where that is not the experiment's own folder."""
 
 
 class _Enough(Exception):
@@ -216,6 +218,7 @@ class Runner:
         self.experiment = experiment
         self.ledger = ledger
         self.options = options
+        self.air = experiment.air(options.air)
         self.new_engine = new_engine
         self.new_session = new_session
         self.secrets = secrets or []
@@ -286,7 +289,7 @@ class Runner:
             self.experiment.tasks, key=lambda task: (task in aside, self.folder(task) is None)
         )
         self._queue = deque(task for task in order if self.left(task))
-        shutil.rmtree(self.experiment.air, ignore_errors=True)
+        shutil.rmtree(self.air, ignore_errors=True)
         left = sum(len(self.left(task)) for task in self._queue)
         self.say(f"{len(self.experiment.keys) - left} episodes are done and {left} are left")
 
@@ -714,7 +717,7 @@ class Slot:
                 if not runner.may_begin(self.number):
                     raise _Enough
                 session_id = str(uuid.uuid4())
-                air = Air.make(runner.experiment.air, session_id)
+                air = Air.make(runner.air, session_id)
                 session = runner.new_session(
                     air=air,
                     record=record,

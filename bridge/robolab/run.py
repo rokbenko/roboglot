@@ -32,18 +32,18 @@ a number of runs. This is all of it, because each of these is told to the benchm
 - **Kit's hang detector is off** (`/app/hangDetector/enabled`), since this process stands still for
   as long as a pilot thinks.
 - **Kit is not given this program's flags**, where RoboLab's runners leave it theirs to ignore.
-- **The arm is commanded in absolute poses**, by RoboLab's own registration for that
-  (`auto_env_registrations_abs_ik.py`). With `--action-space joint` it is commanded in joint
-  positions, RoboLab's default, and this is no difference.
 - **The results** go to `--output-dir` and not to a folder under RoboLab's `output/`.
 - **Objects start somewhere else** where `--init-pose-noise`, RoboLab's own flag, is given and is
   not zero. It is for practice: an official run goes without it.
+- **The arm is commanded in absolute poses** where `--action-space abs_ik` is given, by RoboLab's
+  own registration for that (`auto_env_registrations_abs_ik.py`). Without it the arm is commanded
+  in joint positions, by the registration `pi0_family/run.py` uses, and nothing differs there.
 
 Physics, tasks, scenes, initial poses, lighting, success and subtask checks, time limits, the seed,
 the instructions, the renderer, the videos and the recordings are RoboLab's own, one environment at
 a time is its default, and its export of the simulator's ground truth is never on. Nothing in its
-checkout is written to: the wrist camera's depth and the abs IK registration's sensors have no
-argument of RoboLab's, so both are set in this process's memory.
+checkout is written to: RoboLab has no argument for the wrist camera's depth, so that is set in this
+process's memory, and so are the sensors of its registration for absolute poses.
 
 Written against RoboLab at 364f1b88, Isaac Lab 2.2.0 and Isaac Sim 5.0 by reading them. It has not
 run inside them yet. Like everything under `bridge/`, it imports nothing of Roboglot.
@@ -117,7 +117,12 @@ def _flags(argv: Sequence[str] | None) -> argparse.Namespace:
         metavar="X",
         help="X [YAW_DEG], for practice: move the objects by up to so much",
     )
-    parser.add_argument("--action-space", choices=("abs_ik", "joint"), default="abs_ik")
+    parser.add_argument(
+        "--action-space",
+        choices=("joint", "abs_ik"),
+        default="joint",
+        help="what the arm is commanded: joint positions, RoboLab's default and ours, or poses",
+    )
     parser.add_argument("--port", type=int, default=0, help="0, the default, takes a free one")
     parser.add_argument("--ready-file", type=Path, metavar="F")
     parser.add_argument("--farend-log", type=Path, metavar="L")

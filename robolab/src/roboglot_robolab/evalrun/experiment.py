@@ -8,7 +8,8 @@
     slots/<n>/<task>/   the engine's: `output/` is RoboLab's own, with a log and the far end's log
                         for each time the engine was started
     episodes/<task>/<run>/   the pilot's: the session's stream, its stderr and how it was started
-    air/<id>/           where a session flies from, deleted once it has landed
+    air/<id>/           where a session flies from, unless `--air` names another place, deleted
+                        once it has landed
 
 A run is worth reporting only if every episode of it was flown the same way. So the first start
 writes down everything that could make two episodes differ, and a later start that would fly with
@@ -18,6 +19,7 @@ anything else is refused with the names of what changed. The way out is a new fo
 from __future__ import annotations
 
 import hashlib
+import importlib.metadata
 import importlib.util
 import json
 import os
@@ -63,9 +65,13 @@ class Experiment:
     def ledger(self) -> Path:
         return self.root / "ledger.jsonl"
 
-    @property
-    def air(self) -> Path:
-        return self.root / "air"
+    def air(self, elsewhere: Path | None = None) -> Path:
+        """Where the folders are that the sessions fly from, and nothing else: in here, or in one
+        that is this experiment's alone in the place that `--air` names. The LLM is told that path
+        beside every picture it gets, and the name of the experiment is in the first."""
+        if elsewhere is None:
+            return self.root / "air"
+        return elsewhere.resolve() / hashlib.sha256(str(self.root).encode()).hexdigest()[:8]
 
     @property
     def stop_file(self) -> Path:
@@ -262,6 +268,28 @@ def draw(tasks: Iterable[str], seed: int, count: int | None, skip: int = 0) -> l
     return chosen
 
 
+def groups_of(tasks: Sequence[str], said: str) -> dict[str, list[str]]:
+    """The groups that `SEED:N,N,...` cuts the tasks into, in the order that the seed decides
+    (`draw`): the first N of them, the next N, and so on. Every task is in one of them.
+
+    So practice and the scored run are told apart by the same words that drew the practice."""
+    found = re.fullmatch(r"(-?\d+):(\d+(?:,\d+)*)", said.strip())
+    if found is None:
+        raise Refusal(f"groups are given as SEED:N,N,..., such as 7:40,24,56, and not as {said!r}")
+    sizes = [int(size) for size in found[2].split(",")]
+    if 0 in sizes or sum(sizes) != len(tasks):
+        raise Refusal(
+            f"the groups of {said} have {sum(sizes)} tasks, and this experiment has {len(tasks)}: "
+            "each of its tasks has to be in one of them"
+        )
+    left = draw(tasks, int(found[1]), None)
+    groups, before = {}, 0
+    for size in sizes:
+        groups[f"{before + 1} to {before + size}"] = left[before : before + size]
+        before += size
+    return groups
+
+
 # ── what was flown with ───────────────────────────────────────────────────────────────────────
 
 
@@ -302,16 +330,28 @@ def commit_of(folder: Path) -> str:
 
 FLIES = ("roboglot", "roboglot_robolab")
 """The packages whose code is between the pilot and the simulator."""
-
-
+RUNNER = "roboglot_robolab/evalrun/"
+STARTS = RUNNER + "pilot.py"
+"""This runner decides nothing in an episode, but for how its session is started."""
+BRIDGE = "bridge/robolab"
+"""RoboLab's end of the wire. It is in no package, so what was installed without a checkout has
+none, and the commit its engine says it is at is then all that is known of it."""
 READ = (".py", ".md", ".glot", ".json", ".yaml", ".yml", ".toml")
 
 
+def flies(name: str) -> bool:
+    """Whether a file has a part in an episode, by its path from the package or the checkout."""
+    if name.startswith(BRIDGE):
+        return name.endswith((".py", ".sh"))
+    return name.endswith(READ) and (name == STARTS or not name.startswith(RUNNER))
+
+
 class Code:
-    """The files of the packages that fly, less this runner, which decides nothing in an episode.
+    """The files that fly: those of the packages, and the bridge's where this is a checkout.
 
     A commit says what was meant to run, and their hash says what did. It is asked for again
-    before every session, so files whose size and time are as they were are not read again."""
+    before every session, and all of it, about 2 MB, is read each time. A file's size and time say
+    less: a change within the same tick of the clock can leave both as they were."""
 
     def __init__(self) -> None:
         self._roots: dict[str, str] = {}
@@ -320,34 +360,53 @@ class Code:
             if spec is None or not spec.submodule_search_locations:
                 raise Refusal(f"{package} is not installed beside {sys.executable}")
             self._roots[package] = next(iter(spec.submodule_search_locations))
-        self._seen: list[tuple[str, int, int]] = []
-        self._hash = ""
+        # CHECKOUT/robolab/src/roboglot_robolab
+        bridge = Path(self._roots["roboglot_robolab"], *[os.pardir] * 3, BRIDGE).resolve()
+        if (bridge / "run.py").is_file():
+            self._roots[BRIDGE] = str(bridge)
 
-    def _files(self, folder: str, inside: str) -> Iterator[tuple[str, str, int, int]]:
+    def _files(self, folder: str, inside: str) -> Iterator[tuple[str, str]]:
         with os.scandir(folder) as entries:
             found = sorted(entries, key=lambda entry: entry.name)
         for entry in found:
             name = f"{inside}/{entry.name}"
             if entry.is_dir():
-                if entry.name != "__pycache__" and name != "roboglot_robolab/evalrun":
+                if entry.name != "__pycache__":
                     yield from self._files(entry.path, name)
-            elif entry.name.endswith(READ):
-                about = entry.stat()
-                yield name, entry.path, about.st_size, about.st_mtime_ns
+            elif flies(name):
+                yield name, entry.path
 
     def hash(self) -> str:
-        files = [f for package, root in self._roots.items() for f in self._files(root, package)]
-        seen = [(name, size, changed) for name, _path, size, changed in files]
-        if seen != self._seen:
-            whole = hashlib.sha256()
-            for name, path, _size, _changed in files:
+        whole = hashlib.sha256()
+        for package, root in self._roots.items():
+            for name, path in self._files(root, package):
                 with open(path, "rb") as f:
                     data = f.read()
                 # by its text and not its bytes, or a checkout on Windows is other code than one
                 # on Linux
                 whole.update(name.encode() + b"\0" + data.replace(b"\r\n", b"\n") + b"\0")
-            self._seen, self._hash = seen, whole.hexdigest()
-        return self._hash
+        return whole.hexdigest()
+
+
+def installed(needs: Iterable[str] = ("roboglot", "roboglot-robolab")) -> dict[str, str]:
+    """The version of every package these need to run, and of what those need in turn, as they are
+    installed here. The two themselves are held by their files."""
+    ours = set(needs)
+    left, found = list(ours), dict[str, str]()
+    while left:
+        name = re.sub(r"[-_.]+", "-", left.pop()).lower()
+        if name in found:
+            continue
+        try:
+            about = importlib.metadata.metadata(name)
+        except importlib.metadata.PackageNotFoundError:
+            continue  # another system's, or another Python's
+        found[name] = str(about["Version"])
+        for one in about.get_all("Requires-Dist") or []:
+            word = re.match(r"[A-Za-z0-9._-]+", one)
+            if word is not None and not re.search(r"\bextra\s*==", one):
+                left.append(word[0])
+    return {name: found[name] for name in sorted(found) if name not in ours}
 
 
 def text_hash(text: str) -> str:
@@ -361,6 +420,8 @@ __all__ = [
     "commit_of",
     "differences",
     "draw",
+    "groups_of",
+    "installed",
     "same_commit",
     "tasks_from",
     "text_hash",

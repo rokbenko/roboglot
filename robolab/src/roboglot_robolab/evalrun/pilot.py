@@ -61,7 +61,7 @@ TOOL_CALL_MS = 1_800_000
 COMPACT_WINDOW = 1_000_000
 """How full a session's context may get, in tokens, before Claude Code sums it up and goes on from
 the summary: as full as the LLM's own window lets it, which takes no more than there is. Left alone
-it is a number Anthropic tunes, 400,000 when this was read (model-config page, 21 December 2026), so
+it is a number Anthropic tunes, 400,000 when Claude Code's pages were read on 21 December 2026, so
 it could change within an experiment, and a summary takes every picture from the pilot in the middle
 of its work. The first real sessions grew by 3,300 to 3,900 tokens an answer (22 December 2026). So
 400,000 come after some 100 answers, and this after some 250. How often it happens all the same is

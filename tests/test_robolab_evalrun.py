@@ -145,6 +145,67 @@ def test_a_draw_is_the_seeds_alone_and_two_draws_share_no_task() -> None:
         experiments.draw(tasks, 7, 90, skip=40)
 
 
+def test_groups_are_cut_from_the_order_that_draws(capsys: pytest.CaptureFixture[str]) -> None:
+    """So the group that was practised on is the very draw that practice flew."""
+    tasks = [f"Task{n}" for n in range(120)]
+    groups = experiments.groups_of(tasks[::-1], "7:40,24,56")
+    assert list(groups) == ["1 to 40", "41 to 64", "65 to 120"]
+    assert groups["1 to 40"] == experiments.draw(tasks, 7, 40)
+    assert groups["41 to 64"] == experiments.draw(tasks, 7, 24, skip=40)
+    assert groups["65 to 120"] == experiments.draw(tasks, 7, 56, skip=64)
+    for wrong, why in (
+        ("40,24,56", "SEED:N,N"),
+        ("7:40,", "SEED:N,N"),
+        ("7:40,24", "have 64 tasks, and this experiment has 120"),
+        ("7:120,0", "each of its tasks"),
+    ):
+        with pytest.raises(Refusal, match=why):
+            experiments.groups_of(tasks, wrong)
+
+
+def test_the_hash_of_what_flies_leaves_out_what_does_not(tmp_path: Path) -> None:
+    """Between two starts of one experiment the runner may be mended, and nothing that a pilot, its
+    session or the simulator runs."""
+    package, bridge = tmp_path / "package", tmp_path / "bridge"
+    files = {
+        package / "verbs.py": True,
+        package / "pilot.md": True,
+        package / "tasks" / "tabletop.glot": True,
+        package / "evalrun" / "pilot.py": True,
+        package / "evalrun" / "runner.py": False,
+        package / "__pycache__" / "verbs.py": False,
+        package / "notes.txt": False,
+        bridge / "run.py": True,
+        bridge / "setup_box.sh": True,
+        bridge / "README.md": False,
+    }
+    for path in files:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"one\ntwo\n")
+    code = experiments.Code()
+    assert set(code._roots) == {"roboglot", "roboglot_robolab", "bridge/robolab"}
+    code._roots = {"roboglot_robolab": str(package), "bridge/robolab": str(bridge)}
+    was = code.hash()
+    for path, counts in files.items():
+        path.write_bytes(b"one\r\ntwo\r\n")
+        assert code.hash() == was, "the same text as Windows has it"
+        path.write_bytes(b"one\nthree\n")
+        assert (code.hash() != was) == counts, path
+        path.write_bytes(b"one\ntwo\n")
+        assert code.hash() == was
+
+
+def test_every_package_that_flies_with_us_is_named_by_its_version() -> None:
+    from importlib.metadata import version
+
+    found = experiments.installed()
+    # ours, theirs, and none that only works on this code
+    assert found["mcp"] == version("mcp")
+    assert found["pydantic-core"] == version("pydantic-core")
+    assert not {"roboglot", "roboglot-robolab", "pytest", "ruff"} & set(found)
+    assert list(found) == sorted(found)
+
+
 def test_tasks_come_from_a_file_with_its_comments(tmp_path: Path) -> None:
     file = tmp_path / "tasks.txt"
     file.write_text("# the first\nOne\n\n  Two  # a remark\n", "utf-8")
@@ -859,6 +920,34 @@ def test_status_says_what_is_done_and_what_it_took(sims: Callable[..., Sim]) -> 
     assert "1 task has not begun" in text
 
 
+def test_status_tells_the_success_of_a_draw_and_of_each_group(
+    sims: Callable[..., Sim], capsys: pytest.CaptureFixture[str]
+) -> None:
+    named = [f"Task{n}" for n in range(9)]
+    drawn = experiments.draw(named, 7, 4, skip=2)
+    sim = sims(
+        tasks=drawn,
+        episodes=1,
+        draw={"seed": 7, "skip": 2, "of": 9},
+        plans=[[None, "win"], [None, "act"], [None, "win"]],
+    )
+    assert sim.fly(max_sessions=3) == STOPPED
+    groups = statuses.survey(sim.experiment, "7:2,1,1")["groups"]
+    assert [(g["done"], g["successes"], g["rate"]) for g in groups.values()] == [
+        (2, 1, 0.5),
+        (1, 1, 1.0),
+        (0, 0, None),
+    ]
+    assert cli.main(["status", str(sim.experiment.root), "--groups", "7:2,1,1"]) == DONE
+    said = capsys.readouterr().out
+    assert "tasks        4 of the 9 named, drawn by the seed 7 after its first 2\n" in said
+    assert "successes    2 of 3, 66.7% (Wilson" in said
+    assert "group        tasks 1 to 2: 1 of 2, 50.0% (Wilson 95%: 9.5% to 90.5%)\n" in said
+    assert "group        tasks 4 to 4: none is done\n" in said
+    assert cli.main(["status", str(sim.experiment.root), "--groups", "7:3"]) == REFUSED
+    assert "have 3 tasks, and this experiment has 4" in capsys.readouterr().err
+
+
 def test_a_window_that_began_anew_does_not_take_away_what_was_used() -> None:
     def flight(began: float, first: tuple[float, float], last: tuple[float, float]) -> Flight:
         def said(share: float, resets: float) -> dict[str, Any]:
@@ -1095,6 +1184,7 @@ class SimSession:
     ) -> None:
         self.sim = sim
         self.id = session
+        self.air = air
         self.address = address
         self.record = record
         self.events = Events(session, LLM)
@@ -1493,6 +1583,27 @@ def test_the_last_session_of_a_task_is_let_finish_when_its_engine_has_left(
         assert [end["why"] for end in sim.events("engine_end")] == [""]
     else:
         assert (flight.how, flight.success, len(sim.engines)) == ("engine_died", False, 2)
+
+
+def test_sessions_fly_from_a_place_of_their_own_where_one_is_named(
+    sims: Callable[..., Sim], tmp_path: Path
+) -> None:
+    """What a runner that died left there is cleared away, and nothing that is not ours."""
+    plain = tmp_path / "plain"
+    other, sim = sims(), sims()
+    ours = sim.experiment.air(plain)
+    for left in (ours / "old" / "work", plain / "somebody" / "else"):
+        left.mkdir(parents=True)
+    assert sim.fly(air=plain) == DONE
+    where = [session.air.work for session in sim.sessions]
+    assert len(set(where)) == 2
+    for path in where:
+        assert path.relative_to(plain).parts[0] == ours.name
+        assert sim.experiment.root.name not in str(path)
+    assert not list(ours.iterdir())
+    assert not sim.experiment.air().exists()
+    assert (plain / "somebody" / "else").exists()
+    assert other.experiment.air(plain) != ours, "two experiments may share the place"
 
 
 def test_a_limit_and_an_outage_are_waited_out_in_the_same_session(
@@ -2056,16 +2167,19 @@ def test_an_engine_of_another_version_stops_the_run(sims: Callable[..., Sim]) ->
     sim.check()
 
 
-def test_an_engine_is_the_robolab_that_was_frozen(sims: Callable[..., Sim]) -> None:
+@pytest.mark.parametrize("practice", [False, True], ids=["an entry", "practice"])
+def test_an_engine_is_the_robolab_that_was_frozen(sims: Callable[..., Sim], practice: bool) -> None:
+    """Another commit stops either. Changes on the same one stop an entry, and practice is told."""
     ours = "b" * 40
     for commit, says, code in (
         (ours, ours, DONE),
-        (ours[:10], f"{ours} with changes", DONE),
+        (ours[:10], ours, DONE),
+        (ours[:10], f"{ours} with changes", DONE if practice else WRONG),
         (ours, "unknown", DONE),
         ("", "c" * 40, DONE),
         (ours, "c" * 40, WRONG),
     ):
-        sim = sims(robolab={"commit": commit}, episodes=1, plans=[[None, "win"]])
+        sim = sims(robolab={"commit": commit}, episodes=1, plans=[[None, "win"]], practice=practice)
         sim.versions = {"robolab": says}
         assert sim.fly() == code, (commit, says)
         assert len(sim.sessions) == (code == DONE)
@@ -2393,7 +2507,7 @@ def test_the_small_world_is_flown_through_the_real_server(
         *("run", str(field.experiment), "--max-sessions", "1", "--poll-s", "0.05"),
         *("--llm", LLM, "--effort", "high", "--claude", json.dumps(field.claude)),
         *("--engine", "world --time-limit 3", "--tasks", "one-in-the-tray"),
-        *("--episodes", "1", "--default-layouts"),
+        *("--episodes", "1", "--default-layouts", "--practice"),
     ]
     code = cli.main(flags)
     said = capsys.readouterr()
@@ -2628,6 +2742,9 @@ def test_a_dry_run_shows_what_a_session_would_get_and_starts_nothing(
         assert TOKEN not in said
         assert "sk-of-somebody" not in said
         assert "'<the task'\"'\"'s instruction>'" in said
+        assert f"started in   {field.experiment / 'air' / 'ID' / 'work'}\n" in said
+    assert cli.main([*flags, "--air", str(field.folder / "plain")]) == DONE
+    assert f"started in   {field.folder / 'plain'}" in capsys.readouterr().out
     assert not field.experiment.exists()
     assert not field.calls()
 
@@ -2677,6 +2794,10 @@ def test_a_later_start_with_other_settings_is_refused(
     with monkeypatch.context() as patch:
         patch.setattr(experiments.Code, "hash", lambda _self: "f" * 64)
         assert "roboglot.code_sha256: it has" in refused()
+    with monkeypatch.context() as patch:
+        patch.setattr(cli, "installed", lambda: {**experiments.installed(), "mcp": "9.9.9"})
+        assert 'and this start has "9.9.9"' in (said := refused())
+        assert "python.packages.mcp: it has" in said
     # one runner at a time, and none past a stop file somebody left
     with Experiment(field.experiment).held():
         assert "another runner is flying" in refused()

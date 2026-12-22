@@ -4,7 +4,7 @@ An engine owns its thread and steps its own simulation; it never touches a socke
 for one. It says when an episode begins and ends, and whenever it has nothing left to play it asks
 for the next targets and stands still until they come:
 
-    far = FarEnd(engine="world", action_space="abs_ik", step_s=1 / 15, cameras=specs, versions={})
+    far = FarEnd(engine="world", action_space="joint", step_s=1 / 15, cameras=specs, versions={})
     far.start()                                  # binds, serves on threads of its own
     write_ready(path, far.port)                  # whoever waits for this engine may connect now
     far.begin(instruction, time_limit_s, run=0)  # on the engine's thread, once per episode
