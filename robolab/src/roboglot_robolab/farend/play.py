@@ -241,6 +241,10 @@ class World:
         """What is in the hand, with what stands on it."""
         return tuple(self._held)
 
+    def hand(self) -> list[Placed]:
+        """The solids of the gripper and of what it holds, where they are now."""
+        return self._hand(self.tool, self.closure)
+
     def state(self) -> State:
         return State(
             t=self.steps * self.step_s,
@@ -424,7 +428,8 @@ class World:
     def _met(
         self, parts: Sequence[Placed], before: Sequence[Placed]
     ) -> tuple[Body, Placed, Contact] | None:
-        """The deepest of what the hand is in."""
+        """The deepest of what the hand is in, but for what it was in as deep before: a thing put
+        flat as it is let go can turn a little into the pads, and they have to get off it."""
         worst: tuple[Body, Placed, Contact] | None = None
         for body in self.things.values():
             if body.name in self._held:
@@ -434,7 +439,10 @@ class World:
                     continue
                 for prism in body.placed:
                     contact = overlap(part, prism, was.corners)
-                    if contact and (worst is None or contact.depth > worst[2].depth):
+                    if contact is None or (worst and contact.depth <= worst[2].depth):
+                        continue
+                    already = overlap(was, prism)
+                    if already is None or contact.depth > already.depth + THERE:
                         worst = (body, part, contact)
         return worst
 
