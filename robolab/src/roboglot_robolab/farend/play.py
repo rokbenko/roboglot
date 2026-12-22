@@ -4,11 +4,11 @@
 
 **What it does like the simulator.** The arm follows its targets late and no faster than it can: the
 hand in `abs_ik` and the joints in `joint`, and in both the joints and the hand are one arm, the
-chain of `kinematics.py`. Sent where that arm cannot be, it stops short. What the fingers, the palm
-or a held thing meet stops them or is pushed: nothing goes through the table or through another
-thing, so a move that ends inside something is read short of it. The gripper closes in time, stops
-at the width of what it caught and reads that width. The cameras are the two the tools use, where
-RoboLab has them, with its names and lenses.
+chain of `kinematics.py`, which goes on from how it is folded and never jumps. What the fingers, the
+palm or a held thing meet stops them or is pushed: nothing goes through the table or through
+another thing, so a move that ends inside something is read short of it. The gripper closes in
+time, stops at the width of what it caught and reads that width. The cameras are the two the tools
+use, where RoboLab has them, with its names and lenses.
 
 **What it does by rule and not by physics.** Nothing here has a mass, a friction or an inertia.
 
@@ -21,6 +21,8 @@ RoboLab has them, with its names and lenses.
 - What is let go falls straight down, lands flat on the side nearest to down and does not bounce.
   With nothing under its middle it tips off the edge, once for each edge.
 - Only the hand touches: the arm's links pass through everything.
+- Sent out of its reach, the hand stops where its way there leaves it. RoboLab's own `abs_ik` would
+  stretch on, and lean the hand to do it.
 
 Its numbers for speed, lag and the gripper are from reading and wait for the simulator (Gate 0).
 Standard library and numpy, Python 3.11 on.
@@ -42,7 +44,9 @@ from .geometry import (
     angle_between,
     as_pose,
     camera_from_opengl,
+    conjugate,
     matrix,
+    multiply,
     pad_forward,
     pad_gap,
     pose_matrix,
@@ -85,9 +89,18 @@ SUBSTEPS = 4
 TOOL_SPEED_M_S = 1.0
 TOOL_TURN_RAD_S = 2.6
 """The most the hand does in `abs_ik`: about what the joints' own limits leave it in mid reach."""
-REFOLD_RAD = 0.6
-"""No joint turns this far in one step, four times its limit: joints further away than this hold
-the pose with the arm folded another way, and the arm cannot get there from here."""
+ROUNDS = 6
+DAMP = 1e-5
+TURN_M = 0.15
+"""How the joints for a pose are found: at most so many rounds of least squares, damped by this
+much, in which a radian of the hand's turn counts for so many metres of its way."""
+REST_PER_M = 3.0
+"""What share of its way back to where it started the elbow makes for each metre the hand goes, as
+far as the hand leaves it free. A hand that stands still has an arm that does."""
+MISSED = 1e-6
+"""Metres, or `TURN_M` radians: joints that leave the hand further off a pose do not hold it."""
+LEAST_SHARE = 1 / 32
+"""The least part of a substep's way that is tried where the joints cannot follow all of it."""
 GRIPPER_S = 0.6
 """From open to closed: 85 mm at the 2F-85's 150 mm/s (its datasheet)."""
 GRAVITY_M_S2 = 9.81
@@ -167,12 +180,32 @@ def intrinsics(name: str) -> np.ndarray:
     return np.array([[fx, 0.0, WIDTH / 2], [0.0, fy, HEIGHT / 2], [0.0, 0.0, 1.0]])
 
 
-def joints_for(pose: np.ndarray, seed: np.ndarray) -> np.ndarray | None:
-    """Joints that hold a pose, a step's turn from `seed`, or None where the arm has none."""
-    found = kinematics.inverse(pose, seed)
-    if isinstance(found, kinematics.Unreachable) or np.abs(found.q - seed).max() > REFOLD_RAD:
-        return None
-    return found.q
+def joints_near(
+    pose: np.ndarray, q: np.ndarray, low: np.ndarray, high: np.ndarray
+) -> tuple[np.ndarray, bool]:
+    """Joints between `low` and `high` that have the hand at `pose`, or as near to it as they get,
+    by turning each a little at a time from `q` on, and whether they do have it there."""
+    free = np.ones(7)
+    for left in range(ROUNDS, -1, -1):
+        missing = _missing(pose, q)
+        size = math.sqrt(float(missing @ missing))
+        if size < THERE / 10 or not left:
+            break
+        columns = kinematics.jacobian(q) * free
+        columns[3:] *= TURN_M
+        rest = min(1.0, REST_PER_M * size) * free * (START_RAD - q)
+        push = np.linalg.solve(columns @ columns.T + DAMP * np.eye(6), missing - columns @ rest)
+        step = q + rest + columns.T @ push
+        q = np.clip(step, low, high)
+        free = np.where(q == step, 1.0, 0.0)  # what one on its limit cannot do is for the others
+    return q, size < MISSED
+
+
+def _missing(pose: np.ndarray, q: np.ndarray) -> np.ndarray:
+    """What the hand is short of `pose` at these joints: three numbers of way and three of turn."""
+    here = kinematics.forward(q)
+    turn = multiply(pose[3:], conjugate(here[3:]))
+    return np.concatenate((pose[:3] - here[:3], math.copysign(2 * TURN_M, turn[0]) * turn[1:]))
 
 
 @dataclass
@@ -224,10 +257,10 @@ class World:
         self._held: dict[str, tuple[np.ndarray, np.ndarray]] = {}
         """What the pads hold and what stands on it: each one's place and turn in the hand."""
         self._restless = True
-        self._refused: np.ndarray | None = None
-        """The target the arm could not get nearer to."""
         self._still: np.ndarray | None = None
         """The row that left everything as it was, and so will again."""
+        self._solids: tuple[tuple[bytes, float], list[Placed]] | None = None
+        """The hand's solids, with the pose and the closure they are of."""
 
     # ── what whoever runs it asks ────────────────────────────────────────────────────────────
 
@@ -243,7 +276,10 @@ class World:
 
     def hand(self) -> list[Placed]:
         """The solids of the gripper and of what it holds, where they are now."""
-        return self._hand(self.tool, self.closure)
+        of = self.tool.tobytes(), self.closure
+        if self._solids is None or self._solids[0] != of:
+            self._solids = of, self._hand(self.tool, self.closure)
+        return self._solids[1]
 
     def state(self) -> State:
         return State(
@@ -266,22 +302,12 @@ class World:
             return self.state()
         closing, dt = bool(row[7] > 0.5), self.step_s / SUBSTEPS
         tool, q, closure = self.tool, self.q, self.closure
-        joints, goal = q, row[:7]
-        if self._refused is not None and np.array_equal(self._refused, goal):
-            goal = q if self.action_space == "joint" else tool
         for _ in range(SUBSTEPS):
-            self._work_gripper(closing, dt)
-            if self.action_space == "joint":
-                joints = _later(joints, goal, dt)
-                wanted = kinematics.forward(joints)
-            else:
-                wanted = _towards(self.tool, as_pose(goal), dt)
-            self._advance(wanted, self.closure)
+            self._move(row[:7], closing, dt)
             self._settle(dt)
-        self._bend(tool, joints, row[:7])
         if self._restless:
             return self.state()
-        self.success = self.task.done(self.things)
+        self.success = not self._held and self.task.done(self.things)
         far = max(np.abs(self.tool - tool).max(), np.abs(self.q - q).max())
         self._still = row.copy() if far < THERE and self.closure == closure else None
         return self.state()
@@ -355,22 +381,37 @@ class World:
 
     # ── the arm ──────────────────────────────────────────────────────────────────────────────
 
-    def _bend(self, tool: np.ndarray, joints: np.ndarray, target: np.ndarray) -> None:
-        """Bring the joints to where the hand is. Where the arm cannot have it, the hand is back
-        at `tool`, where this step found it, and tries again when the target is another one."""
-        if self.action_space == "joint" and np.allclose(
-            self.tool, kinematics.forward(joints), rtol=0, atol=THERE
-        ):
+    def _move(self, goal: np.ndarray, closing: bool, dt: float) -> None:
+        """Work the gripper and turn the joints towards `goal` for this long, as far as what the
+        hand meets lets them."""
+        tool, q, closure = self.tool, self.q, self.closure
+        low = np.maximum(LIMITS_RAD[:, 0], q - SPEED_RAD_S * dt)
+        high = np.minimum(LIMITS_RAD[:, 1], q + SPEED_RAD_S * dt)
+        self._work_gripper(closing, dt)
+        if self.action_space == "joint":
+            joints = np.clip(_later(q, goal, dt), low, high)
+        else:
+            joints = self._on_the_way(_towards(self.tool, as_pose(goal), dt), low, high)
+        wanted = kinematics.forward(joints)
+        self._advance(wanted, self.closure)
+        if np.array_equal(self.tool, wanted):
             self.q = joints
             return
-        if np.array_equal(self.tool, tool):
-            return
-        q = joints_for(self.tool, joints)
-        if q is None:
-            self._refused = target.copy()
-            self._arrive(tool, self.closure)
-        else:
-            self._refused, self.q = None, q
+        joints, held = joints_near(self.tool, joints, low, high)
+        if held:
+            self.q = joints
+        else:  # the fingers reach further ahead as they close, so they go back as well
+            self._arrive(tool, self.closure if self._held else closure)
+
+    def _on_the_way(self, pose: np.ndarray, low: np.ndarray, high: np.ndarray) -> np.ndarray:
+        """Joints that take the hand towards `pose`, as much of the way as they can follow."""
+        share = 1.0
+        while share >= LEAST_SHARE:
+            joints, held = joints_near(_part_way(self.tool, pose, share), self.q, low, high)
+            if held:
+                return joints
+            share /= 2
+        return self.q
 
     def _arrive(self, pose: np.ndarray, closure: float) -> None:
         """The hand is at `pose`, and what it holds with it."""
@@ -398,7 +439,7 @@ class World:
         """Bring the hand to `wanted`, or as near as what it meets lets it. False where it stayed.
 
         What it meets from the side moves out of its way, and out of the rest it moves back."""
-        before = self._hand(self.tool, self.closure)
+        before = self.hand()
         kept = self._kept()
         pose = wanted.copy()
         for _ in range(TRIES):
@@ -410,6 +451,7 @@ class World:
             met = self._met(parts, before)
             if met is None:
                 self._arrive(pose, closure)
+                self._solids = (pose.tobytes(), closure), parts
                 return True
             body, part, contact = met
             if not self._push(body, part, contact):
@@ -644,12 +686,13 @@ class World:
             body.put(body.at + off)
             body.on, body.speed = frozenset(), 0.0
             self._held[name] = (turn.T @ (body.at - at), turn.T @ body.turn)
-        self._restless = True
+        self._restless, self._solids = True, None
         return float(np.interp(width, PAD_GAP_M[::-1], PAD_CLOSURE[::-1]))
 
     def _let_go(self) -> None:
         names = list(self._held)
         self._held.clear()
+        self._solids = None
         for name in names:
             body = self.things[name]
             body.put(body.at, body.flat())
@@ -771,22 +814,29 @@ class World:
 
 def _towards(tool: np.ndarray, goal: np.ndarray, dt: float) -> np.ndarray:
     """Where the hand is after `dt` on its way to `goal`: late, and no faster than it can."""
-    share, far = 1.0 - math.exp(-dt / LAG_S), math.dist(tool[:3], goal[:3])
+    share, far = _share(dt), math.dist(tool[:3], goal[:3])
     angle = angle_between(tool[3:], goal[3:])
     if far < THERE and angle < THERE:
         return goal
-    step = min(share, TOOL_SPEED_M_S * dt / max(far, THERE)) * (goal[:3] - tool[:3])
+    way = min(share, TOOL_SPEED_M_S * dt / max(far, THERE))
     turn = min(share, TOOL_TURN_RAD_S * dt / max(angle, THERE))
-    return np.concatenate((tool[:3] + step, slerp(tool[3:], goal[3:], turn)))
+    return _part_way(tool, goal, way, turn)
+
+
+def _part_way(a: np.ndarray, b: np.ndarray, way: float, turn: float | None = None) -> np.ndarray:
+    """The pose this share of the way, and that share of the turn, from `a` to `b`."""
+    turned = slerp(a[3:], b[3:], way if turn is None else turn)
+    return np.concatenate((a[:3] + way * (b[:3] - a[:3]), turned))
 
 
 def _later(q: np.ndarray, goal: np.ndarray, dt: float) -> np.ndarray:
-    """The joints after `dt` on their way to `goal`, or to a limit on the way there."""
-    goal = np.clip(goal, LIMITS_RAD[:, 0], LIMITS_RAD[:, 1])
-    if np.abs(goal - q).max() < THERE:
-        return goal
-    step = (1.0 - math.exp(-dt / LAG_S)) * (goal - q)
-    return q + np.clip(step, -SPEED_RAD_S * dt, SPEED_RAD_S * dt)
+    """The joints after `dt` on their way to `goal`."""
+    return goal if np.abs(goal - q).max() < THERE else q + _share(dt) * (goal - q)
+
+
+def _share(dt: float) -> float:
+    """How much of what is left an arm that late makes up in `dt`."""
+    return 1.0 - math.exp(-dt / LAG_S)
 
 
 def _sunk(parts: Sequence[Placed]) -> float:
@@ -821,5 +871,5 @@ __all__ = [
     "WRIST",
     "World",
     "intrinsics",
-    "joints_for",
+    "joints_near",
 ]
