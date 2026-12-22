@@ -15,13 +15,15 @@ command line, and starts and writes nothing. A first `run` whose settings could 
 leaderboard's form is refused with what speaks against it, unless `--practice` calls it that.
 
 Ctrl-C once finishes what is in the air and begins nothing more. Twice ends what is in the air and
-waits for its rows. Three times ends everything at once, and the next start goes on from there.
+waits for its rows. Three times ends everything at once, and the next start goes on from there. A
+file named `stop` in the folder does what the first does, and a terminal that goes away ends
+nothing.
 
 `run` exits with 0 only where every episode is flown and none was lost to a fault that was not the
 pilot's, such as a simulator that died. 5 is every episode flown and some lost so. 3 is a run that
 stopped with episodes left because it was told to, or because a usage limit is near. 4 is a run
-that stopped because something is wrong: look at what it says before you start it again. 2 is a run
-that did not start.
+that stopped or set a task aside because something is wrong: look at what it says before you start
+it again. 2 is a run that did not start.
 """
 
 from __future__ import annotations
@@ -81,11 +83,13 @@ every task there is."""
 EPISODES = 10
 """How many runs of each task the benchmark asks for: 1,200 episodes over its 120 tasks."""
 SESSION_MINUTES = 90.0
-"""How long one session may take, its waits for the service left out."""
+"""How long the robot may stand and wait for one session, its waits for the service left out."""
 ACTION_SPACE = "joint"
-"""How the arm is moved: by RoboLab's own way of controlling it, a target for each joint. In the
-other, RoboLab's solver finds the joints for a pose of the hand, and on 22 December 2026 it reached
-24 of 40 leaning grasps in the package's small world where our own joints reached 35."""
+"""How the arm is moved: by RoboLab's own way of controlling it, a target for each joint, which our
+own solver finds. In the other, RoboLab's solver finds the joints for a pose of the hand. Neither
+has been measured in RoboLab. On 22 December 2026 the same 40 moves to a leaning hand were asked of
+a stand-in for it that is not in this repository: this way reached 35 of them, the other 24, and 32
+once our tools had learned to work that solver out (docs/adr/0085)."""
 
 
 def default_prompt() -> str:

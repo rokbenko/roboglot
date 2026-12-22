@@ -68,7 +68,7 @@ def probe(
             if record.init is not None and opened_s is None:
                 opened_s = time.monotonic() - began
                 found = objections(record.init, session.expected)
-            if session.waits:
+            if session.waits and not found:
                 turns += 1
                 if turns == 1 and ending_of(record).kind == "done":
                     record.send_on(session_id, ASK)
