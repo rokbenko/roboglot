@@ -1864,7 +1864,7 @@ async def test_a_tool_that_ends_early_leaves_nothing_for_the_next_to_go_on_with(
         middle.set()
 
     last = refusing("bad_request", "not today") if ended == "by a refusal" else holds_it
-    far.script["act"] = [truth, truth, last]
+    far.script["act"] = [truth, truth, truth, last]
     async with piloted(far) as (_, arm, executor):
         there = {"x": 0.5, "y": 0.2, "z": 0.25}
         move = asyncio.create_task(executor.run_verb("move_tool", there))

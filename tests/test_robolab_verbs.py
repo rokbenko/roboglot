@@ -173,6 +173,7 @@ class FakeArm:
             assert intent.kind == "gripper"
             self.closed = not intent.params["open"]
             path = np.repeat(self.commanded[None], steps, axis=0)
+        began = self.steps
         for row, told, speed in zip(path, joints, speeds, strict=True):
             self.q_sent = self.q_sent if told is None else told
             self.q_ahead = None
@@ -184,6 +185,8 @@ class FakeArm:
         if self.beside is not None:
             await self.beside()
         self._read_joints()
+        if self.steps - began < steps:  # as the transport answers one the end cut short
+            return Ack(accepted=False, reason=EPISODE_OVER)
         return Ack()
 
     def _joints_for(self, path: np.ndarray, given: Any) -> list[Any]:
