@@ -352,10 +352,11 @@ def pack(
 ) -> dict[str, Any]:
     """Writes the submission into `out`, a new folder, and answers what the form is told. `said`
     is what only a person can know: the simulator's GPU, its versions, the results' link. Success
-    is told for each of `groups` apart too, which are given as `experiment.groups_of` takes them."""
+    is told for each of `groups` apart too, which are given as `experiment.groups_of` takes them.
+    Where none are given the whole benchmark has those of the protocol."""
     checked = check(experiment)
     whole = checked.whole
-    apart = groups_of(experiment.tasks, groups) if groups else {}
+    apart = grouped(experiment, groups)
     if checked.faults:
         count = len(checked.faults)
         raise Refusal(
@@ -424,6 +425,18 @@ def pack(
         out.rmdir()
     os.replace(building, out)
     return answers
+
+
+def grouped(experiment: Experiment, groups: str | None) -> dict[str, list[str]]:
+    """The tasks of each group that success is told for apart. The protocol's have its names."""
+    benchmark = names_hash(sorted(experiment.tasks)) == TASKS_SHA256
+    if groups is None and not benchmark:
+        return {}
+    found = groups_of(experiment.tasks, groups or GROUPS)
+    if not benchmark or (groups or GROUPS) != GROUPS:
+        return found
+    named = zip(GROUP_NAMES, found.items(), strict=True)
+    return {f"{name}, {numbers}": tasks for name, (numbers, tasks) in named}
 
 
 def _take(source: Path, target: Path) -> None:
@@ -510,8 +523,10 @@ REPOSITORY = "https://github.com/rokbenko/roboglot"
 PROTOCOL = "docs/guides/robolab/protocol.md"
 """The page that says what is practised on and by which rules."""
 GROUPS = "20261222:40,24,56"
+GROUP_NAMES = ("Practice", "Check", "Rest")
 """The seed and the sizes of the groups that page draws the benchmark's tasks into, as
-`experiment.groups_of` takes them: for practice, for one check of the finished system, the rest."""
+`experiment.groups_of` takes them, and its names for them: what is practised on, what is flown in
+one check of the finished system, and what no pilot of ours flies before the scored run."""
 
 QUESTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     (
@@ -661,6 +676,16 @@ def form(
     frozen, ready = experiment.frozen, _engines(events)[-1]
     robolab = robolab_at(experiment, events)
     played = _moves(experiment, whole, events)
+    score = _score(whole)
+    apart = {
+        name: {
+            "tasks": len(members),
+            "names_sha256": names_hash(members),
+            **_score([(flight, row) for flight, row in whole if flight.task in members]),
+        }
+        for name, members in groups.items()
+    }
+    success = _success(experiment, score, apart)
     given = {
         **_submission(),
         **_policy(frozen, ready, played),
@@ -669,7 +694,15 @@ def form(
         **_timing(times, events),
         **_links(frozen),
         **_attestation(
-            (OPEN_SOURCE, PRACTICE, READ, *_how_it_went(frozen, whole), DETECTOR, REPEATABLE)
+            (
+                OPEN_SOURCE,
+                success,
+                PRACTICE,
+                READ,
+                *_how_it_went(frozen, whole),
+                DETECTOR,
+                REPEATABLE,
+            )
         ),
     }
     answers = {name: given[name] for _section, asked in QUESTIONS for name, _title in asked}
@@ -680,15 +713,8 @@ def form(
         "numbers": {
             "tasks": len(experiment.tasks),
             "episodes_per_task": experiment.episodes,
-            **_score(whole),
-            "groups": {
-                name: {
-                    "tasks": len(members),
-                    "names_sha256": names_hash(members),
-                    **_score([(f, row) for f, row in whole if f.task in members]),
-                }
-                for name, members in groups.items()
-            },
+            **score,
+            "groups": apart,
             "timing": dict(times),
             "moves": {
                 "count": len(played),
@@ -1221,6 +1247,30 @@ def _score(whole: Sequence[tuple[Flight, Row]]) -> dict[str, Any]:
     }
 
 
+def _success(
+    experiment: Experiment, score: Mapping[str, Any], apart: Mapping[str, Mapping[str, Any]]
+) -> str:
+    """Success for all and for each group, with what its intervals leave out of account."""
+
+    def told(one: Mapping[str, Any]) -> str:
+        low, high = one["wilson_95"]
+        return (
+            f"{one['successes']} of {one['episodes']} episodes, {one['success_rate']:.1%} (Wilson "
+            f"95% interval {low:.1%} to {high:.1%})"
+        )
+
+    said = f"Success. {told(score)}."
+    if apart:
+        each = "; ".join(f"{name}: {told(one)}" for name, one in apart.items())
+        said += f" By group, in the order that a seed draws the tasks in: {each}."
+    if experiment.episodes > 1:
+        said += (
+            " The intervals take every episode for a draw of its own. The runs of one task are "
+            "none, so they are narrower than they should be."
+        )
+    return said
+
+
 def _undecided(whole: Iterable[tuple[Flight, Row]]) -> list[str]:
     return [f"{flight.task} run {flight.run}" for flight, row in whole if not row.decided]
 
@@ -1466,6 +1516,7 @@ __all__ = [
     "check",
     "disclosures",
     "form",
+    "grouped",
     "markdown",
     "moves",
     "names_hash",
