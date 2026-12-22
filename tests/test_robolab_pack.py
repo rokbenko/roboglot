@@ -18,7 +18,8 @@ import pytest
 pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab.evalrun import engine, pack
-from roboglot_robolab.evalrun.experiment import Experiment, Refusal
+from roboglot_robolab.evalrun.experiment import Experiment, Refusal, draw
+from roboglot_robolab.evalrun.figures import wilson
 from roboglot_robolab.evalrun.rows import NAME
 
 LLM = "claude-opus-5-6"
@@ -280,6 +281,45 @@ def test_robolabs_commit_may_be_its_engines_word(tmp_path: Path) -> None:
     checked = pack.check(flown.land())
     assert not any("RoboLab's commit" in line for line in checked.practice)
     assert checked.unfit == []
+
+
+def test_success_is_told_for_each_group_of_the_tasks_apart(tmp_path: Path) -> None:
+    """The groups are cut as `experiment.draw` drew the practice, whatever order they flew in."""
+    tasks = TASKS[:6]
+    flown = Flown(tmp_path / "run", tasks=tasks, episodes=4)
+    first, second, third = draw(tasks, 7, 3), draw(tasks, 7, 2, 3), draw(tasks, 7, 1, 5)
+    wins = {first[0]: 4, first[2]: 1, second[1]: 2}
+    for task in tasks:
+        for run in range(4):
+            flown.fly(task, run, success=run < wins.get(task, 0))
+    experiment = flown.land()
+
+    numbers = pack.pack(experiment, tmp_path / "out", {}, groups="7:3,2,1")["numbers"]
+    assert (numbers["successes"], numbers["episodes"]) == (7, 24)
+    assert numbers["groups"] == {
+        name: {
+            "tasks": len(members),
+            "names_sha256": pack.names_hash(members),
+            "episodes": 4 * len(members),
+            "successes": successes,
+            "success_rate": successes / (4 * len(members)),
+            "wilson_95": wilson(successes, 4 * len(members)),
+        }
+        for name, members, successes in (
+            ("1 to 3", first, 5),
+            ("4 to 5", second, 2),
+            ("6 to 6", third, 0),
+        )
+    }
+    form = (tmp_path / "out" / "form.md").read_text("utf-8")
+    assert "| 1 to 3 | 3 | 5 of 12, 41.7% | 19.3% to 68.0% |" in form
+    assert "| 6 to 6 | 1 | 0 of 4, 0.0% | 0.0% to 49.0% |" in form
+
+    assert pack.pack(experiment, tmp_path / "whole", {})["numbers"]["groups"] == {}
+    assert "| 1 to 3 |" not in (tmp_path / "whole" / "form.md").read_text("utf-8")
+    with pytest.raises(Refusal, match="each of its tasks has to be in one of them"):
+        pack.pack(experiment, tmp_path / "nowhere", {}, groups="7:3,2")
+    assert not (tmp_path / "nowhere").exists()
 
 
 def test_practice_is_packed_and_says_what_it_is(tmp_path: Path) -> None:

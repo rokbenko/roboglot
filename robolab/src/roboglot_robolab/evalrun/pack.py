@@ -27,14 +27,14 @@ import os
 import re
 import shutil
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from . import timing
 from .engine import UNKNOWN, differ, world
-from .experiment import CHANGES, Experiment, Refusal, same_commit, text_hash
+from .experiment import CHANGES, Experiment, Refusal, groups_of, same_commit, text_hash
 from .figures import many, wilson
 from .ledger import CLOSED, HOW, ROW_LOST, Flight, LedgerError, fold, read
 from .rows import NAME, Row, RowError, rows
@@ -317,12 +317,19 @@ def _practice(experiment: Experiment, events: list[dict[str, Any]]) -> list[str]
 
 
 def pack(
-    experiment: Experiment, out: Path, said: Mapping[str, str], *, rehearsal: bool = False
+    experiment: Experiment,
+    out: Path,
+    said: Mapping[str, str],
+    *,
+    rehearsal: bool = False,
+    groups: str | None = None,
 ) -> dict[str, Any]:
     """Writes the submission into `out`, a new folder, and answers what the form is told. `said`
-    is what only a person can know: the simulator's GPU, its versions, the results' link."""
+    is what only a person can know: the simulator's GPU, its versions, the results' link. Success
+    is told for each of `groups` apart too, which are given as `experiment.groups_of` takes them."""
     checked = check(experiment)
     whole = checked.whole
+    apart = groups_of(experiment.tasks, groups) if groups else {}
     if checked.faults:
         count = len(checked.faults)
         raise Refusal(
@@ -356,7 +363,7 @@ def pack(
         building / "episodes.jsonl",
         "".join(json.dumps(_account(f, row), ensure_ascii=False) + "\n" for f, row in ordered),
     )
-    answers = form(experiment, whole, timing.measure(experiment), events, said)
+    answers = form(experiment, whole, timing.measure(experiment), events, said, apart)
     if checked.practice:
         answers = {"not_to_be_sent": checked.practice, **answers}
     _write(building / "form.json", json.dumps(answers, indent=2, ensure_ascii=False) + "\n")
@@ -462,11 +469,11 @@ def form(
     times: Mapping[str, Any],
     events: list[dict[str, Any]],
     said: Mapping[str, str],
+    groups: Mapping[str, Sequence[str]],
 ) -> dict[str, Any]:
     """The answers that follow from what was flown, by the ids of the form's questions, and below
     them the numbers they rest on. What nobody told this program says so, for a person to fill."""
     frozen = experiment.frozen
-    successes = sum(row.success for _flight, row in whole)
     ready = next(e for e in reversed(events) if e["event"] == "engine_ready")
     joint = frozen["action_space"] == "joint"
     billing = (
@@ -510,10 +517,15 @@ def form(
         "numbers": {
             "tasks": len(experiment.tasks),
             "episodes_per_task": experiment.episodes,
-            "episodes": len(whole),
-            "successes": successes,
-            "success_rate": successes / len(whole),
-            "wilson_95": wilson(successes, len(whole)),
+            **_score(whole),
+            "groups": {
+                name: {
+                    "tasks": len(members),
+                    "names_sha256": names_hash(members),
+                    **_score([(f, row) for f, row in whole if f.task in members]),
+                }
+                for name, members in groups.items()
+            },
             "timing": dict(times),
             "ended": {
                 how: count
@@ -525,6 +537,17 @@ def form(
             "sessions_resumed": sum(bool(flight.waits) for flight, _row in whole),
         },
         "disclosures": disclosures(experiment, whole, ready),
+    }
+
+
+def _score(whole: Sequence[tuple[Flight, Row]]) -> dict[str, Any]:
+    """How many of these episodes succeeded, as RoboLab's rows say."""
+    successes = sum(row.success for _flight, row in whole)
+    return {
+        "episodes": len(whole),
+        "successes": successes,
+        "success_rate": successes / len(whole),
+        "wilson_95": wilson(successes, len(whole)),
     }
 
 
@@ -598,6 +621,7 @@ def markdown(answers: Mapping[str, Any]) -> str:
         f"{numbers['success_rate']:.1%} (Wilson 95% interval {low:.1%} to {high:.1%}), over "
         f"{many(numbers['tasks'], 'task')} with {many(numbers['episodes_per_task'], 'run')} each.",
         "",
+        *_apart(numbers["groups"]),
         "## The form",
         "",
         "| Question | Answer |",
@@ -609,6 +633,23 @@ def markdown(answers: Mapping[str, Any]) -> str:
     lines += ["", "## Disclosures", ""]
     lines += [f"- {said}" for said in answers["disclosures"]]
     return "\n".join(lines) + "\n"
+
+
+def _apart(groups: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """Success by group, a row each. The hash is the one the protocol's page has for the group."""
+    if not groups:
+        return []
+    lines = [
+        "| Tasks, as the seed draws them | How many | Succeeded | Wilson 95% | SHA-256 of names |",
+        "|---|---|---|---|---|",
+    ]
+    for name, group in groups.items():
+        low, high = group["wilson_95"]
+        lines.append(
+            f"| {name} | {group['tasks']} | {group['successes']} of {group['episodes']}, "
+            f"{group['success_rate']:.1%} | {low:.1%} to {high:.1%} | `{group['names_sha256']}` |"
+        )
+    return [*lines, ""]
 
 
 __all__ = [
