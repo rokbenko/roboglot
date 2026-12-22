@@ -381,7 +381,9 @@ def test_a_hand_that_was_pushed_askew_goes_back_to_the_turn_it_was_told() -> Non
     def after(askew: float) -> float:
         fly = Pilot(Pushed())
         fly.arm.askew = askew  # type: ignore[attr-defined]
-        assert f"turned {askew:.0f} degrees from there" in fly.no("move_tool", z=0.1)
+        said = fly.no("move_tool", z=0.1)
+        assert f"turned {askew:.0f} degrees from there" in said
+        assert ("give pitch, yaw and roll with the next move" in said) is (askew > 15)
         fly("move_tool", y=0.1, z=0.3)
         return verbs.angles_of(np.array(fly.arm.sent[-1].params["tool"][3:]))[1]
 
@@ -521,6 +523,7 @@ def test_a_hand_that_cannot_turn_is_blocked_too() -> None:
 
     said = Pilot(Stuck()).no("move_tool", yaw=90)
     assert "turned 90 degrees from there" in said
+    assert "give pitch, yaw and roll with the next move, or it keeps the ones it has" in said
 
 
 def test_nothing_is_sent_for_a_move_to_where_it_is() -> None:

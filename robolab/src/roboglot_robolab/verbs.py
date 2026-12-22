@@ -29,13 +29,15 @@ so the point moves with them while the mount stands still.
 was told. A move that is blocked ends there and says how far short it is; the pose last sent stays
 the command, so the arm goes on pressing toward it, and the answer says that too.
 
-A move begins where the arm stands, whatever it was sent to before, and is cut into short
-segments, each one intent. Between two of them the tool looks at whether
-a stop came, whether the episode is over and whether the arm still follows. The drives do the rest:
-RoboLab's trail their targets like a first-order lag of 0.2 s, which rounds off every start and
-every stop, so slowing down for one adds little smoothness and costs time (`RAMP_STEPS`).
+A move begins where the arm stands, whatever it was sent to before, and its whole way is worked
+out before any of it is sent, so one the arm cannot make is refused and costs nothing. Then it goes
+out in short segments, each one intent. Between two of them the tool looks at whether a stop came,
+whether the episode is over and whether the arm still follows. The drives do the rest: RoboLab's
+trail their targets like a first-order lag of 0.2 s, which rounds off every start and every stop, so
+slowing down for one adds little smoothness and costs time (`RAMP_STEPS`).
 
-The numbers below are from reading, and wait for the simulator (Gate 0).
+The numbers below are from reading, some of them tried on an arm made of the same reading, and all
+wait for the simulator (Gate 0).
 """
 
 from __future__ import annotations
@@ -778,9 +780,17 @@ def _not_reached(
 ) -> str:
     named = f"Waypoint {i + 1} NOT reached" if path else "NOT reached"
     untried = f" Nothing after waypoint {i + 1} was tried." if i < len(goals) - 1 else ""
+    _, turn = arm.stands()  # which is what the next move keeps of the angles it is not given
+    askew = (
+        " The hand is not turned as asked: give pitch, yaw and roll with the next move, or it "
+        "keeps the ones it has."
+        if angle_between(turn, goals[i].turn) > ARRIVED_RAD
+        else ""
+    )
     return (
         f"{named}, took {arm.t - began.t:.1f} s: the arm stopped {_short_of(arm, goals[i])}, and "
-        f"presses on toward it until you send it elsewhere.{_folded(arm)}{untried}{_before(done)}"
+        f"presses on toward it until you send it elsewhere.{askew}{_folded(arm)}{untried}"
+        f"{_before(done)}"
     )
 
 
