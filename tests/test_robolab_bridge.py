@@ -10,9 +10,10 @@ robolab/core and robolab/registrations, Copyright (c) 2026 NVIDIA CORPORATION & 
 Apache-2.0, some lines word for word.
 
 What flies in these tests is the far end itself, under RoboLab's loop as the stand-in has it, with a
-pilot on a socket. The robot goes where it is told but for a millimetre, so what was commanded and
-what was read are never the same number. The same file runs under the simulator's own Python, where
-there is no Roboglot: `ROBOGLOT_PY311=<python 3.11 with numpy and pytest>` runs it there too."""
+pilot on a socket. The robot stops a little short of where it is told, in joints as in poses, so
+what was commanded and what was read are never the same number. The same file runs under the
+simulator's own Python, where there is no Roboglot: `ROBOGLOT_PY311=<python 3.11 with numpy and
+pytest>` runs it there too."""
 
 from __future__ import annotations
 
@@ -60,8 +61,8 @@ DOWN = (0.7071067811865476, 0.0, 0.7071067811865476, 0.0)
 START = np.array([0.45, 0.02, 0.35, *DOWN])
 START_Q = np.array([0.1, -0.6, 0.2, -2.2, 0.3, 1.6, 0.4])
 SHORT = np.array([0.0, 0.0, 0.001, 0.0, 0.0, 0.0, 0.0])
-"""How far from where it was told the arm stops."""
 SHORT_Q = 0.002
+"""How far from where it was told the arm stops: a pose, and each joint."""
 SPACES = ("joint", "abs_ik")
 """What the arm is commanded, RoboLab's own default first."""
 
