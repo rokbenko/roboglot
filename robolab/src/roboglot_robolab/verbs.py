@@ -2206,6 +2206,8 @@ WAIT = (
 
 
 def robolab_verbs() -> dict[str, Verb]:
+    from roboglot_robolab.movements import MOVEMENTS
+
     running: list[Precondition] = [_episode_running]
     looks: tuple[tuple[str, str, Any, type[BaseModel], float], ...] = (
         ("observe", OBSERVE, observe, NoParams, LOOK_TIMEOUT_S),
@@ -2218,6 +2220,7 @@ def robolab_verbs() -> dict[str, Verb]:
         ("move_tool_path", MOVE_TOOL_PATH, move_tool_path, MoveToolPathParams, MOVE_TIMEOUT_S),
         ("gripper", GRIPPER, gripper, GripperParams, MOVE_TIMEOUT_S),
         ("wait", WAIT, wait, WaitParams, MOVE_TIMEOUT_S),
+        *((one.name, one.card, one.run, one.params, MOVE_TIMEOUT_S) for one in MOVEMENTS),
     )
     return {
         name: Verb(

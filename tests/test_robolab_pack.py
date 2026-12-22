@@ -599,12 +599,13 @@ def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> 
     """The contract is what the pilot is allowed, so the verbs that are told are those it names."""
     contract = Path(roboglot_robolab.__file__).parent / "tasks" / "tabletop.glot"
     [allowed] = re.findall(r"^  allow: \[(.*)\]$", contract.read_text("utf-8"), re.MULTILINE)
-    assert len(allowed.split(", ")) == 9
+    assert allowed.split(", ") == [*verbs.robolab_verbs(), "stop"]
+    count = pack._word(len(verbs.robolab_verbs()) + 1)
     assert "by default there is" not in scored.told["answers"]["obs_changes"]
     assert "and the pose of the exterior one. " in scored.told["answers"]["obs_changes"]
     said = scored.told["answers"]["whats_new"]
     for words in (
-        "it has nine verbs on RoboLab's arm",
+        f"it has {count} verbs on RoboLab's arm",
         "or up to six in a row",
         "up to twelve at a time",
         "within 5 mm and 3 degrees where the arm stops",
@@ -899,7 +900,8 @@ def test_a_long_list_is_cut_and_says_so(tmp_path: Path) -> None:
 def test_the_tools_are_told_with_what_they_do_by_themselves(scored: SimpleNamespace) -> None:
     said = told_of(scored.told, "Its tools.")
     assert "The LLM has the nine tools of Roboglot's MCP server and no other: " in said
-    assert "it has the arm's nine verbs. " in said
+    count = pack._word(len(verbs.robolab_verbs()) + 1)
+    assert f"it has the arm's {count} verbs. " in said
     for name in (*ROBOT_TOOLS, *verbs.robolab_verbs(), "stop"):
         assert f"`{name}`" in said
     assert "`observe`, `locate`, `zoom` and `report_state` look, and cost no simulated time" in said
