@@ -228,26 +228,30 @@ def test_the_table_stops_the_fingers_and_the_reading_is_short(space: str) -> Non
     assert world.tool[2] == pytest.approx(0.10 + geometry.pad_forward(0.0), abs=2e-3)
 
 
-def test_a_pose_the_arm_cannot_have_leaves_it_short_and_is_asked_for_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_a_pose_the_arm_cannot_have_leaves_it_short_and_the_next_one_is_reached() -> None:
     world = on_the_table()
-    refused: list[np.ndarray] = []
-
-    def asked(pose: np.ndarray, seed: np.ndarray) -> np.ndarray | None:
-        found = kinematics.inverse(pose, seed)
-        if isinstance(found, kinematics.Unreachable):
-            refused.append(pose)
-            return None
-        return found.q
-
-    monkeypatch.setattr(play, "joints_for", asked)
-    far = np.array([1.5, 0.0, 0.3, *facing_down()])
-    play_rows(world, [far], OPEN, 6.0)
-    assert len(refused) == 1
-    assert 0.6 < world.tool[0] < 0.9
+    play_rows(world, [[1.5, 0.0, 0.3, *facing_down()]], OPEN, 5.0)
+    assert 0.6 < world.tool[0] < 0.95
+    assert kinematics.forward(world.q) == pytest.approx(world.tool, abs=1e-4)
     fly(world, [0.5, 0.0, 0.2])
     assert world.tool[:3] == pytest.approx([0.5, 0.0, 0.2 + geometry.pad_forward(0.0)], abs=2e-3)
+
+
+def test_the_arm_goes_on_from_how_it_is_folded_and_no_joint_is_faster_than_it_can_be() -> None:
+    """With the wrist turned nearly as far as it goes, where the best posture for a pose is far from
+    the one the arm is in."""
+    world = on_the_table()
+    turned = geometry.multiply(geometry.turned((0.0, 0.0, 1.0), math.radians(150)), geometry.DOWN)
+    before = world.q
+    for z in (0.35, 0.45, 0.30):
+        goal = geometry.base_for_point(np.array([0.4, -0.08, z - 0.13]), turned, 0.13)
+        for pose in geometry.segment(world.tool, goal, 45):
+            world.step([*pose, OPEN])
+            assert (np.abs(world.q - before) < kinematics.SPEED_RAD_S * STEP_S + 1e-9).all()
+            before = world.q
+        play_rows(world, [goal], OPEN, 0.8)
+        assert world.tool[:3] == pytest.approx([0.4, -0.08, z], abs=2e-3)
+        assert geometry.angle_between(world.tool[3:], turned) < 0.02
 
 
 def test_what_a_closed_hand_meets_slides_ahead_of_it_and_pushes_the_next_thing() -> None:
@@ -289,6 +293,25 @@ def test_what_is_let_go_over_an_edge_tips_off_and_comes_to_rest_below() -> None:
     carry(world, "peg", [0.5, 0.062, 0.06])
     assert peg.on == {"table"}
     assert peg.at[1] > 0.05 and peg.low == pytest.approx(0.0, abs=1e-6)
+
+
+def test_a_thing_is_in_its_place_only_once_it_is_let_go() -> None:
+    """A ring held around the thing that is to stand in it is not yet on the table for good."""
+    world = World("one-in-the-ring")
+    peg, ring = world.things["teal cylinder"], world.things["white ring"]
+    peg.put(np.array([0.45, 0.0, peg.at[2]]))
+    ring.put(np.array([0.45, 0.25, ring.at[2]]))
+    world.things["orange slab"].put(np.array([0.60, -0.25, 0.013]))
+    fly(world, [0.45, 0.25, 0.20])
+    fly(world, [0.45, 0.25, 0.02])
+    squeeze(world, CLOSED)
+    assert world.held == ("white ring",)
+    fly(world, [0.45, 0.25, 0.20], grip=CLOSED)
+    fly(world, [0.45, 0.0, 0.20], grip=CLOSED)
+    fly(world, [0.45, 0.0, 0.022], grip=CLOSED)
+    assert tabletop.stands_in(peg, ring) and not world.success
+    squeeze(world, OPEN)
+    assert world.success
 
 
 def test_nothing_falls_through_what_it_is_let_go_over() -> None:
