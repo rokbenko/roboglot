@@ -11,6 +11,12 @@ could, because the robot's server did not come up or its opening event was not w
 is `grounded`: no step was played, the pilot never had a say, and the episode is still to be flown.
 Everything after that counts as it stands, whoever is to blame, and RoboLab's row says how.
 
+**A pilot that stops while its episode runs on is sent on.** Its turn has ended by itself, and
+RoboLab ends an episode the moment it counts, so it stopped too early. The same session is told the
+one sentence there is for it (`pilot.SEND_ON`) and goes on, with its robot's server and its seat as
+they were. It is not told so after a refusal, a limit, a lost connection or an error, nor once it
+has been told three times in a row and the robot has not moved since: then its word stands.
+
 **An episode whose engine died** (or whose machine did) has no row, and no hand writes one. RoboLab
 begins such a run again when it is started again, as it does for anyone. This runner then says `end`
 at once instead of flying it a second time, RoboLab stands still until the task's time limit and
@@ -47,9 +53,9 @@ from .far import Gone, Line, say_end
 from .figures import in_words, many
 from .keeper import HOLD
 from .ledger import CLOSED, ENDED, FLYING, OPEN, Flight, Key, Ledger, LedgerError, stamp
-from .pilot import Air, Session
+from .pilot import SENT_IN_A_ROW, Air, Session
 from .rows import Row, RowError, mend, row_of, rows, sync
-from .stream import Ending, Record, clean, is_ours, objections, server_failed
+from .stream import Ending, Record, clean, ending_of, is_ours, objections, server_failed
 
 SESSION_TRIES = 3
 """How often an episode's session is started where the earlier ones could not act. The robot's
@@ -100,7 +106,11 @@ class Pilot(Protocol):
     def expected(self) -> Any: ...
     @property
     def runs(self) -> bool: ...
-    def start(self, *, resume: bool = False) -> None: ...
+    @property
+    def waits(self) -> bool: ...
+    def start(self, *, resume: bool = False, words: str = "") -> None: ...
+    def say(self, words: str) -> None: ...
+    def finish(self) -> None: ...
     def stop(self, *, ask_s: float = 0.0) -> None: ...
     def ending(self) -> Ending: ...
 
@@ -120,7 +130,8 @@ class Options:
     session_s: float = 90 * 60.0
     """How long a session may take in wall time, its waits left out."""
     grace_s: float = 60.0
-    """How long a session may talk on once its episode is over."""
+    """How long a session may talk on once its episode is over, and how long its process may take to
+    leave once nothing more is said to it."""
     silent_s: float = 900.0
     """How long a session may say nothing at all. While the LLM thinks and while a tool runs,
     Claude Code says so every few seconds."""
@@ -946,6 +957,10 @@ class _Flying:
         self._calls = 0
         """How many tools the pilot had called when its session broke off the last time."""
         self.resumed = False
+        self._sentence = str(slot.runner.experiment.frozen["session"].get("send_on") or "")
+        """What it is told where it stops too early, or nothing where the experiment has it end."""
+        self._sent = self._sent_at = 0
+        """How often in a row it was told so with no step in between, and the steps there were."""
         self._still = _Still(self.options.still_s)
         self._waiting = False
         self._ticked = time.monotonic()
@@ -957,11 +972,13 @@ class _Flying:
             ended = self._watch()
             if isinstance(ended, Landed):
                 return ended
-            landed = self._wait_out(ended)
-            if landed is not None:
+            words = ""
+            if ended.kind == "done":  # it stopped too early, and its process has left besides
+                words = self._told_on()
+            elif (landed := self._wait_out(ended)) is not None:
                 return landed
             self.resumed = True
-            self.session.start(resume=True)
+            self.session.start(resume=True, words=words)
 
     # ── looking ──────────────────────────────────────────────────────────────────────────────
 
@@ -1013,14 +1030,14 @@ class _Flying:
 
     def _watch(self) -> Landed | Ending:
         """Until the session's process ends or has to. An `Ending` is one to go on after."""
-        checked = False
-        over_since = 0.0
+        checked: dict[str, Any] | None = None
+        over_since = finished = 0.0
         while True:
             ended = not self.session.runs
             ending = self.session.ending() if ended else None
             init = self.record.init
-            if init is not None and not checked:
-                checked = True
+            if init is not None and init is not checked:  # each of its turns may open with one
+                checked = init
                 refused = self._check(init)
                 if refused is not None:
                     return refused
@@ -1050,12 +1067,43 @@ class _Flying:
                 self.session.stop(ask_s=ASK_S)
                 return self._outlasted(f"it had waited {self.waited_s / 60:.0f} minutes")
             quiet_s = now - max(self.record.heard, self.record.waits_until)
-            if quiet_s > self.options.silent_s:
+            its_turn = not (self.session.waits or finished)
+            if quiet_s > self.options.silent_s and its_turn:
                 self.session.stop()
                 # a lost connection's time is the service's and not the pilot's
                 self.active_s, self.waited_s = self.active_s - quiet_s, self.waited_s + quiet_s
                 return Ending("outside", "the session fell silent")
+            if self.session.waits and (self.over or (self.heard and self.status.waiting)):
+                if self._goes_on(ending_of(self.record)):
+                    self.session.say(self._told_on())
+                else:
+                    self.session.finish()
+                    finished = now
+            elif finished and now - finished > self.options.grace_s:
+                self.session.stop()  # its last turn has ended, and that is what it is judged by
             time.sleep(self.options.poll_s)
+
+    # ── a pilot that stopped too early ───────────────────────────────────────────────────────
+
+    def _goes_on(self, ending: Ending) -> bool:
+        """Whether a pilot whose turn ended so is sent on."""
+        return (
+            bool(self._sentence)
+            and ending.kind == "done"
+            and not self.over
+            and self.runner.level < LAND
+            and (self._sent < SENT_IN_A_ROW or self.steps > self._sent_at)
+        )
+
+    def _told_on(self) -> str:
+        """The sentence as it is now, counted and written down."""
+        self._sent = 1 if self.steps > self._sent_at else self._sent + 1
+        self._sent_at = self.steps
+        left = f"{max(0.0, self.status.time_limit_s - self.status.t):.1f} s"
+        words = self._sentence.replace("N s", left, 1)
+        self.record.send_on(self.session.id, words)
+        self.say(f"{self.key[0]} run {self.key[1]}: it stopped with {left} left, and is sent on")
+        return words
 
     # ── judging ──────────────────────────────────────────────────────────────────────────────
 
@@ -1068,7 +1116,7 @@ class _Flying:
         self._hear()
         if server_failed(init, self.session.expected):
             why = "the robot's server did not come up"
-            if self.resumed:
+            if self.resumed or self.record.sent_on:
                 return Ending("never_began", why)
             if not self.steps and not self.seated:
                 return Landed("refused", why, flown=False)
@@ -1080,7 +1128,14 @@ class _Flying:
         """What a session that ended by itself means for its episode."""
         if self.over:
             return Landed("episode_over", ending.why)
-        if ending.kind == "done":
+        if self.record.unheard:
+            ending = Ending("done", "its process left without a word to what it was told")
+        if self._goes_on(ending):
+            return ending
+        if ending.kind == "done" and self._sent >= SENT_IN_A_ROW:
+            why = f"{ending.why}, and told {self._sent} times in a row to go on it moved nothing"
+            return Landed("pilot_done", why)
+        if ending.kind in ("done", "declined"):
             return Landed("pilot_done", ending.why)
         if ending.kind == "outside":
             return ending

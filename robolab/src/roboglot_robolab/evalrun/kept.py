@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import os
 import subprocess
@@ -40,8 +41,9 @@ class Kept:
         feed: bool = False,
         options: Sequence[str] = (),
     ) -> None:
-        """`feed` gives the command a standard input that stays open and silent, for an engine that
-        ends when it closes. Without it the command reads nothing. `options` are the keeper's."""
+        """`feed` gives the command a standard input that stays open, for `say`, and for an engine
+        that ends when it closes. Without it the command reads nothing. `options` are the
+        keeper's."""
         self.command = list(command)
         self._speaking = threading.Lock()
         self._proc: subprocess.Popen[bytes] = subprocess.Popen(
@@ -94,6 +96,14 @@ class Kept:
         with self._speaking, contextlib.suppress(OSError, ValueError):
             pipe.write(line.encode("ascii") + b"\n")
             pipe.flush()
+
+    def say(self, data: bytes) -> None:
+        """Hands `data` to the command's standard input, where `feed` gave it one."""
+        self.tell("say " + base64.b64encode(data).decode("ascii"))
+
+    def hush(self) -> None:
+        """Closes that input, once all that was said has been handed on."""
+        self.tell("hush")
 
     def stop(self) -> int | None:
         """Ends the command and all it started, and returns once they are gone."""

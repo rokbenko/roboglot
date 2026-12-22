@@ -13,8 +13,9 @@ Three questions are answered here from those lines:
   Claude Code and the sign-in it was told to use.
 - **What did it come to?** `Record.totals`: turns, tool calls, tokens, the LLMs that really
   answered, the cost as Claude Code reports it, and the share of each usage limit.
-- **Why did it end?** `ending_of`. A usage limit, an outage or a lost connection is not the pilot's
-  doing, and the same session goes on after it. Everything else is how the episode ended.
+- **Why did it end?** `ending_of`, for a turn as for its process. A usage limit, an outage or a lost
+  connection is not the pilot's doing, and the same session goes on after it. Everything else is how
+  the episode ended, or how a turn did that the runner sends on (`pilot.SEND_ON`).
 
 The shapes are those of a real session of Claude Code 2.1.353 and of the pages at
 code.claude.com/docs (headless, agent-sdk/typescript, errors), read on 21 December 2026.
@@ -215,7 +216,8 @@ class Record:
         self._unkept = 0
 
         self.init: dict[str, Any] | None = None
-        """The opening event of the process running now, and `result` its last."""
+        """The opening event of the process running now, or of its turn. `result` is what its turn
+        ended with, and None while one runs."""
         self.result: dict[str, Any] | None = None
         self.error = ""
         """The `error` of its last answer that was one, and the words that came with it."""
@@ -238,6 +240,12 @@ class Record:
         self._pictures_seen = self._picture_bytes = 0
         self._summed_up: list[int] = []
         """How many answers there were each time its context was summed up."""
+        self.sent_on = 0
+        """How often it was sent on after a turn that ended while its episode ran."""
+        self.unheard = False
+        """Whether it was sent on and has said nothing since."""
+        self.openings = 0
+        """How many opening events there were."""
         self._retries: Counter[str] = Counter()
         self._denied: Counter[str] = Counter()
 
@@ -251,7 +259,10 @@ class Record:
             for line in kept:
                 with contextlib.suppress(ValueError, TypeError, AttributeError):
                     event = json.loads(line)
-                    if event.get("session_id") == session and event.get("type") != "runner":
+                    if event.get("type") == "runner":
+                        if event.get("session") == session:
+                            record._marked(event)
+                    elif event.get("session_id") == session:
                         record._understand(event)
         record.close()
         return record
@@ -260,23 +271,38 @@ class Record:
 
     def begin_process(self, **said: Any) -> None:
         """Another process of the session, or of another try at one, speaks from here on."""
-        self.init = self.result = None
-        self.error = self.error_words = self.retrying = ""
-        self.heard = time.monotonic()
+        self.init = None
         self.waits_until, self.waiting_for_limit = 0.0, False
         self.mark("start", **said)
+
+    def send_on(self, session: str, words: str) -> None:
+        """The session is told `words` after a turn that ended while its episode runs on."""
+        self.mark("sent_on", session=session, said=words)
+
+    def _marked(self, line: Mapping[str, Any]) -> None:
+        """What a line of the runner's own changes. A `start` begins another process of the session,
+        and `sent_on` another turn: what the one before ended with is no word on that one."""
+        if line["event"] not in ("start", "sent_on"):
+            return
+        self.result = None
+        self.error = self.error_words = self.retrying = ""
+        self.heard = time.monotonic()
+        self.unheard = line["event"] == "sent_on"
+        self.sent_on += self.unheard
 
     def forget(self) -> None:
         """What a session that never could act added up to is not the episode's."""
         self._results, self._answers, self._calls = {}, {}, {}
-        self._pictures_seen = self._picture_bytes = 0
+        self._pictures_seen = self._picture_bytes = self.sent_on = 0
         self._summed_up = []
         self._retries, self._denied = Counter(), Counter()
         self.limit_waits = []
 
     def mark(self, event: str, **said: Any) -> None:
         """A line of the runner's own."""
-        self._write({"type": "runner", "event": event, "received": round(time.time(), 3), **said})
+        line = {"type": "runner", "event": event, "received": round(time.time(), 3), **said}
+        self._write(line)
+        self._marked(line)
 
     def _write(self, line: Mapping[str, Any]) -> None:
         data = as_line(line, self._secrets)
@@ -323,6 +349,7 @@ class Record:
         return event
 
     def _understand(self, event: dict[str, Any]) -> None:
+        self.unheard = False
         kind, subtype = event.get("type"), event.get("subtype")
         received = float(event.get("received") or time.time())
         if kind in ("assistant", "user", "result"):
@@ -332,6 +359,7 @@ class Record:
                 self.waiting_for_limit = False
         if kind == "system" and subtype == "init":
             self.init = event
+            self.openings += 1
         elif kind == "system" and subtype == "api_retry":
             self.retrying = str(event.get("error") or "unknown")
             self._retries[self.retrying] += 1
@@ -378,6 +406,7 @@ class Record:
             self._answers[str(message.get("id"))] = {
                 "llm": llm,
                 "usage": message.get("usage") or {},
+                "cut_short": bool(event.get("aborted")),
             }
         for block in blocks:
             if block.get("type") == "tool_use":
@@ -400,11 +429,14 @@ class Record:
     def totals(self) -> dict[str, Any]:
         """The session's account, as the ledger keeps it.
 
-        A resumed session's last `result` already counts the whole session, so nothing is summed
-        over processes. A session that was stopped has no last result, and `whole` is false: its
-        tokens are then our own sum of what its answers say of themselves, each answer once, and
-        `counted_by` says so. Its output is counted short, since an answer's event says what had
-        been written when the answer began (a real one said 2 where the result said 221).
+        Each `result` counts the session from its beginning, over every turn and every process it
+        was resumed in (`modelUsage` in the agent-sdk/cost-tracking page), so the last one is taken
+        and nothing is summed over them. A session that was stopped has no last result, and one
+        that crashed may have one without its numbers, which are then less than its answers read.
+        `whole` is false for both. Their tokens are our own sum of what the answers say of
+        themselves, each answer once, and `counted_by` says so. The output is counted short in it,
+        since an answer's event says what had been written when the answer began (a real one said 2
+        where the result said 221).
 
         A turn is one answer of the LLM's, by our own count. The result's `num_turns` is something
         else: it was 16 after 8 answers that called 15 tools (22 December 2026)."""
@@ -420,8 +452,11 @@ class Record:
             for name, said in (result.get("modelUsage") or {}).items()
             if isinstance(said, dict)
         }
-        whole = bool(by_llm) and self.result is not None
         each = [_tokens(answer["usage"]) for answer in self._answers.values()]
+        theirs = sum(_read(part) for part in by_llm.values())
+        # an answer that was cut short may be in the account or not
+        ours = sum(_read(_tokens(a["usage"])) for a in self._answers.values() if not a["cut_short"])
+        whole = bool(by_llm) and self.result is not None and theirs >= ours
         tokens: Counter[str] = Counter({name: 0 for name in USAGE})
         for part in by_llm.values() if whole else each:
             tokens.update({name: part[name] for name in tokens})
@@ -431,6 +466,8 @@ class Record:
             "whole": whole,
             "counted_by": SESSIONS_OWN if whole else OUR_SUM,
             "turns": len(self._answers),
+            # how often it stopped while its episode ran on, and was told so
+            "sent_on": self.sent_on,
             "tool_calls": dict(sorted(names.items())),
             "verbs": dict(sorted(verbs.items())),
             "llms": self.llms,
@@ -478,9 +515,9 @@ def _tokens(usage: Any) -> dict[str, int]:
     return {ours: int(_number(said.get(theirs))) for ours, theirs in USAGE.items()}
 
 
-def _read(tokens: Mapping[str, int]) -> int:
+def _read(tokens: Mapping[str, float]) -> int:
     """How much the LLM was given to read for one answer: everything said until then."""
-    return sum(tokens.values()) - tokens["output"]
+    return int(sum(tokens[name] for name in USAGE if name != "output"))
 
 
 def as_line(said: Mapping[str, Any], secrets: Sequence[bytes]) -> bytes:
@@ -577,12 +614,13 @@ def server_failed(init: Mapping[str, Any], expected: Expected) -> bool:
 
 @dataclass(frozen=True)
 class Ending:
-    """Why a session's process ended by itself."""
+    """Why a session's process ended by itself, or a turn of it."""
 
     kind: str
-    """`done`: the pilot's last word. `outside`: a limit, an outage or a lost connection, after
-    which the same session may go on. `operator`: the account or the settings, so every session
-    would end so. `error`: anything else. `never_began`: it ended before its opening event."""
+    """`done`: the pilot's last word. `declined`: the LLM refused to answer, as it would again.
+    `outside`: a limit, an outage or a lost connection, after which the same session may go on.
+    `operator`: the account or the settings, so every session would end so. `error`: anything
+    else. `never_began`: it ended before its opening event."""
     why: str
     resets: float = 0.0
     """Unix time when the limit it ran into resets, where it said."""
@@ -591,8 +629,9 @@ class Ending:
     a lost connection, but not for ever: the runner gives such a session a few tries."""
 
 
-def ending_of(record: Record, code: int | None, stderr: str = "") -> Ending:
-    """Judges a process that has ended, from its last lines and its exit code."""
+def ending_of(record: Record, code: int | None = None, stderr: str = "") -> Ending:
+    """Judges a process that has ended, from its last lines and its exit code, or a turn that has,
+    from its `result`."""
     result = record.result or {}
     listed = result.get("errors")
     words = str(result.get("result") or "").strip() or record.error_words
@@ -600,6 +639,9 @@ def ending_of(record: Record, code: int | None, stderr: str = "") -> Ending:
         words = "; ".join(str(one) for one in listed)
     status = result.get("api_error_status")
     failed = bool(result.get("is_error")) or not result
+    if result.get("stop_reason") == "refusal":
+        # with `is_error` or without it, and with any `terminal_reason` (agent-sdk/python)
+        return Ending("declined", f"the LLM declined to answer: {words}"[:500])
     if not failed:
         return Ending("done", str(result.get("terminal_reason") or result.get("subtype") or ""))
     resets = _reset_of(record)

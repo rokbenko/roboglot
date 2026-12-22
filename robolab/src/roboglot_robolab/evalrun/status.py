@@ -83,6 +83,7 @@ def survey(experiment: Experiment, groups: str | None = None) -> dict[str, Any]:
         "tokens_summed": _tokens(summed),
         "turns": mean([float(t["turns"]) for t in told]),
         "context": _context(flown),
+        "sent_on": {f"{f.task} run {f.run}": n for f in flown if (n := f.told.get("sent_on"))},
         "cost_usd": sum(float(t["cost_usd"] or 0) for t in told),
         "limits": limits(flown),
         "ended": dict(Counter(f.how for f in flown).most_common()),
@@ -277,6 +278,12 @@ def table(said: dict[str, Any]) -> list[str]:
             f"{context['most_picture_bytes'] / 1e6:.1f} MB at the most, and "
             + _those(context["cut"], context["sessions"], cut),
         ]
+    if said["sent_on"]:
+        named = ", ".join(f"{name} ({times}x)" for name, times in said["sent_on"].items())
+        lines.append(
+            f"sent on      {many(sum(said['sent_on'].values()), 'time')}, where a pilot stopped "
+            f"while its episode ran: {named}"
+        )
     for name, limit in sorted(said["limits"].items()):
         ends = f"resets {stamp(limit['resets'])}" if limit["resets"] else "it names no reset"
         lines.append(
