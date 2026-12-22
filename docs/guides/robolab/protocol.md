@@ -1,0 +1,56 @@
+# Practice and the scored run, kept apart
+
+A pilot that was tuned on the tasks it is scored on has a better score than it deserves. This page
+says what is practised on, what is not, and what is told either way. It was written on 22 December
+2026, before the first practice flight on RoboLab's simulator, and the history of this file shows
+what changed in it since.
+
+## What cannot be claimed
+
+- **The practice tasks are among the 120 that are scored.** RoboLab has no second set of tasks to
+  practise on.
+- **The authors have read the public files of all 120 tasks,** for the test that keeps their words
+  out of the prompt and the tools
+  ([`tests/test_robolab_task_words.py`](../../../tests/test_robolab_task_words.py)). So a task that
+  is "held out" below is one that no pilot of ours has flown, and not one that nobody has seen.
+
+## Three groups, drawn by a seed
+
+The runner puts the names that `bridge/robolab/run.py --list-tasks` prints, at RoboLab `364f1b88`, in
+an order that the seed 20261222 alone decides, and takes them from the front:
+
+| Group | Tasks | Flags | What it is for | SHA-256 of its names, one a line |
+|---|---|---|---|---|
+| Practice | 40 | `--task-shuffle-seed 20261222 --task-draw 40` | finding out what goes wrong and curing it | `310f4bbdf6e392661507cf7bd8598f685d07971f8101660275ea9e958a8d4035` |
+| Check | 24 | `--task-shuffle-seed 20261222 --task-draw 24 --task-draw-skip 40` | one look at the finished system, to decide whether to fly the scored run at all | `8bc847464f9daa4a1ae35a90da04d4cb5ef796e5e18b9373510f21c3349dd116` |
+| Rest | 56 | `--task-shuffle-seed 20261222 --task-draw 56 --task-draw-skip 64` | nothing before the scored run | `958fecfb61c261a912900389bbaced49522141e0153105f3fba49f6c8786633d` |
+
+## The rules
+
+1. **Practice and the check fly moved layouts only,** with RoboLab's own `--init-pose-noise 0.1`: up
+   to 10 cm along the table, and by RoboLab's default for that size up to 60 degrees round. RoboLab
+   leaves some objects where they were even so, so a practice layout can look much like the scored
+   one.
+2. **No LLM sees a layout that is scored before the scored run.** The program that measures the arm
+   and the script that measures the simulator's speed have no LLM in them.
+3. **Every change after the first practice flight gets a row in the log below:** what went wrong, in
+   terms of the arm, the hand or the pictures, and what was changed. A change that would only help
+   with one task, one object or one scene is not made.
+4. **The check comes after the last change.** If anything is changed after it, its 24 tasks count as
+   practice from then on, and the report says so.
+5. **There is one scored run, declared here before it starts,** with the tag, the LLM, the effort
+   and the way of paying. It flies all 120 tasks, ten episodes each, on the default layouts with the
+   default instructions. No episode is dropped and none is flown twice. If it is broken off, that is
+   told, with the episodes it had.
+6. **Success is given for all 120 tasks and for the three groups apart,** so that everybody can see
+   what practice was worth.
+
+## The log
+
+| Date | What went wrong | What was changed | Commit |
+|---|---|---|---|
+| | No practice flight has been flown yet | | |
+
+## The scored run
+
+Not declared yet.
