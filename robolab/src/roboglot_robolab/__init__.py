@@ -64,8 +64,9 @@ FAMILY = "arm"
 ROUTE = "bridge"
 CONNECT = {
     "sim": Connect(
-        address="`127.0.0.1:PORT`, the far end's port on this machine: the wire has no password, "
-        "so another machine's is reached through an SSH tunnel",
+        address="`127.0.0.1:PORT`, the far end's port on this machine, or `127.0.0.1:PORT/N` for "
+        "its episode N and no other. The wire has no password, so another machine's is reached "
+        "through an SSH tunnel",
         default="127.0.0.1:8795",
         example="127.0.0.1:8795",
         camera="none: the simulator's own cameras come with it",
@@ -371,11 +372,11 @@ def make(
     token: str | None = None,
     rest_pose: dict[str, float] | None = None,
 ) -> RoboLabAdapter:
-    """`address` is `sim`'s far end, on this machine alone (`transport.parse_address`). `mock`
-    starts its own world when it connects and not before, and takes none. Both refuse a rest pose
-    and a camera url, which have nowhere to go. `token` is accepted and unused, as the factory calls
-    every adapter's `make` with the same keywords: the wire has no password, which is why it is
-    kept to one machine."""
+    """`address` is `sim`'s far end, on this machine alone, and with `/N` at its end that far end's
+    episode N alone (`transport.parse_address`). `mock` starts its own world when it connects and
+    not before, and takes none. Both refuse a rest pose and a camera url, which have nowhere to go.
+    `token` is accepted and unused, as the factory calls every adapter's `make` with the same
+    keywords: the wire has no password, which is why it is kept to one machine."""
     if backend not in BACKENDS:
         raise ValueError(f"unknown robolab backend {backend!r}; choose one of {BACKENDS}")
     refuse_rest_pose("robolab", rest_pose)

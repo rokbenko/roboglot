@@ -10,6 +10,11 @@ which its wire answers even while a move plays, and never moves the clock.
 number, so nothing of this session can land in a later episode. A connection that drops is opened
 again once and bound to the same episode, or fails.
 
+**An address that ends in `/N` is for the far end's episode N and no other**, by its own count from
+1. A session can start late, or be started again, and would else sit down in whichever episode runs
+by then. `connect()` only watches until N runs and takes the pilot's seat then and not before, since
+until then the seat is another session's. It fails at once where N is over.
+
 **What a verb may use** on `ctx.transport`, all of it read-only but `send_intent`:
 
 - `get_state()`: a `RobotState` with `t` the simulated seconds of the episode and these `extras`:
@@ -71,7 +76,7 @@ import math
 import time
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol, TypeVar
+from typing import Any, NamedTuple, Protocol, TypeVar
 
 import numpy as np
 from PIL import Image
@@ -228,16 +233,26 @@ class EpisodeOver(TransportError):
 # ── the address ──────────────────────────────────────────────────────────────────────────────
 
 
-def parse_address(address: str | None) -> tuple[str, int]:
-    """`HOST:PORT`, `HOST` or `:PORT` as the host and the port to connect to, or `TransportError`
-    in words: another machine's address says how to tunnel to it."""
+class Address(NamedTuple):
+    """Where the far end is, and which of its episodes the session is for."""
+
+    host: str
+    port: int
+    episode: int | None = None
+    """This one and no other, by the far end's own count, or None for whichever runs."""
+
+
+def parse_address(address: str | None) -> Address:
+    """`HOST:PORT`, `HOST` or `:PORT`, and `/N` after any of them for episode N alone, or
+    `TransportError` in words: another machine's address says how to tunnel to it."""
     given = (address or "").strip()
-    host, port = given, ""
-    if given.startswith("["):
-        inside, bracket, rest = given.partition("]")
+    place, slash, number = given.partition("/")
+    host, port = place, ""
+    if place.startswith("["):
+        inside, bracket, rest = place.partition("]")
         host, port = inside + bracket, rest.removeprefix(":")
-    elif given.count(":") == 1:
-        host, _, port = given.partition(":")
+    elif place.count(":") == 1:
+        host, _, port = place.partition(":")
     at = DEFAULT_PORT
     if port:
         at = int(port) if port.isascii() and port.isdigit() and len(port) <= 5 else 0
@@ -251,7 +266,15 @@ def parse_address(address: str | None) -> tuple[str, int]:
             f"robolab: {given!r} is no address on this machine, as 127.0.0.1:{at} is: "
             f"{TUNNEL.format(port=at)}"
         )
-    return known, at
+    if not slash:
+        return Address(known, at)
+    episode = int(number) if number.isascii() and number.isdigit() and len(number) < 10 else 0
+    if episode < 1:
+        raise TransportError(
+            f"robolab: {number!r} is no episode: after the / goes the number of one, from 1 on, "
+            f"as in 127.0.0.1:{at}/1"
+        )
+    return Address(known, at, episode)
 
 
 # ── reading what arrives ─────────────────────────────────────────────────────────────────────
@@ -560,7 +583,10 @@ class RoboLabTransport:
         """`world` is a far end to start at `connect()` and end at `close()`, which then says the
         port; without one, `address` says where the running one is."""
         self.name = name
-        self.host, self.port = parse_address(address)
+        self.host, self.port, self.only = parse_address(address)
+        """`only` is the number of the one episode this session is for, or None for any."""
+        self._role = "pilot" if self.only is None else "watch"
+        """What it says hello as. A session for one episode watches until that one runs."""
         self.world = world
         self.engine: str | None = None
         self.versions: dict[str, str] = {}
@@ -615,20 +641,27 @@ class RoboLabTransport:
         try:
             if self.world is not None:
                 self.host, self.port = "127.0.0.1", await self.world.start()
-            self._link, welcome = await self._first_hello()
-            self.engine, self.versions = welcome.engine, welcome.versions
-            self.cameras = welcome.cameras
-            self.action_space, self.step_s = welcome.action_space, welcome.step_s
-            await self._bind(welcome.status)
+            await self._bind(await self._greet())
         except BaseException:
             await self.close()
             raise
 
+    async def _greet(self) -> Status:
+        """Say hello over a new connection, take in what the far end says of itself, and return
+        how it stands."""
+        if self._link is not None:
+            await self._link.close()
+        self._link, welcome = await self._first_hello()
+        self.engine, self.versions = welcome.engine, welcome.versions
+        self.cameras = welcome.cameras
+        self.action_space, self.step_s = welcome.action_space, welcome.step_s
+        return welcome.status
+
     async def _hello(self) -> tuple[_Link, _Welcome]:
-        """A connection the far end has welcomed as the pilot's, or `Refused` or `_Lost`."""
+        """A connection the far end has welcomed in this role, or `Refused` or `_Lost`."""
         link = await _Link.open(self.host, self.port)
         try:
-            who = {"wire": WIRE, "role": "pilot", "who": "roboglot"}
+            who = {"wire": WIRE, "role": self._role, "who": "roboglot"}
             answered = await link.ask("hello", who, answer="welcome", within=HELLO_S)
             return link, _welcome_in(answered)
         except (_Silent, WireError) as e:
@@ -667,7 +700,8 @@ class RoboLabTransport:
             ) from e
 
     async def _bind(self, status: Status) -> None:
-        """Wait for an episode to be running, take it for this connection's, and read the arm."""
+        """Wait for an episode this session may take, take it for this connection's, and read the
+        arm."""
         until = time.monotonic() + EPISODE_WAIT_S
         while True:
             if status.phase == "closing":
@@ -675,8 +709,11 @@ class RoboLabTransport:
                     await self._link.close()  # which a world on its way out waits for
                 said = f"robolab: the simulator at {self.where} is shutting down"
                 raise TransportError(await self._with_last_words(said))
-            # one that a pilot has ended may still count as running while it is held to its end
-            if status.phase == "running" and not status.ended_by_pilot:
+            if self._ours(status):
+                if self._role == "watch":
+                    self._role = "pilot"
+                    status = await self._greet()
+                    continue  # it may be over by now
                 self.episode, self._bound, self._over = status.episode, status, False
                 with contextlib.suppress(EpisodeOver):
                     async with self._turn:
@@ -685,12 +722,29 @@ class RoboLabTransport:
                     return
                 self.episode, self._over = None, False  # it ended first: wait for the next one
             if time.monotonic() >= until:
+                none = "no episode" if self.only is None else f"no episode {self.only}"
                 raise TransportError(
-                    f"robolab: no episode began at {self.where} within {EPISODE_WAIT_S:g} s: "
+                    f"robolab: {none} began at {self.where} within {EPISODE_WAIT_S:g} s: "
                     "start one there, then connect again"
                 )
             await asyncio.sleep(EPISODE_POLL_S)
             status = await self._status()
+
+    def _ours(self, status: Status) -> bool:
+        """Whether an episode runs that this session may take. `TransportError` where it is for
+        one that is over, which no waiting brings back."""
+        # one that a pilot has ended may still count as running while it is held to its end
+        runs = status.phase == "running" and not status.ended_by_pilot
+        if self.only is None or (runs and status.episode == self.only):
+            return runs
+        if status.episode < self.only:
+            return False
+        now = "running" if runs else "over too"
+        later = f" and episode {status.episode} is {now}" if status.episode > self.only else ""
+        raise TransportError(
+            f"robolab: episode {self.only} is over{later}: this session was started for episode "
+            f"{self.only} and takes no other. Start another session for another episode"
+        )
 
     def _reads_closed(self) -> bool:
         reading = self._reading
@@ -1283,6 +1337,7 @@ __all__ = [
     "EPISODE_OVER",
     "EPISODE_WAIT_S",
     "MAX_SEGMENT_STEPS",
+    "Address",
     "EpisodeOver",
     "RoboLabTransport",
     "Seen",

@@ -195,6 +195,10 @@ class Far:
     def kinds(self) -> list[str]:
         return [message.kind for message in self.asked]
 
+    def roles(self) -> list[str]:
+        """What each hello asked to be."""
+        return [message.header["role"] for message in self.asked if message.kind == "hello"]
+
     @property
     def acts(self) -> list[np.ndarray]:
         """The targets of every act that reached it."""
@@ -300,11 +304,13 @@ async def listening(far: Far) -> AsyncIterator[str]:
 
 
 @contextlib.asynccontextmanager
-async def flown(far: Far | None = None) -> AsyncIterator[tuple[Far, RoboLabTransport]]:
-    """A far end, and the transport connected to it."""
+async def flown(
+    far: Far | None = None, *, only: int | None = None
+) -> AsyncIterator[tuple[Far, RoboLabTransport]]:
+    """A far end, and the transport connected to it, for its episode `only` where one is given."""
     far = far or Far()
     async with listening(far) as address:
-        arm = RoboLabTransport(address)
+        arm = RoboLabTransport(address if only is None else f"{address}/{only}")
         try:
             await arm.connect()
             yield far, arm
@@ -344,7 +350,29 @@ async def read(arm: RoboLabTransport) -> dict[str, Any]:
     ],
 )
 def test_an_address_is_on_this_machine(given: str | None, found: tuple[str, int]) -> None:
+    assert parse_address(given) == (*found, None)
+
+
+@pytest.mark.parametrize(
+    ("given", "found"),
+    [
+        ("127.0.0.1:9000/3", ("127.0.0.1", 9000, 3)),
+        ("localhost/12", ("127.0.0.1", DEFAULT_PORT, 12)),
+        ("/1", ("127.0.0.1", DEFAULT_PORT, 1)),
+        ("[::1]:9000/2", ("::1", 9000, 2)),
+    ],
+)
+def test_an_address_may_be_for_one_episode(given: str, found: tuple[str, int, int]) -> None:
     assert parse_address(given) == found
+
+
+@pytest.mark.parametrize(
+    "number", ["", "0", "-1", "+1", "1.5", "two", "1/2", "1 2", "\uff11", "9999999999"]
+)
+def test_an_episode_that_is_none_is_said_to_be_none(number: str) -> None:
+    says = r"is no episode: after the / goes the number of one, from 1 on, as in 127.0.0.1:9000/1"
+    with pytest.raises(TransportError, match=says):
+        parse_address(f"127.0.0.1:9000/{number}")
 
 
 @pytest.mark.parametrize(
@@ -354,6 +382,7 @@ def test_an_address_is_on_this_machine(given: str | None, found: tuple[str, int]
         "0.0.0.0:9000",
         "somewhere.example:9000",
         "me@127.0.0.1:9000",
+        "10.0.0.5:9000/3",
         "[fe80::1]:9000",
     ],
 )
@@ -456,6 +485,85 @@ async def test_no_episode_in_time_is_said_and_the_connection_closed(
         with pytest.raises(TransportError, match=r"no episode began at .* start one there"):
             await RoboLabTransport(address).connect()
         await until_async(lambda: not far.writers, what="the connection stayed open")
+
+
+async def test_a_session_for_one_episode_takes_the_seat_once_that_one_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Until then it watches, since the seat is another session's, and a connection that drops is
+    opened again to watch on."""
+    monkeypatch.setattr(end, "EPISODE_POLL_S", 0.0)
+    far = Far()
+    ends, begins = (lambda _: far.is_now(phase="over")), (lambda _: far.begin())
+    far.script["status"] = [truth, hang_up, ends, truth, begins]
+    async with flown(far, only=2) as (_, arm):
+        assert arm.episode == 2
+        assert far.roles() == ["watch", "watch", "pilot"]
+        assert far.kinds()[-3:] == ["status", "hello", "observe"]
+        assert far.kinds().count("observe") == 1
+        assert far.asked[-1].header["episode"] == 2
+        assert (await arm.send_intent(pose())).accepted
+
+
+@pytest.mark.parametrize("waited", [False, True])
+@pytest.mark.parametrize(
+    ("now", "later"),
+    [
+        ({"phase": "over"}, ""),
+        ({"ended_by_pilot": True}, ""),
+        ({"episode": 3}, " and episode 3 is running"),
+        ({"episode": 4, "phase": "over"}, " and episode 4 is over too"),
+    ],
+)
+async def test_a_session_for_an_episode_that_is_over_is_refused_and_takes_no_seat(
+    now: dict[str, Any], later: str, waited: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At once, or after it has waited for that one while an earlier one ran."""
+    monkeypatch.setattr(end, "EPISODE_POLL_S", 0.0)
+    far = Far()
+
+    def comes(_: Any) -> None:
+        far.begin()
+        far.is_now(**now)
+
+    if waited:
+        far.script["status"] = [truth, comes]
+    else:
+        comes(None)
+    async with listening(far) as address:
+        says = f"episode 2 is over{later}: this session was started for episode 2 and takes no"
+        with pytest.raises(TransportError, match=says):
+            await RoboLabTransport(f"{address}/2").connect()
+        await until_async(lambda: not far.writers, what="the connection stayed open")
+    assert far.kinds() == (["hello", "status", "status"] if waited else ["hello"])
+    assert far.roles() == ["watch"]
+
+
+@pytest.mark.parametrize("before", ["its seat is taken", "its first reading"])
+async def test_one_that_ends_as_its_session_sits_down_is_left_at_once(before: str) -> None:
+    far = Far()
+    if before == "its seat is taken":
+        far.script["hello"] = [truth, lambda _: far.begin()]
+    else:
+        far.script["observe"] = [refusing("episode_over", "that episode has ended")]
+        far.script["status"] = [lambda _: far.begin()]
+    async with listening(far) as address:
+        with pytest.raises(TransportError, match="episode 1 is over and episode 2 is running"):
+            await RoboLabTransport(f"{address}/1").connect()
+        await until_async(lambda: not far.writers, what="the connection stayed open")
+    assert far.roles() == ["watch", "pilot"] and not far.acts
+    assert all(m.header["episode"] == 1 for m in far.asked if m.kind == "observe")
+
+
+async def test_one_episode_that_does_not_come_in_time_is_said_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(end, "EPISODE_WAIT_S", 0.0)
+    far = Far()
+    async with listening(far) as address:
+        with pytest.raises(TransportError, match=r"no episode 2 began at .* within 0 s"):
+            await RoboLabTransport(f"{address}/2").connect()
+    assert far.kinds() == ["hello"]
 
 
 async def test_a_simulator_shutting_down_is_not_waited_for() -> None:
@@ -1133,9 +1241,12 @@ async def test_two_that_notice_a_drop_at_once_open_one_connection() -> None:
         assert far.kinds().count("hello") == 2
 
 
+@pytest.mark.parametrize("only", [None, 1])
 @pytest.mark.parametrize("instruction", [INSTRUCTION, "do another thing"])
-async def test_an_episode_that_moved_on_behind_a_drop_is_over(instruction: str) -> None:
-    async with flown() as (far, arm):
+async def test_an_episode_that_moved_on_behind_a_drop_is_over(
+    instruction: str, only: int | None
+) -> None:
+    async with flown(only=only) as (far, arm):
         if instruction == INSTRUCTION:
             far.begin()
         else:
@@ -1146,7 +1257,7 @@ async def test_an_episode_that_moved_on_behind_a_drop_is_over(instruction: str) 
             await arm.look()
         ack = await arm.send_intent(pose())
         assert (ack.accepted, ack.reason) == (False, EPISODE_OVER)
-        assert not far.acts
+        assert not far.acts and far.roles()[-1] == "pilot"
 
 
 async def test_a_simulator_started_again_is_another_episode_though_the_number_is_the_same() -> None:
@@ -1533,7 +1644,7 @@ def test_the_robots_row_says_where_it_runs_and_what_has_run() -> None:
     sim = row.tiers["sim"]
     assert (sim.name, sim.owner, sim.date) == ("bound", None, None), "nobody has named either yet"
     assert all(refusal(RobotSpec("robolab", backend)) is None for backend in BACKENDS)
-    assert parse_address(CONNECT["sim"].default) == ("127.0.0.1", DEFAULT_PORT)
+    assert parse_address(CONNECT["sim"].default) == ("127.0.0.1", DEFAULT_PORT, None)
     assert (REPO / (CONNECT["sim"].docs or "")).is_file()
 
 
@@ -1759,10 +1870,11 @@ async def test_a_world_that_dies_under_a_session_says_its_last_words(roll_call: 
 
 class Engine(threading.Thread):
     """The real far end's engine: this file's arm on a thread of its own, which waits for `go`
-    before it plays an act."""
+    before it plays an act, and one episode after another, each of so many steps at most."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, episodes: int = 1, lasts: int = 10_000) -> None:
         super().__init__(name="engine", daemon=True)
+        self.episodes, self.lasts = episodes, lasts
         self.far = server.FarEnd(
             engine="threaded",
             action_space="abs_ik",
@@ -1778,17 +1890,23 @@ class Engine(threading.Thread):
         return [picture(c) for c in CAMERAS if names is None or c.name in names]
 
     def run(self) -> None:
-        self.far.begin(INSTRUCTION, 60.0, run=0)
-        trace: np.ndarray | None = None
-        while (rows := self.far.next_targets(self.arm.state(), self.look, trace)) is not None:
-            self.playing.set()
-            self.go.wait(HANG_S)
-            trace = np.array([self.arm.step(row) for row in rows])
+        for run in range(self.episodes):
+            self.arm = Arm()
+            self.far.begin(INSTRUCTION, 60.0, run=run)
+            trace: np.ndarray | None = None
+            while self.arm.steps < self.lasts:
+                rows = self.far.next_targets(self.arm.state(), self.look, trace)
+                if rows is None:
+                    return
+                self.playing.set()
+                self.go.wait(HANG_S)
+                left = self.lasts - self.arm.steps
+                trace = np.array([self.arm.step(row) for row in rows[:left]])
+            self.far.over(self.arm.state(), trace)
 
 
-@pytest.fixture
-def engine() -> Iterator[Engine]:
-    engine = Engine()
+@contextlib.contextmanager
+def running(engine: Engine) -> Iterator[Engine]:
     engine.far.start()
     engine.start()
     try:
@@ -1797,6 +1915,12 @@ def engine() -> Iterator[Engine]:
         engine.go.set()
         engine.far.close()
         engine.join(HANG_S)
+
+
+@pytest.fixture
+def engine() -> Iterator[Engine]:
+    with running(Engine()) as engine:
+        yield engine
 
 
 async def test_the_real_far_end_takes_the_pilot_back_in_the_middle_of_a_segment(
@@ -1839,6 +1963,30 @@ async def test_the_real_far_end_shutting_down_ends_the_episode_here(engine: Engi
         finally:
             await arm.close()
     assert engine.arm.steps == 0
+
+
+async def test_a_session_for_one_episode_never_plays_in_another() -> None:
+    """Two episodes of the real far end and a session for each, the second there before its episode
+    is. A third is for the first again, and comes when that is over: it is told so, and the seat
+    stays with whose episode it is."""
+    with running(Engine(episodes=2, lasts=5)) as engine:
+        first, second, late = (RoboLabTransport(f":{engine.far.port}/{n}") for n in (1, 2, 1))
+        async with asyncio.timeout(HANG_S):
+            try:
+                waiting = asyncio.create_task(second.connect())
+                await first.connect()
+                assert (await first.send_intent(pose(steps=5))).accepted
+                assert (await read(first))["over"] is True and first.episode == 1
+                await first.close()
+                await waiting
+                with pytest.raises(TransportError, match="1 is over and episode 2 is running"):
+                    await late.connect()
+                assert (second.episode, engine.arm.steps) == (2, 0)
+                assert (await second.send_intent(pose(steps=4))).accepted
+                assert engine.arm.steps == 4
+            finally:
+                for arm in (first, second, late):
+                    await arm.close()
 
 
 async def test_the_mock_is_flown_by_its_tools_and_leaves_no_process() -> None:
