@@ -34,6 +34,7 @@ import time
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -42,8 +43,8 @@ LONGEST_TEXT = 100_000
 an LLM's is near it, so it is a file or a picture in a wrapping this module does not know."""
 PICTURE_HEADS = ("iVBORw0KGgo", "/9j/")
 PICTURE_FORMATS = ("PNG", "JPEG")
-"""How the two pictures that can arrive begin in base64, and what a decoder may take them for: the
-robot's server sends PNG, and Claude Code is free to make a JPEG of one."""
+"""How the two kinds of picture that can arrive begin in base64, and what a decoder may take them
+for. The robot's server sends one of them, and Claude Code is free to make the other of it."""
 
 SESSIONS_OWN = "the session's own account"
 OUR_SUM = "our sum over its answers, with the output counted short"
@@ -95,19 +96,18 @@ network library under Claude Code has of its own. There is no HTTP status with t
 field is not documented to be any one value."""
 
 
-def without_pictures(value: Any, found: list[dict[str, Any]], keep: Path | None = None) -> Any:
-    """`value` with each picture in it replaced by what it was, which `found` then lists too."""
+def without_pictures(value: Any, keep: Path | None = None) -> Any:
+    """`value` with each picture in it replaced by what it was."""
     if isinstance(value, dict):
-        return {key: without_pictures(item, found, keep) for key, item in value.items()}
+        return {key: without_pictures(item, keep) for key, item in value.items()}
     if isinstance(value, list):
-        return [without_pictures(item, found, keep) for item in value]
+        return [without_pictures(item, keep) for item in value]
     if isinstance(value, str) and len(value) > 64:
         head = value[:64]
         bare = value.split("base64,", 1)[1] if "base64," in head else value
         if bare.startswith(PICTURE_HEADS):
             picture = _picture(bare, keep)
             if picture is not None:
-                found.append(picture)
                 return picture
         if len(value) > LONGEST_TEXT:
             whole = hashlib.sha256(value.encode("utf-8", "replace")).hexdigest()
@@ -171,6 +171,17 @@ def _number(said: Any) -> float:
         return 0.0
 
 
+def _pictures_in(kept: Any) -> list[dict[str, Any]]:
+    """The pictures of what `without_pictures` answered."""
+    if isinstance(kept, dict):
+        if "sha256" in kept and "width" in kept:
+            return [kept]
+        kept = list(kept.values())
+    if not isinstance(kept, list):
+        return []
+    return [picture for item in kept for picture in _pictures_in(item)]
+
+
 def limits_of(event: Mapping[str, Any]) -> dict[str, Any]:
     """What a `rate_limit_event` says that a run is steered by."""
     info = event.get("rate_limit_info")
@@ -223,7 +234,9 @@ class Record:
         self._results: dict[str, Any] = {}
         self._answers: dict[str, dict[str, Any]] = {}
         self._calls: dict[str, tuple[str, str]] = {}
-        self._pictures_seen = self._compactions = 0
+        self._pictures_seen = self._picture_bytes = 0
+        self._summed_up: list[int] = []
+        """How many answers there were each time its context was summed up."""
         self._retries: Counter[str] = Counter()
         self._denied: Counter[str] = Counter()
 
@@ -255,7 +268,8 @@ class Record:
     def forget(self) -> None:
         """What a session that never could act added up to is not the episode's."""
         self._results, self._answers, self._calls = {}, {}, {}
-        self._pictures_seen = self._compactions = 0
+        self._pictures_seen = self._picture_bytes = 0
+        self._summed_up = []
         self._retries, self._denied = Counter(), Counter()
         self.limit_waits = []
 
@@ -297,14 +311,10 @@ class Record:
         if not isinstance(event, dict):
             self.mark("not_json", line=line[:2000].decode("utf-8", "replace"))
             return None
-        found: list[dict[str, Any]] = []
         try:
-            event = without_pictures(event, found, self._pictures)
+            event = without_pictures(event, self._pictures)
             event["received"] = round(time.time(), 3)
             self._write(event)
-            # a tool's answer may be in an event twice: as the LLM is given it, and as the tool
-            # gave it
-            self._pictures_seen += len({picture["sha256"] for picture in found})
             self._understand(event)
         except Exception as e:
             words = line[:2000].decode("utf-8", "replace")
@@ -332,7 +342,7 @@ class Record:
                 self.waiting_for_limit = True
                 self.limit_waits[-1][1] = received + wait_s
         elif kind == "system" and subtype == "compact_boundary":
-            self._compactions += 1
+            self._summed_up.append(len(self._answers))
         elif kind == "system" and subtype == "permission_denied":
             self._denied[str(event.get("tool_name") or "")] += 1
         elif kind == "rate_limit_event":
@@ -341,6 +351,12 @@ class Record:
         elif kind == "assistant":
             self.waits_until = 0.0
             self._answered(event)
+        elif kind == "user":
+            # in the message, which is what the LLM is given: the event has them once more, as the
+            # tool gave them
+            given = _pictures_in(event.get("message"))
+            self._pictures_seen += len(given)
+            self._picture_bytes += sum(int(_number(picture.get("bytes"))) for picture in given)
         elif kind == "result":
             self.result = event
             self._results = event
@@ -354,10 +370,12 @@ class Record:
             self.error_words = " ".join(str(b.get("text") or "") for b in blocks).strip()
             return
         self.error = self.error_words = ""
-        if event.get("parent_tool_use_id") is None:
+        llm = str(message.get("model") or "")
+        # Claude Code writes its own notices under the name `<synthetic>`, which is no LLM's
+        if event.get("parent_tool_use_id") is None and not llm.startswith("<"):
             # One answer comes as several events of one id, a block each, and they repeat its usage.
             self._answers[str(message.get("id"))] = {
-                "llm": str(message.get("model") or ""),
+                "llm": llm,
                 "usage": message.get("usage") or {},
             }
         for block in blocks:
@@ -375,10 +393,8 @@ class Record:
 
     @property
     def llms(self) -> list[str]:
-        """The LLMs whose answers these are, in no more than their names. Claude Code writes its
-        own notices under the name `<synthetic>`, which is none."""
-        names = {answer["llm"] for answer in self._answers.values()}
-        return sorted(name for name in names if name and not name.startswith("<"))
+        """The LLMs whose answers these are, in no more than their names."""
+        return sorted({answer["llm"] for answer in self._answers.values()} - {""})
 
     def totals(self) -> dict[str, Any]:
         """The session's account, as the ledger keeps it.
@@ -387,7 +403,10 @@ class Record:
         over processes. A session that was stopped has no last result, and `whole` is false: its
         tokens are then our own sum of what its answers say of themselves, each answer once, and
         `counted_by` says so. Its output is counted short, since an answer's event says what had
-        been written when the answer began (a real one said 2 where the result said 221)."""
+        been written when the answer began (a real one said 2 where the result said 221).
+
+        A turn is one answer of the LLM's, by our own count. The result's `num_turns` is something
+        else: it was 16 after 8 answers that called 15 tools (22 December 2026)."""
         result = self._results
         by_llm = {
             str(name): {
@@ -410,7 +429,7 @@ class Record:
         return {
             "whole": whole,
             "counted_by": SESSIONS_OWN if whole else OUR_SUM,
-            "turns": int(_number(result.get("num_turns"))) if whole else len(self._answers),
+            "turns": len(self._answers),
             "tool_calls": dict(sorted(names.items())),
             "verbs": dict(sorted(verbs.items())),
             "llms": self.llms,
@@ -418,15 +437,29 @@ class Record:
             "by_llm": by_llm,
             "cost_usd": _number(result.get("total_cost_usd")) if whole else None,
             "pictures": self._pictures_seen,
-            # how full its context got, and how often it was summed up to make room
-            "largest_context": max((sum(t.values()) - t["output"] for t in each), default=0),
-            "compactions": self._compactions,
+            "picture_bytes": self._picture_bytes,
+            # how full its context got, how often it was summed up to make room, and how often it
+            # was cut without that
+            "largest_context": max((_read(t) for t in each), default=0),
+            "compactions": len(self._summed_up),
+            "context_cuts": self._cuts([_read(t) for t in each]),
             "retries": dict(sorted(self._retries.items())),
             "denied": dict(sorted(self._denied.items())),
             "limit_waits": self.limit_waits,
             "limits": {"first": self.first_limits, "last": self.last_limits},
             **({"lines_not_kept": self._unkept} if self._unkept else {}),
         }
+
+    def _cuts(self, read: Sequence[int]) -> int:
+        """How often an answer had less to read than the one before it, with no summary in between.
+
+        A conversation only grows, so something older was taken out of this one. Claude Code does
+        that to the oldest pictures where a request would hold too many bytes of them (the page on
+        prompt caching, "Accumulating many images"), and no event says so."""
+        return sum(
+            0 < later < earlier and answers not in self._summed_up
+            for answers, (earlier, later) in enumerate(pairwise(read), 1)
+        )
 
 
 USAGE = {
@@ -442,6 +475,11 @@ are what the LLM was given to read for it."""
 def _tokens(usage: Any) -> dict[str, int]:
     said = usage if isinstance(usage, dict) else {}
     return {ours: int(_number(said.get(theirs))) for ours, theirs in USAGE.items()}
+
+
+def _read(tokens: Mapping[str, int]) -> int:
+    """How much the LLM was given to read for one answer: everything said until then."""
+    return sum(tokens.values()) - tokens["output"]
 
 
 def as_line(said: Mapping[str, Any], secrets: Sequence[bytes]) -> bytes:
