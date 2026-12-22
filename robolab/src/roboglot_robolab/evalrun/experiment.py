@@ -269,6 +269,13 @@ CHANGES = "+changes"
 """What follows a commit where the files flown were not that commit's."""
 
 
+def same_commit(one: str, other: str) -> bool:
+    """Whether two words for a commit, either of which may be short, stand for the same files."""
+    a, b = one.removesuffix(CHANGES), other.removesuffix(CHANGES)
+    alike = bool(a and b) and (a.startswith(b) or b.startswith(a))
+    return alike and one.endswith(CHANGES) == other.endswith(CHANGES)
+
+
 def commit_of(folder: Path) -> str:
     """The commit a checkout is at, with `+changes` where its files are not that commit's, or
     nothing where this is no checkout."""
@@ -354,6 +361,7 @@ __all__ = [
     "commit_of",
     "differences",
     "draw",
+    "same_commit",
     "tasks_from",
     "text_hash",
 ]

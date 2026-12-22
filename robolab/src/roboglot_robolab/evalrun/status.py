@@ -1,4 +1,4 @@
-"""`roboglot-robolab status`: where an experiment stands, from its ledger alone.
+"""`roboglot-robolab status`: where an experiment stands, from its settings and its ledger alone.
 
 It reads and writes nothing, so it may be asked at any time, while a runner flies too."""
 
@@ -11,6 +11,7 @@ from typing import Any
 from .experiment import Experiment
 from .figures import in_words, many, mean, percentile, wilson
 from .ledger import CLOSED, ENDED, FLYING, HOW, Flight, fold, read, stamp
+from .pack import not_for_the_form
 
 SAME_WINDOW_S = 3600.0
 """Two readings of a usage limit are of one window where their resets are this near. A new window
@@ -49,6 +50,8 @@ def survey(experiment: Experiment) -> dict[str, Any]:
         "effort": experiment.frozen["effort"],
         "action_space": experiment.frozen["action_space"],
         "init_pose_noise": experiment.frozen["init_pose_noise"],
+        "practice": bool(experiment.frozen.get("practice")),
+        "not_for_the_form": not_for_the_form(experiment.frozen),
         "runner": {
             "flying": experiment.busy(),
             "pid": runner["pid"] if runner else None,
@@ -176,6 +179,9 @@ def table(said: dict[str, Any]) -> list[str]:
         f"flown by     {said['llm']}, effort {said['effort']}, {said['action_space']}, "
         f"pose noise {noise}",
     ]
+    against = said["not_for_the_form"]
+    if said["practice"] or against:
+        lines.append(f"practice     {'; '.join(against) or 'it was called so as it began'}")
     if runner["flying"]:
         lines.append(
             f"runner       flying, pid {runner['pid']}, {runner['slots']} slots, since "

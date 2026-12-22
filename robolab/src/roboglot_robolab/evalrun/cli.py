@@ -1,7 +1,7 @@
 """`roboglot-robolab`: fly the benchmark, see where it stands, time it and pack it.
 
     roboglot-robolab run FOLDER --llm NAME --effort high --engine COMMAND --tasks-file FILE
-                                --init-pose-noise 0.05 --max-sessions 40
+                                --init-pose-noise 0.1 --practice --max-sessions 40
     roboglot-robolab run FOLDER --max-sessions 40
     roboglot-robolab status FOLDER
     roboglot-robolab timing FOLDER
@@ -11,7 +11,8 @@
 The first `run` in a folder freezes every setting that could make two episodes differ. The second
 line above is how it goes on after that: a setting left out is the folder's own, and one that is
 given has to agree with it. `run --dry-run` shows the settings, the tasks and one session's whole
-command line, and starts and writes nothing.
+command line, and starts and writes nothing. A first `run` whose settings could be no entry for the
+leaderboard's form is refused with what speaks against it, unless `--practice` calls it that.
 
 Ctrl-C once finishes what is in the air and begins nothing more. Twice ends what is in the air and
 waits for its rows. Three times ends everything at once, and the next start goes on from there.
@@ -77,6 +78,10 @@ EPISODES = 10
 """How many runs of each task the benchmark asks for: 1,200 episodes over its 120 tasks."""
 SESSION_MINUTES = 90.0
 """How long one session may take, its waits for the service left out."""
+ACTION_SPACE = "joint"
+"""How the arm is moved: by RoboLab's own way of controlling it, a target for each joint. In the
+other, RoboLab's solver finds the joints for a pose of the hand, and on 22 December 2026 it reached
+24 of 40 leaning grasps in the package's small world where our own joints reached 35."""
 
 
 def default_prompt() -> str:
@@ -100,22 +105,35 @@ def _say(line: str) -> None:
 
 
 def _run(args: argparse.Namespace) -> int:
+    from .pack import not_for_the_form
+
     root = args.experiment.resolve()
     there = Experiment.load(root).frozen if (root / "experiment.json").exists() else {}
     recipe = _recipe(args, root, there)
     asked = _settings(args, there, recipe)
+    # a later start is held to the settings there are, whatever they make of it
+    practice = [] if there else not_for_the_form(asked)
     if args.dry_run:
-        for line in _shown(recipe, root, asked):
+        for line in _shown(recipe, root, asked, practice):
             _say(line)
         return DONE
     base = dict(os.environ)
     missing = recipe.sign_in_missing(base) or too_long(recipe)
     if missing:
         raise Refusal(missing)
+    if practice and not asked["practice"]:
+        raise Refusal(
+            "with these settings the run can be no entry for the leaderboard's form:\n  "
+            + "\n  ".join(practice)
+            + "\nChange them, or say --practice, which it then is for good"
+        )
     with Experiment(root).held():
         experiment = Experiment.freeze(root, asked)
         if experiment.stop_file.exists():
             raise Refusal(f"{experiment.stop_file} is there from before: delete it to go on")
+        if asked["practice"] and not there:
+            for line in _practice(practice):
+                _say(line)
         contract = _text(recipe.glotfile, "the task contract", "--glotfile")
         experiment.keep(recipe.prompt, contract)
         # Flown from the folder's own copy, so nothing edited meanwhile reaches a later episode.
@@ -125,6 +143,13 @@ def _run(args: argparse.Namespace) -> int:
             return _fly(args, experiment, ledger, recipe, base)
         finally:
             ledger.close()
+
+
+def _practice(why: Sequence[str]) -> list[str]:
+    """What is said of a run that was called practice."""
+    if not why:
+        return ["this is practice, because it was called so: its settings are fit for the form"]
+    return ["this is practice, and no entry for the leaderboard's form:", *(f"  {w}" for w in why)]
 
 
 def _fly(
@@ -304,12 +329,13 @@ def _settings(args: argparse.Namespace, there: Mapping[str, Any], recipe: Recipe
         "claude_code": recipe.claude_code,
         "prompt_sha256": text_hash(recipe.prompt),
         "glotfile_sha256": text_hash(_text(recipe.glotfile, "the task contract", "--glotfile")),
-        "action_space": of("action_space", "abs_ik"),
+        "action_space": of("action_space", ACTION_SPACE),
         "init_pose_noise": _noise(args, there),
         "seed": of("seed", 0),
         "tasks": tasks,
         "draw": drawn,
         "episodes": of("episodes", EPISODES),
+        "practice": bool(args.practice or there.get("practice")),
         "roboglot": _roboglot(args),
         "robolab": {"commit": _robolab(args, there)},
         "engine": engine,
@@ -435,7 +461,9 @@ def _text(path: Path | None, what: str, flag: str) -> str:
     return text
 
 
-def _shown(recipe: Recipe, root: Path, asked: Mapping[str, Any]) -> list[str]:
+def _shown(
+    recipe: Recipe, root: Path, asked: Mapping[str, Any], practice: Sequence[str]
+) -> list[str]:
     """One episode's session as it would be started. The environment is told by its names, and no
     value of this shell's own is looked at, so there is nothing secret in it."""
     air = Air(root / "air" / "ID")
@@ -446,10 +474,13 @@ def _shown(recipe: Recipe, root: Path, asked: Mapping[str, Any]) -> list[str]:
     command = recipe.command(air, "<the task's instruction>", "<a new id>", resume=False)
     command[command.index("--system-prompt") + 1] = f"<the {len(recipe.prompt)} characters of it>"
     missing = recipe.sign_in_missing(os.environ)
+    if practice and not asked["practice"]:
+        missing = missing or "it can be no entry for the leaderboard's form, and --practice says so"
     return [
         "settings",
         json.dumps(asked, indent=2, ensure_ascii=False),
         "",
+        *([*_practice(practice), ""] if practice or asked["practice"] else []),
         f"started in   {air.work}",
         "command      " + shlex.join(command),
         "",
@@ -675,7 +706,9 @@ def _frozen_flags(run: argparse.ArgumentParser) -> None:
     asked.add_argument(
         "--episodes", type=_whole(1), metavar="N", help=f"runs of each task (default: {EPISODES})"
     )
-    asked.add_argument("--action-space", choices=("abs_ik", "joint"), help="default: abs_ik")
+    asked.add_argument(
+        "--action-space", choices=("joint", "abs_ik"), help=f"default: {ACTION_SPACE}"
+    )
     layouts = asked.add_mutually_exclusive_group()
     layouts.add_argument(
         "--init-pose-noise",
@@ -688,6 +721,12 @@ def _frozen_flags(run: argparse.ArgumentParser) -> None:
         "--default-layouts", action="store_true", help="the layouts that are scored"
     )
     asked.add_argument("--seed", type=_whole(0), help="the simulator's (default: 0, as its own)")
+    asked.add_argument(
+        "--practice",
+        action="store_true",
+        help="call it practice, which it stays: whatever can be no entry for the leaderboard's "
+        "form is refused without this",
+    )
     asked.add_argument(
         "--session-minutes",
         type=_above_zero,

@@ -8,7 +8,7 @@ the leaderboard's form asks for and packs what is sent.
 are ready the same way:
 
     --port P --ready-file F --task T --num-runs N --run-index-offset K --output-dir D
-    --action-space abs_ik|joint --init-pose-noise X [YAW_DEG] --seed S --farend-log L
+    --action-space joint|abs_ik --init-pose-noise X [YAW_DEG] --seed S --farend-log L
 
 `F` appears, whole, once the port listens: `{"port": P, "pid": N}`. `D/episode_results.jsonl` gets
 one row per finished episode, in RoboLab's own keys (`env_name`, `episode`, `success`,

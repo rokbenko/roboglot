@@ -81,12 +81,13 @@ def frozen(**changes: Any) -> dict[str, Any]:
         "claude_code": VERSION,
         "prompt_sha256": "0" * 64,
         "glotfile_sha256": "1" * 64,
-        "action_space": "abs_ik",
+        "action_space": "joint",
         "init_pose_noise": [],
         "seed": 0,
         "tasks": ["A"],
         "draw": None,
         "episodes": 2,
+        "practice": False,
         "roboglot": {"version": "0.37.0", "commit": "a" * 40, "code_sha256": "2" * 64},
         "robolab": {"commit": "b" * 40},
         "engine": {"command": ["sim"], "env": {}, "cwd": ""},
@@ -955,7 +956,7 @@ class SimEngine:
         return {
             "engine": "robolab",
             "versions": self.sim.versions,
-            "action_space": "abs_ik",
+            "action_space": "joint",
             "cameras": [],
             "step_s": 1 / 15,
         }
@@ -2236,7 +2237,7 @@ class Field:
             *("run", str(self.experiment), "--max-sessions", "50", "--poll-s", "0.02"),
             *self.session_flags(),
             *("--engine", json.dumps(self.engine), "--glotfile", str(self.contract)),
-            *("--episodes", str(episodes), "--init-pose-noise", "0.05", "10"),
+            *("--episodes", str(episodes), "--init-pose-noise", "0.05", "10", "--practice"),
             *("--roboglot-commit", "a" * 40, "--robolab-commit", "b" * 40),
             *more,
         ]
@@ -2595,6 +2596,10 @@ def test_a_first_start_says_what_it_is_missing(
     assert "--default-layouts" in refused(without("--init-pose-noise", 2))
     assert "cannot read the task contract" in refused([*without("--glotfile"), "--glotfile", "no"])
     assert "needs --task-shuffle-seed" in refused([*whole, "--task-draw", "1"])
+    said = refused(without("--practice", 0))
+    assert "no entry for the leaderboard's form:\n  its robot's server is a stand-in" in said
+    assert "it flies 1 task, and the benchmark has 120\n" in said
+    assert "or say --practice" in said
     monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN")
     assert "claude setup-token" in refused(whole)
     assert not field.calls()
@@ -2635,9 +2640,12 @@ def test_a_later_start_with_other_settings_is_refused(
     monkeypatch.setattr(experiments, "LOCK_S", 0.1)
     monkeypatch.setattr(cli, "_fly", lambda *_: DONE)  # what flies is not what this is about
     assert cli.main(field.first("--tasks", "A")) == DONE
+    assert "this is practice, and no entry for the leaderboard's form:" in capsys.readouterr().out
     assert cli.main(field.again()) == DONE
     assert cli.main(field.first("--tasks", "A")) == DONE
-    capsys.readouterr()
+    assert "practice" not in capsys.readouterr().out, "it is said once"
+    assert cli.main(["status", str(field.experiment)]) == DONE
+    assert "practice     its robot's server is a stand-in and not" in capsys.readouterr().out
 
     def refused(*more: str) -> str:
         assert cli.main(field.again(*more)) == REFUSED
@@ -2649,7 +2657,7 @@ def test_a_later_start_with_other_settings_is_refused(
         (("--episodes", "3"), "episodes: it has 2, and this start has 3"),
         (("--tasks", "A", "B"), 'tasks: it has ["A"]'),
         (("--default-layouts",), "init_pose_noise: it has [0.05, 10.0]"),
-        (("--action-space", "joint"), "action_space: it has"),
+        (("--action-space", "abs_ik"), 'action_space: it has "joint"'),
         (("--seed", "1"), "seed: it has 0"),
         (("--billing", "api"), "session.billing: it has"),
         (("--session-minutes", "5"), "session_minutes: it has 90.0"),
@@ -2685,6 +2693,65 @@ def test_a_later_start_with_other_settings_is_refused(
     path = field.experiment / "experiment.json"
     path.write_text(path.read_text("utf-8").replace('"high"', '"low"'), "utf-8")
     assert "was changed after it was frozen" in refused()
+
+
+def test_a_run_that_can_be_an_entry_is_not_called_practice(
+    field: Field, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """And practice that is an entry in all but its name stays what it was called."""
+    monkeypatch.setattr(cli, "claude_version", lambda _claude: VERSION)
+    monkeypatch.setattr(cli, "_fly", lambda *_: DONE)
+    monkeypatch.setattr(pack, "not_for_the_form", lambda _frozen: [])
+    flags = field.first("--tasks", "A")
+    flags.remove("--practice")
+    assert cli.main(flags) == DONE
+    assert "practice" not in capsys.readouterr().out
+    assert Experiment.load(field.experiment).frozen["practice"] is False
+    assert cli.main(field.again("--practice")) == REFUSED
+    assert "practice: it has false, and this start has true" in capsys.readouterr().err
+    field.experiment = field.folder / "another"
+    assert cli.main(field.first("--tasks", "A")) == DONE
+    assert "because it was called so" in capsys.readouterr().out
+    assert Experiment.load(field.experiment).frozen["practice"] is True
+
+
+OF_ONE_COMMIT = {"robolab": "b" * 40, "roboglot": "a" * 12}
+
+
+@pytest.mark.parametrize(
+    ("versions", "words"),
+    [
+        (OF_ONE_COMMIT, ""),
+        ({"robolab": "unknown", "python": "3.11"}, ""),
+        (
+            {**OF_ONE_COMMIT, "robolab": "b" * 40 + " with changes"},
+            f"the engine's RoboLab is at {'b' * 40}+changes, and no commit has those",
+        ),
+        (
+            {**OF_ONE_COMMIT, "roboglot": "c" * 40},
+            f"the engine has Roboglot at {'c' * 40}, and this runner is at {'a' * 40}",
+        ),
+        (
+            {**OF_ONE_COMMIT, "roboglot": "a" * 40 + " with changes"},
+            f"the engine has Roboglot at {'a' * 40}+changes, and this runner",
+        ),
+    ],
+)
+def test_an_engine_of_other_code_flies_no_entry_and_practice_with_a_warning(
+    sims: Callable[..., Sim], versions: dict[str, str], words: str
+) -> None:
+    for practice in (False, True):
+        sim = sims(tasks=["A", "B"], plans=[[None, "win"]], practice=practice)
+        sim.versions = versions
+        flies = practice or not words
+        assert sim.fly() == (DONE if flies else WRONG)
+        assert len(sim.sessions) == (4 if flies else 0)
+        said = [line for line in sim.said if words and words in line]
+        if words and practice:  # two engines, and one line of it
+            assert len(said) == 1
+            assert "practice, since the engine" in said[0]
+        elif words:
+            assert "can be no entry for the leaderboard's form" in said[0]
 
 
 def test_code_that_changes_under_a_run_stops_it(sims: Callable[..., Sim]) -> None:
