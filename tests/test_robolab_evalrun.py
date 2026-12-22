@@ -3066,6 +3066,36 @@ def test_sessions_that_go_wrong_each_in_its_own_way(
     assert times["latency"]["p90_s"] < 60
 
 
+def test_what_the_system_says_to_a_runner(sims: Callable[..., Sim]) -> None:
+    """A lost connection took the terminal with it, and whatever was in the air was ended."""
+    sim = sims()
+    ledger = Ledger(sim.experiment.ledger)
+    made = Runner(
+        sim.experiment,
+        ledger,
+        Options(max_sessions=1),
+        new_engine=sim.new_engine,  # type: ignore[arg-type]
+        new_session=lambda **given: SimSession(sim, **given),
+    )
+    before = signal.getsignal(signal.SIGINT)
+    try:
+        with cli._signals(made):
+            if hasattr(signal, "SIGHUP"):
+                signal.raise_signal(signal.SIGHUP)
+                made.heed()
+                assert made.level == GO
+            for said, level in ((signal.SIGINT, NO_MORE), (signal.SIGTERM, runner.LAND)):
+                signal.raise_signal(said)
+                made.heed()
+                assert made.level == level
+            signal.raise_signal(signal.SIGINT)
+            made.heed()
+            assert made.level == runner.DROP
+    finally:
+        ledger.close()
+    assert signal.getsignal(signal.SIGINT) is before
+
+
 @pytest.mark.parametrize("how", ["killed", "terminated"])
 def test_a_runner_that_goes_in_the_middle_of_an_episode(field: Field, how: str) -> None:
     """Killed for real, or asked to end by the system, with a session, a server and an engine at
