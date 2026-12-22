@@ -50,11 +50,17 @@ WORDS = {"default": "do the thing", "vague": "do it", "specific": "do exactly th
 STEP_S = 8 / 120
 
 SHOULDER, WRIST = "over_shoulder_left_camera", "wrist_cam"
+RIGHT = "over_shoulder_right_camera"
 WIDE, HIGH = 16, 9
 """The pictures here are an eightieth as wide as RoboLab's, which are 1280 by 720."""
 SHOULDER_AT = ((0.05, 0.57, 0.66), (-0.393, -0.195, 0.399, 0.805))
+RIGHT_AT = ((0.05, -0.57, 0.66), (0.805, 0.399, -0.195, -0.393))
 WRIST_ON = ((0.011, -0.031, -0.074), (-0.420, 0.570, 0.576, -0.409))
-"""Where RoboLab puts its two cameras, in its environment's frame and on the gripper's base."""
+"""Where RoboLab puts its cameras, in its environment's frame and on the gripper's base."""
+VIEWS = {"wrist,left": [SHOULDER, WRIST], "wrist,left,right": [SHOULDER, RIGHT, WRIST]}
+"""What `--views` takes, and the cameras each has, in the order of RoboLab's presets. The first is
+RoboLab's own default."""
+TWO, THREE = VIEWS
 BASE_LINK = "{ENV_REGEX_NS}/robot/Gripper/Robotiq_2F_85/base_link"
 
 DOWN = (0.7071067811865476, 0.0, 0.7071067811865476, 0.0)
@@ -524,6 +530,7 @@ class Env:
         carried = root @ placed(start[:3], start[3:]) @ np.array([*on, 1.0])
         self.cameras_at = {
             SHOULDER: SHOULDER_AT,
+            RIGHT: RIGHT_AT,
             WRIST: (carried[:3], after(world.root[3:], after(start[3:], turned))),
         }
         self._start()
@@ -705,9 +712,12 @@ class RoboLab:
     def _as_modules(self) -> dict[str, ModuleType]:
         world = self
         wrist = camera(f"{BASE_LINK}/wrist_cam", WRIST_ON)
-        shoulder = config_class(
-            "OverShoulderLeftCameraCfg",
-            **{SHOULDER: camera(f"{{ENV_REGEX_NS}}/{SHOULDER}", SHOULDER_AT)},
+        left, right = (
+            config_class(made, **{name: camera(f"{{ENV_REGEX_NS}}/{name}", at)})
+            for made, name, at in (
+                ("OverShoulderLeftCameraCfg", SHOULDER, SHOULDER_AT),
+                ("OverShoulderRightCameraCfg", RIGHT, RIGHT_AT),
+            )
         )
         wrist_class = config_class("WristCameraCfg", wrist_cam=wrist)
         droid_class = config_class("DroidCfg", wrist_cam=wrist)
@@ -764,7 +774,10 @@ class RoboLab:
             "robolab.registrations.droid.auto_env_registrations_jointpos": {
                 "auto_register_droid_envs": auto_register_droid_envs
             },
-            "robolab.registrations.droid.camera_presets": {"WRIST_LEFT": [shoulder, wrist_class]},
+            "robolab.registrations.droid.camera_presets": {
+                "WRIST_LEFT": [left, wrist_class],
+                "WRIST_LEFT_RIGHT": [left, right, wrist_class],
+            },
             "robolab.robots.droid": {
                 "_WRIST_CAM": wrist,
                 "WristCameraCfg": wrist_class,
@@ -887,9 +900,14 @@ class Flight:
     """RoboLab's loop over one task's runs through `fly`, and a pilot beside it."""
 
     def __init__(
-        self, world: RoboLab, *, runs: Sequence[int] = (0,), action_space: str = SPACES[0]
+        self,
+        world: RoboLab,
+        *,
+        runs: Sequence[int] = (0,),
+        action_space: str = SPACES[0],
+        views: str = TWO,
     ) -> None:
-        cameras = world.run.register(action_space, task=[TASK], task_dirs=["benchmark"])
+        cameras = world.run.register(action_space, views, task=[TASK], task_dirs=["benchmark"])
         self.world = world
         self.env, self.env_cfg = world.create_env(TASK)
         self.log = world.folder / "farend.jsonl"
@@ -1265,8 +1283,11 @@ def test_an_arm_that_cannot_be_read_is_commanded_zeros_until_it_can(
 # ── the cameras ──────────────────────────────────────────────────────────────────────────────
 
 
-def test_a_picture_leaves_the_card_only_when_the_pilot_asks_for_it(world: RoboLab) -> None:
-    flight = world.fly()
+@pytest.mark.parametrize("views", VIEWS)
+def test_a_picture_leaves_the_card_only_when_the_pilot_asks_for_it(
+    world: RoboLab, views: str
+) -> None:
+    flight, names = world.fly(views=views), VIEWS[views]
 
     def pictures() -> set[str]:
         """Whose have been copied since this was last asked. Nothing but the arm's own terms may
@@ -1279,7 +1300,7 @@ def test_a_picture_leaves_the_card_only_when_the_pilot_asks_for_it(world: RoboLa
             *(f"scene/{term}" for term in ("env_origins", "root_pos_w", "root_quat_w")),
         }
         flight.env.copied.clear()
-        return {name for name in copied if name in (SHOULDER, WRIST) or name.endswith("_depth")}
+        return {name for name in copied if name in names or name.endswith("_depth")}
 
     flight.pilot.sees(1)
     assert pictures() == set()
@@ -1287,8 +1308,8 @@ def test_a_picture_leaves_the_card_only_when_the_pilot_asks_for_it(world: RoboLa
     assert pictures() == {WRIST, f"{WRIST}_depth"}
     flight.pilot.act(1, rows(9))
     assert pictures() == set()
-    assert list(flight.pilot.look(1)) == [SHOULDER, WRIST]
-    assert pictures() == {SHOULDER, f"{SHOULDER}_depth", WRIST, f"{WRIST}_depth"}
+    assert list(flight.pilot.look(1)) == names
+    assert pictures() == {*names, *(f"{name}_depth" for name in names)}
 
 
 def test_a_picture_is_of_now_and_a_pixel_that_was_never_drawn_is_no_distance(
@@ -1317,11 +1338,13 @@ def elsewhere(world: RoboLab) -> RoboLab:
 
 
 def test_a_standing_cameras_pose_is_in_the_robots_own_frame(elsewhere: RoboLab) -> None:
-    flight = elsewhere.fly()
+    flight = elsewhere.fly(views=THREE)
     flight.pilot.sees(1)
     root = placed(elsewhere.root[:3], elsewhere.root[3:])
-    expected = np.linalg.inv(root) @ placed(*SHOULDER_AT) @ LOOKS_AHEAD
-    np.testing.assert_allclose(flight.pilot.look(1)[SHOULDER].pose, expected, atol=1e-5)
+    seen = flight.pilot.look(1)
+    for name, at in ((SHOULDER, SHOULDER_AT), (RIGHT, RIGHT_AT)):
+        expected = np.linalg.inv(root) @ placed(*at) @ LOOKS_AHEAD
+        np.testing.assert_allclose(seen[name].pose, expected, atol=1e-5, err_msg=name)
 
 
 def test_the_wrist_cameras_pose_goes_with_the_gripper_though_robolabs_own_does_not(
@@ -1459,22 +1482,24 @@ def test_a_client_that_was_bound_to_no_environment_says_who_binds_one(world: Rob
 # ── what is registered ───────────────────────────────────────────────────────────────────────
 
 
+@pytest.mark.parametrize("views", VIEWS)
 @pytest.mark.parametrize("action_space", SPACES)
-def test_both_cameras_render_depth_and_the_sensors_are_read_at_every_step(
-    world: RoboLab, action_space: str
+def test_every_camera_renders_depth_and_the_sensors_are_read_at_every_step(
+    world: RoboLab, action_space: str, views: str
 ) -> None:
     from robolab.core.environments import factory
 
-    stock = factory.auto_discover_and_create_cfgs
-    cameras = world.run.register(action_space, task=[TASK], task_dirs=["benchmark"])
+    stock, names = factory.auto_discover_and_create_cfgs, VIEWS[views]
+    cameras = world.run.register(action_space, views, task=[TASK], task_dirs=["benchmark"])
     made = world.registered[TASK]
     assert (made["actions_cfg"], made["lazy_sensor_update"]) == (action_space, False)
-    assert [one.spec.name for one in world.client.rig_of(cameras)] == [SHOULDER, WRIST]
-    # the picture for RoboLab's own videos stays as it was
-    assert [list(vars(one())) for one in made["camera_cfg"]] == [[SHOULDER], ["viewport"]]
-    assert made["camera_cfg"][1]().viewport.data_types == ["rgb"]
+    assert [one.spec.name for one in world.client.rig_of(cameras)] == names
+    # the picture for RoboLab's own videos stays as it was, and nothing else is in the scene
+    standing = [[name] for name in names if name != WRIST]
+    assert [list(vars(one())) for one in made["camera_cfg"]] == [*standing, ["viewport"]]
+    assert made["camera_cfg"][-1]().viewport.data_types == ["rgb"]
     env, _ = world.create_env(TASK)
-    assert env.has_depth == {SHOULDER, WRIST}
+    assert env.has_depth == set(names)
     assert factory.auto_discover_and_create_cfgs == stock
 
 
@@ -1485,7 +1510,7 @@ def test_the_factory_is_robolabs_own_again_after_a_registration_that_failed(
 
     stock, world.refuses = factory.auto_discover_and_create_cfgs, KeyError("no such task")
     with pytest.raises(KeyError):
-        world.run.register("abs_ik", task=[TASK], task_dirs=["benchmark"])
+        world.run.register("abs_ik", TWO, task=[TASK], task_dirs=["benchmark"])
     assert factory.auto_discover_and_create_cfgs == stock
 
 
@@ -1493,7 +1518,7 @@ def test_a_robolab_whose_wrist_camera_cannot_be_given_depth_so_is_refused(world:
     droid = world.modules["robolab.robots.droid"]
     droid.DroidCfg = config_class("DroidCfg", wrist_cam=copy.deepcopy(droid._WRIST_CAM))
     with pytest.raises(RuntimeError, match="DroidCfg no longer copies the wrist camera's config"):
-        world.run.register("joint", task=[TASK], task_dirs=["benchmark"])
+        world.run.register("joint", TWO, task=[TASK], task_dirs=["benchmark"])
 
 
 # ── the program ──────────────────────────────────────────────────────────────────────────────
@@ -1562,6 +1587,28 @@ def test_the_arm_is_commanded_in_joints_unless_poses_are_asked_for(
     assert program.engine.done() == 0
     held = np.tile([*stood, 0.0], (2, 1))
     np.testing.assert_allclose(world.envs[0].commanded, held, atol=1e-6)
+
+
+@pytest.mark.parametrize("words", [(), ("--views", THREE)], ids=VIEWS)
+def test_the_pilot_has_robolabs_default_two_views_unless_a_third_is_asked_for(
+    world: RoboLab,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    words: Sequence[str],
+) -> None:
+    views = THREE if words else TWO
+    world.lasts = 1
+    program = Program(world, monkeypatch, "--task", TASK, *words)
+    pilot = program.connect()
+    assert [camera["name"] for camera in pilot.welcome.header["cameras"]] == VIEWS[views]
+    pilot.sees(1)
+    assert list(pilot.look(1)) == VIEWS[views]
+    pilot.end(1)
+    pilot.close()
+    program.pilot = None
+    assert program.engine.done() == 0
+    (planned,) = said(capsys, "plan")
+    assert planned["views"] == views
 
 
 @pytest.mark.parametrize("where", ["in the simulator", "at the start"])
@@ -1657,6 +1704,7 @@ def test_robolab_is_told_what_was_given_and_nothing_else(world: RoboLab) -> None
         (["--init-pose-noise", "nan"], "neither below 0"),
         (["--init-pose-noise", "0.1", "20", "3"], "takes X [YAW_DEG]"),
         (["--action-space", "velocity"], "invalid choice: 'velocity'"),
+        (["--views", "wrist,right"], "invalid choice: 'wrist,right'"),
     ],
 )
 def test_what_it_does_not_take_is_refused_before_anything_starts(
@@ -1747,6 +1795,7 @@ def test_every_setting_that_differs_is_told_in_the_programs_docstring(world: Rob
         "--init-pose-noise",
         "--output-dir",
         "auto_env_registrations_abs_ik.py",
+        f"`--views {THREE}`",
     ):
         assert said_there in told, said_there
     names = [word.partition("=")[0].removeprefix("--") for word in world.run.KIT_ARGS]
@@ -1839,6 +1888,7 @@ def test_a_dry_run_prints_what_would_run_and_starts_nothing(checkout: Path, tmp_
     assert planned["robolab"]["changed"] is False
     assert planned["roboglot"]["path"] == str(REPO)
     assert (planned["policy"], planned["action_space"]) == ("roboglot", "joint")
+    assert planned["views"] == TWO
     flown = planned["robolab_args"]
     assert (flown["task"], flown["num_runs"], flown["num_envs"]) == ([TASK], 10, 1)
     assert flown["enable_gt_state"] is False and flown["init_pose_noise"] is None
@@ -2027,7 +2077,7 @@ def test_the_stand_ins_are_what_robolabs_source_says() -> None:
         assert "dt=1 / (60 * 2)" in text and "decimation=8" in text, name
         assert "factory import auto_discover_and_create_cfgs" in text, name
 
-    # the cameras, where they are, and the preset that names the two
+    # the cameras, where they are, and the presets that name them
     droid, cameras, presets = (
         ast.parse((source / file).read_text(encoding="utf-8"))
         for file in (
@@ -2043,11 +2093,18 @@ def test_the_stand_ins_are_what_robolabs_source_says() -> None:
             offsets[ast.literal_eval(given["prim_path"])] = given["offset"]
     for path, (pos, rot) in (
         (f"{{ENV_REGEX_NS}}/{SHOULDER}", SHOULDER_AT),
+        (f"{{ENV_REGEX_NS}}/{RIGHT}", RIGHT_AT),
         (f"{BASE_LINK}/{WRIST}", WRIST_ON),
     ):
         offset = {k.arg: ast.literal_eval(k.value) for k in offsets[path].keywords}
         assert offset == {"pos": pos, "rot": rot, "convention": "opengl"}, path
-    assert "WRIST_LEFT = [OverShoulderLeftCameraCfg, WristCameraCfg]" in ast.unparse(presets)
+    named = {SHOULDER: "OverShoulderLeftCameraCfg", RIGHT: "OverShoulderRightCameraCfg"}
+    held = {node.name: _set(node) for node in cameras.body if isinstance(node, ast.ClassDef)}
+    assert all(name in held[made] for name, made in named.items())
+    lists = _set(presets)
+    for names, preset in ((VIEWS[TWO], "WRIST_LEFT"), (VIEWS[THREE], "WRIST_LEFT_RIGHT")):
+        listed = ", ".join(named.get(name, "WristCameraCfg") for name in names)
+        assert lists[preset] == f"[{listed}]", preset
 
     # the observation's own names
     text = (source / "core/observations/observation_utils.py").read_text(encoding="utf-8")
