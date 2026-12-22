@@ -1,0 +1,358 @@
+"""What a movement moves with.
+
+A movement is a small policy for one thing an arm does. It takes what the pilot chose, runs its own
+loop at the control rate, stops by its own rule, and says what happened. It never picks a target,
+changes a number it was given, or tries again: the pilot does, from what the answer says.
+
+It knows the arm through a `Body` alone: read it, take it along a line or any other way while asking
+what it feels, close the hand, open it, wait. What it feels is reckoned from the joints, which are
+springs, as a real arm's are that is told its load: how far the tool point is off where it is due is
+how hard something pushes on it. So nothing here is about one arm, one job or one scene."""
+
+from __future__ import annotations
+
+import asyncio
+import math
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field, replace
+from functools import wraps
+from typing import Any
+
+import numpy as np
+
+from roboglot.verbs.registry import VerbContext, VerbResult
+from roboglot_robolab import verbs as v
+from roboglot_robolab.farend import kinematics
+from roboglot_robolab.farend.geometry import (
+    base_for_point,
+    pad_forward,
+    point_ahead,
+    slerp,
+)
+
+THERE, TOUCHED, BLOCKED, LOST = "there", "touched", "blocked", "lost"
+"""How a way ends: at its end, where the movement's own rule stopped it, where the arm went no
+further, or where what the hand held was gone."""
+
+TOUCH_N = 4.0
+"""A touch: so many newtons more against the way than in free motion, in two steps running, or twice
+as many in one. In free motion it is under 2 N with a drive as RoboLab sets it. An arm that goes
+6 cm a second meets what it touches with 10 N and more, since its drives are 12 mm ahead of it."""
+STILL_M = 0.0005
+
+
+class Short(Exception):
+    """A movement that ends before it has done what it was asked, with what it says of that."""
+
+
+Where = Callable[[float], tuple[np.ndarray, np.ndarray]]
+"""The tool point and the hand's turn at a share of a way, from 0 to 1."""
+
+
+@dataclass
+class Body:
+    """The arm of one session while one movement has it."""
+
+    ctx: VerbContext
+    arm: v.Arm
+    """The newest reading."""
+    began: v.Arm
+    joint: bool
+    """Whether its joints are what it is sent, so that what they are told is known."""
+    done: list[str] = field(default_factory=list)
+    """What has been done so far, in the words of the answer."""
+    aside: np.ndarray = field(default_factory=lambda: np.zeros(3))
+    """How far beside its way the tool point is sent, metres. The arm gives way by about 1 mm to a
+    newton, so this is how a movement presses to a side while it goes: it sets it anew in `until`,
+    by what it feels. Back to nothing before the next way begins, or that starts with a jump."""
+    _off: tuple[np.ndarray, np.ndarray] = field(default_factory=lambda: (np.zeros(3), np.zeros(3)))
+    """How far the tool point was off where it was due, one step ago and now."""
+    _moved: np.ndarray = field(default_factory=lambda: np.zeros(3))
+    """How far it went in the last step."""
+
+    @classmethod
+    async def of(cls, ctx: VerbContext) -> Body:
+        transport: Any = ctx.transport
+        arm = await v._read(ctx)
+        if not arm.as_sent:
+            arm = await v._let_off(ctx)
+        extras = (await transport.get_state()).extras
+        return cls(ctx, arm, arm, arm.q is not None and extras.get("action_space") == "joint")
+
+    @property
+    def step_s(self) -> float:
+        return v._step_s(self.ctx)
+
+    @property
+    def took(self) -> float:
+        return self.arm.t - self.began.t
+
+    @property
+    def _rest(self) -> np.ndarray:
+        """How far off its place the arm would come to rest by what pushes on it now, metres. In
+        every step a drive makes up a share of what is left, so two readings say so."""
+        last, now = self._off
+        return np.asarray(last + (now - last) / (1.0 - math.exp(-self.step_s / kinematics.LAG_S)))
+
+    @property
+    def _gives(self) -> np.ndarray:
+        """How far the tool point gives way to a push on it, metres a newton, (3, 3)."""
+        moves = kinematics.levers(self.arm.q, pad_forward(self.arm.closure))
+        return np.asarray(moves @ moves.T / kinematics.STIFFNESS_NM)
+
+    @property
+    def felt(self) -> np.ndarray:
+        """What pushes on the hand, newtons, along x, y and z. Good where the arm goes slowly or
+        stands: what it trails by itself reads as a push too, and from another side than it goes."""
+        if not self.joint:
+            return np.zeros(3)
+        return np.asarray(np.linalg.solve(self._gives, self._rest))
+
+    def against(self, way: np.ndarray) -> float:
+        """How hard something pushes on the hand against this way, newtons, if it pushes along it.
+        Below 0 the hand is pulled along. 0 where nobody knows what the joints were told, which is
+        so in `abs_ik`."""
+        if not self.joint:
+            return 0.0
+        along = _one(way)
+        return -float(self._rest @ along) / float(along @ self._gives @ along)
+
+    def speed(self, way: np.ndarray) -> float:
+        """How fast the tool point went along this way in the last step, metres a second."""
+        return float(self._moved @ _one(way)) / self.step_s
+
+    # ── going ────────────────────────────────────────────────────────────────────────────────
+
+    async def line(
+        self,
+        at: np.ndarray,
+        turn: np.ndarray | None = None,
+        *,
+        speed: float,
+        until: Callable[[Body], bool] | None = None,
+        most_n: float | None = None,
+    ) -> str:
+        """Go straight to a point, with the hand as it is or turning to `turn` on the way. `until`
+        is asked after every step, and ends the way where it says so. So does a push of more than
+        `most_n` newtons, or where none is named, an arm that is 2 cm behind. Raises what the
+        kinematics say where the arm cannot go there, before anything moves."""
+        start, begun, _ = self.arm.leaves()
+        end = begun if turn is None else turn
+        way = float(np.linalg.norm(at - start))
+
+        def where(share: float) -> tuple[np.ndarray, np.ndarray]:
+            return start + share * (at - start), slerp(begun, end, share)
+
+        turns = v.angle_between(begun, end)
+        return await self.way(where, way, turns, speed=speed, until=until, most_n=most_n)
+
+    async def way(
+        self,
+        where: Where,
+        metres: float,
+        radians: float,
+        *,
+        speed: float,
+        until: Callable[[Body], bool] | None = None,
+        most_n: float | None = None,
+    ) -> str:
+        """The same along any way: `where` says where the tool point is and how the hand is turned
+        at each share of it, `metres` and `radians` how long it is."""
+        leg = await asyncio.to_thread(self._laid, where, metres, radians, speed)
+        end = await self._go(leg, until, most_n)
+        if radians > v.ARRIVED_RAD:  # by which name the hand's turn goes from here on
+            memory = v._memory(self.ctx)
+            turn = leg.goal.turn if end == THERE else self.arm.turn
+            memory.angles = v.angles_of(turn, memory.angles)
+        return end
+
+    def _laid(self, where: Where, metres: float, radians: float, speed: float) -> v._Leg:
+        """A way as one row for every control step, with the joints, or `_No`."""
+        at, turn, q = self.arm.leaves()
+        end_at, end_turn = where(1.0)
+        goal = v._Goal(end_at, end_turn, v.angles_of(end_turn), speed, holds=self.arm.holds)
+        times, why = 1.0, ""
+        for _ in range(1 + v.STRETCHES):
+            strides = max(metres / speed, radians / v.TURN_RAD_S) / self.step_s * times
+            if strides <= 1e-3:
+                return v._Leg(at, turn, goal, self.arm.closure, 0.0, 0.0, (), (0.0, 0.0), q=q)
+            shares = [upto for upto, _ in v._segments(strides, 1, from_rest=True, to_rest=True)]
+            points, turns = (np.array(x) for x in zip(*map(where, shares), strict=True))
+            leg = v._Leg(
+                at,
+                turn,
+                goal,
+                self.arm.closure,
+                metres,
+                radians,
+                tuple(((i + 1) / len(shares), 1) for i in range(len(shares))),
+                (metres / strides, radians / strides),
+                q=q,
+                curve=(points, turns),
+            )
+            if not self.joint:
+                return leg
+            ahead = pad_forward(self.arm.closure)
+            rows = [base_for_point(p, r, ahead) for p, r in zip(points, turns, strict=True)]
+            joints = kinematics.follow(np.array(rows), q)
+            if not isinstance(joints, kinematics.Unreachable):
+                leg = replace(leg, joints=joints, q=joints[-1])
+                return v._led([leg], q, self.step_s)[0]
+            why = joints.why
+            if joints.slower is None:
+                break
+            times *= joints.slower
+        raise v._No(why)
+
+    async def _go(
+        self, leg: v._Leg, until: Callable[[Body], bool] | None, most_n: float | None
+    ) -> str:
+        held, goal, sends = self.arm.holds, leg.goal, leg.sends(self.arm.lead_s)
+        due = None if sends is None else np.array(self.arm.q)
+        self._off, self._moved = (np.zeros(3), np.zeros(3)), np.zeros(3)
+        still, i, by = 0, 0, math.inf if leg.parts else -math.inf
+        while still < v.STILL_STEPS and self.arm.t < by:
+            on_the_way = i < len(leg.parts)
+            if not on_the_way and self._there(goal):
+                return THERE
+            row = min(i, len(leg.parts) - 1)
+            beside = self._beside(leg, row)
+            last, self.arm = self.arm, await self._step(leg, row, beside)
+            self._moved = self.arm.at - last.at
+            self._off = (self._off[1], self.arm.at - self._due(leg, sends, due, i))
+            if due is not None and sends is not None:
+                due = v._driven(due, sends[row : row + 1] + beside, self.step_s)
+                there = point_ahead(kinematics.forward(due), pad_forward(self.arm.closure))
+                self._off = (self._off[0], self.arm.at - there)
+            if held and not self.arm.holds:
+                return LOST
+            if until is not None and until(self):
+                return await self._end(TOUCHED)
+            if self._too_hard(held, most_n):
+                return await self._end(BLOCKED)
+            if on_the_way:
+                by = self.arm.t + v.SETTLE_S
+            elif float(np.linalg.norm(self._moved)) < STILL_M:
+                still += 1
+            i += 1
+        return THERE if self._there(goal) else await self._end(BLOCKED)
+
+    def _there(self, goal: v._Goal) -> bool:
+        """Whether the arm has arrived, or stands as far aside as what it presses on lets it."""
+        far = float(np.linalg.norm(self.aside))
+        aside = float(np.clip((self.arm.at - goal.at) @ _one(self.aside), 0.0, far))
+        return self.arm.there(goal.at + aside * _one(self.aside), goal.turn)
+
+    def _beside(self, leg: v._Leg, row: int) -> np.ndarray:
+        """What the joints of a row take on for the tool point to go `aside`, turned as it is."""
+        if leg.joints is None or not self.aside.any():
+            return np.zeros(7)
+        columns = kinematics.jacobian(leg.joints[row])
+        way = np.append(self.aside, np.zeros(3))
+        return np.asarray(columns.T @ np.linalg.solve(columns @ columns.T + 1e-6 * np.eye(6), way))
+
+    async def _step(self, leg: v._Leg, row: int, beside: np.ndarray) -> v.Arm:
+        """One control step of a way, or the last of it once more."""
+        joints, speeds = (None if r is None else r[row : row + 1] for r in (leg.joints, leg.speeds))
+        if joints is not None:
+            joints = np.clip(joints + beside, *kinematics.LIMITS_RAD.T)
+        mount, load = leg.mount(leg.parts[row][0]), v._dropped(self.arm)
+        mount = np.append(mount[:3] + self.aside, mount[3:])
+        intent = v._pose_intent(mount, self.arm.closed, 1, joints, speeds, load)
+        return await v._played(self.ctx, intent)
+
+    def _due(self, leg: v._Leg, sends: Any, due: Any, i: int) -> np.ndarray:
+        """Where the tool point is due by now, if nobody knows what the joints are told: where the
+        way was a lag ago."""
+        if due is not None or leg.curve is None:
+            return self.arm.at
+        ago = i - round(kinematics.LAG_S / self.step_s)
+        return leg.from_at if ago < 0 else leg.curve[0][min(ago, len(leg.parts) - 1)]
+
+    def _too_hard(self, held: bool, most_n: float | None) -> bool:
+        off = float(np.linalg.norm(self._off[1]))
+        if most_n is None or not self.joint:
+            return off > v.STALL_M + v.SAG_M * held
+        return self.against(-self._rest) > most_n
+
+    async def _end(self, how: str) -> str:
+        """The arm presses no more."""
+        self.arm = await v._let_off(self.ctx)
+        return how
+
+    async def let_off(self) -> None:
+        """What was sent last comes back to where the arm stands, so that it presses no more."""
+        self.arm = await v._let_off(self.ctx)
+
+    async def close(self) -> None:
+        self.arm = await v._grip(self.ctx, self.arm, opened=False)
+
+    async def open(self) -> None:
+        self.arm = await v._grip(self.ctx, self.arm, opened=True)
+
+    @property
+    def hangs_kg(self) -> float:
+        """What hangs on a hand that grips nothing, by how it stood at the end of the last way, or
+        0: something of 100 g and more, which takes the hand down and hardly to a side."""
+        if not self.joint:
+            return 0.0
+        newtons = self.against(np.array([0.0, 0.0, 1.0]))
+        left = self._rest - newtons * self.arm.bend
+        if newtons <= v.LOAD_NEAR_N or float(np.linalg.norm(left)) > v.ARRIVED_M:
+            return 0.0
+        return newtons / v.G_M_S2
+
+
+def _one(way: np.ndarray) -> np.ndarray:
+    return np.asarray(way / max(float(np.linalg.norm(way)), 1e-9))
+
+
+def touch(way: np.ndarray, newtons: float = TOUCH_N) -> Callable[[Body], bool]:
+    """A rule for `until`: something stands against the way, by so many newtons more than in free
+    motion, in two steps running, or by twice as many in one. An arm that gathers speed trails by
+    its own weight, and one that trails less than its drives say is pulled along by them, the more
+    the faster it goes: neither is a touch."""
+    ease, over, was = 0.0, 0, 0.0
+
+    def rule(body: Body) -> bool:
+        nonlocal ease, over, was
+        against, speed = body.against(way), body.speed(way)
+        gathers, was = speed > 1.1 * was + 0.005, speed
+        push = 0.0 if gathers else against - ease * speed
+        over = over + 1 if push > newtons else 0
+        if speed > v.SPEED_MIN_M_S:
+            ease = min(ease, against / speed)
+        return over >= 2 or push > 2 * newtons
+
+    return rule
+
+
+def movement(
+    run: Callable[[Body, Any], Awaitable[str]],
+) -> Callable[[VerbContext, Any], Awaitable[VerbResult]]:
+    """A verb out of a movement's own loop: it has the arm to itself, and its answer ends with the
+    state line. The loop returns what it says, or raises `Short` with why it ended early."""
+
+    @wraps(run)
+    async def execute(ctx: VerbContext, p: Any) -> VerbResult:
+        transport: Any = ctx.transport
+        async with transport.move_lock:
+            body: Body | None = None
+            try:
+                body = await Body.of(ctx)
+                said = await run(body, p)
+                return VerbResult.success(f"{said} {v._line(ctx, await transport.get_state())}")
+            except Short as short:
+                return await v._failed(ctx, f"{short}{_so_far(body)}")
+            except v._No as no:
+                first = body is None or body.arm is body.began
+                where = "Not moved" if first else "Stopped, since from here the arm cannot go on"
+                return await v._failed(ctx, f"{where}: {no.wrong}.{_so_far(body)}")
+            except v._Cut as cut:
+                return await v._stopped(ctx, cut, f"Stopped: {cut.why}.{_so_far(body)}")
+
+    return execute
+
+
+def _so_far(body: Body | None) -> str:
+    return "" if body is None else v._before(body.done)

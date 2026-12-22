@@ -29,6 +29,7 @@ IntentKind = Literal["move", "stop", "do", "look", "sound", "enable", "pose", "j
 # Neutral skill vocabulary. These strings are upstream's own (`duck-ipc-proto` `Skill` enum);
 # see `upstream_api.SKILLS`. A mock reads the same names.
 Skill = Literal["ground_pick", "kick_left", "kick_right", "sit_toggle", "roulade"]
+PictureFormat = Literal["png", "jpeg"]
 
 
 class TransportError(RuntimeError):
@@ -263,7 +264,10 @@ class RobotTransport(Protocol):
     one frame takes to follow the last. `frame_taken_at_of()` and `frame_period_of()` are how
     callers ask, and a transport without them keeps every verb as it was. One that offers
     `frame_taken_at` must stop handing out a frame once it is too old to steer on, since that
-    is what ends a wait for a newer one that never comes (`frames_taken_since`)."""
+    is what ends a wait for a newer one that never comes (`frames_taken_since`).
+
+    One whose pictures are large and looked at often may set `picture_format = "jpeg"`: the MCP
+    server then sends them so, and `picture_format_of()` is how it asks."""
 
     name: str
 
@@ -453,6 +457,17 @@ def camera_names_of(transport: Any) -> list[str]:
     move when a camera does."""
     keys = getattr(transport, "camera_keys", None)
     return [str(key) for key in keys] if keys else []
+
+
+def picture_format_of(transport: Any) -> PictureFormat:
+    """How this body's pictures go to the LLM that looks through the MCP server: `png`, every
+    pixel as it was, unless the transport asks for `jpeg`.
+
+    A session keeps every picture it was sent, and the client carries them all again with each
+    answer, up to a total size where it leaves the oldest out. A camera whose picture has the
+    noise of a render or a sensor over all of its 1280 by 720 pixels makes a PNG of 1 to 1.5 MB,
+    and a JPEG of a fifth of that which nobody can tell from it (`picture_bytes`)."""
+    return "jpeg" if getattr(transport, "picture_format", "png") == "jpeg" else "png"
 
 
 def primary_of(frames: Sequence[CameraFrame]) -> Image.Image | None:

@@ -9,6 +9,7 @@ import sys
 import pytest
 
 from roboglot.adapters.catalogue import BY_NAME
+from tests.adapter_layout import UNPUBLISHED
 
 ADAPTERS = tuple(BY_NAME)
 """The eight Roboglot publishes and the row of bodies it describes, in the order every table that
@@ -60,6 +61,7 @@ assert [r["name"] for r in rows] == [
     "toddlerbot",
     "rosarm",
     "described",
+    *{tuple(UNPUBLISHED)!r},  # installed in a checkout, and none of the robots Roboglot publishes
 ], rows
 # every adapter that needs a library reports itself unusable when that library is gone. Asked
 # through `sdk` rather than through `extra`, because an extra now also buys the adapter package

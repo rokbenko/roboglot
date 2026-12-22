@@ -211,7 +211,7 @@ jobs:
         with:
           version: "0.13.15"
           enable-cache: true # zizmor: ignore[cache-poisoning] no run here publishes what it builds
-      - name: Sync (default deps + the dev group — every adapter and roboglot-caap, no SDKs, no keys)
+      - name: Sync (default deps + the dev group — every adapter, roboglot-caap and roboglot-robolab, no SDKs, no keys)
         run: uv sync --python ${{ matrix.python }}
       - name: Tests (no network, no API keys)
         # Each pytest step writes a JUnit file outside the checkout, and the last step of the job
@@ -259,10 +259,10 @@ jobs:
         run: echo "COVERAGE_FILE=$RUNNER_TEMP/coverage/.coverage" >> "$GITHUB_ENV" && mkdir -p "$RUNNER_TEMP/coverage"
       - name: Tests (no network, no API keys), under coverage
         # roboglot-caap by its source alone: its results/ and policies/ hold programs nothing runs
-        run: uv run pytest -n auto -m "not serial" --cov=roboglot --cov=adapters --cov=caap/src --cov=bridge --cov-report= --junitxml="${{ runner.temp }}/junit/tests.xml"
+        run: uv run pytest -n auto -m "not serial" --cov=roboglot --cov=adapters --cov=caap/src --cov=robolab/src --cov=bridge --cov-report= --junitxml="${{ runner.temp }}/junit/tests.xml"
       - name: The tests that hold a margin on a wall clock, on their own, under coverage
         if: ${{ !cancelled() }}
-        run: uv run pytest -m serial --cov=roboglot --cov=adapters --cov=caap/src --cov=bridge --cov-append --cov-report= --junitxml="${{ runner.temp }}/junit/serial.xml"
+        run: uv run pytest -m serial --cov=roboglot --cov=adapters --cov=caap/src --cov=robolab/src --cov=bridge --cov-append --cov-report= --junitxml="${{ runner.temp }}/junit/serial.xml"
       - name: Validate starter tasks
         run: uv run roboglot validate tasks/*.glot
       - name: Each package's share of lines run, in the job's summary
@@ -276,12 +276,12 @@ jobs:
           import sys
           from collections import defaultdict
 
-          # by package: the core, each adapter, roboglot-caap and each bridge, as its path in the
-          # checkout says
+          # by package: the core, each adapter, roboglot-caap, roboglot-robolab and each bridge, as
+          # its path in the checkout says
           lines, run = defaultdict(int), defaultdict(int)
           for path, measured in json.load(open(sys.argv[1]))["files"].items():
               parts = path.replace("\\", "/").split("/")
-              package = parts[0] if parts[0] in ("roboglot", "caap") else "/".join(parts[:2])
+              package = parts[0] if parts[0] in ("roboglot", "caap", "robolab") else "/".join(parts[:2])
               lines[package] += measured["summary"]["num_statements"]
               run[package] += measured["summary"]["covered_lines"]
           print("| package | statements | run | share |\n|---|--:|--:|--:|")
@@ -331,8 +331,9 @@ jobs:
           uv venv --python 3.12 "$RUNNER_TEMP/lowest"
           editable=(-e ".[all]")
           for adapter in adapters/*/; do editable+=(-e "$adapter"); done
-          # roboglot-caap, which the dev group asks for, from the checkout and not from PyPI
-          editable+=(-e "./caap")
+          # roboglot-caap and roboglot-robolab, which the dev group asks for, from the checkout and
+          # not from PyPI
+          editable+=(-e "./caap" -e "./robolab")
           uv pip install --python "$RUNNER_TEMP/lowest" --resolution lowest-direct "${editable[@]}" --group dev
       - name: Which releases this run is about
         run: uv pip freeze --python "$RUNNER_TEMP/lowest" | grep -iE '^(typer|rich|pydantic|pyyaml|numpy|pillow|python-dotenv|mcp|anyio|cryptography|prompt-toolkit|anthropic|openai|google-genai)=='
@@ -416,11 +417,11 @@ jobs:
         run: python scripts/check_dist.py dist
       # PyPI's own reading of each file's metadata and page, a warning failing as an error does. The
       # release is pinned here and stands in no lock, as the hooks' runner is.
-      - name: All 20 files pass twine's strict check
+      - name: All 22 files pass twine's strict check
         run: |
           set -euo pipefail
           files=(dist/*.whl dist/*.tar.gz)
-          test "${#files[@]}" -eq 20
+          test "${#files[@]}" -eq 22
           uvx twine==7.0.0 check --strict dist/*.whl dist/*.tar.gz
       - name: Every adapter's wheel at once, and each one's mock runs a task
         shell: bash
@@ -433,18 +434,24 @@ jobs:
           import json, subprocess, time
           from roboglot.glotfile.parser import load_glot
 
-          # rosbridge has no task of its own, and its page runs a goal on its mock
-          GOALS = {"rosbridge": "walk in a square"}
+          # rosbridge has no task of its own, and its page runs a goal on its mock. Nor has the
+          # RoboLab arm a bundled one, whose mock is the whole connection to a small world of its own
+          GOALS = {"rosbridge": "walk in a square", "robolab": "look around"}
 
           def roboglot(*args):
               return subprocess.run(["../every/bin/roboglot", *args], capture_output=True, text=True)
 
           rows = json.loads(roboglot("doctor", "--json").stdout)["adapters"]
-          adapters = [r["name"] for r in rows if r["kind"] == "adapter"]
-          assert len(adapters) == 8 and all(r["adapter_installed"] for r in rows if r["kind"] == "adapter"), rows
+          assert all(r["adapter_installed"] for r in rows if r["kind"] == "adapter"), rows
+          adapters = [r["name"] for r in rows if r["kind"] == "adapter" and r["official"]]
+          assert len(adapters) == 8, rows
+          # a benchmark's arm, found by its entry point as a third party's is, and none of the
+          # robots Roboglot publishes (ADR-0085): it runs beside them and is counted with none
+          beside = [r["name"] for r in rows if r["kind"] == "adapter" and not r["official"]]
+          assert beside == ["robolab"], rows
           hello = set(load_glot("../tasks/hello-world.glot").frontmatter.verbs.allow)
           failed = []
-          for adapter in adapters:
+          for adapter in [*adapters, *beside]:
               robot = f"{adapter}:mock"
               listed = roboglot("list-verbs", "--robot", robot, "--json").stdout.splitlines()
               # a task names a verb by its name or by an alias, as `walk` is `move`'s
@@ -569,6 +576,41 @@ jobs:
       - name: Failed tests, in the job's summary
         if: ${{ !cancelled() }}
         run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/bridges.xml"
+
+  # What runs inside the simulator's process, `farend/` and `bridge/robolab/`, on the Python Isaac
+  # Sim 5 has: 3.11, under Roboglot's own floor, so no other job runs these files on it. It has numpy
+  # and no Roboglot there, so here the folder `farend` sits in goes on the path by itself, and the
+  # tests that need it and not Roboglot run without the suite's conftest, which imports Roboglot. No
+  # simulator is here, and nothing this job runs asks for one.
+  farend:
+    name: farend · py3.11 · the simulator's half of roboglot-robolab, on numpy alone
+    needs: changes # a pull request of pages alone runs none of this
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    # Without a limit, a hang would run to GitHub's six hours.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15"
+          # a Python and two wheels, and no lock to key a cache on
+          enable-cache: false
+      - name: The far end's tests, with no Roboglot installed
+        run: |
+          set -euo pipefail
+          uv venv --python 3.11 "$RUNNER_TEMP/farend"
+          # pytest at the lock's release, and numpy below 2, which is what Isaac Lab 2.2 asks for
+          uv pip install --python "$RUNNER_TEMP/farend" pytest==9.2.0 numpy==1.26.4
+          # the whole path, since a test may start the far end's world in a folder of its own
+          export PYTHONPATH="$GITHUB_WORKSPACE/robolab/src/roboglot_robolab"
+          # `-c /dev/null`: the suite's own options in pyproject.toml name plugins that are not here
+          "$RUNNER_TEMP/farend/bin/python" -m pytest -c /dev/null --rootdir tests --noconftest -p no:cacheprovider tests/test_robolab_wirecodec.py tests/test_robolab_geometry.py tests/test_robolab_kinematics.py tests/test_robolab_farend.py tests/test_robolab_world.py tests/test_robolab_bridge.py --junitxml="${{ runner.temp }}/junit/farend.xml"
+      - name: Failed tests, in the job's summary
+        if: ${{ !cancelled() }}
+        run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/farend.xml"
 
   onboard:
     name: onboard · py3.12 · bleak and dbus-fast
@@ -751,7 +793,7 @@ jobs:
           done
       - name: The tests that read the pages
         if: ${{ !cancelled() }}
-        run: uv run pytest -n auto tests/test_docs.py tests/test_llm_wording.py tests/test_names.py tests/test_docs_commands.py tests/test_project_files.py tests/test_pypi_readme.py tests/test_arm_bench.py --junitxml="${{ runner.temp }}/junit/docs.xml"
+        run: uv run pytest -n auto tests/test_docs.py tests/test_llm_wording.py tests/test_names.py tests/test_docs_commands.py tests/test_docs_robolab.py tests/test_project_files.py tests/test_pypi_readme.py tests/test_arm_bench.py --junitxml="${{ runner.temp }}/junit/docs.xml"
       - name: Failed tests, in the job's summary
         if: ${{ !cancelled() }}
         run: uv run --no-project python scripts/ci_failed_tests.py "${{ runner.temp }}/junit/docs.xml"
@@ -761,7 +803,7 @@ jobs:
   # pages alone skips most, passes here.
   ok:
     name: ok
-    needs: [changes, lint, types, test, coverage, lowest, vendors, packaging, bridges, onboard, policy, workflows, docs]
+    needs: [changes, lint, types, test, coverage, lowest, vendors, packaging, bridges, farend, onboard, policy, workflows, docs]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     # It takes seconds. Without a limit, a hang would run to GitHub's six hours.

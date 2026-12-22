@@ -106,6 +106,29 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   a program, `--jpeg-quality` among them. A server started again under the same name that has
   loaded something else, as one of programs does on edited files, is now said to be that when the
   arm's next segment is refused.
+- **`roboglot[robolab]` installs `roboglot-robolab`, the eleventh package of the workspace: the
+  simulated arm of NVIDIA's RoboLab-120 as a robot that Claude Code flies.** The arm is a DROID
+  Franka, and `--robot robolab:sim` reaches it inside RoboLab's own process, over loopback. A
+  pilot has nine tools on it through `roboglot serve-mcp`: pictures from every camera, points in
+  the robot's frame from a picture's pixels, a close-up, the arm's own reading, one straight move
+  of the gripper's tip, a path of up to six, the gripper, a wait and a stop. Beside them a library
+  of small general movements begins, each a policy with a loop of its own that the pilot chains:
+  `feel` goes towards a point and stops at the first touch. Time passes on the
+  arm only while a move plays, so a run's seconds are the simulator's. `robolab:mock` is the same
+  tools over the same wire to a small tabletop of the package's own, with no simulator and no GPU.
+  The far end of that wire runs on the simulator's Python, 3.11 with numpy alone, where a CI job of
+  its own, `farend`, runs its tests, and `bridge/robolab/`, which no wheel holds, puts it into
+  RoboLab's own evaluation. The package's own command, `roboglot-robolab`, flies the benchmark, one
+  session of Claude Code an episode. It is found by its entry point and is none of the eight robots
+  Roboglot publishes: `roboglot[robots]` leaves it out, and RoboLab and Isaac Sim are installed
+  apart. Nothing has run on RoboLab's simulator yet, and there is no score
+  ([docs/guides/robolab/README.md](docs/guides/robolab/README.md),
+  [ADR-0085](docs/adr/0085-a-benchmarks-simulated-arm-joins-outside-the-catalogue.md)).
+- **A robot's adapter can ask that its pictures go out as JPEG over MCP,** with
+  `picture_format = "jpeg"`. Claude Code sends all of a session's pictures again with each answer,
+  and a 1280 by 720 one with a renderer's noise is a fifth of the size that way. RoboLab's arm asks
+  for it. Every robot Roboglot publishes keeps its PNG, byte for byte
+  ([docs/adapters/writing-an-adapter.md](docs/adapters/writing-an-adapter.md)).
 
 ### Changed
 

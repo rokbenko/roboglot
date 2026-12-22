@@ -1103,6 +1103,7 @@ def test_no_client_is_built_on_openais_sdk_anywhere_but_through_the_rule() -> No
         REPO / "bridge",
         *sorted((REPO / "adapters").glob("*/src")),
         REPO / "caap" / "src",
+        REPO / "robolab" / "src",
     ]
     reached = {
         path.relative_to(REPO).as_posix(): where

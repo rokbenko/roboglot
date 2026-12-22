@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'win32'",
@@ -36,6 +36,7 @@ members = [
     "roboglot-lerobot",
     "roboglot-microduck",
     "roboglot-open-duck",
+    "roboglot-robolab",
     "roboglot-rosarm",
     "roboglot-rosbridge",
     "roboglot-toddlerbot",
@@ -3675,6 +3676,9 @@ openrouter = [
 qwen = [
     { name = "openai" },
 ]
+robolab = [
+    { name = "roboglot-robolab" },
+]
 robots = [
     { name = "roboglot-alohamini" },
     { name = "roboglot-lerobot", extra = ["sdk"] },
@@ -3719,6 +3723,7 @@ dev = [
     { name = "roboglot-lerobot" },
     { name = "roboglot-microduck" },
     { name = "roboglot-open-duck" },
+    { name = "roboglot-robolab" },
     { name = "roboglot-rosarm" },
     { name = "roboglot-rosbridge" },
     { name = "roboglot-toddlerbot" },
@@ -3771,6 +3776,7 @@ requires-dist = [
     { name = "roboglot-microduck", extras = ["camera"], marker = "extra == 'microduck-camera'", editable = "adapters/microduck" },
     { name = "roboglot-open-duck", marker = "extra == 'open-duck'", editable = "adapters/open_duck" },
     { name = "roboglot-open-duck", marker = "extra == 'robots'", editable = "adapters/open_duck" },
+    { name = "roboglot-robolab", marker = "extra == 'robolab'", editable = "robolab" },
     { name = "roboglot-rosarm", extras = ["sdk"], marker = "extra == 'robots'", editable = "adapters/rosarm" },
     { name = "roboglot-rosarm", extras = ["sdk"], marker = "extra == 'rosarm'", editable = "adapters/rosarm" },
     { name = "roboglot-rosbridge", extras = ["sdk"], marker = "extra == 'robots'", editable = "adapters/rosbridge" },
@@ -3784,7 +3790,7 @@ requires-dist = [
     { name = "zeroconf", marker = "extra == 'lan'", specifier = ">=0.132" },
     { name = "zeroconf", marker = "extra == 'onboard'", specifier = ">=0.132" },
 ]
-provides-extras = ["all", "alohamini", "anthropic", "caap", "cohere", "deepseek", "gemini", "glm", "grok", "kimi", "lan", "lerobot", "lerobot-vla", "meta", "microduck", "microduck-camera", "mistral", "onboard", "open-duck", "openai", "openrouter", "qwen", "robots", "rosarm", "rosbridge", "toddlerbot", "xlerobot", "yolo"]
+provides-extras = ["all", "alohamini", "anthropic", "caap", "cohere", "deepseek", "gemini", "glm", "grok", "kimi", "lan", "lerobot", "lerobot-vla", "meta", "microduck", "microduck-camera", "mistral", "onboard", "open-duck", "openai", "openrouter", "qwen", "robolab", "robots", "rosarm", "rosbridge", "toddlerbot", "xlerobot", "yolo"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -3802,6 +3808,7 @@ dev = [
     { name = "roboglot-lerobot", editable = "adapters/lerobot" },
     { name = "roboglot-microduck", editable = "adapters/microduck" },
     { name = "roboglot-open-duck", editable = "adapters/open_duck" },
+    { name = "roboglot-robolab", editable = "robolab" },
     { name = "roboglot-rosarm", editable = "adapters/rosarm" },
     { name = "roboglot-rosbridge", editable = "adapters/rosbridge" },
     { name = "roboglot-toddlerbot", editable = "adapters/toddlerbot" },
@@ -3902,6 +3909,23 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [{ name = "roboglot", editable = "." }]
+
+[[package]]
+name = "roboglot-robolab"
+source = { editable = "robolab" }
+dependencies = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14'" },
+    { name = "pillow" },
+    { name = "roboglot" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=1.26" },
+    { name = "pillow", specifier = ">=10.1" },
+    { name = "roboglot", editable = "." },
+]
 
 [[package]]
 name = "roboglot-rosarm"
