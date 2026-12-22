@@ -36,6 +36,7 @@ import numpy as np
 
 from roboglot.transport.base import Intent
 from roboglot_robolab.farend import geometry as geo
+from roboglot_robolab.farend.play import WRIST_POSE
 from roboglot_robolab.farend.wirecodec import Camera, State
 from roboglot_robolab.verbs import (
     GRIP_BEGIN_S,
@@ -69,6 +70,17 @@ LAG_READS_S = 0.15
 of the end of the step its row was sent for. A lag of 0.15 s reads as 0.11, and 0.25 as 0.19."""
 CLOSED_REACH_M = 0.1628
 """From `base_link` to the closed fingertips, by Robotiq's drawing of the 2F-85."""
+PADS_AT = ((0.0, (0.625, 0.721)), (1.0, (0.614, 0.676)))
+"""Where the middle of the pads falls in the wrist picture, the fingers open and closed, as shares
+of its width and height. RoboLab tells its own LLM policies so, in
+`policies/ai_native/common/prompts.py`."""
+PADS_OFF = 0.008
+"""How far from there the camera's pose and focal length may put it, of the picture's width: 10
+pixels of 1280."""
+MOUNT_OFF_MM, MOUNT_OFF_DEG = 2.0, 1.0
+"""How far the mount may be from the one in RoboLab's `robolab/robots/droid.py`. A pose that is 3 cm
+to the side of its camera, or turned by 10 degrees, puts what `locate` is asked for in the wrist
+picture 30 or 14 mm beside where it is."""
 WIDE_M, HIGH_M = (0.012, 0.062), (0.035, 0.20)
 """How wide and how high a thing may be to be closed on here: with room left between the open pads,
 and reaching up between them where the fingertips are still clear of the table."""
@@ -517,14 +529,17 @@ async def _gripper(arm: Arm, report: Report) -> None:
 
 
 async def _wrist(robot: Any, arm: Arm, report: Report, table: float) -> None:
-    """Whether the wrist camera is where its pose says at the moment of the picture, and agrees
-    with the shoulder's about the same piece of table."""
+    """Whether the wrist camera is where its pose says at the moment of the picture, on the mount
+    and with the pads in its picture where RoboLab has them, and agrees with the shoulder's about
+    the same piece of table. The table is as flat a little to the side, so the last alone does not
+    find a camera that stands beside its pose, nor the first where it always does so."""
     seen = await robot.look()
     cameras = list(seen.cameras.values())
     if len(cameras) < 2:
         return
     mounts: list[np.ndarray] = []
     gaps: list[float] = []
+    beside: list[float] = []
     start = await arm.commanded()
     for push in ((0.0, 0.0, 0.0), (0.05, 0.06, 0.04), (-0.05, -0.06, 0.0)):
         target = start.copy()
@@ -536,13 +551,34 @@ async def _wrist(robot: Any, arm: Arm, report: Report, table: float) -> None:
         shoulder, wrist = every[0], every[-1]  # the wrist's is the last, whether of two or three
         base = geo.pose_matrix(seen.state.tool)
         mounts.append(np.linalg.inv(base) @ wrist.pose)
+        beside.append(_pads_beside(wrist, seen.state.tool))
         gaps += _disagreement(shoulder, wrist, table)
     spread = max(1000 * float(np.linalg.norm(m[:3, 3] - mounts[0][:3, 3])) for m in mounts)
     report.raw["wrist_mount"] = np.asarray(mounts[0]).round(5).tolist()
     report.add("the wrist camera moves on its mount", spread, "mm", "under 1", spread < 1)
+    aside = 1000 * float(np.linalg.norm(mounts[0][:3, 3] - WRIST_POSE[:3, 3]))
+    along = float(np.trace(mounts[0][:3, :3].T @ WRIST_POSE[:3, :3]))
+    askew = math.degrees(math.acos(min(1.0, max(-1.0, (along - 1) / 2))))
+    for what, off, unit, most in (
+        ("the wrist camera's place on the hand", aside, "mm", MOUNT_OFF_MM),
+        ("the wrist camera's turn on the hand", askew, "deg", MOUNT_OFF_DEG),
+        ("the pads in the wrist picture", 1280 * max(beside), "px of 1280", 1280 * PADS_OFF),
+    ):
+        report.add(f"{what}, off RoboLab's", off, unit, f"under {most:.0f}", off < most)
     if gaps:
         middle = 1000 * float(np.median(gaps))
         report.add("the two cameras' points of one table", middle, "mm", "under 5", middle < 5)
+
+
+def _pads_beside(wrist: Camera, tool: np.ndarray) -> float:
+    """How far from `PADS_AT` the camera's pose puts the middle of the pads, at most, as a share of
+    the picture's width."""
+    height, width = wrist.depth.shape
+    off = []
+    for closure, (across, down) in PADS_AT:
+        u, v, _ = geo.pixel_of(wrist, geo.point_ahead(tool, geo.pad_forward(closure)))
+        off.append(math.hypot(u - across * width, v - down * height) / width)
+    return max(off)
 
 
 def _disagreement(shoulder: Camera, wrist: Camera, table: float) -> list[float]:

@@ -16,7 +16,7 @@ import pytest
 
 from roboglot_robolab import gate0
 from roboglot_robolab.farend import geometry as geo
-from roboglot_robolab.farend import kinematics
+from roboglot_robolab.farend import kinematics, play
 from roboglot_robolab.farend.wirecodec import Camera
 from roboglot_robolab.verbs import GRIP_STILL_STEPS
 
@@ -105,18 +105,18 @@ def test_a_report_says_which_numbers_to_look_at() -> None:
     assert lines[2].endswith("LOOK") and lines[3].strip() == "arrival: it sags"
 
 
-async def test_the_wrists_camera_is_the_last_of_however_many_there_are() -> None:
-    """With three of them the second stands beside the table, and does not go with the hand."""
+async def _wrists_checks(mount: np.ndarray) -> dict[str, gate0.Check]:
+    """What Gate 0 says of a camera on that mount, in a picture of RoboLab's proportions and with
+    its focal length. A third camera stands beside the table, and does not go with the hand."""
     rng, table = np.random.default_rng(3), 0.0
-    here = np.array([0.5, 0.0, 0.4, *geo.DOWN])
-    mount = geo.pose_matrix(np.array([0.02, 0.0, -0.05, *geo.turned([0, 1, 0], math.pi / 2)]))
     standing = _looking_down(table)
-    hand = SimpleNamespace(at=here)
+    hand = SimpleNamespace(at=np.array([0.5, 0.0, 0.4, *geo.DOWN]))
+    f = play.FOCAL[play.WRIST] / play.APERTURE[0] * 320
+    k = np.array([[f, 0, 160.0], [0, f, 90.0], [0, 0, 1]])
+    rgb, depth = np.zeros((180, 320, 3), np.uint8), np.full((180, 320), 0.5, np.float32)
 
     async def look() -> Any:
-        on = Camera(
-            "on", standing.rgb, standing.depth, standing.k, geo.pose_matrix(hand.at) @ mount
-        )
+        on = Camera("on", rgb, depth, k, geo.pose_matrix(hand.at) @ mount)
         return SimpleNamespace(
             state=SimpleNamespace(tool=hand.at),
             cameras={"left": standing, "right": standing, "on": on},
@@ -131,8 +131,45 @@ async def test_the_wrists_camera_is_the_last_of_however_many_there_are() -> None
     report = gate0.Report()
     arm: Any = SimpleNamespace(commanded=commanded, go=go, steps_for=lambda *_: 1)
     await gate0._wrist(SimpleNamespace(look=look), arm, report, table)
-    moves = next(c for c in report.checks if c.name == "the wrist camera moves on its mount")
+    return {check.name: check for check in report.checks}
+
+
+async def test_the_wrists_camera_is_the_last_of_however_many_there_are() -> None:
+    checks = await _wrists_checks(play.WRIST_POSE)
+    moves = checks["the wrist camera moves on its mount"]
     assert moves.ok and moves.measured < 1e-6
+
+
+@pytest.mark.parametrize(
+    "aside, on_the_spot, with_the_hand, reads",
+    [
+        (0.0, 0.0, 0.0, (0, 0, 0)),
+        (0.03, 0.0, 0.0, (30, 0, 151)),
+        (0.0, 10.0, 0.0, (0, 10, 70)),
+        # about the line on which the pads are, so that they alone would not show it
+        (0.0, 0.0, 10.0, (14, 10, 0)),
+    ],
+)
+async def test_a_wrist_camera_whose_pose_is_not_its_own_is_found(
+    aside: float, on_the_spot: float, with_the_hand: float, reads: tuple[float, ...]
+) -> None:
+    """The pose that is told stands 3 cm to the side of the camera, or is turned about the way the
+    fingers point. It goes with the hand as the right one does, and the table is as flat there, so
+    neither of the other two checks sees it."""
+
+    def about_the_fingers(degrees: float) -> np.ndarray:
+        return geo.matrix(geo.turned([1, 0, 0], math.radians(degrees)))
+
+    mount = play.WRIST_POSE.copy()
+    mount[:3, :3] = about_the_fingers(on_the_spot) @ mount[:3, :3]
+    mount[:3] = about_the_fingers(with_the_hand) @ mount[:3]
+    mount[1, 3] += aside
+    checks = await _wrists_checks(mount)
+    names = "wrist camera's place on the hand", "wrist camera's turn on the hand"
+    for name, off in zip((*names, "pads in the wrist picture"), reads, strict=True):
+        check = checks[f"the {name}, off RoboLab's"]
+        assert check.ok is (off == 0) and check.measured == pytest.approx(off, abs=4), name
+    assert checks["the wrist camera moves on its mount"].ok
 
 
 def _standing(*things: tuple[float, float, float, float, float, float]) -> np.ndarray:
