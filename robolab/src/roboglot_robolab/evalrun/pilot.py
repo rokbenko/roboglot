@@ -121,6 +121,10 @@ PASSED_ON = (
 """What a session keeps of the runner's own environment: what a program needs to run at all and to
 reach the network. Everything else stays behind, every credential among it."""
 
+ONE_THREAD = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS")
+"""What tells numpy to stay in one thread. A Python that had imported it held 273 MB on a
+machine of 8 threads, and 48 like this."""
+
 BILLINGS = {"subscription": "CLAUDE_CODE_OAUTH_TOKEN", "api": "ANTHROPIC_API_KEY"}
 """The one credential each way of paying signs in with. `claude setup-token` makes the first."""
 SIGN_IN_NAMES = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")
@@ -292,6 +296,9 @@ class Recipe:
                         # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB would see to it as well, and turns
                         # dontAsk back into the default mode (2.1.354, 22 December 2026).
                         **dict.fromkeys(BILLINGS.values(), ""),
+                        # numpy keeps memory for every thread it might use, and this one works
+                        # out nothing larger than an arm of seven joints.
+                        **dict.fromkeys(ONE_THREAD, "1"),
                     },
                     "alwaysLoad": True,
                 }

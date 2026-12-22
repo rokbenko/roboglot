@@ -777,6 +777,7 @@ def test_the_robots_server_is_roboglot_held_to_its_contract(
     )
     for name in ("ROBOGLOT_MEMORY_DIR", "ROBOGLOT_REGISTRY_DIR"):
         assert Path(robot["env"][name]).parent == air.root
+    assert {robot["env"][name] for name in pilot.ONE_THREAD} == {"1"}
 
 
 def test_a_session_has_one_credential_and_none_of_anybodys_settings(
