@@ -51,8 +51,8 @@ RoboLab                              15 control steps a second, while a move pla
 
 ## What the pilot can do
 
-The arm has nine verbs, which the pilot calls through the MCP server's `robot_run_verb`, and
-`observe` through `robot_observe`, which brings the pictures:
+The pilot calls the arm's verbs through the MCP server's `robot_run_verb`, and `observe` through
+`robot_observe`, which brings the pictures:
 
 | Verb | What it does | Moves the arm |
 |---|---|---|
@@ -64,6 +64,7 @@ The arm has nine verbs, which the pilot calls through the MCP server's `robot_ru
 | `move_tool_path` | up to six such poses in turn, opening or closing the gripper on arrival | yes |
 | `gripper` | opens or closes it, and reads it once it has settled | yes |
 | `wait` | lets the scene settle for a time the pilot gives | no, but time passes |
+| `feel` | goes straight towards a point and stops at the first touch, and says where that was and how hard | yes |
 | `stop` | ends the move under way, and the arm stands still | no |
 
 Each does one thing the pilot asked for, or refuses it and says why. A move that is refused is
@@ -71,6 +72,25 @@ answered with one that goes. None tries again, corrects an aim or picks a grasp.
 blocked ends there, and the arm holds where it stands. A path ends there too, and at a waypoint
 where a grip closes on nothing or what the hand held is gone. One move may go on a curve: back to
 the pose the arm started in, where no straight line leads there.
+
+### The movements
+
+`feel` is the first of a library of small general movements, `roboglot_robolab/movements/`. The
+verbs above it in the table take the tip to a place. A movement is a small policy: it runs its own
+loop at the control rate, fifteen times a second, and goes by what it feels. The joints are springs,
+so how far the tip is from where it is due by now says how hard something pushes on it.
+
+A job is then a chain of movements that the LLM puts together, and no program is written for a job.
+What is asked of each of them:
+
+- **The LLM decides and the movement carries out.** Where, which way, how far and how hard come from
+  the call, or are a default that the verb's own text names. A movement picks no target, changes no
+  number it was given and never tries again. It may stop early, and then says where and why.
+- **It is general.** Nothing in it is about one job, one thing or one scene.
+- **It chains.** It starts from wherever the arm is, ends at rest, and its answer has what the next
+  call needs.
+- **It has earned its place.** It does what the plain verbs cannot, or beats the best chain of them
+  by count, over the same scenes.
 
 Nothing in the prompt, the verbs or the task file was written for one of RoboLab's tasks. But counts
 over what other entries published of the same 120 tasks have shaped the prompt's advice on gripping
@@ -318,7 +338,7 @@ uv run --no-sync roboglot-robolab status scored --groups 20261222:40,24,56
 
 | Part | State |
 |---|---|
-| The wire, the far end and the arm's nine verbs | built, and tested against the package's own tabletop |
+| The wire, the far end and the arm's verbs | built, and tested against the package's own tabletop |
 | The runner, `roboglot-robolab` | built, and tested with a scripted stand-in for Claude Code, over the same tabletop too. Real sessions have flown through it there, the first on 22 December 2026, and none in RoboLab |
 | The far end on the simulator's Python | its tests run on Python 3.11 with numpy alone, in CI |
 | RoboLab's side, `bridge/robolab/run.py` and its client | written against RoboLab's source, tested against stand-ins for it, and never run inside RoboLab |
