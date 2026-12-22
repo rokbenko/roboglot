@@ -213,9 +213,10 @@ GRIP_BEGIN_S = 0.4
 GRIP_MAX_S = 2.0
 """The longest the fingers are waited for. A close on nothing took 0.5 s in that episode, and takes
 1.3 s with silos-0's gripper, whose physics is another."""
-NOTHING_MM = 4.0
+NOTHING_MM = 2.5
 """Pads that closed to this gap or less have nothing between them, or something this thin: 1.8 mm
-is their gap at full closure (`geometry.PAD_GAP_M`), and the reading is not exact."""
+is their gap at full closure (`geometry.PAD_GAP_M`), and RoboLab's own episode reads that on
+nothing."""
 OPEN_MM = 80.0
 """Pads told to open that stand nearer than this are held by something: open is 85 mm."""
 SLIPPED_MM = 2.0
@@ -1354,8 +1355,11 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
                     done.append(f"at {i + 1} {hangs}" if path else hangs)
                 if goal.grip is not None:
                     where = f" at waypoint {i + 1}"
-                    arm = grip = await _grip(ctx, arm, opened=goal.grip == "open")
-                    done.append(f"{_gripped(arm)} at {i + 1}")
+                    before, arm = arm, await _grip(ctx, arm, opened=goal.grip == "open")
+                    grip, empty = arm, arm is not before and arm.closed and not arm.holds
+                    if empty and i < len(goals) - 1:
+                        return await _failed(ctx, _missed(goals, i, arm, began, done))
+                    done.append(f"{_gripped(arm)} at {i + 1}{_why_there(arm) if empty else ''}")
                 left = goals[i + 1 :]
                 if left and abs(arm.closure - legs[i + 1].closure) >= GRIP_STILL:
                     # the pads have moved along the fingers since the rest was laid out
@@ -1422,6 +1426,16 @@ def _lost(
     return (
         f"Nothing is held any more, took {arm.t - began.t:.1f} s: on the way to waypoint {i + 1} "
         f"the gap went from {grip.gap_mm:.0f} to {arm.gap_mm:.0f} mm, so the path ends there."
+        f"{_untried(goals, i)}{_before(done)}"
+    )
+
+
+def _missed(goals: Sequence[_Goal], i: int, arm: Arm, began: Arm, done: Sequence[str]) -> str:
+    """What a path says that ends since a grip in it closed fully. What comes after would carry
+    nothing and cost the seconds for it. A thin thing reads the same, and only a look finds it."""
+    return (
+        f"{_capital(_gripped(arm))} at waypoint {i + 1}, took {arm.t - began.t:.1f} s"
+        f"{_why_there(arm)}, so the path ends there: look which it is."
         f"{_untried(goals, i)}{_before(done)}"
     )
 
@@ -1879,9 +1893,8 @@ MOVE_TOOL_PATH = (
     "grip, open or close, done on arrival. What a waypoint leaves out stays as in the one before. "
     "The arm stops at the last one and wherever it grips; any other it only passes, within "
     f"{100 * PASSED_M:.0f} cm. It ends at the first waypoint not reached, and at one "
-    "where what the hand held is gone, and says which. It does not end when a grip closes on "
-    "nothing: the answer gives the gap at each. Faster than single "
-    "moves, and blind: for a stretch you can already see clearly."
+    "where a grip closes on nothing or what the hand held is gone, and says which. Faster than "
+    "single moves, and blind: for a stretch you can already see clearly."
 )
 GRIPPER = (
     "action open or close, and wait until the fingers stop. The answer gives the gap between the "
