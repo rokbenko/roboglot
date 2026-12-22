@@ -43,7 +43,7 @@ an LLM's is near it, so it is a file or a picture in a wrapping this module does
 PICTURE_HEADS = ("iVBORw0KGgo", "/9j/")
 PICTURE_FORMATS = ("PNG", "JPEG")
 """How the two pictures that can arrive begin in base64, and what a decoder may take them for: the
-robot's server sends PNG, and Claude Code is free to make a JPEG of one."""
+robot's server sends JPEG, and any other of Roboglot's sends PNG."""
 
 SESSIONS_OWN = "the session's own account"
 OUR_SUM = "our sum over its answers, with the output counted short"
