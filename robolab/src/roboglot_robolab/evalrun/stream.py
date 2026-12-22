@@ -13,9 +13,9 @@ Three questions are answered here from those lines:
   Claude Code and the sign-in it was told to use.
 - **What did it come to?** `Record.totals`: turns, tool calls, tokens, the LLMs that really
   answered, the cost as Claude Code reports it, and the share of each usage limit.
-- **Why did it end?** `ending_of`, for a turn as for its process. A usage limit, an outage or a lost
-  connection is not the pilot's doing, and the same session goes on after it. Everything else is how
-  the episode ended, or how a turn did that the runner sends on (`pilot.SEND_ON`).
+- **Why did it end?** `ending_of`, for a turn as for its process. A usage limit, an outage, a lost
+  connection or a crash is not the pilot's doing, and the same session goes on after it. Everything
+  else is how the episode ended, or how a turn did that the runner sends on (`pilot.SEND_ON`).
 
 The shapes are those of a real session of Claude Code 2.1.353 and of the pages at
 code.claude.com/docs (headless, agent-sdk/typescript, errors), read on 21 December 2026.
@@ -618,15 +618,15 @@ class Ending:
 
     kind: str
     """`done`: the pilot's last word. `declined`: the LLM refused to answer, as it would again.
-    `outside`: a limit, an outage or a lost connection, after which the same session may go on.
-    `operator`: the account or the settings, so every session would end so. `error`: anything
+    `outside`: a limit, an outage, a lost connection or a crash, after which the same session may
+    go on. `operator`: the account or the settings, so every session would end so. `error`: anything
     else. `never_began`: it ended before its opening event."""
     why: str
     resets: float = 0.0
     """Unix time when the limit it ran into resets, where it said."""
     sure: bool = True
-    """Whether an `outside` is known for one. Where the error names no cause at all it is taken for
-    a lost connection, but not for ever: the runner gives such a session a few tries."""
+    """Whether an `outside` is known to end. An error that names no cause at all and a crash may
+    come again at the same place, so the runner gives such a session a few tries and no more."""
 
 
 def ending_of(record: Record, code: int | None = None, stderr: str = "") -> Ending:
@@ -658,13 +658,19 @@ def ending_of(record: Record, code: int | None = None, stderr: str = "") -> Endi
     if record.init is None:
         reason = result.get("startup_failure_reason") or words or stderr.strip()[-500:]
         return Ending("never_began", f"exit code {code}: {reason or 'it said nothing'}")
-    if not turned_down and (error == "unknown" or (not result and record.retrying)):
-        cause = error or f"{record.retrying}, and it ended as it waited to try again"
-        return Ending("outside", f"{cause}: {heard}"[:500], sure=False)
     if not result:
-        return Ending("error", f"it ended with exit code {code} and no result {stderr[-300:]}")
-    reason = str(result.get("terminal_reason") or result.get("subtype") or "error")
-    return Ending("error", f"{error or reason}: {words}"[:500])
+        # Claude Code crashed or was killed, and its pilot has not said its last word. The changelog
+        # speaks of a session that is resumed after either.
+        how = f"it ended with exit code {code} and no result"
+        if record.retrying:
+            how = f"{record.retrying}, and it ended as it waited to try again"
+        return Ending("outside", ": ".join(filter(None, (how, heard)))[:500], sure=False)
+    subtype = str(result.get("subtype") or "error")
+    why = f"{error or result.get('terminal_reason') or subtype}: {words}"[:500]
+    # the second is what is left behind where a crash leaves a result (agent-sdk/cost-tracking)
+    if not turned_down and (error == "unknown" or subtype == "error_during_execution"):
+        return Ending("outside", why, sure=False)
+    return Ending("error", why)
 
 
 def _reset_of(record: Record) -> float:

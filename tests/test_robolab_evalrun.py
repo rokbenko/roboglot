@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import itertools
 import json
 import os
 import random
@@ -582,8 +583,25 @@ def test_why_a_session_ended(tmp_path: Path) -> None:
             "model_not_found",
         ),
         ([events.init(), events.broke(400, "prompt is too long")], 1, "error", "too long"),
-        ([events.init()], 3, "error", "exit code 3"),
-        ([events.init(), events.retry(30.0)], 1, "outside", "waited to try again"),
+        ([events.init()], 3, "unsure", "exit code 3"),
+        ([events.init(), events.retry(30.0)], 1, "unsure", "waited to try again"),
+        # what a crash may leave behind, by the agent-sdk/cost-tracking page
+        (
+            [
+                events.init(),
+                events.result(
+                    subtype="error_during_execution",
+                    is_error=True,
+                    stop_reason=None,
+                    terminal_reason=None,
+                    modelUsage={},
+                    errors=["the worker died"],
+                ),
+            ],
+            1,
+            "unsure",
+            "error_during_execution: the worker died",
+        ),
         ([no_result], 1, "never_began", "exit code 1"),
     ]
     for n, (said, code, kind, words) in enumerate(cases):
@@ -593,7 +611,8 @@ def test_why_a_session_ended(tmp_path: Path) -> None:
                 record.feed(event_line(event))
         ending = ending_of(record, code, "")
         record.close()
-        assert (ending.kind, words in ending.why) == (kind, True), (n, ending)
+        said_so = ending.kind if ending.sure else {"outside": "unsure"}[ending.kind]
+        assert (said_so, words in ending.why) == (kind, True), (n, ending)
         assert ending.resets == (soon if words == "rate_limit" else 0.0)
 
 
@@ -1098,7 +1117,7 @@ class SimEngine:
         self.phase, self.episode, self.run = "idle", 0, -1
         self.steps, self.success, self.ended, self.written = 0, False, False, True
         self.pilot = False
-        self.in_the_air = 0
+        self.moves = self.in_the_air = 0
         self.holds_until = 0.0
 
     # what the runner asks of an engine
@@ -1188,7 +1207,7 @@ class SimEngine:
             t=self.steps / 15,
             steps=self.steps,
             pilot=self.pilot,
-            waiting=self.phase == "running" and not self.ended and not self.in_the_air,
+            waiting=self.phase == "running" and not (self.ended or self.in_the_air or self.moves),
             ended_by_pilot=self.ended,
         )
 
@@ -1196,7 +1215,10 @@ class SimEngine:
         session = self.sim.session
         if session is not None and session.running:
             session.step()
-        if self.in_the_air or time.time() < self.holds_until:
+        if self.moves:
+            self.moves -= 1
+            self.steps += not self.moves
+        elif self.in_the_air or time.time() < self.holds_until:
             if self.in_the_air == 1:
                 self.steps = self.sim.steps  # the move played on to the time limit
             self.in_the_air = max(0, self.in_the_air - 1)
@@ -1258,9 +1280,9 @@ class SimSession:
     """A session whose steps are words: `act`, `win`, `think`, `full`, which has its context
     summed up, `less`, which has something taken out of it, `talk` and `silent` for ever, `stop`,
     which ends its turn with the episode running, `refuse`, which ends it so that it may not go on,
-    `limit`, `outage`, `error`, `odd error`, which names no cause, `crash`, `cut N`, which is an
-    outage with a move in the air for N more looks that ends the episode, and a stop by itself after
-    the last.
+    `limit`, `outage`, `error`, `odd error`, which names no cause, `crash`, `slow N`, which is an
+    `act` that takes N looks, `cut N`, which is an outage with a move in the air for N more looks
+    that ends the episode, and a stop by itself after the last.
 
     Where it is sent on, its process waits once a turn has ended. After `leave` it does not, and
     before `deaf` it goes as it is told more. `down` has the turn that begins there open without the
@@ -1359,6 +1381,9 @@ class SimSession:
         assert engine is not None
         if self.idle:
             return
+        if engine.moves:  # its tool has not answered yet, and Claude Code says that it waits
+            self.feed(self.events.thinking())
+            return
         engine.pilot = not self.opens
         what = self.plan.pop(0) if self.plan else "stop"
         if what in ("act", "win"):
@@ -1383,6 +1408,9 @@ class SimSession:
         elif isinstance(what, tuple):
             shares, overage = what
             self.feed(self.events.limits(shares, overage=overage))
+        elif what.startswith("slow "):
+            self.feed(self.events.calls("robot_run_verb", {"verb": "act"}))
+            engine.moves = int(what.removeprefix("slow "))
         elif what.startswith("llm "):
             self.events.llm = what.removeprefix("llm ")
         elif what.startswith("cut "):
@@ -1688,10 +1716,12 @@ def test_a_runner_that_dies_again_and_again(sims: Callable[..., Sim]) -> None:
         ([None], "pilot_done", False, True),
         ([None, "act", "win", "talk"], "episode_over", True, False),
         ([None, "act", "error"], "session_failed", False, True),
-        ([None, "act", "crash"], "session_failed", False, True),
+        ([None, "act", "crash", "act", "win"], "episode_over", True, False),
+        ([None, "act", *["crash"] * 3, "win"], "session_failed", False, True),
         ([None, "act", "limit", "act", "win"], "episode_over", True, False),
         ([None, "act", "outage", "outage", "win"], "episode_over", True, False),
         ([None, "act", "talk"], "out_of_time", False, True),
+        ([None, *["slow 60"] * 5, "win"], "episode_over", True, False),
         ([None, "act", "silent"], "outage", False, True),
     ],
 )
@@ -1775,7 +1805,7 @@ def test_a_pilots_word_stands_once_it_was_sent_on_three_times_for_nothing(
         ("limit", "episode_over", [pilot.RESUME_PROMPT]),
         ("outage", "episode_over", [pilot.RESUME_PROMPT]),
         ("odd error", "episode_over", [pilot.RESUME_PROMPT]),
-        ("crash", "session_failed", []),
+        ("crash", "episode_over", [pilot.RESUME_PROMPT]),
     ],
 )
 def test_nothing_but_a_pilot_that_stops_is_sent_on(
@@ -1791,13 +1821,17 @@ def test_nothing_but_a_pilot_that_stops_is_sent_on(
 
 
 def test_a_turn_is_not_judged_by_the_one_before(sims: Callable[..., Sim]) -> None:
-    """The first turn ended well, and in the second the process died. What it came to is counted
-    from its answers then, since the last account knows nothing of the second turn."""
-    sim = sims(episodes=1, steps=30, plans=[[None, "act", "stop", "act", "act", "crash"]])
+    """The first turn ended well, and in the second the process died, and died again each time it
+    was resumed. What it came to is counted from its answers then, since the last account knows
+    nothing of the second turn."""
+    crashes = ["crash"] * 3
+    sim = sims(episodes=1, steps=30, plans=[[None, "act", "stop", "act", "act", *crashes]])
     assert sim.fly() == LOST
     flight = sim.flight(0)
     assert (flight.how, flight.told["sent_on"]) == ("session_failed", 1)
-    assert flight.why.startswith("it ended with exit code 1 and no result")
+    ended = "it ended with exit code 1 and no result"
+    assert flight.why == f"3 times in a row it got nowhere: {ended}"
+    assert [wait["why"] for wait in sim.events("wait")] == [ended] * 2
     assert (flight.told["whole"], flight.told["tokens"]["input"]) == (False, 30)
 
 
@@ -1951,6 +1985,47 @@ def test_an_error_that_names_no_cause_is_tried_again_and_not_for_ever(
     ]
     written = [path.read_text("utf-8") for path in sim.experiment.root.rglob("*.jsonl")]
     assert not [text for text in [*written, *sim.said] if TOKEN in text]
+
+
+@pytest.mark.parametrize(
+    ("plan", "fails", "code", "tries", "waits"),
+    [
+        (["win"], (1, 2), DONE, 3, 0),
+        (["win"], (1, 2, 3), WRONG, 3, 0),
+        (["act", "outage", "win"], (2, 3), DONE, 1, 3),
+        (["act", "outage", "win"], (2, 3, 4), LOST, 1, 3),
+    ],
+)
+def test_a_process_that_will_not_start_is_no_death_of_the_runner(
+    sims: Callable[..., Sim],
+    monkeypatch: pytest.MonkeyPatch,
+    plan: list[str],
+    fails: tuple[int, ...],
+    code: int,
+    tries: int,
+    waits: int,
+) -> None:
+    """The computer may have no memory left for one. The flight stayed in the air in the ledger
+    then, and the next start of the runner counted it as lost to its own death."""
+    plain, starts = SimSession.start, itertools.count(1)
+
+    def start(session: SimSession, **given: Any) -> None:
+        if next(starts) in fails:
+            raise OSError("there is no memory for it")
+        plain(session, **given)
+
+    monkeypatch.setattr(SimSession, "start", start)
+    sim = sims(episodes=1, plans=[[None, *plan]])
+    assert sim.fly() == code
+    flight = sim.flight(0)
+    assert (flight.tries, len(flight.waits)) == (tries, waits)
+    words = "its process could not be started: there is no memory for it"
+    assert flight.grounded == ([] if waits else [words] * len(fails))
+    if code == WRONG:  # and nothing was lost: the episode is still to be flown
+        assert flight.state == OPEN
+    else:
+        sim.check()
+        assert flight.how == ("episode_over" if code == DONE else "session_failed")
 
 
 def test_a_limit_is_waited_for_until_it_resets(
@@ -2948,7 +3023,8 @@ def test_the_small_world_is_flown_through_the_real_server(
 def test_sessions_that_go_wrong_each_in_its_own_way(
     field: Field, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """And an engine that keeps its far end from answering for a second, in the first of them."""
+    """And an engine that keeps its far end from answering for a second, in the first of them. That
+    one's Claude Code crashes too, and goes on where it was."""
     monkeypatch.setattr(runner, "RESET_MARGIN_S", 0.1)
     monkeypatch.setattr(runner, "ASK_S", 1.0)
     monkeypatch.setattr(far, "ANSWER_S", 0.2)
@@ -2957,7 +3033,7 @@ def test_sessions_that_go_wrong_each_in_its_own_way(
     fails.write_text("1", "utf-8")
     field.robot += ["--fails", str(fails)]
     field.plan(
-        [MOVE, ["crash", 3]],
+        [MOVE, ["crash", 3], WIN],
         [MOVE, ["lost"], MOVE, WIN],
         [MOVE, ["limit", 0.2], WIN],
         [MOVE, WIN, ["chatter"]],
@@ -2968,7 +3044,7 @@ def test_sessions_that_go_wrong_each_in_its_own_way(
     assert cli.main(field.first(*more, episodes=6)) == LOST
     flights = field.flights()
     assert [(f.how, f.success, f.tries) for f in flights] == [
-        ("session_failed", False, 2),
+        ("episode_over", True, 2),
         ("episode_over", True, 1),
         ("episode_over", True, 1),
         ("episode_over", True, 1),
@@ -2976,21 +3052,17 @@ def test_sessions_that_go_wrong_each_in_its_own_way(
         ("episode_over", True, 1),
     ]
     assert flights[0].grounded == ["the robot's server did not come up"]
-    assert "exit code 3" in flights[0].why
+    [crash] = flights[0].waits
+    assert crash["why"] == "it ended with exit code 3 and no result: it crashed"
     assert "it crashed" in (field.experiment / "episodes" / "A" / "0" / "stderr.log").read_text()
-    assert [len(f.waits) for f in flights] == [0, 1, 1, 0, 0, 0]
+    assert [len(f.waits) for f in flights] == [1, 1, 1, 0, 0, 0]
     # what goes on is the same session, where it was: nothing of it is done twice
     calls = [(call["session"], call["resumed"]) for call in field.calls()]
-    assert calls[2:6] == [
-        (flights[1].session, False),
-        (flights[1].session, True),
-        (flights[2].session, False),
-        (flights[2].session, True),
-    ]
+    assert calls[1:7] == [(f.session, again) for f in flights[:3] for again in (False, True)]
     assert flights[1].told["tool_calls"] == {"robot_run_verb": 3}
-    # three decisions had such a wait in them, one of them inside Claude Code, and none is timed
+    # four decisions had such a wait in them, one of them inside Claude Code, and none is timed
     times = timing.measure(Experiment.load(field.experiment))
-    assert times["left_out"] == 3
+    assert times["left_out"] == 4
     assert times["latency"]["p90_s"] < 60
 
 

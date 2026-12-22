@@ -9,7 +9,9 @@ episode no simulated time.
 **What counts.** An episode counts from the moment its session could act. A session that never
 could, because the robot's server did not come up or its opening event was not what was asked for,
 is `grounded`: no step was played, the pilot never had a say, and the episode is still to be flown.
-Everything after that counts as it stands, whoever is to blame, and RoboLab's row says how.
+Everything after that counts as it stands, whoever is to blame, and RoboLab's row says how. But a
+session that a limit, an outage, a lost connection or a crash of Claude Code's own broke off has not
+ended: it is resumed where it was, in the same episode.
 
 **A pilot that stops while its episode runs on is sent on.** Its turn has ended by itself, and
 RoboLab ends an episode the moment it counts, so it stopped too early. The same session is told the
@@ -128,7 +130,8 @@ class Options:
     wait_s: float = 6 * 3600.0
     """How long one episode may wait for limits and outages, all together."""
     session_s: float = 90 * 60.0
-    """How long a session may take in wall time, its waits left out."""
+    """How long the robot may stand and wait for one session, all together. What the simulator takes
+    to play a move is not the pilot's time, and neither is a wait for a limit or an outage."""
     grace_s: float = 60.0
     """How long a session may talk on once its episode is over, and how long its process may take to
     leave once nothing more is said to it."""
@@ -967,9 +970,9 @@ class _Flying:
 
     def run(self) -> Landed:
         """From the session's start to its end, with every outage it may wait out in between."""
-        self.session.start()
+        words = ""
         while True:
-            ended = self._watch()
+            ended = self._start(words) or self._watch()
             if isinstance(ended, Landed):
                 return ended
             words = ""
@@ -978,7 +981,18 @@ class _Flying:
             elif (landed := self._wait_out(ended)) is not None:
                 return landed
             self.resumed = True
-            self.session.start(resume=True, words=words)
+
+    def _start(self, words: str) -> Landed | Ending | None:
+        """Starts the session's process, the first one or the next. Where the computer will not have
+        it, as where no memory is left, the pilot has said nothing yet or goes on later."""
+        try:
+            self.session.start(resume=self.resumed, words=words)
+        except OSError as e:
+            why = f"its process could not be started: {e}"
+            if self.resumed:
+                return Ending("never_began", why)
+            return Landed("refused", why, flown=False)
+        return None
 
     # ── looking ──────────────────────────────────────────────────────────────────────────────
 
@@ -989,7 +1003,7 @@ class _Flying:
         now = time.monotonic()
         if self._waiting or now < self.record.waits_until:
             self.waited_s += now - self._ticked
-        else:
+        elif self.heard and self.status.waiting:  # while the robot moves, its pilot waits too
             self.active_s += now - self._ticked
         self._ticked = now
         self.runner.limits.note(self.record.last_limits)
@@ -1071,7 +1085,8 @@ class _Flying:
             if quiet_s > self.options.silent_s and its_turn:
                 self.session.stop()
                 # a lost connection's time is the service's and not the pilot's
-                self.active_s, self.waited_s = self.active_s - quiet_s, self.waited_s + quiet_s
+                self.active_s = max(0.0, self.active_s - quiet_s)
+                self.waited_s += quiet_s
                 return Ending("outside", "the session fell silent")
             if self.session.waits and (self.over or (self.heard and self.status.waiting)):
                 if self._goes_on(ending_of(self.record)):

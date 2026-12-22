@@ -770,7 +770,8 @@ def _frozen_flags(run: argparse.ArgumentParser) -> None:
         "--session-minutes",
         type=_above_zero,
         metavar="M",
-        help=f"how long a session may take, its waits left out (default: {SESSION_MINUTES:g})",
+        help="how long the robot may stand and wait for one session, outages left out "
+        f"(default: {SESSION_MINUTES:g})",
     )
     commit = asked.add_mutually_exclusive_group()
     commit.add_argument("--robolab", type=Path, metavar="DIR", help="RoboLab's checkout")
