@@ -130,10 +130,10 @@ up, the fingers straight down."""
 STEP_S = 1.0 / 15.0
 """One control step: eight steps of RoboLab's 120 Hz physics."""
 LAG_S = 80.0 / 400.0
-"""How far behind its target a simulated joint runs: the damping over the stiffness that
-`robolab/robots/droid.py` gives all seven. In the recorded episode a joint that touches nothing
-makes up 28 percent of what is left at each step, joint by joint the median, and this gives 28.3:
-`1 - exp(-STEP_S / LAG_S)`."""
+"""How many seconds a simulated joint runs behind its target: the damping over the stiffness that
+`robolab/robots/droid.py` gives all seven. By that a joint makes up `1 - exp(-STEP_S / LAG_S)` of
+what is left at each step, 28.3 percent. In the recorded episode joints 2 to 7 make up 28.3 to 28.6
+and joint 1 makes up 25.0, each its median."""
 
 
 # ── forward ──────────────────────────────────────────────────────────────────────────────────
@@ -309,7 +309,9 @@ steps that do not overshoot and the last one is exact, and a floor for a singula
 ROUND_RAD = 0.6
 """The most a joint turns in one round."""
 ROUNDS = 25
-"""The rounds a pose gets: from the start posture 95 in 100 solved ones take 11 or fewer."""
+"""The rounds a pose gets. Of 500 poses made from random joints the arm walks to 484 from where it
+starts, half of those in 8 rounds, 95 in 100 in 14 and 99 in 100 in 23. The closed form has the
+rest."""
 _EYE = np.eye(6)
 
 
@@ -544,18 +546,13 @@ def _tilted(turn: Floats, at: Floats, square: Floats, degrees: Sequence[float]) 
 
 def _advice(goal: _Goal) -> tuple[str, str]:
     """What is wrong with a pose that no posture holds, and what would put it right: the two halves
-    of a sentence. What it names has been tried and holds: half a turn of the grasp, else a smaller
-    turn of it, else fingers nearer to straight down, else the shortest way back into reach."""
+    of a sentence. What it names has been tried and holds: half a turn of the grasp, else fingers
+    nearer to straight down, else the shortest way back into reach. No other turn of the grasp is
+    worth trying: it is joint 7's alone, whose range is wider than half a turn."""
     turn, at = matrix(goal.pose[3:]), goal.pose[:3]
     fingers, twin = turn[:, 0], turn @ _SAME_GRASP
     if _which_hold(twin[None], at[None])[0]:
         return WRIST, TWIN
-    degrees = [sign * d for d in range(10, 100, 10) for sign in (1, -1)]
-    held = _which_hold(*_tilted(turn, at, fingers, degrees))
-    if held.any():
-        by = degrees[int(np.argmax(held))]
-        way_round = "clockwise" if by > 0 else "counterclockwise"
-        return WRIST, f"turn the grasp {abs(by)} degrees {way_round}, looking along the fingers"
     tilt = math.degrees(math.acos(min(1.0, max(-1.0, -float(fingers[2])))))
     upright, under = turn, at
     if tilt > 1.0:
@@ -769,8 +766,9 @@ def follow(poses: ArrayLike, seed: ArrayLike) -> Floats | Unreachable:
     folding the arm.
 
     `seed` is the joints last sent, one step before the first pose, and not the ones measured, which
-    trail them by `LAG_S`. So does the gripper: at 0.25 m/s it runs 5 cm behind the line, and it is
-    within a millimetre of the end 0.8 s after the last target was sent and not before."""
+    trail them by `LAG_S`. By that lag, which is reckoned and not measured, the gripper runs 5 cm
+    behind these targets at 0.25 m/s and comes within a millimetre of the last one 0.8 s after it
+    was sent."""
     rows = np.asarray(poses, dtype=np.float64)
     if rows.ndim != 2 or rows.shape[1] != 7 or not len(rows):
         raise ValueError(f"a move is at least one pose of seven numbers, not {rows.shape}")
@@ -863,7 +861,9 @@ def reach_refusal(pose: ArrayLike, seed: ArrayLike) -> str | None:
     """Why the arm, now at the joints `seed`, cannot take `base_link` to `pose`, for the pilot, or
     None where it can. It is about the place and not the way: where the arm can bend from here into
     holding the pose, a straight line there may still meet a limit, which `follow` says. Only where
-    the pose is held with the arm folded another way than it stands is the straight line asked."""
+    the pose is held with the arm folded another way than it stands is the straight line asked, and
+    a line that lacks nothing but time is no refusal: how long a move takes is the pilot's to say,
+    and nothing here is told it."""
     goal, start = _goal(pose), _seven(seed)
     held = _held(goal, start, LINE_M, LINE_RAD)
     if held is None:
@@ -872,4 +872,4 @@ def reach_refusal(pose: ArrayLike, seed: ArrayLike) -> str | None:
     if walked:
         return None
     way = follow([step.pose for step in _straight(forward(start), goal.pose)], start)
-    return way.why if isinstance(way, Unreachable) else None
+    return way.why if isinstance(way, Unreachable) and way.slower is None else None
