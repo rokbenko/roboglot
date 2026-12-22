@@ -165,6 +165,13 @@ LOAD_BESIDE = 0.5
 thing that drags on something, or hangs far off the pads, pulls aside too. In a flight on our own
 engine 2.3 kg did so by a third of how far it took the hand down."""
 G_M_S2 = 9.81
+SLIDE_FROM_N, SLIDE_M_S_N, SLIDE_LEAN = 2.45, 0.0021, 0.3
+"""RoboLab's own hand lets what it holds slide out while it moves and not while it rests: by so much
+a second for each newton over the first number, in the main whatever its speed. It stops where more
+than the last share of the weight lies along the line on which the pads close, with one finger
+partly under the thing. Counted in 1,200 episodes that another entry published, over 1,200 carries:
+up to 0.3 kg slid by 1 mm a second, 0.5 kg by 6, 1 kg by 13 and 1.5 kg by 21. Over 0.6 kg, 17% of
+the 63 that hung straight down came to their end, at 19 mm a second; 10 that leaned slid by 0.7."""
 PASSED_M = 0.02
 PASSED_RAD = math.radians(10.0)
 """The same for a waypoint that is only passed. An arm that trails its line is let round the corner
@@ -289,8 +296,6 @@ BESIDE_CM = 7
 """How far from the place below it the tool point's pixel shows a table that is 10 cm further down,
 the fingers pointing straight down: 67 mm in RoboLab's wrist camera, and 130 in the one that looks
 over the arm's left shoulder."""
-CLEAR_PX = 15
-"""How far from a pixel on an edge `locate` looks for one that is clear of it."""
 
 LOOK_TIMEOUT_S = 60.0
 """Wall time for a look: a simulator renders every camera for it."""
@@ -1310,7 +1315,13 @@ def _carries(weight: tuple[float, float] | None, arm: Arm, since: float) -> str 
     if weight[0] < since and weight[1] * float(np.linalg.norm(arm.bend)) <= ARRIVED_M:
         return None
     kilos = round(weight[1] / G_M_S2, 1)
-    return f"carries about {kilos:.1f} kg" if kilos >= 0.1 else None
+    if kilos < 0.1:
+        return None
+    slides = 1000.0 * SLIDE_M_S_N * (weight[1] - SLIDE_FROM_N)
+    if slides < 2.0 or abs(float(matrix(arm.turn)[2, 1])) > SLIDE_LEAN:
+        return f"carries about {kilos:.1f} kg"
+    said = f"carries about {kilos:.1f} kg"
+    return f"{said}, which slides out by some {slides:.0f} mm a second in motion"
 
 
 def _dropped(arm: Arm) -> float | None:
@@ -1726,8 +1737,8 @@ def _why_there(arm: Arm) -> str:
         return ", or on something thinner than the reading can tell"
     if arm.gap_mm > OPEN_MM:
         return (
-            ": no grip. The tips press on something, or the fingers stick until the arm moves. "
-            "Raise the hand a little"
+            ": the tips press on something, the fingers stick until the arm moves, or something as "
+            "wide as the hand is between them. Raise the hand 2 cm and look"
         )
     return (
         ": something that thick is between the pads, or the fingers stick until the arm moves. "
@@ -1951,22 +1962,19 @@ def _off_plane(patch: np.ndarray) -> float:
     return float(np.abs((a @ fit - 1.0 / depths) * depths**2).max())
 
 
-def _clear_of_edge(depth: np.ndarray, u: int, v: int) -> tuple[int, int] | None:
-    """The pixel nearest to (u, v) that is on no edge and on the nearer of the surfaces that meet
-    there, or None within `CLEAR_PX`. What stands in front is what a pilot points at."""
-    height, width = depth.shape
+def _last_of_nearer(depth: np.ndarray, u: int, v: int) -> tuple[int, int]:
+    """Of the pixels around (u, v), which is on an edge, the nearest one that is the last of the
+    nearer surface: beside it the farther one begins, or nothing. What stands in front is what a
+    pilot points at, and how wide it is lies between two such pixels."""
     patch = _around(depth, u, v)
-    seen = patch[np.isfinite(patch) & (patch > 0)]
-    if not seen.size:
-        return None
-    middle = (float(seen.min()) + float(seen.max())) / 2
-    reach = range(-CLEAR_PX, CLEAR_PX + 1)
-    for du, dv in sorted(((a, b) for a in reach for b in reach), key=lambda d: math.hypot(*d)):
-        a, b = u + du, v + dv
-        inside = 0 <= a < width and 0 <= b < height
-        if inside and depth[b, a] <= middle and _off_plane(_around(depth, a, b)) <= EDGE_M:
-            return a, b
-    return None
+    seen = np.isfinite(patch) & (patch > 0)
+    halfway = (patch[seen].min() + patch[seen].max()) / 2 if seen.all() else math.inf
+    near = seen & (patch <= halfway)
+    ends = np.lib.stride_tricks.sliding_window_view(np.pad(~near, 1), (3, 3)).any(axis=(2, 3))
+    rows, columns = np.nonzero(near & ends)
+    left, up = min(u, EDGE_PX), min(v, EDGE_PX)
+    at = int(np.argmin(np.hypot(columns - left, rows - up)))
+    return u - left + int(columns[at]), v - up + int(rows[at])
 
 
 def _point_words(camera: Camera, window: Window | None, u: float, v: float) -> tuple[str, bool]:
@@ -1987,13 +1995,11 @@ def _point_words(camera: Camera, window: Window | None, u: float, v: float) -> t
     far = float(np.max(patch))
     beyond = f"{far:.2f}" if math.isfinite(far) else "nothing"
     said += f", but on an edge: around it depths go from {float(np.min(patch)):.2f} to {beyond}"
-    clear = _clear_of_edge(camera.depth, column, row)
-    if clear is None:
-        return f"{said}, and no pixel near it is clear.", True
-    point = point_at(camera, *clear, float(camera.depth[clear[1], clear[0]]))
-    at = into(window, *clear) if window is not None else clear
+    last = _last_of_nearer(camera.depth, column, row)
+    point = point_at(camera, *last, float(camera.depth[last[1], last[0]]))
+    at = into(window, *last) if window is not None else last
     return (
-        f"{said}. The nearer side is clear at [{at[0]:.0f}, {at[1]:.0f}]: {_numbers(point)}.",
+        f"{said}. The nearer side ends at [{at[0]:.0f}, {at[1]:.0f}]: {_numbers(point)}.",
         True,
     )
 
@@ -2075,8 +2081,8 @@ LOCATE = (
     f"camera is a picture's name, {CLOSE_UP} included; points is up to {MAX_POINTS} pixels [u, v], "
     "u to the right and v down from the top left corner. A point is on the surface seen there, "
     "and says nothing of the thing's middle, its far side or what is hidden. A pixel on an edge "
-    "may belong to either side: the answer says so and gives the nearest clear pixel on the "
-    "nearer side. After a move the answer says how old the picture is."
+    "may belong to either side: the answer says so and gives the last pixel of the nearer side. "
+    "Take widths from those. After a move the answer says how old the picture is."
 )
 ZOOM = (
     f"Enlarge part of a picture: the next observe brings it as {CLOSE_UP}. Give camera, the pixel "
@@ -2113,7 +2119,11 @@ MOVE_TOOL = (
     f"{kinematics.LOAD_MAX_N / 10:.0f} kg, and the answer says about how much it carries. "
     "NOT reached says where it stopped: it holds there and tries nothing further. A pose the arm "
     "cannot hold, or not get to in a straight line, is refused before anything moves, and the "
-    f"answer says what goes instead. The start pose, {_named(START)}, always goes, on a curve "
+    "answer says what goes instead. Straight down the arm reaches 0.78 m from its base, 0.7 m at "
+    "z 0.45, and 8 cm more with the fingers leaning 15 degrees outward. Nearer to level than "
+    "pitch 30, keep yaw 40 to 90 degrees off the line from the base to the point: along it hardly "
+    "any way leads there. "
+    f"The start pose, {_named(START)}, always goes, on a curve "
     "where no straight line leads there."
 )
 MOVE_TOOL_PATH = (
@@ -2121,8 +2131,7 @@ MOVE_TOOL_PATH = (
     "grip, open or close, done on arrival. What a waypoint leaves out stays as in the one before. "
     "The arm stops at the last one and wherever it grips; any other it only passes, within "
     f"{100 * PASSED_M:.0f} cm. It ends at the first waypoint not reached, and at one "
-    "where a grip closes on nothing or what the hand held is gone, and says which. Faster than "
-    "single moves, and blind: for a stretch you can already see clearly."
+    "where a grip closes on nothing or what the hand held is gone, and says which."
 )
 GRIPPER = (
     "action open or close, and wait until the fingers stop. The answer gives the gap between the "

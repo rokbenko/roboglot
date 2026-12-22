@@ -19,6 +19,7 @@ import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
+from pathlib import Path
 from typing import Any, ClassVar
 
 import numpy as np
@@ -591,7 +592,10 @@ def holding(kilos: float, arm: type[SolvedArm] = SolvedArm, **options: Any) -> P
 
 def carries(said: str) -> float | None:
     """How many kilograms an answer says hang from the hand."""
-    found = re.search(r"; carries about (\d\.\d) kg\. Tool point", said)
+    found = re.search(
+        r"; carries about (\d\.\d) kg(, which slides out by some \d+ mm a second in motion)?\. T",
+        said,
+    )
     assert (found is None) is ("carries" not in said), said
     return float(found[1]) if found else None
 
@@ -631,6 +635,36 @@ def test_the_arm_makes_up_for_a_weight_in_the_hand(
         assert carries(said) or kilos < 0.4, "what a move does not show it does not say"
         fly.ok("wait", seconds=1)
         assert arm.point == pytest.approx([x, y, z], abs=0.002)
+
+
+@pytest.mark.parametrize(("kilos", "slides"), [(0.3, None), (0.5, 5), (1.0, 15), (2.3, 42)])
+def test_an_answer_says_how_fast_a_weight_slides_out_until_the_hand_leans(
+    kilos: float, slides: int | None
+) -> None:
+    fly = holding(kilos)
+    said = fly.ok("move_tool", z=0.25)
+    found = re.search(r" kg, which slides out by some (\d+) mm a second in motion\. Tool", said)
+    assert (found is None) is (slides is None), said
+    if found is None:
+        return
+    assert int(found[1]) == pytest.approx(slides, abs=3)
+    # leaned as the prompt says it, over one finger, and then along the pads, which helps nothing
+    over = fly.ok("move_tool", z=0.3, pitch=60, yaw=90, roll=90)
+    assert carries(over) == pytest.approx(kilos, abs=0.15) and "slides" not in over
+    along = fly.ok("move_tool", z=0.25, pitch=60, yaw=0, roll=0)
+    assert carries(along) == pytest.approx(kilos, abs=0.15) and "slides out" in along
+
+
+def test_the_prompt_leans_the_hand_over_a_finger_and_turns_it_no_other_way() -> None:
+    said = (Path(verbs.__file__).parent / "pilot.md").read_text(encoding="utf-8")
+    assert "pitch 60 and roll 90, with yaw 90 more than before" in said
+    for yaw in (-90, 0, 35, 120):
+        down = verbs.rotation_of(yaw, 90, 0)
+        over = verbs.rotation_of(yaw + 90, 60, 90)
+        assert math.degrees(g.angle_between(down, over)) == pytest.approx(30, abs=1e-6)
+        pads = g.matrix(over)
+        assert abs(pads[2, 1]) == pytest.approx(0.5), "this much of the weight lies on one finger"
+        assert pads[2, 2] == pytest.approx(0, abs=1e-9), "and the pads are level across"
 
 
 def test_a_path_with_something_heavy_passes_its_points_and_goes_to_its_end() -> None:
@@ -1682,8 +1716,8 @@ def test_a_move_ends_with_fingers_that_have_stopped(space: str) -> None:
 def test_fingers_that_hardly_move_are_not_called_closed() -> None:
     fly = Pilot(Sticks(84))
     said = fly.ok("gripper", action="close")
-    assert said.startswith("Told to close, still 84 mm open, took 0.3 s: no grip. The tips press ")
-    assert "or the fingers stick until the arm moves. Raise the hand a little." in said
+    assert said.startswith("Told to close, still 84 mm open, took 0.3 s: the tips press on ")
+    assert "or something as wide as the hand is between them. Raise the hand 2 cm and look." in said
     fly = Pilot(Sticks(84))
     said = fly.no("move_tool_path", waypoints=[{"z": 0.2, "grip": "close"}, {"z": 0.7}])
     assert "on the way to waypoint 2 the gap went from 84 to 2 mm, so the path ends there" in said
@@ -1981,23 +2015,54 @@ def test_a_pixel_becomes_the_point_it_shows_and_back() -> None:
             assert said.endswith("\n60.0 of 60 s left.")
 
 
-def test_a_pixel_on_an_edge_says_so_and_offers_one_that_is_clear() -> None:
+def ends_at(said: str) -> tuple[list[int], list[float]]:
+    """The pixel and the point at which an answer says that the nearer side ends."""
+    found = re.search(r"on an edge: .* The nearer side ends at \[(\d+), (\d+)\]: (\(.*\))\.", said)
+    assert found is not None, said
+    return [int(found[1]), int(found[2])], [float(v) for v in point_in(found[3])]
+
+
+def test_a_pixel_on_an_edge_says_so_and_where_the_nearer_side_ends() -> None:
     fly = Pilot()
     fly.ok("observe")
     # just off the block's edge, on the table beside it
     u, v = pixel(fly.arm.cameras["top"], (0.532, 0.10, 0.0))
     said = fly.ok("locate", camera="top", points=[[u, v]])
-    found = re.search(
-        r"but on an edge: around it depths go from 0\.55 to 0\.60\. The nearer side is clear at "
-        r"\[(\d+), (\d+)\]: (\(.*\))\.",
-        said,
-    )
-    assert found is not None, said
-    clear = [int(found[1]), int(found[2])]
-    assert math.dist(clear, (u, v)) <= verbs.CLEAR_PX * 1.5
-    assert point_in(found[3])[2] == pytest.approx(0.05, abs=0.002)
-    again = fly.ok("locate", camera="top", points=[clear])
-    assert "edge" not in again and point_in(again)[2] == pytest.approx(0.05, abs=0.002)
+    assert "but on an edge: around it depths go from 0.55 to 0.60. The nearer side ends" in said
+    last, point = ends_at(said)
+    assert math.dist(last, (u, v)) <= verbs.EDGE_PX * 1.5
+    assert point[2] == pytest.approx(0.05, abs=0.002)
+    # the block's own last pixel: asked for itself it is still the same one
+    assert ends_at(fly.ok("locate", camera="top", points=[last])) == (last, point)
+
+
+def test_between_two_ends_lies_how_wide_a_thing_is() -> None:
+    fly = Pilot()
+    fly.ok("observe")
+    camera = fly.arm.cameras["top"]
+    a_pixel = 0.55 / float(camera.k[0, 0])
+    for off in (-0.004, 0.0, 0.004):  # a pilot meets an outline by a pixel or two
+        sides = [(0.50, 0.12 + off, 0.05), (0.50, 0.08 - off, 0.05)]
+        ends = [
+            ends_at(fly.ok("locate", camera="top", points=[pixel(camera, side)]))[1]
+            for side in sides
+        ]
+        assert math.dist(ends[0], ends[1]) == pytest.approx(0.04, abs=2.1 * a_pixel), (off, ends)
+
+
+def test_the_last_pixel_of_the_nearer_side_is_found_wherever_the_edge_lies() -> None:
+    depth = np.full((40, 60), 0.60)
+    depth[10:20, 30:34] = 0.50  # a rim four pixels wide
+    assert verbs._last_of_nearer(depth, 36, 15) == (33, 15), "from the farther side"
+    assert verbs._last_of_nearer(depth, 31, 15) == (30, 15), "from the nearer side"
+    assert verbs._last_of_nearer(depth, 34, 21) == (33, 19), "from beyond a corner"
+    depth[:, :2] = 0.40  # and one at the picture's border
+    assert verbs._last_of_nearer(depth, 0, 0) == (1, 0)
+    assert verbs._last_of_nearer(depth, 3, 39) == (1, 39)
+    depth[:, 50:] = np.inf  # beyond the farther side there is nothing
+    assert verbs._last_of_nearer(depth, 48, 5) == (49, 5)
+    depth[:, 50:] = 0.0
+    assert verbs._last_of_nearer(depth, 48, 5) == (49, 5)
 
 
 def test_a_steep_surface_is_no_edge_and_a_step_is() -> None:
@@ -2081,10 +2146,10 @@ def test_an_edge_in_a_close_up_is_answered_in_the_close_ups_own_pixels() -> None
     assert window is not None
     cu, cv = verbs.into(window, u, v)
     said = fly.ok("locate", camera="close_up", points=[[cu, cv]])
-    found = re.search(r"clear at \[(\d+), (\d+)\]", said)
-    assert found is not None, said
-    again = fly.ok("locate", camera="close_up", points=[[int(found[1]), int(found[2])]])
-    assert "edge" not in again and point_in(again)[2] == pytest.approx(0.05, abs=0.002)
+    last, point = ends_at(said)
+    assert math.dist(last, (cu, cv)) <= 8 * verbs.EDGE_PX * 1.5
+    assert point[2] == pytest.approx(0.05, abs=0.002)
+    assert ends_at(fly.ok("locate", camera="close_up", points=[last]))[1] == point
 
 
 def test_a_close_up_stays_inside_its_picture_and_can_be_made_from_one() -> None:
@@ -2140,6 +2205,6 @@ def test_the_cards_say_the_numbers_the_tools_work_by_and_stay_short() -> None:
     assert "still 9 cm above it; from pitch 30 on it gets to 2 cm" in text
     assert "makes up for a weight in the hand, up to 3 kg, and the answer says" in text
     # it is in every prompt of every episode: a word more here has to be worth it
-    assert len(text) < 4800
+    assert len(text) < 5300
     schemas = json.dumps([verb.tool_schema()["input_schema"] for verb in tools.values()])
     assert not re.search(r'anyOf|"title"|null', schemas), schemas
