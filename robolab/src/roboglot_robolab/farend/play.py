@@ -185,7 +185,7 @@ def joints_near(
 ) -> tuple[np.ndarray, bool]:
     """Joints between `low` and `high` that have the hand at `pose`, or as near to it as they get,
     by turning each a little at a time from `q` on, and whether they do have it there."""
-    free = np.ones(7)
+    free: np.ndarray = np.ones(7)
     for left in range(ROUNDS, -1, -1):
         missing = _missing(pose, q)
         size = math.sqrt(float(missing @ missing))
