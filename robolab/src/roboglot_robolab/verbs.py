@@ -673,8 +673,8 @@ async def _failed(ctx: VerbContext, said: str, **data: Any) -> VerbResult:
 
 @dataclass(frozen=True)
 class _Goal:
-    """One waypoint with every number filled in, and whether the arm stands still before the leg to
-    it and at its end."""
+    """One waypoint with every number filled in, whether the arm stands still before the leg to it
+    and at its end, and whether the hand holds something on the way."""
 
     at: np.ndarray
     turn: np.ndarray
@@ -683,6 +683,7 @@ class _Goal:
     grip: str | None = None
     from_rest: bool = True
     to_rest: bool = True
+    holds: bool = False
 
     @property
     def near(self) -> tuple[float, float]:
@@ -711,7 +712,7 @@ def _goals(
         grip = getattr(point, "grip", None)
         stops = grip is not None or i == len(asked) - 1
         speed = point.speed or (HOLDING_M_S if holds else SPEED_M_S)
-        goals.append(_Goal(at, turn, angles, speed, grip, rests, stops))
+        goals.append(_Goal(at, turn, angles, speed, grip, rests, stops, holds))
         rests, holds = stops, holds if grip is None else grip == "close"
     return goals
 
@@ -1058,15 +1059,17 @@ def _half_turned(goal: _Goal) -> dict[str, float]:
     return {"roll": round(_wrapped(math.radians(roll + 180.0)), 1)}
 
 
-def _other_turns(goal: _Goal, *, held: bool) -> Iterator[dict[str, float]]:
+def _other_turns(goal: _Goal, *, held: bool, loaded: bool) -> Iterator[dict[str, float]]:
     """Turns of the hand near the one asked for, the nearer first, as the parameters that ask for
     them: nearer to straight down, and where no posture holds the pose, which is mostly for being
-    too far out, leaning outward too."""
+    too far out, leaning outward too. The same half a turn round is another grip on nothing, and
+    for a hand that is `loaded` another way round for what it holds."""
     lean = 90.0 - goal.angles[1]
     for by in OTHER_TURNS if abs(lean) >= 1.0 else ():
         there = {"pitch": 90.0 if by >= abs(lean) else round(90.0 - lean + math.copysign(by, lean))}
         yield there
-        yield {**there, **_half_turned(goal)}
+        if not loaded:
+            yield {**there, **_half_turned(goal)}
         if by >= abs(lean):
             break
     away = goal.at[:2] / max(float(np.linalg.norm(goal.at[:2])), 1e-6)
@@ -1141,14 +1144,19 @@ def _way_round(
         changes = {name: v for name, v in place.items() if abs(v - now[name]) >= 0.005}
         return tried(changes, [waypoint])
 
-    if (half := turned_so(_half_turned(goal))) is not None:
+    # the hand turns at the first of them, with what it holds by then
+    half, loaded = turned_so(_half_turned(goal)), goals[first].holds
+    if half is not None and not loaded:
         return f"{_capital(half)} it goes, and that is the same grip."
     held = holds(goal)
-    ways = [next(filter(None, map(turned_so, _other_turns(goal, held=held))), None)]
+    turns = _other_turns(goal, held=held, loaded=loaded)
+    ways = [next(filter(None, map(turned_so, turns)), None)]
     if held:
         ways.append(_after_start(arm, asked, goals[0], goes, like, step, joint))
     if not held or not any(ways):
         ways.append(next(filter(None, map(placed, _other_places(goal))), None))
+    if half is not None:
+        ways.append(f"{half}, which turns what the hand holds half round too")
     if any(ways):
         return f"It goes {', or '.join(filter(None, ways))}."
     if waypoint < len(asked) - 1:

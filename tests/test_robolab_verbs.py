@@ -926,6 +926,40 @@ def test_what_a_refusal_says_to_do_is_done_and_not_refused_in_its_turn(
             assert result.ok, (said, call, result.summary)
 
 
+@pytest.mark.parametrize(
+    ("asked", "loaded"),
+    [
+        ([{"x": 0.45, "z": 0.2, "pitch": 0}], True),
+        ([{"z": 0.2, "grip": "close"}, {"x": 0.45, "pitch": 0}], True),
+        # turned before it closes, the hand has the thing the other way round and turns nothing
+        ([{"x": 0.45, "z": 0.2, "pitch": 0, "grip": "close"}, {"z": 0.25}], False),
+    ],
+)
+def test_half_a_turn_is_not_the_same_to_what_the_hand_holds(
+    asked: list[dict[str, Any]], loaded: bool
+) -> None:
+    """The pads change over and grip as before, but the thing between them turns too. So it is
+    told, and beside it a way that leaves the thing the way it was asked for."""
+
+    def holding() -> Pilot:
+        fly = Pilot(SolvedArm("joint", thing_mm=30))
+        if len(asked) == 1:
+            fly.ok("gripper", action="close")
+        return fly
+
+    said = asked_for(holding(), asked).summary
+    assert ("which turns what the hand holds half round too" in said) is loaded, said
+    assert ("the same grip" in said) is not loaded, said
+    across, sides = verbs.rotation_of(0, 0, 0), []
+    for calls in advised(said, asked):
+        fly = holding()
+        for call in calls:
+            result = asked_for(fly, call)
+            assert result.ok, (said, call, result.summary)
+        sides.append(float(g.matrix(fly.arm.tool[3:])[:, 1] @ g.matrix(across)[:, 1]))
+    assert [side > 0 for side in sides] == ([True, False] if loaded else [False]), said
+
+
 @pytest.mark.parametrize("q", CORNERS)
 def test_the_start_pose_is_refused_from_nowhere(q: tuple[float, ...]) -> None:
     arm = SolvedArm("joint", q=q)
