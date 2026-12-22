@@ -223,12 +223,16 @@ def _fly(
 @contextlib.contextmanager
 def _signals(runner: Runner) -> Iterator[None]:
     """Ctrl-C goes one level further each time, and a system that asks for an end is given one with
-    the rows. The handlers only leave word: the runner's own loop does the rest."""
+    the rows. The handlers only leave word: the runner's own loop does the rest.
+
+    A terminal that goes away (`SIGHUP`) asks for nothing, under `nohup` or not. The run may take
+    days on another machine, and a lost connection to it must not cost what is in the air. The stop
+    file and `kill` end it."""
     heard: dict[str, Callable[..., None]] = {
         "SIGINT": lambda *_: runner.interrupted(),
         "SIGTERM": lambda *_: runner.terminated(),
-        "SIGHUP": lambda *_: runner.terminated(),
         "SIGBREAK": lambda *_: runner.terminated(),
+        "SIGHUP": lambda *_: None,
     }
     before = {}
     for name, do in heard.items():

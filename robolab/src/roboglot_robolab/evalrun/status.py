@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable
+from itertools import takewhile
 from typing import Any
 
 from .experiment import Experiment, groups_of
@@ -61,6 +62,7 @@ def survey(experiment: Experiment, groups: str | None = None) -> dict[str, Any]:
                 finished.get("why", "") if finished and finished["event"] == "runner_end" else None
             ),
         },
+        "aside": _aside(events),
         "episodes": {
             "asked": len(experiment.keys),
             "in_the_air": sum(t["in_the_air"] for t in tasks),
@@ -92,6 +94,12 @@ def survey(experiment: Experiment, groups: str | None = None) -> dict[str, Any]:
         "grounded": sum(len(f.grounded) for f in flights.values()),
         "hours_left": _hours_left(events, left),
     }
+
+
+def _aside(events: list[dict[str, Any]]) -> dict[str, str]:
+    """The tasks the last runner flies no more, each with the reason."""
+    since = takewhile(lambda event: event["event"] != "runner", reversed(events))
+    return {event["task"]: event["why"] for event in since if event["event"] == "aside"}
 
 
 def _score(tasks: list[dict[str, Any]]) -> dict[str, Any]:
@@ -233,6 +241,9 @@ def table(said: dict[str, Any]) -> list[str]:
         lines.append(f"runner       none: the last, of {runner['since']}, died")
     else:
         lines.append(f"runner       none: {runner['stopped_because'] or 'the last one finished'}")
+    for task, why in said["aside"].items():
+        if why not in (runner["stopped_because"] or ""):
+            lines.append(f"set aside    {task}: {why}")
     draw = said["draw"]
     if draw:
         lines.append(
