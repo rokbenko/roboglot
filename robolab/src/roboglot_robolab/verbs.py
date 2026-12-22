@@ -1562,16 +1562,15 @@ def _why_there(arm: Arm) -> str:
 
 
 def _pushed(before: Arm, after: Arm) -> str | None:
-    """What moved the hand while its fingers closed. The state line does not show it, since the
-    pads go forward too, and what they hold then sits elsewhere in them than was aimed for."""
-    if not after.closed:
+    """What moved the hand while its fingers closed, and was not the weight of what they hold.
+    The state line does not show it, since the pads go forward too, and what they hold then sits
+    elsewhere in them than was aimed for."""
+    mount = base_for_point(before.at, before.turn, pad_forward(before.closure))
+    stood = point_ahead(mount, pad_forward(after.closure))
+    way = after.at - stood
+    if not after.closed or np.linalg.norm(way) <= PUSHED_M or after.hangs(stood):
         return None
-    was, now = (
-        base_for_point(arm.at, arm.turn, pad_forward(arm.closure))[:3] for arm in (before, after)
-    )
-    if float(np.linalg.norm(now - was)) <= PUSHED_M:
-        return None
-    return f"something pushed the hand {_ways(now - was)} meanwhile"
+    return f"something pushed the hand {_ways(way)} meanwhile"
 
 
 async def gripper(ctx: VerbContext, p: GripperParams) -> VerbResult:
