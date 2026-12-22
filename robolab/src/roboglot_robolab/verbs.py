@@ -26,16 +26,22 @@ have now, not the gripper's mount. Closing carries the pads up to 14 mm further 
 so the point moves with them while the mount stands still.
 
 **A tool decides nothing.** It adds no waypoint, tries nothing twice and aims nowhere but where it
-was told. A move that is blocked ends there and says how far short it is; the pose last sent stays
-the command, so the arm goes on pressing toward it, and the answer says that too.
+was told. A move that is blocked ends there and says how far short it is.
+
+**After every answer the arm holds where the state line says it is.** A move that ends short, or
+is stopped on its way, lets the arm off (`_let_off`): what was sent last counts as the place it
+stands at. An arm that went on pressing would tip over what stopped it after the answer was given,
+and hold open the fingers it has pushed onto something. With a weight in its hand it sinks once
+more by what the weight bends it, 6 to 13 mm for 0.7 kg, each time a move really ends short.
 
 A move begins where the arm stands, whatever it was sent to before, and its whole way is worked
 out before any of it is sent, so one the arm cannot make is refused and costs nothing. Then it goes
 out in short segments, each one intent. Between two of them the tool looks at whether a stop came,
-whether the episode is over and whether the arm still follows. The drives do the rest: RoboLab's
-trail their targets like a first-order lag of 0.2 s, which rounds off every start and every stop, so
-slowing down for one adds little smoothness and costs time (`RAMP_STEPS`). An arm that is to stop
-on the way is let off first, or that lag would take it on.
+whether the episode is over and whether the arm still follows. RoboLab's drives trail what they are
+sent like a first-order lag of 0.2 s, each joint on its own, so on a turn the tool point would leave
+its line by centimetres. In the `joint` action space every row of joints goes out with their speeds,
+by which the transport sends them ahead of it (`_led`), and the arm keeps to the line. In `abs_ik`
+the simulator's own solver moves the joints, and nothing makes up for it.
 
 **No pilot is left with nothing but refusals.** Joints that end at their limits can fold the arm
 into a corner that few straight lines lead out of. So a refusal says what goes instead, and each
@@ -43,8 +49,9 @@ thing it names has been through the very function that refused the call. And one
 from nowhere: to the start pose, where no straight line leads there, the arm goes on a curve, by
 every joint turning back to where it began (`_by_joints`).
 
-**One thing is kept from call to call** (`_Memory`): the angles the pilot gave last. Every turn of
-the hand has two names, and the answers use the one the pilot does.
+**Two things are kept from call to call** (`_Memory`): the angles the pilot gave last, since every
+turn of the hand has two names and the answers use the one the pilot does; and the last look whose
+pictures it was given, since the pixels it speaks of are in those.
 
 The numbers below are from reading, some of them tried on an arm made of the same reading, and all
 wait for the simulator (Gate 0).
@@ -55,6 +62,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import math
+import sys
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from itertools import pairwise
@@ -101,19 +109,19 @@ SPEED_M_S = 0.5
 """How fast the tool point goes when the pilot says nothing. The leading public entry on RoboLab
 (silos-0 at e0f332ae, `configs/submission.yaml` and `kinematics.py`) plays moves of up to 0.35 m
 in 12 control steps, 0.47 m/s on average and 0.7 at the fastest."""
+HOLDING_M_S = 0.3
+"""The same with something in the hand. In episodes others have published of this hand, a grip that
+had held was lost in 12 of 357 moves at 0.2 to 0.3 m/s and in 7 of 59 at 0.3 to 0.4."""
 SPEED_MIN_M_S = 0.02
 SPEED_MAX_M_S = 0.8
-"""The slowest and the fastest a pilot may ask for. Past this the arm trails its target by more
-than 16 cm (`LAG_S`), and a blocked move is noticed only after the target has run on that far."""
+"""The slowest and the fastest a pilot may ask for. Past this the drives are sent more than 16 cm
+ahead of the arm (`kinematics.LAG_S`), and that far they press on into whatever stops it."""
 TURN_RAD_S = 2.0
 """How fast the hand turns at most. Straight down a turn is one joint's alone, and RoboLab's wrist
 joints do at most 2.61 (`robolab/robots/droid.py`), so a quarter is left to catch up with. RoboLab
 holds its own LLM policies to 1.5 (`eef_execution_timing_prompt` in
 `policies/ai_native/common/prompts.py`), which makes a turn of 90 degrees a quarter of a second
 longer."""
-LAG_S = 0.2
-"""How far in time the arm trails its target: damping over stiffness, 80 / 400, of the arm's drives
-in `robolab/robots/droid.py`."""
 
 SEGMENT_STEPS = 8
 SEGMENT_M = 0.07
@@ -121,23 +129,32 @@ SEGMENT_RAD = 0.27
 """One intent carries at most this many control steps, this far, and this much of a turn. A segment
 is what a stop and a blocked arm wait for, and it costs one message on the loopback, under a
 millisecond beside a simulator's step, so at speed the last two bound it, to two steps."""
-RAMP_STEPS = 1
-RAMP_SHARE = 0.5
-"""The first and the last steps of a move that starts or ends at rest go at this share of its
-speed. One step is enough beside the drives' own lag: each further one costs half a step of
-simulated time at either end, and the arm's hardest pull barely changes."""
+RAMP = (1 / 3, 2 / 3)
+"""The first steps of a move that starts at rest go at these shares of its speed, and the last ones
+of a move that ends at rest at the same, backwards. A joint that is sent ahead by its lag takes up
+its speed within a thirtieth of a second. Reckoned for one of 0.3 kg m2 at 0.5 m/s, that pulls at 27
+m/s2 without a ramp, at 19 with one step at half the speed and at 12 with these two, which end as
+soon; and at 7 where nothing is sent ahead, with any ramp or none."""
 
 ARRIVED_M = 0.005
 ARRIVED_RAD = math.radians(3.0)
 """Reached: the measured tool point is this near the one asked for, and the hand turned as asked to
 this. silos-0 holds its moves to the same 5 mm and to 2.9 degrees. The arm is still closing in
 then, so by the next picture it is nearer."""
+SAG_M = 0.02
+"""Reached too, with something in the hand: this far off by its weight alone. The drives are springs
+of 400 N m a radian, and RoboLab takes the weight off the arm itself and not off what it holds
+(`robolab/robots/droid.py`), so a thing bends the arm by `J J^T F / 400` for as long as it is held:
+13 to 17 mm a kilogram over the table, down and a little back. In a private MuJoCo run 0.7 kg did so
+in eight places, to within 2.2 mm of that direction."""
 PASSED_M = 0.02
 PASSED_RAD = math.radians(10.0)
-"""The same for a waypoint that is only passed. From 0.5 m/s it saves a quarter of a second."""
+"""The same for a waypoint that is only passed. An arm that trails its line is let round the corner
+by it, which saves a quarter of a second from 0.5 m/s."""
 SETTLE_S = 1.5
-"""The longest a move waits after its last segment for an arm that is still closing in. From the
-lag of 10 cm at 0.5 m/s an arm in free air is within `ARRIVED_M` in 0.6 s."""
+"""The longest a move waits after its last segment for an arm that is still closing in, or for
+fingers that still close. From the lag of 10 cm at 0.5 m/s an arm in free air is within `ARRIVED_M`
+in 0.6 s, and one that was sent ahead by it in 0.1."""
 CREEP_M = 0.0005
 CREEP_RAD = math.radians(0.3)
 STILL_STEPS = 2
@@ -146,14 +163,15 @@ air one that is 5 mm short comes 1.4 mm nearer in a step."""
 STALL_M = 0.02
 STALL_RAD = math.radians(10.0)
 STALL_SHARE = 0.25
-"""Blocked: the arm trails its target by this much more than its lag explains, by more than one
-segment ago, and has covered less than this share of the last segment."""
+"""Blocked: the arm is this much further behind than its drives explain, further than one segment
+ago, and has covered less than this share of the last segment."""
 HURRY_SHARE = 0.9
-"""And no joint ran at this share of its top speed meanwhile. One that does is what holds the hand
-back, and the arm is catching up."""
+"""And, where the simulator's own solver moves the joints, none of them ran at this share of its top
+speed meanwhile. One that does is what holds the hand back, and the arm is catching up."""
 TWIST_RAD = math.radians(15.0)
-"""A hand this near to the turn it was told is held off it by what it touches, and the next move
-takes it back there. One further off never got there, and the next move keeps it as it is."""
+"""A hand this near to the turn the pilot asked for was only pushed off it by what it touched, and
+the next move takes it back there. One further off never got there, and the next move keeps it as
+it is."""
 LIMIT_RAD = 0.03
 """A joint this near to a limit stands at it: 1.7 degrees, more than a reading strays from a hard
 stop."""
@@ -173,7 +191,7 @@ NEAR_START_M = 0.01
 UNFOLD_SHARE = 0.4
 """Where no straight line leads there, no joint goes home faster than this share of its top speed,
 so it takes 1.6 to 3.2 s."""
-UNFOLD_STEPS = 150
+UNFOLD_STEPS, UNFOLD_ROUNDS = 150, 3
 CLEAR_M = 0.2
 """On that way the hand may come down to this height, and no lower unless it is lower already."""
 OTHER_TURNS = (15, 30, 45, 90)
@@ -186,8 +204,10 @@ takes 1 to 4 s of processor time, while the simulator stands still."""
 
 GRIP_STILL = 0.005
 """The fingers have stopped when their closure, 0 to 1, changed by less than this in each of
-`STILL_STEPS` control steps. Closing on nothing they change by about 0.14 a step: they took 7 steps
-in the one episode RoboLab publishes, made with Isaac Sim 5.0."""
+`GRIP_STILL_STEPS` control steps. Closing on nothing they change by about 0.14 a step: they took 7
+steps in the one episode RoboLab publishes, made with Isaac Sim 5.0."""
+GRIP_STILL_STEPS = 4
+"""In 2 of that episode's 7 closes the fingers stood still for three readings and then went on."""
 GRIP_BEGIN_S = 0.4
 """How long a reading that has not moved at all is waited for before it counts as stopped."""
 GRIP_MAX_S = 2.0
@@ -204,9 +224,11 @@ TIPS_PAST, TIP_M = "1 to 2 cm", 0.019
 """How far the fingertips reach past the tool point. Robotiq gives 162.8 mm from flange to tip with
 the fingers closed, which is 19 mm past the pads' midpoint; silos-0 notes that in RoboLab its lowest
 close left the mount 0.151 m above the table, which leaves 7."""
-CLOSE_ABOVE_CM = 3
-"""Closed from nearer to a table than this, fingers that point down run into it: the 19 mm of
-Robotiq's drawing, and the 14 mm that closing carries the pads on."""
+CLOSE_ABOVE_CM = 2.5
+"""How far above a table the open tool point belongs for a thing that lies low on it. On MuJoCo,
+with fingers as weak as the ones in RoboLab's recordings, blocks and cylinders 5 to 45 mm high and
+25 to 65 mm wide were all held from 2.5 cm. From 2 cm the tips stood on the table until the lift,
+and the pads had risen past what is low and narrow; from 3 cm what is low and wide was lost."""
 TIPS_ACROSS_CM, HAND_ACROSS_CM, HAND_BEHIND_CM = 11, 15, 2
 """How wide the open hand is, the way its pads part: at the fingertips, and from so far behind the
 tool point on. Measured on MuJoCo Menagerie's meshes of the 2F-85, 109 to 115 and 148 mm. They put
@@ -287,7 +309,7 @@ class MoveToolParams(_Params):
     yaw: float | None = Field(default=None, ge=-360, le=360)
     pitch: float | None = Field(default=None, ge=-90, le=180)
     roll: float | None = Field(default=None, ge=-180, le=180)
-    speed: float = Field(default=SPEED_M_S, ge=SPEED_MIN_M_S, le=SPEED_MAX_M_S)
+    speed: float | None = Field(default=None, ge=SPEED_MIN_M_S, le=SPEED_MAX_M_S)
 
     @model_validator(mode="after")
     def _somewhere(self) -> MoveToolParams:
@@ -402,6 +424,8 @@ class Arm:
     """The seven joints, radians, where they could be read."""
     q_sent: Any = None
     """And as they were sent last, which only the `joint` action space does."""
+    lead_s: float = 0.0
+    """By how many seconds of its speed a joint is sent ahead that comes with one."""
 
     @classmethod
     def of(cls, state: RobotState) -> Arm | None:
@@ -422,6 +446,7 @@ class Arm:
             closed=bool(state.extras.get("closed")),
             q=state.extras.get("q"),
             q_sent=state.extras.get("q_sent"),
+            lead_s=float(state.extras.get("lead_s") or 0.0),
         )
 
     @property
@@ -429,10 +454,35 @@ class Arm:
         return 1000.0 * pad_gap(self.closure)
 
     @property
+    def holds(self) -> bool:
+        """Whether something is between the pads, as far as their reading tells."""
+        return self.closed and self.gap_mm > NOTHING_MM
+
+    def hangs(self, at: np.ndarray) -> bool:
+        """Whether nothing but the weight of what it holds keeps it from there: it is off by up to
+        `SAG_M` along the way a weight bends the arm as it stands, and beside that by no more than
+        an arrival allows. What holds the hand up from below, or back from in front or beside,
+        moves it another way."""
+        if self.q is None or not self.holds:
+            return False
+        columns = kinematics.jacobian(self.q)
+        reach = pad_forward(self.closure) * matrix(self.turn)[:, :1]
+        moves = columns[:3] + np.cross(columns[3:], reach, axis=0)
+        down = -(moves @ moves[2])
+        down /= np.linalg.norm(down)
+        off = self.at - at
+        along = float(off @ down)
+        return 0 < along <= SAG_M and float(np.linalg.norm(off - along * down)) <= ARRIVED_M
+
+    def there(self, at: np.ndarray, turn: np.ndarray) -> bool:
+        """Whether an arm that has come to rest here has arrived there."""
+        far, askew = self.off(at, turn)
+        return askew <= ARRIVED_RAD and (far <= ARRIVED_M or self.hangs(at))
+
+    @property
     def as_sent(self) -> bool:
         """Whether the arm has got to where it was sent."""
-        far, askew = self.off(self.sent_at, self.sent_turn)
-        return far <= ARRIVED_M and askew <= ARRIVED_RAD
+        return self.there(self.sent_at, self.sent_turn)
 
     def leaves(self) -> tuple[np.ndarray, np.ndarray, Any]:
         """Where a line begins, and the joints there: where the arm was sent if it has got there,
@@ -441,14 +491,16 @@ class Arm:
             return self.sent_at, self.sent_turn, self.q if self.q_sent is None else self.q_sent
         return self.at, self.turn, self.q
 
-    def keeps(self) -> tuple[np.ndarray, np.ndarray]:
-        """What a call keeps of the numbers it leaves out: the tool point and the hand's turn as
-        last sent, and as they read wherever the arm has not got to that. So lifting straight up
-        does not copy a millimetre the arm was still short of, and an arm that something stopped
-        goes on from where it is and not from where it was sent."""
-        there = np.abs(self.at - self.sent_at) <= ARRIVED_M
-        near = angle_between(self.turn, self.sent_turn) <= TWIST_RAD
-        return np.where(there, self.sent_at, self.at), self.sent_turn if near else self.turn
+    def keeps(self, like: Angles | None) -> tuple[np.ndarray, np.ndarray]:
+        """What a call keeps of the numbers it leaves out. The tool point as last sent, and as it
+        reads along any axis on which the arm is not there. So lifting straight up does not copy a
+        millimetre the arm was still short of, and moves with a weight in the hand do not go down by
+        what it bends the arm, each from the last. And the turn of the hand that the pilot asked for
+        last (`like`), unless it is further than `TWIST_RAD` from that."""
+        there = (np.abs(self.at - self.sent_at) <= ARRIVED_M) | self.hangs(self.sent_at)
+        told = self.sent_turn if like is None else rotation_of(*like)
+        near = angle_between(self.turn, told) <= TWIST_RAD
+        return np.where(there, self.sent_at, self.at), told if near else self.turn
 
     def off(self, at: np.ndarray, turn: np.ndarray) -> tuple[float, float]:
         """How far the measured tool point is from `at`, metres, and the hand from `turn`,
@@ -499,6 +551,8 @@ class _Memory:
 
     angles: Angles | None = None
     """Yaw, pitch and roll as the pilot gave them last, which is the name a turn then goes by."""
+    shown: Any = None
+    """The last look whose pictures the pilot was given (`transport.Seen`)."""
 
 
 _MEMORIES: WeakKeyDictionary[asyncio.Lock, _Memory] = WeakKeyDictionary()
@@ -524,6 +578,14 @@ def _episode_running(state: RobotState) -> str | None:
     from roboglot_robolab.transport import EPISODE_OVER
 
     return EPISODE_OVER if state.extras.get("over") else None
+
+
+ENDED = (
+    "the episode is over: it ended during this call. Write one closing sentence and call no more "
+    "tools"
+)
+"""What a tool says that was running when the episode ended. What every later call is told, that
+nothing sent does anything, would read here as if the move had not been played."""
 
 
 def conditions() -> dict[str, Precondition]:
@@ -572,7 +634,7 @@ async def _played(ctx: VerbContext, intent: Intent) -> Arm:
     ack = await ctx.transport.send_intent(intent)
     state = await ctx.transport.get_state()
     if (over := _episode_running(state)) is not None:
-        raise _Cut(over)
+        raise _Cut(ENDED if ack.accepted else over)
     if not ack.accepted:
         raise _Cut(ack.reason or "the move was refused, and no reason came with it")
     arm = Arm.of(state)
@@ -613,11 +675,15 @@ class _Goal:
 
 
 def _goals(
-    at: np.ndarray, turn: np.ndarray, asked: Sequence[MoveToolParams], like: Angles | None
+    arm: Arm, asked: Sequence[MoveToolParams], like: Angles | None, turn: np.ndarray | None = None
 ) -> list[_Goal]:
     """What was asked for, each number left out taken from the waypoint before, and for the first
-    from `at` and `turn`, whose angles go by the name the pilot gave them (`like`)."""
+    from what the arm `keeps`, or from `turn`, whose angles go by the name the pilot gave them
+    (`like`). After a waypoint where it closes, the hand counts as one that holds something: what it
+    has then is not known before it is there."""
     goals: list[_Goal] = []
+    at, told = arm.keeps(like)
+    turn, holds = told if turn is None else turn, arm.holds
     angles, rests = angles_of(turn, like), True
     for i, point in enumerate(asked):
         given = (point.x, point.y, point.z)
@@ -628,8 +694,9 @@ def _goals(
             angles, turn = (yaw, pitch, roll), rotation_of(yaw, pitch, roll)
         grip = getattr(point, "grip", None)
         stops = grip is not None or i == len(asked) - 1
-        goals.append(_Goal(at, turn, angles, point.speed, grip, rests, stops))
-        rests = stops
+        speed = point.speed or (HOLDING_M_S if holds else SPEED_M_S)
+        goals.append(_Goal(at, turn, angles, speed, grip, rests, stops))
+        rests, holds = stops, holds if grip is None else grip == "close"
     return goals
 
 
@@ -638,15 +705,15 @@ def _segments(
 ) -> Iterator[tuple[float, int]]:
     """A leg that is `strides` full strides long, as segments of at most `most` control steps, in
     equal strides each: the share of the leg covered at a segment's end, and its steps."""
-    slow = RAMP_STEPS * RAMP_SHARE
-    ends = slow * (from_rest + to_rest)
-    if strides <= ends:
-        parts = [(strides, max(1, math.ceil(strides / RAMP_SHARE - 1e-9)))]
+    ends = sum(RAMP) * (from_rest + to_rest)
+    if strides <= ends:  # too short for full speed, so all of it goes at what a ramp goes at
+        slow = sum(RAMP) / len(RAMP)
+        parts = [(strides, max(1, math.ceil(strides / slow - 1e-9)))]
     else:
         middle = strides - ends
-        parts = [(slow, RAMP_STEPS)] if from_rest else []
+        parts = [(share, 1) for share in RAMP] if from_rest else []
         parts.append((middle, math.ceil(middle - 1e-9)))
-        parts += [(slow, RAMP_STEPS)] if to_rest else []
+        parts += [(share, 1) for share in reversed(RAMP)] if to_rest else []
     covered = 0.0
     for length, steps in parts:
         for done in range(0, steps, most):
@@ -663,6 +730,9 @@ class _Leg:
     from_at: np.ndarray
     from_turn: np.ndarray
     goal: _Goal
+    closure: float
+    """How far closed the fingers are that it is laid out for: the pads move along them as they
+    close, and it is the mount that goes where the joints take it."""
     metres: float
     radians: float
     parts: tuple[tuple[float, int], ...]
@@ -673,6 +743,8 @@ class _Leg:
     """In the `joint` action space the seven joints at every step, `(n, 7)`, which go with the
     segments. One segment does not show where the line goes on to: of the 497 lines `_leg` was
     tried on, 330 got to their end solved segment by segment, and 439 solved whole."""
+    speeds: np.ndarray | None = None
+    """How fast each of them turns there, radians a second (`_led`)."""
     q: Any = None
     """The joints at its end, by reckoning, where any are known: the next leg begins there."""
     curve: tuple[np.ndarray, np.ndarray] | None = None
@@ -687,30 +759,40 @@ class _Leg:
         at = self.from_at + upto * (self.goal.at - self.from_at)
         return at, slerp(self.from_turn, self.goal.turn, upto)
 
-    def begins(self, arm: Arm) -> bool:
-        """Whether it was laid out from where the arm was sent last. The pads move ahead as they
-        close, so after a grip it was not."""
-        far = float(np.linalg.norm(self.from_at - arm.sent_at))
-        return max(far, angle_between(self.from_turn, arm.sent_turn)) < 1e-4
+    def mount(self, upto: float) -> np.ndarray:
+        """The mount's pose there."""
+        return base_for_point(*self.where(upto), pad_forward(self.closure))
 
-    def rows(self, closure: float) -> np.ndarray:
+    def rows(self) -> np.ndarray:
         """The mount's pose at every control step, as the transport will lay them out."""
-        ahead, rows = pad_forward(closure), [np.empty((0, 7))]
-        last = base_for_point(self.from_at, self.from_turn, ahead)
+        rows = [np.empty((0, 7))]
+        last = base_for_point(self.from_at, self.from_turn, pad_forward(self.closure))
         for upto, steps in self.parts:
-            rows.append(segment(last, base_for_point(*self.where(upto), ahead), steps))
+            rows.append(segment(last, self.mount(upto), steps))
             last = rows[-1][-1]
         return np.concatenate(rows)
 
+    def sends(self, lead_s: float) -> np.ndarray | None:
+        """What the drives are sent for each of the steps, as the transport works it out."""
+        if self.joints is None or self.speeds is None:
+            return self.joints
+        return np.clip(self.joints + lead_s * self.speeds, *kinematics.LIMITS_RAD.T)
+
 
 def _laid_out(
-    at: np.ndarray, turn: np.ndarray, goal: _Goal, step: float, *, times: float = 1.0
+    at: np.ndarray,
+    turn: np.ndarray,
+    goal: _Goal,
+    closure: float,
+    step: float,
+    *,
+    times: float = 1.0,
 ) -> _Leg:
     """The leg from a point and a turn to a goal, `times` as long as its speed asks for."""
     metres, radians = float(np.linalg.norm(goal.at - at)), angle_between(goal.turn, turn)
     strides = times * max(metres / (goal.speed * step), radians / (TURN_RAD_S * step))
     if strides <= 1e-3:
-        return _Leg(at, turn, goal, metres, radians, (), (0.0, 0.0))
+        return _Leg(at, turn, goal, closure, metres, radians, (), (0.0, 0.0))
     stride = (metres / strides, radians / strides)
     bounds = zip(stride, (SEGMENT_M, SEGMENT_RAD), strict=True)
     most = min(
@@ -718,7 +800,7 @@ def _laid_out(
         + [max(1, math.floor(longest / one)) for one, longest in bounds if one > 1e-6]
     )
     parts = _segments(strides, most, from_rest=goal.from_rest, to_rest=goal.to_rest)
-    return _Leg(at, turn, goal, metres, radians, tuple(parts), stride)
+    return _Leg(at, turn, goal, closure, metres, radians, tuple(parts), stride)
 
 
 def _leg(
@@ -730,30 +812,30 @@ def _leg(
     In `joint` they are `kinematics.follow`'s, and a line that lacks nothing but time gets it. In
     `abs_ik` they are the simulator's own solver's to choose, so the line is taken through that
     solver by reckoning (`_reckoned`)."""
-    leg = _laid_out(at, turn, goal, step)
+    leg = _laid_out(at, turn, goal, closure, step)
     if q is None:
         return leg
     if not joint:
-        return _reckoned(leg, closure, np.array(q), step)
+        return _reckoned(leg, np.array(q), step)
     if not leg.parts:
         return replace(leg, q=q)
     times, why = 1.0, ""
     for _ in range(1 + STRETCHES):
-        way = kinematics.follow(leg.rows(closure), q)
+        way = kinematics.follow(leg.rows(), q)
         if not isinstance(way, kinematics.Unreachable):
             return replace(leg, joints=way, q=way[-1])
         why = way.why
         if way.slower is None:
             break
         times *= way.slower
-        leg = _laid_out(at, turn, goal, step, times=times)
+        leg = _laid_out(at, turn, goal, closure, step, times=times)
     raise _No(why)
 
 
 def _solved(q: np.ndarray, pose: np.ndarray, step: float) -> np.ndarray:
     """The joints one control step on, as RoboLab's own solver takes them to a pose in `abs_ik`:
     damped least squares, worked out again from where the joints are while they move, and drives
-    that trail it by `LAG_S`. It knows of no limit, so a joint that meets one stays there and the
+    that trail it by their lag. It knows of no limit, so a joint that meets one stays there and the
     hand ends up somewhere else."""
     low, high = kinematics.LIMITS_RAD.T
     for _ in range(SOLVER_ROUNDS):
@@ -764,18 +846,18 @@ def _solved(q: np.ndarray, pose: np.ndarray, step: float) -> np.ndarray:
         about = 2.0 * math.atan2(half, float(turn[0])) / half if half > 1e-12 else 2.0
         missing = np.concatenate((pose[:3] - here[:3], about * turn[1:]))
         damped = columns @ columns.T + SOLVER_DAMPING**2 * np.eye(6)
-        speed = columns.T @ np.linalg.solve(damped, missing) / LAG_S
+        speed = columns.T @ np.linalg.solve(damped, missing) / kinematics.LAG_S
         most = kinematics.SPEED_RAD_S
         q = np.clip(q + np.clip(speed, -most, most) * step / SOLVER_ROUNDS, low, high)
     return q
 
 
-def _reckoned(leg: _Leg, closure: float, q: np.ndarray, step: float) -> _Leg:
+def _reckoned(leg: _Leg, q: np.ndarray, step: float) -> _Leg:
     """In `abs_ik`, the leg with the joints that solver would end it at, or `_No` where it would
     end short. It is all reckoning: Gate 0 holds it to the simulator."""
-    goal, ahead = leg.goal, pad_forward(closure)
+    goal, ahead = leg.goal, pad_forward(leg.closure)
     end = base_for_point(goal.at, goal.turn, ahead)
-    for row in leg.rows(closure):
+    for row in leg.rows():
         q = _solved(q, row, step)
     for _ in range(round(SETTLE_S / step)):
         here = kinematics.forward(q)
@@ -791,24 +873,65 @@ def _reckoned(leg: _Leg, closure: float, q: np.ndarray, step: float) -> _Leg:
     raise _No(f"the way it is folded now the arm would end {_apart(at, turn, goal)}{limits}")
 
 
+def _led(legs: Sequence[_Leg], q: Any, step: float) -> list[_Leg]:
+    """These legs with how fast each joint turns at every step: what the way into a row and the way
+    out of it come to in the middle. The transport sends the joint ahead of the row by what it
+    trails at that speed. It is 0 where the arm is to rest, since a joint that is sent ahead there
+    runs past the end. `q` is where the joints are before the first of them.
+
+    Reckoned over 40 turns on the spot and 40 straight moves, the tool point was off its line by 0.7
+    mm (median) with these, by 2.8 with the way out alone, and by 5.9 with neither."""
+    led = list(legs)
+    onward: np.ndarray | None = None
+    for i in reversed(range(len(legs))):
+        leg = legs[i]
+        onward = None if leg.goal.to_rest else onward
+        if leg.joints is None:
+            continue
+        before = q if i == 0 else legs[i - 1].q
+        rows = np.vstack((before, leg.joints, leg.joints[-1] if onward is None else onward))
+        speeds = (rows[2:] - rows[:-2]) / (2 * step)
+        if onward is None:
+            speeds[-1] = 0.0
+        led[i], onward = replace(leg, speeds=speeds), leg.joints[0]
+    return led
+
+
+def _laid(
+    start: tuple[np.ndarray, np.ndarray, Any],
+    goals: Sequence[_Goal],
+    closure: float,
+    step: float,
+    joint: bool,
+) -> list[_Leg]:
+    """The legs to these goals, one after the other from the tool point, turn and joints they start
+    at, or `_No` with the first of the goals that the arm cannot go to."""
+    legs: list[_Leg] = []
+    at, turn, q = start
+    for goal in goals:
+        try:
+            legs.append(_leg(at, turn, q, goal, closure, step, joint))
+        except _No as no:
+            no.waypoint = len(legs)
+            raise
+        at, turn, q = goal.at, goal.turn, legs[-1].q
+    return _led(legs, start[2], step)
+
+
 def _planned(
     arm: Arm, asked: Sequence[MoveToolParams], like: Angles | None, step: float, joint: bool
 ) -> tuple[list[_Goal], list[_Leg]]:
     """A goal and a leg for each waypoint, worked out before any of it is sent, or `_No` with the
-    first the arm cannot go to. What a call leaves out it keeps as the arm was sent; where that is
-    refused and the arm never got there, as the arm stands."""
-    kept = [arm.keeps()] if arm.as_sent else [arm.keeps(), (arm.at, arm.turn)]
+    first the arm cannot go to. Where the hand is off the turn the pilot asked for and the arm
+    cannot take it back there, a call that leaves the turn out keeps the one it has."""
+    told = arm.keeps(like)[1]
+    turns = [told, arm.turn] if angle_between(told, arm.turn) > ARRIVED_RAD else [told]
     refused: _No | None = None
-    for keeps in kept:
-        goals, legs = _goals(*keeps, asked, like), list[_Leg]()
-        at, turn, q = arm.leaves()
+    for keeps in turns:
+        goals = _goals(arm, asked, like, keeps)
         try:
-            for goal in goals:
-                legs.append(_leg(at, turn, q, goal, arm.closure, step, joint))
-                at, turn, q = goal.at, goal.turn, legs[-1].q
-            return goals, legs
+            return goals, _laid(arm.leaves(), goals, arm.closure, step, joint)
         except _No as no:
-            no.waypoint = len(legs)
             refused = refused or no
     assert refused is not None
     raise refused
@@ -841,7 +964,7 @@ def _by_joints(arm: Arm, goal: _Goal, step: float) -> _Leg:
     if isinstance(home, kinematics.Unreachable):  # it cannot be: it is where the arm began
         raise _No(home.why)
     low, high = kinematics.LIMITS_RAD.T
-    most = kinematics.SPEED_RAD_S * step
+    fastest = kinematics.SPEED_RAD_S * step
     q, hand, floor = np.clip(q, low, high), _hand(arm.closure), CLEAR_M
     rows: list[np.ndarray] = []
     poses = [kinematics.forward(q)]
@@ -855,26 +978,30 @@ def _by_joints(arm: Arm, goal: _Goal, step: float) -> _Leg:
         point = moves[:3] + np.cross(moves[3:], ahead * frame[:, 0])
         stride = stride / max(
             1.0,
-            float(np.max(np.abs(stride) / (UNFOLD_SHARE * most))),
+            float(np.max(np.abs(stride) / (UNFOLD_SHARE * fastest))),
             float(np.linalg.norm(point)) / (goal.speed * step),
             float(np.linalg.norm(moves[3:])) / (TURN_RAD_S * step),
         )
-        for i in np.argsort(heights):
+        least, most = np.maximum(low - q, -fastest), np.minimum(high - q, fastest)
+        for i in [*np.argsort(heights)] * UNFOLD_ROUNDS:
             rises = columns[2] + columns[3] * corners[i, 1] - columns[4] * corners[i, 0]
             under = floor - (heights[i] + rises @ stride)
-            if under > 0:
-                stride = stride + rises * under / (rises @ rises)
-        q = np.clip(q + np.clip(stride, -most, most), low, high)
+            if under > 0:  # held up by the joints that are not at an end of what they can
+                rises = rises * np.where(rises > 0, stride < most, stride > least)
+                stride = stride + rises * under / max(float(rises @ rises), 1e-9)
+                stride = np.clip(stride, least, most)
+        q = q + stride
         rows.append(q)
         poses.append(kinematics.forward(q))
     points = np.array([point_ahead(pose, ahead) for pose in poses])
     turns = np.array([pose[3:] for pose in poses])
     stride_m = float(np.linalg.norm(np.diff(points, axis=0), axis=1).max())
     stride_rad = max(angle_between(a, b) for a, b in pairwise(turns))
-    return _Leg(
+    leg = _Leg(
         at,
         turn,
         goal,
+        arm.closure,
         float(np.linalg.norm(goal.at - at)),
         angle_between(goal.turn, turn),
         tuple(((n + 1) / len(rows), 1) for n in range(len(rows))),
@@ -883,6 +1010,7 @@ def _by_joints(arm: Arm, goal: _Goal, step: float) -> _Leg:
         q=rows[-1],
         curve=(points[1:], turns[1:]),
     )
+    return _led([leg], arm.leaves()[2], step)[0]
 
 
 def _worked_out(
@@ -893,16 +1021,16 @@ def _worked_out(
     try:
         return *_planned(arm, asked, like, step, joint), ""
     except _No:
-        goal, *others = _goals(*arm.keeps(), asked, like)
+        goal, *others = _goals(arm, asked, like)
         far, askew = np.linalg.norm(goal.at - START_AT), angle_between(goal.turn, DOWN)
         if others or far > NEAR_START_M or askew > ARRIVED_RAD:
             raise
     leg = _by_joints(arm, goal, step)
     if not joint:
         try:
-            leg = replace(_reckoned(leg, arm.closure, np.array(arm.q), step), joints=None)
+            leg = replace(_reckoned(leg, np.array(arm.q), step), joints=None, speeds=None)
         except _No:  # as it was asked for, wherever that solver ends
-            return [goal], [_laid_out(*arm.leaves()[:2], goal, step)], ""
+            return [goal], [_laid_out(*arm.leaves()[:2], goal, arm.closure, step)], ""
     return [goal], [leg], ", by its joints and on a curve, since no straight line leads there"
 
 
@@ -961,7 +1089,7 @@ def _way_round(
         return isinstance(kinematics.inverse(pose, arm.q), kinematics.Solved)
 
     def goes(call: Sequence[MoveToolParams], arm: Arm = arm) -> bool:
-        if not all(holds(goal) for goal in _goals(*arm.keeps(), call, like)):
+        if not all(holds(goal) for goal in _goals(arm, call, like)):
             return False  # which is known in a tenth of the time
         try:
             _planned(arm, call, like, step, joint)
@@ -969,7 +1097,7 @@ def _way_round(
             return False
         return True
 
-    goals = _goals(*arm.keeps(), asked, like)
+    goals = _goals(arm, asked, like)
     goal, first, last = goals[waypoint], waypoint, waypoint
     while first > 0 and angle_between(goals[first - 1].turn, goal.turn) < 1e-6:
         first -= 1
@@ -1053,21 +1181,26 @@ def _after_start(
 
 
 def _pose_intent(
-    at: np.ndarray, turn: np.ndarray, arm: Arm, steps: int, joints: np.ndarray | None = None
+    mount: np.ndarray,
+    closed: bool,
+    steps: int,
+    joints: np.ndarray | None = None,
+    speeds: np.ndarray | None = None,
 ) -> Intent:
-    pose = base_for_point(at, turn, pad_forward(arm.closure))
     # to a hundredth of a millimetre: the record and the log carry every one of these
-    tool = [round(float(v), 5) for v in pose]
+    tool = [round(float(v), 5) for v in mount]
     # its whole line has been through the simulator's own solver, or nobody knows the joints
-    params: dict[str, Any] = {
-        "tool": tool,
-        "closed": arm.closed,
-        "steps": steps,
-        "reckoned": True,
-    }
-    if joints is not None:  # a row for every step, in the `joint` action space alone
-        params["joints"] = np.round(joints, 5).tolist()
+    params: dict[str, Any] = {"tool": tool, "closed": closed, "steps": steps, "reckoned": True}
+    # a row for every step, in the `joint` action space alone
+    for name, rows in (("joints", joints), ("speeds", speeds)):
+        if rows is not None:
+            params[name] = np.round(rows, 5).tolist()
     return Intent(kind="pose", params=params)
+
+
+def _held(arm: Arm, at: np.ndarray, turn: np.ndarray, steps: int) -> Intent:
+    """The tool point kept at a place, wherever along the fingers the pads are now."""
+    return _pose_intent(base_for_point(at, turn, pad_forward(arm.closure)), arm.closed, steps)
 
 
 def _step_s(ctx: VerbContext) -> float:
@@ -1091,54 +1224,86 @@ def _hurried(before: Arm, after: Arm) -> bool:
     return bool((speeds >= HURRY_SHARE * kinematics.SPEED_RAD_S).any())
 
 
+def _driven(q: np.ndarray, sent: np.ndarray, step: float) -> np.ndarray:
+    """Where the joints are after these rows if nothing stands in their way: in each step one makes
+    up a share of what is left, and no more than it can turn."""
+    share, most = 1.0 - math.exp(-step / kinematics.LAG_S), kinematics.SPEED_RAD_S * step
+    for row in sent:
+        q = q + np.clip(share * (row - q), -most, most)
+    return q
+
+
 async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
     """Send a leg's segments, and say whether the arm got there: near enough to stop at, or to pass
-    where the path goes on."""
+    where the path goes on.
+
+    On the way it is held against where it would be by now if nothing stood in its way. In `joint`
+    that is reckoned joint by joint from what each was sent (`_driven`). In `abs_ik` nobody knows
+    what the joints are told, so there the arm may trail its line by the lag at the speed it goes.
+
+    A move that comes to rest ends with fingers that rest too. Some that stopped on nothing go on
+    closing once the arm moves, and the gap they come to is what the pilot goes by."""
     goal, step = leg.goal, _step_s(ctx)
+    sends = leg.sends(arm.lead_s)
+    due = None if sends is None or arm.q is None else np.array(arm.q)
+    stalls = (STALL_M + (SAG_M if arm.holds else 0.0), STALL_RAD)
     may_trail = [
-        one / step * LAG_S + more
-        for one, more in zip(leg.stride, (STALL_M, STALL_RAD), strict=True)
+        more + (one / step * kinematics.LAG_S if due is None else 0.0)
+        for one, more in zip(leg.stride, stalls, strict=True)
     ]
-    share, trailed, sent = 0.0, arm.off(leg.from_at, leg.from_turn), 0
+    share, sent, last = 0.0, 0, arm
+    trailed = arm.off(leg.from_at, leg.from_turn) if due is None else (0.0, 0.0)
     for upto, steps in leg.parts:
-        at, turn = leg.where(upto)
-        last, before = arm, arm.off(goal.at, goal.turn)
-        joints = None if leg.joints is None else leg.joints[sent : sent + steps]
-        arm = await _played(ctx, _pose_intent(at, turn, arm, steps, joints))
-        sent += steps
+        last, before, row = arm, arm.off(goal.at, goal.turn), slice(sent, sent + steps)
+        given = [None if rows is None else rows[row] for rows in (leg.joints, leg.speeds)]
+        arm = await _played(ctx, _pose_intent(leg.mount(upto), arm.closed, steps, *given))
+        if due is None or sends is None:
+            at, turn = arm.sent_at, arm.sent_turn
+        else:
+            due = _driven(due, sends[row], step)
+            pose = kinematics.forward(due)
+            at, turn = point_ahead(pose, pad_forward(arm.closure)), pose[3:]
         now, trails = arm.off(goal.at, goal.turn), arm.off(at, turn)
         told = ((upto - share) * leg.metres, (upto - share) * leg.radians)
-        if not _hurried(last, arm) and any(
+        if not (due is None and _hurried(last, arm)) and any(
             trails[i] > max(may_trail[i], trailed[i]) and before[i] - now[i] < STALL_SHARE * told[i]
             for i in (0, 1)
         ):
             return arm, False
-        share, trailed = upto, trails
-    near, still, until = goal.near, 0, arm.t + SETTLE_S
-    off = arm.off(goal.at, goal.turn)
-    while off[0] > near[0] or off[1] > near[1]:
-        if still >= STILL_STEPS or arm.t >= until:
-            return arm, False
-        last, arm = arm, await _played(ctx, _pose_intent(goal.at, goal.turn, arm, 1))
-        before, off = off, arm.off(goal.at, goal.turn)
-        closing = before[0] - off[0] >= CREEP_M or before[1] - off[1] >= CREEP_RAD
-        still = 0 if closing or _hurried(last, arm) else still + 1
-    return arm, True
+        share, sent, trailed = upto, sent + steps, trails
+    near, still, slow, until = goal.near, 0, False, arm.t + SETTLE_S
+    while True:
+        off = arm.off(goal.at, goal.turn)
+        there = off[0] <= near[0] and off[1] <= near[1]
+        there = there or (slow and arm.there(goal.at, goal.turn))
+        closing = goal.to_rest and arm.closed and abs(arm.closure - last.closure) >= GRIP_STILL
+        if not closing and (there or still >= STILL_STEPS):
+            return arm, there or arm.there(goal.at, goal.turn)
+        if arm.t >= until:
+            return arm, there
+        last, arm = arm, await _played(ctx, _held(arm, goal.at, goal.turn, 1))
+        now = arm.off(goal.at, goal.turn)
+        nearer = off[0] - now[0] >= CREEP_M or off[1] - now[1] >= CREEP_RAD
+        still = 0 if nearer or _hurried(last, arm) else still + 1
+        # as slow as an arm in free air is that has come within `ARRIVED_M`
+        share = 1.0 - math.exp(-step / kinematics.LAG_S)
+        slow = float(np.linalg.norm(arm.at - last.at)) <= share * ARRIVED_M
 
 
 _WAYS = (("forward", "back"), ("left", "right"), ("up", "down"))
 
 
 def _apart(at: np.ndarray, turn: np.ndarray, goal: _Goal) -> str:
-    """`38 mm up and 12 mm left from there`: where the tool point and the hand are against where
-    they were told to be, in the robot's own directions."""
+    """`12 mm left and 38 mm up from there, turned 8 degrees off`: where the tool point and the hand
+    are against where they were told to be, in the robot's own directions."""
     off = [round(1000.0 * float(v)) for v in at - goal.at]
     said = [f"{abs(d)} mm {way[d < 0]}" for d, way in zip(off, _WAYS, strict=True) if abs(d) >= 2]
-    askew = angle_between(turn, goal.turn)
-    if askew > ARRIVED_RAD:
-        said.append(f"turned {math.degrees(askew):.0f} degrees")
     listed = " and ".join(filter(None, [", ".join(said[:-1]), *said[-1:]]))
-    return f"{listed or 'a few mm'} from there"
+    askew = angle_between(turn, goal.turn)
+    if askew <= ARRIVED_RAD:
+        return f"{listed or 'a few mm'} from there"
+    where = f"{listed} from there" if listed else "at the point"
+    return f"{where}, turned {math.degrees(askew):.0f} degrees off"
 
 
 async def move_tool(ctx: VerbContext, p: MoveToolParams) -> VerbResult:
@@ -1153,7 +1318,7 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
     transport: Any = ctx.transport
     memory, step = _memory(ctx), _step_s(ctx)
     done: list[str] = []  # what the gripper did on the way
-    i = 0
+    where = ""
     async with transport.move_lock:
         try:
             began = arm = grip = await _read(ctx)
@@ -1167,23 +1332,43 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
                 return await _failed(ctx, f"Not moved. {_capital(which + no.wrong)}. {way}")
             if not arm.as_sent:
                 arm = await _let_off(ctx)
-            for i, (goal, leg) in enumerate(zip(goals, legs, strict=True)):
+            for i, goal in enumerate(goals):
+                where = f" on the way to waypoint {i + 1}"
                 memory.angles = goal.angles
-                if not leg.begins(arm):
-                    leg = _leg(*arm.leaves(), goal, arm.closure, step, joint)
-                arm, there = await _go(ctx, arm, leg)
-                if (slipped := _slipped(grip, arm)) is not None:
+                arm, there = await _go(ctx, arm, legs[i])
+                if path and there and grip.holds and arm.closed and arm.gap_mm <= NOTHING_MM:
+                    if not arm.as_sent:
+                        arm = await _let_off(ctx)
+                    return await _failed(ctx, _lost(goals, i, grip, arm, began, done))
+                if (goal.to_rest or not there) and (slipped := _slipped(grip, arm)) is not None:
                     done.append(slipped)
                     grip = arm
                 if not there:
+                    arm = await _let_off(ctx)
                     said = _not_reached(goals, i, arm, began, done, path=path, joint=joint)
                     return await _failed(ctx, said)
+                if goal.to_rest and arm.off(goal.at, goal.turn)[0] > ARRIVED_M:
+                    hangs = f"with its load it stands {_apart(arm.at, arm.turn, goal)}"
+                    done.append(f"at {i + 1} {hangs}" if path else hangs)
                 if goal.grip is not None:
+                    where = f" at waypoint {i + 1}"
                     arm = grip = await _grip(ctx, arm, opened=goal.grip == "open")
                     done.append(f"{_gripped(arm)} at {i + 1}")
+                left = goals[i + 1 :]
+                if left and abs(arm.closure - legs[i + 1].closure) >= GRIP_STILL:
+                    # the pads have moved along the fingers since the rest was laid out
+                    sent = arm.sent_at, arm.sent_turn, arm.q if arm.q_sent is None else arm.q_sent
+                    rest = (sent, left, arm.closure, step, joint)
+                    try:
+                        legs[i + 1 :] = await asyncio.to_thread(_laid, *rest)
+                    except _No as no:
+                        where, n = f" at waypoint {i + 1}", i + 2 + no.waypoint
+                        raise _Cut(
+                            f"from here the arm cannot go to waypoint {n}, {no.wrong}"
+                        ) from no
         except _Cut as cut:
-            where = f" on the way to waypoint {i + 1}" if path else ""
-            return await _stopped(ctx, cut, f"Stopped{where}: {cut.why}.{_before(done)}")
+            stopped = f"Stopped{where if path else ''}: {cut.why}.{_before(done)}"
+            return await _stopped(ctx, cut, stopped)
         took = f"took {arm.t - began.t:.1f} s{how}"
         reached = f"All {len(goals)} reached" if path else "Reached"
         said = "; ".join([f"{reached}, {took}", *done])
@@ -1192,8 +1377,10 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
 
 async def _stopped(ctx: VerbContext, cut: _Cut, said: str) -> VerbResult:
     """What a tool answers that ended on the way. The arm is told to stay where it is first, and
-    where that is comes after: it trails what it was sent by up to 16 cm (`LAG_S`), and the next
+    where that is comes after: it trails what it was sent by up to 16 cm, and the next
     tool to pass time would let it run on there."""
+    if cut.why == ENDED:
+        return VerbResult.fail(ENDED)
     if not (await ctx.transport.get_state()).extras.get("over"):
         with contextlib.suppress(_Cut):
             await _let_off(ctx)
@@ -1211,8 +1398,7 @@ def _not_reached(
     joint: bool,
 ) -> str:
     named = f"Waypoint {i + 1} NOT reached" if path else "NOT reached"
-    untried = f" Nothing after waypoint {i + 1} was tried." if i < len(goals) - 1 else ""
-    _, turn = arm.keeps()
+    _, turn = arm.keeps(goals[i].angles)
     askew = (
         " The hand is not turned as asked: give pitch, yaw and roll with the next move, or it "
         "keeps the ones it has."
@@ -1221,9 +1407,25 @@ def _not_reached(
     )
     return (
         f"{named}, took {arm.t - began.t:.1f} s: the arm stopped "
-        f"{_apart(arm.at, arm.turn, goals[i])}, and presses on toward it until you send it "
-        f"elsewhere.{askew}{'' if joint else _folded(arm)}{untried}{_before(done)}"
+        f"{_apart(arm.at, arm.turn, goals[i])}, and holds there."
+        f"{askew}{'' if joint else _folded(arm)}{_untried(goals, i)}{_before(done)}"
     )
+
+
+def _lost(
+    goals: Sequence[_Goal], i: int, grip: Arm, arm: Arm, began: Arm, done: Sequence[str]
+) -> str:
+    """What a path says that ends since what it held is gone. It is asked where a leg ends and not
+    at the grip: fingers that stop on nothing for a while read as a grip until the arm has moved."""
+    return (
+        f"Nothing is held any more, took {arm.t - began.t:.1f} s: on the way to waypoint {i + 1} "
+        f"the gap went from {grip.gap_mm:.0f} to {arm.gap_mm:.0f} mm, so the path ends there."
+        f"{_untried(goals, i)}{_before(done)}"
+    )
+
+
+def _untried(goals: Sequence[_Goal], i: int) -> str:
+    return f" Nothing after waypoint {i + 1} was tried." if i < len(goals) - 1 else ""
 
 
 def _at_limits(q: Any) -> list[int]:
@@ -1273,16 +1475,40 @@ async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
         still = still + 1 if abs(arm.closure - before.closure) < GRIP_STILL else 0
         begun = abs(arm.closure - first.closure) >= GRIP_STILL
         held = arm.t - first.t + half_a_step
-        if held >= GRIP_MAX_S or (still >= STILL_STEPS and (begun or held >= GRIP_BEGIN_S)):
+        if held >= GRIP_MAX_S or (still >= GRIP_STILL_STEPS and (begun or held >= GRIP_BEGIN_S)):
             return arm
 
 
 def _gripped(arm: Arm) -> str:
+    """What the gripper did, as far as its reading goes. It says where the fingers stopped and not
+    why: the simulator's own hand, as it comes, sometimes stops on nothing at all, stays so however
+    long it is waited for, and goes on once the arm moves. In recordings of it that others have
+    published, a third of such stops had hardly left the open hand."""
     if not arm.closed:
         return f"opened to {arm.gap_mm:.0f} mm"
     if arm.gap_mm <= NOTHING_MM:
         return f"closed to {arm.gap_mm:.0f} mm, on nothing"
+    if arm.gap_mm > OPEN_MM:
+        return f"told to close, still {arm.gap_mm:.0f} mm open"
     return f"closed on {arm.gap_mm:.0f} mm"
+
+
+def _why_there(arm: Arm) -> str:
+    """What may have stopped the fingers where they are, and what tells one from the other. Tips
+    that press on a table do not close at all: 3 of 3 tries on MuJoCo, under 88 N and more."""
+    if not arm.closed:
+        return "" if arm.gap_mm > OPEN_MM else ": something holds the pads together"
+    if arm.gap_mm <= NOTHING_MM:
+        return ", or on something thinner than the reading can tell"
+    if arm.gap_mm > OPEN_MM:
+        return (
+            ": no grip. The tips press on something, or the fingers stick until the arm moves. "
+            "Raise the hand a little"
+        )
+    return (
+        ": something that thick is between the pads, or the fingers stick until the arm moves. "
+        "Lift a little: the gap after that tells which, and a look tells what it is"
+    )
 
 
 async def gripper(ctx: VerbContext, p: GripperParams) -> VerbResult:
@@ -1293,16 +1519,12 @@ async def gripper(ctx: VerbContext, p: GripperParams) -> VerbResult:
             arm = await _grip(ctx, before, opened=p.action == "open")
         except _Cut as cut:
             return await _stopped(ctx, cut, f"Stopped: {cut.why}.")
-        if arm is before:
-            said = f"Nothing sent: it is {'closed' if arm.closed else 'open'} already"
+        if arm is not before:
+            said = f"{_capital(_gripped(arm))}, took {arm.t - before.t:.1f} s{_why_there(arm)}"
+        elif arm.closed and arm.gap_mm > NOTHING_MM:
+            said = "Nothing sent: it is closing already. Fingers that stick go on as the arm moves"
         else:
-            said = f"{_capital(_gripped(arm))}, took {arm.t - before.t:.1f} s"
-            if not arm.closed:
-                said += "" if arm.gap_mm > OPEN_MM else ": something holds the pads together"
-            elif arm.gap_mm <= NOTHING_MM:
-                said += ", or on something thinner than the reading can tell"
-            else:
-                said += ": something that thick is between the pads. Lift and look to see it hold"
+            said = f"Nothing sent: it is {'closed' if arm.closed else 'open'} already"
         return VerbResult.success(f"{said}. {_line(ctx, await transport.get_state())}")
 
 
@@ -1314,7 +1536,7 @@ async def wait(ctx: VerbContext, p: WaitParams) -> VerbResult:
             steps = math.ceil(p.seconds / _step_s(ctx) - 1e-6)
             for done in range(0, steps, SEGMENT_STEPS):
                 some = min(SEGMENT_STEPS, steps - done)
-                arm = await _played(ctx, _pose_intent(arm.sent_at, arm.sent_turn, arm, some))
+                arm = await _played(ctx, _held(arm, arm.sent_at, arm.sent_turn, some))
         except _Cut as cut:
             return await _stopped(ctx, cut, f"Stopped: {cut.why}.")
         said = "; ".join(
@@ -1361,6 +1583,15 @@ def _window_words(w: Window) -> str:
     )
 
 
+def _placed(camera: Camera) -> bool:
+    """Whether the simulator said where this camera stood and how it looks, in numbers. Without that
+    its pixels are nowhere."""
+    return bool(np.isfinite(camera.pose).all() and np.isfinite(camera.k).all())
+
+
+NO_PLACE = "the simulator gave no numbers for where this camera is, so its pixels cannot be located"
+
+
 def _picture_words(seen: Any, names: Sequence[str], window: Window | None) -> str:
     """For each picture: where the tool point falls in it, and which way x and y run."""
     point = None
@@ -1373,6 +1604,9 @@ def _picture_words(seen: Any, names: Sequence[str], window: Window | None) -> st
         if camera is None:
             continue
         said = [_window_words(close)] if close is not None else []
+        if not _placed(camera):
+            words.append(f"{name}: {', '.join([*said, NO_PLACE])}.")
+            continue
         if point is not None:
             u, v, deep = pixel_of(camera, point)
             wide, high = _size(camera, close)
@@ -1394,42 +1628,53 @@ def _size(camera: Camera, window: Window | None) -> tuple[int, int]:
     return width, height
 
 
+def _nobody_sees(ctx: VerbContext) -> bool:
+    """Whether the pictures of this call would reach no one. Over MCP they go out with
+    `robot_observe` alone, which waits for them in `_OBSERVED` of its module; `robot_run_verb`
+    returns a verb's words. The pilot would then name pixels of the pictures it had before."""
+    server = sys.modules.get(str(getattr(ctx.on_frames, "__module__", "")))
+    waits = getattr(server, "_OBSERVED", None)
+    return waits is not None and waits.get() is None
+
+
 async def observe(ctx: VerbContext, _: NoParams) -> VerbResult:
     transport: Any = ctx.transport
     if ctx.dry_run:  # which hands out pictures and states, and nothing that is not plain data
         frames = await frames_of(transport)
-        return _shown(ctx, frames, _line(ctx, await transport.get_state()))
+        line = _line(ctx, await transport.get_state())
+        return _shown(ctx, frames, line) if frames else VerbResult.fail(f"No picture came. {line}")
+    if _nobody_sees(ctx):
+        return VerbResult.fail(
+            "No picture was taken: run as a verb, observe cannot bring any. Call robot_observe."
+        )
     async with transport.move_lock:  # a look asked for beside a move is of its end
-        before, window = transport.last_look, transport.window
+        memory, window = _memory(ctx), transport.window
         frames = await frames_of(transport)
-        state = await transport.get_state()
+        state, missing = await transport.get_state(), getattr(transport, "camera_error", None)
         if (over := _episode_running(state)) is not None:
             return VerbResult.fail(over)
-        seen = transport.last_look
-        if window is not None and not isinstance(window, ShownWindow):
-            alone = [frame for frame in frames if frame.name == CLOSE_UP]
-            if alone and before is not None and before.state.steps == seen.state.steps:
-                # the simulator has stood still since the pilot saw the others
-                frames = [CameraFrame(CLOSE_UP, alone[0].image, primary=True)]
-            transport.set_window(
-                ShownWindow(
-                    window.camera,
-                    window.left,
-                    window.top,
-                    window.width,
-                    window.height,
-                    window.scale,
-                )
+        if not frames:
+            why = f": {missing}" if missing else ""
+            return VerbResult.fail(
+                f"No picture came{why}. Nothing has moved, so look again. {_line(ctx, state)}"
             )
+        seen, before = transport.last_look, memory.shown
+        closer = [frame for frame in frames if frame.name == CLOSE_UP]
+        new = window is not None and bool(closer) and not isinstance(window, ShownWindow)
+        if new and before is not None and before.state.steps == seen.state.steps:
+            # the simulator has stood still since the pilot saw the others
+            frames = [CameraFrame(CLOSE_UP, closer[0].image, primary=True)]
         words = _picture_words(seen, [frame.name for frame in frames], window)
-        return _shown(ctx, frames, f"{_line(ctx, state)} {words}")
+        said = f"{_line(ctx, state)} {words}" + (f" {_capital(missing)}." if missing else "")
+        result, memory.shown = _shown(ctx, frames, said), seen
+        if new:
+            transport.set_window(ShownWindow(**vars(window)))
+        return result
 
 
 def _shown(ctx: VerbContext, frames: Sequence[CameraFrame], words: str) -> VerbResult:
     """The pictures handed on, and the line about them, which starts as the core's `observe` does:
     the MCP server takes that start off and names the pictures itself."""
-    if not frames:
-        return VerbResult.fail(f"No camera gave a picture. {words}")
     primary = next((frame for frame in frames if frame.primary), frames[0])
     ctx.on_frame(primary.image, "observe")
     ctx.on_frames(list(frames), "observe")
@@ -1519,7 +1764,7 @@ NO_PICTURE = "There is no picture yet: observe first."
 
 async def locate(ctx: VerbContext, p: LocateParams) -> VerbResult:
     transport: Any = ctx.transport
-    seen = transport.last_look
+    seen = _memory(ctx).shown
     if seen is None:
         return VerbResult.fail(NO_PICTURE)
     name, window = p.camera, None
@@ -1533,6 +1778,8 @@ async def locate(ctx: VerbContext, p: LocateParams) -> VerbResult:
     camera = seen.cameras.get(name)
     if camera is None:
         return _no_camera(p.camera, seen)
+    if not _placed(camera):
+        return VerbResult.fail(f"{_capital(NO_PLACE)}. Look again, or use another camera.")
     found = [_point_words(camera, window, u, v) for u, v in p.points]
     state = await transport.get_state()
     said = [words for words, _ in found]
@@ -1547,7 +1794,7 @@ async def zoom(ctx: VerbContext, p: ZoomParams) -> VerbResult:
     if p.camera is None or p.u is None or p.v is None:
         transport.set_window(None)
         return VerbResult.success(f"No {CLOSE_UP} from here on.")
-    seen, name, u, v = transport.last_look, p.camera, p.u, p.v
+    seen, name, u, v = _memory(ctx).shown, p.camera, p.u, p.v
     if seen is None:
         return VerbResult.fail(NO_PICTURE)
     if name == CLOSE_UP and isinstance(transport.window, ShownWindow):
@@ -1572,8 +1819,8 @@ async def zoom(ctx: VerbContext, p: ZoomParams) -> VerbResult:
 # ── the cards ────────────────────────────────────────────────────────────────────────────────
 
 OBSERVE = (
-    "Take a picture with every camera. Takes no simulated time. Call it as robot_observe: run as a "
-    "verb it returns the words without the pictures. For each picture it says at which pixel the "
+    "Take a picture with every camera. Takes no simulated time. Call it as robot_observe: a verb "
+    "cannot bring pictures. For each picture it says at which pixel the "
     "tool point falls and which way +x and +y run in it. Right after zoom, with nothing moved "
     f"since your last look, only {CLOSE_UP} comes: the others have not changed."
 )
@@ -1611,31 +1858,37 @@ MOVE_TOOL = (
     "fingers: at 90 the pads close from above and below, and roll + 180 is the same grip at any "
     "pitch.\n"
     'Whatever you leave out stays as it is: {"z": 0.3} goes straight up.\n'
-    f"speed: the most it goes, metres a second, {SPEED_M_S:g} if left out, {SPEED_MIN_M_S:g} to "
-    f"{SPEED_MAX_M_S:g}. Use 0.1 to 0.2 where the fingers, or what they hold, may touch something. "
-    "A turn of 90 degrees takes about a second, so turn on the way and not on the spot.\n"
+    f"speed: the most it goes, {SPEED_MIN_M_S:g} to {SPEED_MAX_M_S:g} metres a second. Left out it "
+    f"is {SPEED_M_S:g}, and {HOLDING_M_S:g} with something in the hand. Use 0.1 to 0.2 where the "
+    "fingers, or what they hold, may touch something. A turn of 90 degrees takes about a second, "
+    "so turn on the way and not on the spot.\n"
     "Nothing avoids obstacles for you: hand, arm and what it holds sweep straight there. "
     f"Reached means measured, within {1000 * ARRIVED_M:.0f} mm and "
-    f"{math.degrees(ARRIVED_RAD):.0f} degrees. NOT reached says where it stands against the point "
-    "you asked for; it tries nothing further, and presses on until you send it elsewhere. A pose "
-    "the arm cannot hold, or not get to in a straight line, is refused before anything moves, and "
-    f"the answer says what goes instead. The start pose, {_named(START)}, always goes, on a curve "
-    "where no straight line leads there."
+    f"{math.degrees(ARRIVED_RAD):.0f} degrees. A weight in the hand bends the arm by up to "
+    f"{100 * SAG_M:.0f} cm, mostly down: that is reached too, and the answer says by how much. "
+    "NOT reached says where it stopped against the point "
+    "you asked for: it holds there and tries nothing further. A pose the arm cannot hold, or not "
+    "get to in a straight line, is refused before anything moves, and the answer says what goes "
+    f"instead. The start pose, {_named(START)}, always goes, on a curve where no straight line "
+    "leads there."
 )
 MOVE_TOOL_PATH = (
     f"Up to {MAX_WAYPOINTS} moves in one call: waypoints, each with move_tool's parameters, and "
     "grip, open or close, done on arrival. What a waypoint leaves out stays as in the one before. "
     "The arm stops at the last one and wherever it grips; any other it only passes, within "
-    f"{100 * PASSED_M:.0f} cm. It ends at the first waypoint not reached and says which. It does "
-    "not end when a grip closes on nothing: the answer gives the gap at each. Faster than single "
+    f"{100 * PASSED_M:.0f} cm. It ends at the first waypoint not reached, and at one "
+    "where what the hand held is gone, and says which. It does not end when a grip closes on "
+    "nothing: the answer gives the gap at each. Faster than single "
     "moves, and blind: for a stretch you can already see clearly."
 )
 GRIPPER = (
     "action open or close, and wait until the fingers stop. The answer gives the gap between the "
-    "pads: 85 mm open, 2 mm closed on nothing. A gap that stays after closing proves that "
-    "something that thick is between them. It does not prove what it is, nor that it will hold. "
-    "Closing carries pads and tips up to 14 mm further the way the fingers point: with the tool "
-    f"point less than {CLOSE_ABOVE_CM} cm above a table, the tips run into it."
+    "pads: 85 mm open, 2 mm closed on nothing. It says where the fingers stopped, not why: on "
+    "the thing, on an edge or the table, or on nothing, since they sometimes stick until the arm "
+    "moves. A gap that is still there after a short lift proves that something that thick is "
+    "between them. It does not prove what it is, nor that it will hold. "
+    "Closing carries pads and tips up to 14 mm further the way the fingers point: from a tool "
+    f"point {CLOSE_ABOVE_CM:g} cm above a table they just touch it, from lower they press on it."
 )
 WAIT = (
     f"Hold still while the scene goes on, up to {MAX_WAIT_S:g} seconds, for something to stop "

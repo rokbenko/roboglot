@@ -308,6 +308,10 @@ class RoboLabAdapter:
         return self.transport.camera_keys
 
     @property
+    def picture_format(self) -> str:
+        return self.transport.picture_format
+
+    @property
     def camera_error(self) -> str | None:
         return self.transport.camera_error
 

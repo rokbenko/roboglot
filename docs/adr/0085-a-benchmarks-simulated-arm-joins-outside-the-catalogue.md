@@ -32,23 +32,61 @@ entry point group every adapter is found by. So where it is installed `roboglot 
 it after the robots Roboglot publishes, and `--robot robolab:mock` and `--robot robolab:sim` name
 it. That is how a third party's adapter is found, and Roboglot treats it as one. It has no row in
 the catalogue, `roboglot[robots]` leaves it out, and no count of Roboglot's adapters takes it in,
-the README's badge among them. It installs as `roboglot[robolab]`. No module of the core names it,
-and the core changed for it in nothing.
+the README's badge among them. It installs as `roboglot[robolab]`.
 
-**Claude Code is the pilot, over the MCP server as it stands.** One headless session flies one
+No module of the core names it. The core gained one thing on its account, open to any adapter: with
+`picture_format` it can ask that the MCP server sends its pictures as JPEG. Claude Code sends all of
+a session's pictures again with each answer, and leaves the oldest out once they are too much for
+one request.
+
+**Claude Code is the pilot, over Roboglot's MCP server.** One headless session flies one
 episode, with one MCP server, `roboglot serve-mcp --robot robolab:sim`, and no tool but that
 server's. So the allow-list, the budgets, the brake and the record of every call stand between the
 LLM and this arm as they do on a real one, and nothing new was written for them.
 
-**The tools are thin.** Each of the nine does one thing the pilot asked for, or refuses it and says
-why. None tries again, aims elsewhere or adds a waypoint, and none knows of a task, an object or a
-scene. Two things happen that nobody asked for:
+**The arm is sent joint angles.** RoboLab takes them, which is its own default for this arm, or it
+takes poses of the hand, for which Isaac Lab's solver finds the joints. The code calls the two
+`joint` and `abs_ik`. `joint` is the default in the runner, in the bridge and in the mock's world.
+Roboglot's own inverse kinematics, `farend/kinematics.py`, stands between the pose the LLM asks for
+and the joints.
 
-- Where a move was blocked, the next one first sets the arm's command back to where the arm stands.
-  That is one control step where RoboLab takes poses, its action space `abs_ik`, and up to eight
-  where it takes joint angles, `joint`.
+The reason is that one solver then does both: it says before anything moves whether the arm can
+follow a line, and it flies that line. In `abs_ik` Isaac Lab's solver folds the arm its own way. A
+tool has to work out beforehand what that solver will do, from its source, or the arm can stand in
+the middle of a line so that the rest of it is out of reach.
+
+Each joint is sent the angle of its line plus 0.2 s of its speed, which is what the drives' damping
+makes it trail by. The line itself is what is checked.
+
+On 22 December 2026 the same 40 moves to a leaning hand, drawn by a seed, were asked for both ways.
+They were asked of a stand-in for the simulator that moves the arm as Isaac Lab's source says it
+does. Where a refusal said that the hand turned by 180 degrees would get there, that was asked for
+next. The default was chosen on the first two rows. Later that day the tools learned to work the
+other solver out, which the last two are from:
+
+| | The tools of | Reached | Refused before anything moved | Cut in the middle | Stopped short |
+|---|---|---|---|---|---|
+| `joint` | `5b4dc8dc` | 35 | 5 | 0 | 0 |
+| `abs_ik` | `5b4dc8dc` | 24 | 5 | 9 | 2 |
+| `joint` | `6ee5d867` | 35 | 5 | 0 | 0 |
+| `abs_ik` | `6ee5d867` | 32 | 8 | 0 | 0 |
+
+The stand-in is not RoboLab and is not in this repository. It is written from the same source as
+what the tools work out, so that nothing is cut in the last row says little about the simulator. In
+`joint` nothing of the kind has to hold there. `abs_ik` stays as a choice, `--action-space abs_ik`,
+and Gate 0 can measure both.
+
+**The tools are thin.** Each of the nine does one thing the pilot asked for, or refuses it and says
+why. A move that is refused is answered with one that would go, and it is left to the pilot to ask
+for that. None tries again, aims elsewhere or adds a waypoint, and none knows of a task, an object
+or a scene. Three things happen that nobody asked for:
+
+- Where a move was blocked or cut short, the arm's command is set back to where the arm stands, so
+  that it does not go on pressing. Nothing is sent for that and no time passes.
 - In `joint` a move runs slower than asked where one of the arm's joints would have to turn faster
   than it can.
+- A move back to the pose the arm started in is never refused. Where no straight line leads there,
+  every joint turns back to where it began, and the answer says that the way was a curve.
 
 **What the pilot is not sent.** What the simulator knows and a camera does not show stays out of its
 reach, because it never crosses the wire: the ground truth and the task's name. No verdict, score or
@@ -96,7 +134,7 @@ and the runner on any computer, and how a pilot does on it says nothing about Ro
 - **A simulated backend on an arm Roboglot has.** That is what the removal took out.
 - **Roboglot's own pilot loop,** `roboglot run`. It drives the same tools, and it flew the SO-101.
   It would have been a second harness to prove and to freeze for one entry. Claude Code over MCP
-  asked for no change to either.
+  asked for no change to the loop, and of the server for the format of its pictures alone.
 - **A pip dependency on RoboLab.** On its default stack RoboLab needs Python 3.11, where Roboglot
   does not install, so no environment could hold both. It would also have made Isaac Sim something
   Roboglot installs.
@@ -110,8 +148,8 @@ The first run on RoboLab's simulator is called Gate 0 in the code, and every num
 it is a named constant that says where it came from. Until then none of this is known:
 
 - that the far end runs inside Isaac Sim's process at all, and what it costs there
-- how close the arm comes to a pose it is sent, in each of the two action spaces, `abs_ik` and
-  `joint`, and so which of the two a run uses
+- how close the arm comes to a pose it is asked for, in each of the two action spaces, and so
+  whether `joint` is the better one there too
 - whether the speeds, tolerances and settling times fit, all of which were taken from reading
 - whether a point `locate` gives from a camera's depth is where the simulator has it
 - how long an episode takes and how much of a card one process holds
@@ -131,4 +169,6 @@ it is a named constant that says where it came from. Until then none of this is 
   [ADR-0081](0081-caap-joins-as-a-tenth-package-and-a-program-reaches-the-arm-as-a-policy.md) has it
   of CaaP's.
 - When RoboLab moves past `364f1b88`, what was read there is read again.
-- The decisions here are Rok's, made in the plan he approved on 2026-12-21, and are Rok's to change.
+- The decisions here are Rok's, made in the plan he approved on 2026-12-21, but for one. That plan
+  left the action space to what Gate 0 measures, and `joint` was made the default before it, on the
+  numbers above. All of them are Rok's to change.
