@@ -26,6 +26,8 @@ until then the seat is another session's. It fails at once where N is over.
       gripper       its measured closure, 0 open to 1 closed, or None
       q             the seven joints, radians, or None
       q_sent        the joints last sent, radians, or None: in `joint` alone, and once any were
+      lead_s        how far ahead of its row a joint is sent that comes with its speed, in
+                    seconds of that speed: 0 in `abs_ik`
       time_limit_s, seconds_left   of the episode, simulated
       step_s        how long one control step is, simulated
       episode, over, instruction, action_space
@@ -49,6 +51,13 @@ every step of it:
   or sends the ones that came along, `"joints": [n rows of 7 angles]`, where they fit: inside
   the limits, no faster than a joint turns, and the gripper on the segment at every row. A verb
   that has solved its whole line knows where it goes on to, which one segment does not show.
+  Beside them may come `"speeds": [n rows of 7]`, how fast each joint turns at that row,
+  radians a second. Every joint trails its target on its own (`kinematics.LAG_S`), so the tool
+  point swings off its line while the hand turns. With the speeds each is sent ahead of its
+  row by what it trails, as far as its limit, and the arm itself keeps to the line. That line
+  is what `commanded` and `q_sent` go on saying. A last row with a speed aims past its end, so
+  where the arm is to rest the speed is 0, and that is the verb's to say. Speeds that no joint
+  turns at are left out, and so are all of them where the joints are.
   In `abs_ik` the simulator's own solver folds the arm, and a segment is refused whose end is
   out of reach by the chain here, unless `"reckoned": True` came along: a verb that has taken
   its whole line through that solver knows better than another one does.
@@ -593,11 +602,16 @@ class _Segment:
     pose is what was asked for. So the ones that do not fit it are left out and not refused, and
     in `abs_ik`, where the simulator's own solver folds the arm, all of them are: nothing there
     could follow them, and the pose lacks nothing without them."""
+    speeds: np.ndarray | None = None
+    """How fast each joint turns at every step, radians a second, where that came along too:
+    what is sent leads the joints by as much as the arm trails it. Of no use without them."""
     reckoned: bool = False
     """Whether whoever asked has taken it through the simulator's own solver, which gets to the
     end of lines that the chain here gives up. In `abs_ik` its end is then not asked for again;
     in `joint` it changes nothing, since there the chain here is what folds the arm."""
     poses: np.ndarray = field(default_factory=lambda: np.empty((0, 7)))
+    line: np.ndarray = field(default_factory=lambda: np.empty((0, 7)))
+    """The joints at every step in `joint`, which what is sent may lead."""
     rows: np.ndarray = field(default_factory=lambda: np.empty((0, TARGET_WIDTH)))
     began: int = 0
     """The arm's step count before it."""
@@ -963,7 +977,7 @@ class RoboLabTransport:
             self._commanded = sent.poses[played - 1].copy()
             self._told_to_close = bool(sent.rows[played - 1, 7] > 0.5)
             if self.action_space == "joint":
-                self._joints = sent.rows[played - 1, :7].copy()
+                self._joints = sent.line[played - 1].copy()
         self._trace = trace
         self._read_off(state)
         if sent.let_off:
@@ -1017,6 +1031,7 @@ class RoboLabTransport:
             "gripper": float(reading.gripper) if math.isfinite(reading.gripper) else None,
             "q": _numbers(reading.q),
             "q_sent": None if self._joints is None else _numbers(self._joints),
+            "lead_s": kinematics.LAG_S if self.action_space == "joint" else 0.0,
             "time_limit_s": limit,
             "seconds_left": max(0.0, limit - self._clock),
             "step_s": self.step_s,
@@ -1125,7 +1140,9 @@ class RoboLabTransport:
         rows = np.empty((wanted.steps, TARGET_WIDTH))
         rows[:, 7] = self._told_to_close if wanted.closed is None else wanted.closed
         if self.action_space == "joint":
-            rows[:, :7] = self._joints_through(poses, wanted.joints, still=still)
+            wanted.line = self._joints_through(poses, wanted.joints, still=still)
+            own = wanted.line is wanted.joints
+            rows[:, :7] = _ahead(wanted.line, wanted.speeds if own else None)
         else:
             if not still and not wanted.reckoned and (why := self._out_of_reach(end)):
                 raise _No(why)
@@ -1343,8 +1360,9 @@ def _segment_in(intent: Intent) -> _Segment:
     except (TypeError, ValueError, OverflowError) as e:
         raise _No(f"tool is seven numbers, x, y, z, qw, qx, qy and qz: {_said(e, 200)}") from e
     joints = _angles(params.get("joints"), steps)
+    speeds = _speeds(params.get("speeds"), steps)
     reckoned = params.get("reckoned") is True
-    return _Segment(steps, tool, params["closed"], joints, reckoned)
+    return _Segment(steps, tool, params["closed"], joints, speeds, reckoned)
 
 
 def _angles(given: Any, steps: int) -> np.ndarray | None:
@@ -1358,6 +1376,26 @@ def _angles(given: Any, steps: int) -> np.ndarray | None:
     if rows.shape != (steps, 7) or not np.isfinite(rows).all():
         raise _No(f"joints is seven angles in radians for each of the {steps} steps")
     return rows
+
+
+def _speeds(given: Any, steps: int) -> np.ndarray | None:
+    """The joint speeds that came with a pose, a row for each step, or None where none did or
+    where they are none that a joint turns at. The line is the same without them."""
+    try:
+        rows = np.asarray(given, dtype=np.float64)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    fastest = kinematics.SPEED_RAD_S + ROUNDED_RAD / kinematics.STEP_S
+    return rows if rows.shape == (steps, 7) and (np.abs(rows) <= fastest).all() else None
+
+
+def _ahead(line: np.ndarray, speeds: np.ndarray | None) -> np.ndarray:
+    """What is sent for the joints to keep to `line` themselves. None is sent past its limit:
+    near there it has less of a lead, and comes to its row a little later."""
+    if speeds is None:
+        return line
+    low, high = kinematics.LIMITS_RAD.T
+    return np.asarray(np.clip(line + kinematics.LAG_S * speeds, low, high))
 
 
 def _fit(joints: np.ndarray, poses: np.ndarray, seed: np.ndarray, step_s: float) -> bool:
