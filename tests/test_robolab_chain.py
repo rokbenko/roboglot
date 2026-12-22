@@ -85,7 +85,7 @@ class Pilot:
                 else:
                     words += part.text
             else:
-                assert part.type == "image" and part.mime_type == "image/png"
+                assert part.type == "image" and part.mime_type == "image/jpeg"
                 shown = Image.open(io.BytesIO(base64.b64decode(part.data)))
                 pictures[name] = np.asarray(shown.convert("RGB"), dtype=np.float64) / 255
         return words, pictures

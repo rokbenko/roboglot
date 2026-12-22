@@ -528,9 +528,15 @@ def _pack(args: argparse.Namespace) -> int:
     }
     out = args.out.resolve()
     experiment = Experiment.load(args.experiment.resolve())
-    numbers = pack(experiment, out, said, rehearsal=args.rehearsal)["numbers"]
+    answers = pack(experiment, out, said, rehearsal=args.rehearsal, groups=args.groups)
+    numbers = answers["numbers"]
     _say(f"{numbers['successes']} of {numbers['episodes']} episodes succeeded")
-    _say(f"packed into {out}: read form.md there before anything is sent")
+    for name, group in numbers["groups"].items():
+        _say(f"tasks {name}: {group['successes']} of {group['episodes']}")
+    if why := answers.get("not_to_be_sent"):
+        _say(f"packed into {out}, and it is not to be sent: {'; '.join(why)}")
+    else:
+        _say(f"packed into {out}: read form.md there before anything is sent")
     return DONE
 
 
@@ -646,6 +652,7 @@ def parser() -> argparse.ArgumentParser:
         help="pack a whole experiment that may not be sent, such as one of the small world, and "
         "say so in it",
     )
+    pack.add_argument("--groups", metavar="SEED:N,N,...", help=GROUPS)
     pack.add_argument("--results-link", metavar="URL", help="where the output can be downloaded")
     pack.add_argument("--sim-gpu", metavar="NAME", help="the simulator's GPU")
     pack.add_argument("--isaac-version", metavar="TEXT", help="as the form lists it")
