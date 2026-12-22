@@ -5,6 +5,10 @@ the order of calls of RoboLab at 364f1b88, written from reading it, so that a ca
 or a term read in the wrong shape fails here. `ROBOLAB_SRC=<a checkout of RoboLab>` holds them to
 its source once more, by reading it and never by importing it.
 
+The stand-ins follow robolab/eval/base_client.py, episode.py and runner.py, and in a few lines
+robolab/core and robolab/registrations, Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES,
+Apache-2.0, some lines word for word.
+
 What flies in these tests is the far end itself, under RoboLab's loop as the stand-in has it, with a
 pilot on a socket. The robot goes where it is told but for a millimetre, so what was commanded and
 what was read are never the same number. The same file runs under the simulator's own Python, where
@@ -474,6 +478,7 @@ class Env:
         self.step_dt = STEP_S
         self.max_episode_length = world.limit
         self.lasts = world.lasts
+        self.put_back_at = world.put_back_at
         self.copied: list[str] = []
         """Every term that left the card, as `group/term`."""
         self.commanded: list[np.ndarray] = []
@@ -537,6 +542,11 @@ class Env:
             self.q = told[:7] + SHORT_Q
         self.closure = 0.75 if told[7] > 0.5 else 0.0
         self.steps += 1
+        if self.steps == self.put_back_at:
+            # `RobolabEnv._reset_idx` resets everything, its count of the steps too, and the loop
+            # that is stepping it hears nothing of that
+            self.put_back_at = 0
+            self._start()
         self.frozen = self.steps >= min(self.lasts, self.max_episode_length)
         return self._observe(), None, None, None, {}
 
@@ -579,7 +589,8 @@ class Env:
         return self.frozen
 
     def get_env_results(self) -> list[dict]:
-        return [{"env_id": 0, "success": self.steps == self.lasts, "step": self.steps}]
+        success, step = (self.steps == self.lasts, self.steps) if self.frozen else (None, None)
+        return [{"env_id": 0, "success": success, "step": step}]
 
     def reset_eval_state(self) -> None:
         self.frozen = False
@@ -602,6 +613,8 @@ class RoboLab:
         self.limit = 10_000
         self.breaks_at = 0
         """The step at which the simulator raises."""
+        self.put_back_at = 0
+        """The step, 1 or 2, whose end of the episode RoboLab takes for a slip of the physics."""
         self.blind: Sequence[int] = ()
         """The steps after which no reading is a number."""
         self.closure = 0.0
@@ -611,6 +624,9 @@ class RoboLab:
         self.refuses: Exception | None = None
         """What the factory raises when it is asked to register."""
         self.no_launch: Exception | None = None
+        self.at_loading: Callable[[], Any] = lambda: None
+        """Asked as each environment is made, and its answers are `while_loading`."""
+        self.while_loading: list[Any] = []
 
         self.settings: dict[str, Any] = {}
         """Kit's."""
@@ -647,6 +663,7 @@ class RoboLab:
         # Isaac Sim 5.0 does this each time it is told the length of a frame, where its own loop
         # runner is not loaded, and it is told with every environment
         self.settings[RATE_LIMITER] = True
+        self.while_loading.append(self.at_loading())
         made = self.registered[scene]
         self.envs.append(Env(self, made))
         lazy = made.get("lazy_sensor_update", True)
@@ -916,6 +933,7 @@ class Program:
         self.log = world.folder / "farend.jsonl"
         self.pilot: Pilot | None = None
         self.ready.write_text('{"port": 1, "pid": 1}', encoding="utf-8")
+        world.at_loading = self.ready.exists
         files = ("--output-dir", self.results, "--ready-file", self.ready, "--farend-log", self.log)
         monkeypatch.setattr(sys, "argv", ["run.py", *words, *map(str, files)])
         world.running.append(self)
@@ -1103,6 +1121,35 @@ def test_the_time_limit_is_the_environments_own(world: RoboLab) -> None:
     assert flight.pilot.sees(1).time_limit_s == pytest.approx(6 * STEP_S)
     assert flight.pilot.act(1, rows(20)).count == 6
     flight.done()
+
+
+def test_a_reset_in_the_middle_is_read_as_it_is_and_the_time_goes_on(world: RoboLab) -> None:
+    """RoboLab resets an episode that ends at its first or second step and plays on, for as many
+    steps as its loop had left (`RobolabEnv._reset_idx`). The arm is back at its start then, and
+    the environment counts from 0 again, so its own time-out never comes and nobody judges it."""
+    world.put_back_at, world.limit = 2, 12
+    flight = world.fly()
+    flight.pilot.sees(1)
+    played = flight.pilot.act(1, rows(2, closed=1.0))
+    assert (played.count, played.over, played.state[1]) == (2, False, 2)
+    np.testing.assert_allclose(played.state[2:9], START, atol=1e-6)
+    np.testing.assert_allclose(played.state[9:], [*START_Q, 0.0], atol=1e-6)
+    seen = flight.pilot.look(1)[WRIST]
+    assert (seen.rgb == 0).all(), "a picture from before it"
+    there = placed(START[:3], START[3:]) @ placed(*WRIST_ON) @ LOOKS_AHEAD
+    np.testing.assert_allclose(seen.pose, there, atol=1e-5)
+
+    sent = rows(3)
+    played = flight.pilot.act(1, sent)
+    np.testing.assert_allclose(played.trace[:, 0], np.arange(3, 6) * STEP_S)
+    assert played.trace[:, 1].tolist() == [3, 4, 5]
+    np.testing.assert_allclose(played.trace[:, 2:9], sent[:, :7] + SHORT, atol=1e-6)
+    status = flight.pilot.status()
+    assert status.time_limit_s - status.t == pytest.approx(7 * STEP_S)
+    played = flight.pilot.act(1, rows(20))
+    assert (played.count, played.over) == (7, True), "the time that was left is not what was played"
+    (((result,), _, _),) = flight.done()
+    assert (result["success"], result["step"]) == (None, None), "RoboLab has no verdict then"
 
 
 def test_a_reading_that_is_no_number_crosses_and_is_never_commanded(world: RoboLab) -> None:
@@ -1399,6 +1446,7 @@ def test_a_whole_evaluation_from_the_command_line_to_the_exit_code(
     assert [(r["env_name"], r["episode"], r["policy"], r["success"]) for r in program.rows()] == [
         (task, run, "roboglot", True) for task in (TASK, OTHER_TASK) for run in (3, 4)
     ]
+    assert world.while_loading == [False, True], "told to connect before the first scene stood"
     # each environment is let go of, and the far end is closed before Isaac Sim, which may end the
     # process where it is closed
     assert world.closed == ["env", "env", "app, with []"]
