@@ -7,6 +7,7 @@ nothing."""
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -102,7 +103,10 @@ def mend(output: Path) -> str:
     """Takes a line an engine was killed in the middle of out of the results, and answers it.
 
     RoboLab would add its next row to the end of that line, and then read neither. The cut line is
-    kept beside the output, and its run is one without a row, as after any engine that died."""
+    kept beside the output, and its run is one without a row, as after any engine that died.
+
+    The file is replaced and not written to. In RoboLab's container it belongs to root, and the
+    folder it is in to whoever runs this."""
     path = output / NAME
     try:
         data = path.read_bytes()
@@ -114,8 +118,12 @@ def mend(output: Path) -> str:
         return ""
     with open(output.parent / f"{NAME}.cut", "ab") as kept:
         kept.write(cut + b"\n")
-    with open(path, "r+b") as f:
-        f.truncate(at)
+    whole = output.parent / f"{NAME}.whole"
+    with open(whole, "wb") as f:
+        f.write(data[:at])
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(whole, path)
     return cut.decode("utf-8", "replace")
 
 

@@ -49,7 +49,7 @@ def probe(
         record,
         session=session_id,
         instruction=ASK,
-        port=None,
+        address=None,
         base=base,
         folder=folder,
     )

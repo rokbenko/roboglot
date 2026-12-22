@@ -44,6 +44,7 @@ from .engine import UNKNOWN, Engine, EngineFailed, differ
 from .experiment import Experiment, Refusal
 from .far import Gone, Line, say_end
 from .figures import in_words, many
+from .keeper import HOLD
 from .ledger import CLOSED, ENDED, FLYING, OPEN, Flight, Key, Ledger, LedgerError, stamp
 from .pilot import Air, Session
 from .rows import Row, RowError, mend, row_of, rows
@@ -65,15 +66,8 @@ LOSES = ("engine_died", "session_failed", "outage", "refused")
 ended: then the pilot could not act, or nothing it was told made it."""
 WELL = ("pilot_done", "episode_over")
 """And those that say all is well again."""
-UNSEATED_S = 2.0
-"""How long a session whose episode is over may live on without its robot server. Claude Code
-starts a server that has gone again at the next tool call, and that one would find the engine's
-next episode."""
 ASK_S = 10.0
 """How long a session may take to end its turn when it is asked to, and say its last account."""
-LAST_WORDS_S = 5.0
-"""How long an engine that dropped the connection is given to be gone. Its exit code and the end of
-its log say what happened, and the connection does not."""
 RESET_MARGIN_S = 30.0
 """How long after a limit's reset the session goes on."""
 
@@ -128,8 +122,10 @@ class Options:
     """How long a session may say nothing at all. While the LLM thinks and while a tool runs,
     Claude Code says so every few seconds."""
     still_s: float = 1800.0
-    """How long an engine may show no change while it is not waiting for the pilot. After an `end`
-    it plays the task's remaining time, which is minutes, and need not say how far it is."""
+    """How long an engine may answer nothing at all while its process runs, and how long at least it
+    may show no change while it is not waiting for the pilot. After an `end` it plays what is left
+    of the task's time and need not say how far it is, so a task with a long limit gets longer
+    (`keeper.HOLD`)."""
     backoff_s: tuple[float, ...] = (30.0, 60.0, 120.0, 240.0, 480.0, 600.0)
     """How long to wait after each outage in a row that names no end."""
     poll_s: float = 0.25
@@ -214,7 +210,7 @@ class Runner:
         out: Callable[[str], None] = lambda _line: None,
     ) -> None:
         """`new_engine(task=, folder=, start=)` and `new_session(air=, record=, session=,
-        instruction=, port=, folder=)` make what a slot starts. `secrets` are kept out of every
+        instruction=, address=, folder=)` make what a slot starts. `secrets` are kept out of every
         record. `changed` is asked before each session, and says so where what flies is no longer
         what the experiment froze."""
         self.experiment = experiment
@@ -548,7 +544,7 @@ class Slot:
                 self._follow(engine, line, task, start)
         except EngineFailed as e:
             why = str(e)
-        except (Gone, Refused, RowError) as e:
+        except (Refused, RowError) as e:
             why = f"{type(e).__name__}: {e}"
         finally:
             code = engine.stop()
@@ -630,12 +626,12 @@ class Slot:
             if runner.level:
                 raise _Enough
             status = _status(engine, line)
-            if status.phase == "running" and status.episode != seen:
+            if status is not None and status.phase == "running" and status.episode != seen:
                 seen = status.episode
                 self._episode(engine, line, (task, status.run), status, start)
                 still = _Still(runner.options.still_s)
                 continue
-            if status.phase == "closing":
+            if status is not None and status.phase == "closing":
                 raise EngineFailed("it closed with runs left to fly")
             still.look(status)
             time.sleep(runner.options.poll_s)
@@ -656,18 +652,33 @@ class Slot:
                 why = "its engine died, or the runner did before it could tell"
                 runner.ledger.say("row_lost", task=key[0], run=key[1], why=why)
             engine.fly(status.episode)
-            say_end(engine.port, status.episode, "it was flown before and its row was lost")
+            self._say_end(engine, status.episode, "it was flown before and its row was lost")
             self._land(engine, line, key, status.episode)
             return
         landed, outcome = self._fly(engine, line, key, status, start)
         try:
             if landed.how != "episode_over":
-                say_end(engine.port, status.episode, landed.how)
+                self._say_end(engine, status.episode, landed.how)
             self._land(engine, line, key, status.episode)
-        except (EngineFailed, Gone, Refused) as e:
+        except (EngineFailed, Refused) as e:
             runner.row_lost(key, outcome, str(e))
             raise
         self.landed += 1
+
+    def _say_end(self, engine: Engine, episode: int, why: str) -> None:
+        """Ends the episode in its pilot's place, and asks again while the engine has nobody there
+        to hear it."""
+        still = _Still(self.runner.options.still_s)
+        while True:
+            engine.check()
+            try:
+                say_end(engine.port, episode, why)
+                return
+            except Gone:
+                still.look(None)
+            if self.runner.level >= DROP:
+                raise _Enough
+            time.sleep(self.runner.options.poll_s)
 
     def _fly(
         self, engine: Engine, line: Line, key: Key, status: Status, start: int
@@ -692,7 +703,8 @@ class Slot:
                     record=record,
                     session=session_id,
                     instruction=status.instruction,
-                    port=engine.port,
+                    # this episode and no other, whenever the session's server comes to sit down
+                    address=f"127.0.0.1:{engine.port}/{status.episode}",
                     folder=folder,
                 )
                 ledger.say(
@@ -710,7 +722,7 @@ class Slot:
                 ends = {"slot": self.number, "played": 0}
                 try:
                     landed = flying.run()
-                except (EngineFailed, Gone, Refused) as e:
+                except (EngineFailed, Refused) as e:
                     session.stop()
                     ends["played"] = flying.steps
                     runner.ended(key, "engine_died", str(e), record.totals(), **ends)
@@ -752,16 +764,19 @@ class Slot:
         while (row := row_of(engine.output, key[1])) is None:
             if runner.level >= DROP:
                 raise _Enough
-            gone: Exception | None = None
+            status: Status | None = None
+            failed: Exception | None = None
             try:
                 status = _status(engine, line)
-            except (EngineFailed, Gone, Refused) as e:
-                gone = e
-            if gone is not None or status.episode != episode or status.phase == "closing":
+            except (EngineFailed, Refused) as e:
+                failed = e
+            if status is not None and (status.episode != episode or status.phase == "closing"):
+                failed = EngineFailed(f"it went on and wrote no row for run {key[1]}")
+            if failed is not None:
                 # RoboLab writes the row before it goes on, so by now it is there or never will be
                 if (row := row_of(engine.output, key[1])) is not None:
                     break
-                raise gone or EngineFailed(f"it went on and wrote no row for run {key[1]}")
+                raise failed
             still.look(status)
             time.sleep(runner.options.poll_s)
         runner.closed(key, row)
@@ -779,34 +794,46 @@ class Slot:
         )
 
 
-def _status(engine: Engine, line: Line) -> Status:
-    """The far end's word, or why there is none, from the engine itself where it ended."""
+def _status(engine: Engine, line: Line) -> Status | None:
+    """The far end's word, or None where it has none just now.
+
+    That is no death while the engine's process runs. A library of the simulator's that keeps
+    Python's lock to itself leaves nobody there to answer, for as long as it loads something, and
+    the engine goes on after it. `_Still` says when it has been too long. An engine that has ended
+    raises `EngineFailed`, with its exit code and its last words."""
+    engine.check()  # first, since the port of one that has ended may be another's by now
     try:
         return line.status()
     except Gone:
-        by = time.monotonic() + LAST_WORDS_S
-        while time.monotonic() < by:
-            engine.check()
-            time.sleep(0.1)
-        raise
+        return None
 
 
 class _Still:
-    """Notices an engine that shows no change while nobody keeps it waiting."""
+    """Notices an engine that shows no change while nobody keeps it waiting, and one that has
+    answered nothing for as long."""
 
     def __init__(self, limit_s: float) -> None:
         self._limit_s = limit_s
         self._seen: tuple[Any, ...] = ()
-        self._since = time.monotonic()
+        self._since = self._heard = time.monotonic()
 
-    def look(self, status: Status) -> None:
-        seen = (status.phase, status.episode, status.steps, status.t, status.ended_by_pilot)
+    def look(self, status: Status | None) -> None:
         now = time.monotonic()
+        if status is None:
+            if now - self._heard > self._limit_s:
+                raise EngineFailed(
+                    f"it has answered nothing for {self._limit_s / 60:.3g} minutes, and its "
+                    "process runs"
+                )
+            return
+        self._heard = now
+        seen = (status.phase, status.episode, status.steps, status.t, status.ended_by_pilot)
+        limit_s = max(self._limit_s, HOLD * status.time_limit_s)
         if status.waiting or seen != self._seen:
             self._seen, self._since = seen, now
-        elif now - self._since > self._limit_s:
+        elif now - self._since > limit_s:
             raise EngineFailed(
-                f"nothing has changed in it for {self._limit_s / 60:g} minutes ({status.phase}, "
+                f"nothing has changed in it for {limit_s / 60:.3g} minutes ({status.phase}, "
                 f"{status.steps} steps)"
             )
 
@@ -830,6 +857,9 @@ class _Flying:
         self.record = session.record
         self.episode = status.episode
         self.status = status
+        """What the far end said last."""
+        self.heard = True
+        """Whether it had an answer at the last look."""
         self.over = False
         self.left = False
         """Whether the engine has gone, with this episode's row written."""
@@ -877,22 +907,35 @@ class _Flying:
         is no death: the episode is over, and its session has a closing sentence still to say. One
         that leaves without the row died with the episode in the air, whatever its exit code."""
         try:
-            self.status = status = _status(self.engine, self.line)
-        except (EngineFailed, Gone, Refused):
+            status = _status(self.engine, self.line)
+        except (EngineFailed, Refused):
             if row_of(self.engine.output, self.key[1]) is None:
                 raise
             self.over = self.left = True
             return
         self._still.look(status)
+        self.heard = status is not None
+        if status is None:
+            self.over = self.over or row_of(self.engine.output, self.key[1]) is not None
+            return
+        self.status = status
         if status.episode == self.episode:
             self.seated = self.seated or status.pilot
             self.steps = max(self.steps, status.steps)
-        self.over = status.episode != self.episode or status.phase != "running"
+        self.over = self.over or status.episode != self.episode or status.phase != "running"
+
+    def _hear(self) -> None:
+        """Looks until the far end has an answer, where what comes next hangs on it: one that is
+        silent just now may have ended the episode."""
+        self._look()
+        while not (self.heard or self.over) and self.runner.level < LAND:
+            time.sleep(self.options.poll_s)
+            self._look()
 
     def _watch(self) -> Landed | Ending:
         """Until the session's process ends or has to. An `Ending` is one to go on after."""
         checked = False
-        over_since = unseated_since = 0.0
+        over_since = 0.0
         while True:
             ended = not self.session.runs
             ending = self.session.ending() if ended else None
@@ -902,18 +945,14 @@ class _Flying:
                 refused = self._check(init)
                 if refused is not None:
                     return refused
+            if ending is not None:
+                self._hear()
+                return self._judge(ending)
             self._look()
             now = time.monotonic()
-            if ending is not None:
-                return self._judge(ending)
             if self.over:
                 over_since = over_since or now
-                # an engine that has left begins no other episode for the session to stray into
-                seated = self.left or self.status.pilot
-                unseated_since = 0.0 if seated else unseated_since or now
-                if now - over_since > self.options.grace_s or (
-                    unseated_since and now - unseated_since > UNSEATED_S
-                ):
+                if now - over_since > self.options.grace_s:
                     self.session.stop(ask_s=ASK_S)
                     return Landed("episode_over", "the session talked on and was stopped")
             asked = self.session.expected.llm
@@ -947,7 +986,7 @@ class _Flying:
         if not found:
             return None
         self.session.stop()
-        self._look()
+        self._hear()
         if server_failed(init, self.session.expected):
             why = "the robot's server did not come up"
             if self.resumed:
@@ -999,12 +1038,17 @@ class _Flying:
         self.say(f"{task} run {run}: waiting {wait_s / 60:.1f} min: {ending.why}")
         until = time.monotonic() + wait_s
         self._waiting = True
-        while time.monotonic() < until:
+        stands = 0
+        # It goes on only where the robot stands still too. A move that was in the air as the
+        # session broke off may end the episode yet, and then there is nothing to go on with.
+        while time.monotonic() < until or stands < 2:
             self._look()
+            if self.over:
+                return Landed("episode_over", f"{ending.why}, and the episode ended meanwhile")
             if self.runner.level >= LAND:
                 return Landed("stopped")
+            stands = stands + 1 if self.heard and self.status.waiting else 0
             time.sleep(self.options.poll_s)
-        self._look()
         self._waiting = False
         self.runner.ledger.say("resume", task=task, run=run)
         self.say(f"{task} run {run}: going on")

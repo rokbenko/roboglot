@@ -222,11 +222,13 @@ class Recipe:
             "instead"
         )
 
-    def servers(self, air: Air, port: int | None) -> dict[str, Any]:
-        """What `--mcp-config` names: the one server there is. Without a port the robot brings its
+    def servers(self, air: Air, address: str | None) -> dict[str, Any]:
+        """What `--mcp-config` names: the one server there is. The address is `HOST:PORT/N` for the
+        far end's episode N and no other, so a session that is resumed too late, or a server that
+        is slow to come up, finds its own episode or none. Without an address the robot brings its
         own world, as `robolab:mock` does. Its log is off: it would repeat every call and every
         intent in each answer, for the LLM to read, and `stream.jsonl` has all of it."""
-        there = [] if port is None else ["--address", f"127.0.0.1:{port}"]
+        there = [] if address is None else ["--address", address]
         contract = (
             [] if self.glotfile is None else ["--glotfile", str(self.glotfile), "--lock-glotfile"]
         )
@@ -335,7 +337,7 @@ class Session:
         *,
         session: str,
         instruction: str,
-        port: int | None,
+        address: str | None,
         base: Mapping[str, str],
         folder: Path,
     ) -> None:
@@ -352,7 +354,7 @@ class Session:
         self._kept: Kept | None = None
         self._readers: list[threading.Thread] = []
         self._stderr: deque[str] = deque(maxlen=40)
-        air.robot_json.write_text(json.dumps(recipe.servers(air, port), indent=1), "utf-8")
+        air.robot_json.write_text(json.dumps(recipe.servers(air, address), indent=1), "utf-8")
 
     def start(self, *, resume: bool = False) -> None:
         """Starts the process. What it says goes to the record on a thread of its own, or a line

@@ -51,6 +51,11 @@ LOOK_S = 0.25
 """How often a lingering keeper looks whether the row is there."""
 WIRE_S = 10.0
 """How long the far end may take to answer the keeper: its wire answers at once."""
+HOLD = 30.0
+"""How many seconds an engine may show no change for each simulated second of its episode's time
+limit. After an `end` RoboLab holds still until that limit, 15 steps for each simulated second. Its
+docs put it at 1 to 2 steps a second (docs/environment_run.md at 364f1b88), and this allows for half
+a step."""
 
 
 def rows_in(path: Path) -> int:
@@ -229,15 +234,16 @@ class Keeper:
     def _linger(self, episode: int, rows: int) -> None:
         """Says `end` for the pilot that is gone, and waits until the engine has written the row,
         has gone on to its next episode, or has ended."""
-        by = time.monotonic() + self.options.linger_s
+        began, allowed_s = time.monotonic(), self.options.linger_s
         port = int(json.loads(self.options.ready_file.read_text("utf-8"))["port"])
-        while time.monotonic() < by and self._engine_runs():
+        while time.monotonic() - began < allowed_s and self._engine_runs():
             if rows_in(self.options.results) > rows:
                 return
             try:
                 status = self._say_end(port, episode)
             except (OSError, RuntimeError):
                 status = {}
+            allowed_s = max(allowed_s, HOLD * float(status.get("time_limit_s") or 0.0))
             if status and (status["episode"] != episode or status["phase"] in ("idle", "closing")):
                 return
             time.sleep(LOOK_S)
