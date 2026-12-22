@@ -78,7 +78,6 @@ SETTINGS: tuple[tuple[str, str, str], ...] = (
     ("CLAUDE_CODE_RETRY_WATCHDOG", "1", "a limit or a busy service is waited out"),
     ("CLAUDE_CODE_RETRY_WATCHDOG_USAGE_LIMIT_RECHECK_MS", "600000", "and a reset is noticed"),
     ("CLAUDE_CODE_STARTUP_FAILURE_RESULTS", "1", "a start that is refused says why"),
-    ("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB", "1", "the sign-in is not handed on to the server"),
     ("DISABLE_AUTOUPDATER", "1", "the version stays the one the experiment froze"),
     ("DISABLE_UPDATES", "1", "whoever asks"),
 )
@@ -101,9 +100,12 @@ PASSED_ON = (
 """What a session keeps of the runner's own environment: what a program needs to run at all and to
 reach the network. Everything else stays behind, every credential among it."""
 
-BILLINGS = {"subscription": "CLAUDE_CODE_OAUTH_TOKEN", "api-key": "ANTHROPIC_API_KEY"}
+BILLINGS = {"subscription": "CLAUDE_CODE_OAUTH_TOKEN", "api": "ANTHROPIC_API_KEY"}
 """The one credential each way of paying signs in with. `claude setup-token` makes the first."""
-KEY_SOURCES = {"subscription": ("none",), "api-key": ("ANTHROPIC_API_KEY",)}
+SIGN_IN_NAMES = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")
+"""The same two names, for the lines that say them. Whatever is looked up in `BILLINGS` is then
+looked up in an environment, and a line for a person takes no part in that."""
+KEY_SOURCES = {"subscription": ("none",), "api": ("ANTHROPIC_API_KEY",)}
 """What `apiKeySource` then is in the opening event, from the table in the agent-sdk/typescript
 page: `none` is a sign-in that is no API key, a subscription's token among them."""
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -116,7 +118,13 @@ ROBOGLOT = (sys.executable, "-m", "roboglot")
 """Roboglot as it is installed beside this runner."""
 
 LONGEST_COMMAND = 32_000
-"""Windows takes 32,767 characters of command line, and the pilot's prompt is on it."""
+"""Windows takes 32,767 characters of command line, and the pilot's prompt is on it. The rest is
+for the keeper it is started under."""
+
+
+def passed_on(base: Mapping[str, str]) -> dict[str, str]:
+    """What a session keeps of the environment this runner was started in."""
+    return {name: value for name, value in base.items() if name.upper() in PASSED_ON}
 
 
 def full_name(llm: str) -> bool:
@@ -189,13 +197,12 @@ class Recipe:
 
     def environment(self, air: Air, base: Mapping[str, str]) -> dict[str, str]:
         """The session's whole environment, from the runner's."""
-        kept = {k: v for k, v in base.items() if k.upper() in PASSED_ON}
-        kept.update(self.settings())
+        given = {**passed_on(base), **self.settings()}
         if not self.own_sign_in:
-            kept["CLAUDE_CONFIG_DIR"] = str(air.config)
-            credential = BILLINGS[self.billing]
-            kept[credential] = base[credential]
-        return kept
+            given["CLAUDE_CONFIG_DIR"] = str(air.config)
+            name = BILLINGS[self.billing]
+            given[name] = base[name]
+        return given
 
     def secrets(self, base: Mapping[str, str]) -> list[str]:
         """The values that may be written nowhere: this run's credential, and any other there is."""
@@ -203,20 +210,22 @@ class Recipe:
 
     def sign_in_missing(self, base: Mapping[str, str]) -> str | None:
         """Why a session could not sign in, in words, or None where it could."""
-        credential = BILLINGS[self.billing]
-        if self.own_sign_in or base.get(credential):
+        if self.own_sign_in or base.get(BILLINGS[self.billing]):
             return None
-        if self.billing == "api-key":
-            return f"--billing api-key signs in with {credential}, and it is not set"
+        by_subscription, by_api = SIGN_IN_NAMES
+        if self.billing == "api":
+            return f"--billing api signs in with {by_api}, and it is not set"
         return (
-            f"{credential} is not set. `claude setup-token` prints a token for a subscription: "
-            "put it in this shell's environment, never on a command line. To try something on a "
-            "computer where Claude Code is signed in already, pass --own-sign-in instead"
+            f"{by_subscription} is not set. `claude setup-token` prints a token for a "
+            "subscription: put it in this shell's environment, never on a command line. To try "
+            "something on a computer where Claude Code is signed in already, pass --own-sign-in "
+            "instead"
         )
 
     def servers(self, air: Air, port: int | None) -> dict[str, Any]:
         """What `--mcp-config` names: the one server there is. Without a port the robot brings its
-        own world, as `robolab:mock` does."""
+        own world, as `robolab:mock` does. Its log is off: it would repeat every call and every
+        intent in each answer, for the LLM to read, and `stream.jsonl` has all of it."""
         there = [] if port is None else ["--address", f"127.0.0.1:{port}"]
         contract = (
             [] if self.glotfile is None else ["--glotfile", str(self.glotfile), "--lock-glotfile"]
@@ -236,10 +245,15 @@ class Recipe:
                         *contract,
                         "--yes",
                         "--no-memory",
+                        "--no-log",
                     ],
                     "env": {
                         "ROBOGLOT_MEMORY_DIR": str(air.root / "memory"),
                         "ROBOGLOT_REGISTRY_DIR": str(air.root / "registry"),
+                        # The server has no use for the sign-in, so it is handed an empty one.
+                        # CLAUDE_CODE_SUBPROCESS_ENV_SCRUB would see to it as well, and turns
+                        # dontAsk back into the default mode (2.1.354, 22 December 2026).
+                        **dict.fromkeys(BILLINGS.values(), ""),
                     },
                     "alwaysLoad": True,
                 }
@@ -433,12 +447,18 @@ def claude_version(claude: Sequence[str]) -> str:
     return found.group(1)
 
 
-def too_long(recipe: Recipe, instruction: str = "") -> str | None:
+def command_length(recipe: Recipe) -> int:
+    """How long a session's command line is as Windows counts it, for an instruction and a folder
+    that are longer than any there is."""
+    air = Air(Path(os.sep) / ("x" * 200))
+    words = recipe.command(air, "x" * 1000, "x" * 36, resume=False)
+    return len(subprocess.list2cmdline(words))
+
+
+def too_long(recipe: Recipe) -> str | None:
     """Why the command line would not be taken, or None. The prompt is on it, and Windows has the
     shortest there is."""
-    air = Air(Path(os.sep) / ("x" * 120))
-    words = recipe.command(air, instruction or "x" * 400, "x" * 36, resume=False)
-    length = len(subprocess.list2cmdline(words))
+    length = command_length(recipe)
     if sys.platform == "win32" and length > LONGEST_COMMAND:
         return (
             f"the pilot's prompt makes a command line of {length} characters, and Windows takes "
@@ -455,10 +475,13 @@ __all__ = [
     "ROBOT_TOOLS",
     "SERVER",
     "SETTINGS",
+    "SIGN_IN_NAMES",
     "Air",
     "Recipe",
     "Session",
     "claude_version",
+    "command_length",
     "full_name",
+    "passed_on",
     "too_long",
 ]

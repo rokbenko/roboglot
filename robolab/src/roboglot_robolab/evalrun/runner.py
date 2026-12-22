@@ -35,13 +35,13 @@ from typing import Any, Protocol
 
 from roboglot_robolab.farend.wirecodec import Refused, Status
 
-from .engine import Engine, EngineFailed
+from .engine import UNKNOWN, Engine, EngineFailed, differ
 from .experiment import Experiment, Refusal
 from .far import Gone, Line, say_end
 from .ledger import CLOSED, ENDED, FLYING, OPEN, Flight, Key, Ledger, LedgerError, stamp
 from .pilot import Air, Session
 from .rows import Row, RowError, mend, row_of, rows
-from .stream import Ending, Record, objections, server_failed
+from .stream import Ending, Record, is_ours, objections, server_failed
 
 SESSION_TRIES = 3
 """How often an episode's session is started where the earlier ones could not act. The robot's
@@ -217,8 +217,7 @@ class Runner:
             slot.start()
         try:
             while alive := [slot for slot in slots if slot.is_alive()]:
-                if self._asked > self.level:
-                    self.halt(ASKED[self._asked], level=self._asked)
+                self.heed()
                 alive[0].join(0.1)
         except BaseException:
             self.halt("the runner itself was interrupted", level=DROP, code=STOPPED)
@@ -281,6 +280,11 @@ class Runner:
     def terminated(self) -> None:
         """The system asks for an end, and may not wait long for it."""
         self._asked = max(self._asked, LAND)
+
+    def heed(self) -> None:
+        """Does what the two above left word of."""
+        if self._asked > self.level:
+            self.halt(ASKED[self._asked], level=self._asked)
 
     def halt(self, why: str, *, level: int = NO_MORE, code: int = STOPPED) -> None:
         """No new episode from here on, or less than that."""
@@ -487,12 +491,20 @@ class Slot:
         """Holds the engine to the experiment before anything flies in it."""
         said = line.welcome
         versions = dict(said.get("versions") or {})
-        want = self.runner.experiment.frozen["action_space"]
+        frozen = self.runner.experiment.frozen
+        want = frozen["action_space"]
         if said.get("action_space") != want:
             self._wrong(f"the engine moves in {said.get('action_space')}, not in {want}")
+        # where the engine says which RoboLab it is, that is the one the experiment froze
+        asked = str(frozen["robolab"]["commit"]).partition("+")[0]
+        has = str(versions.get("robolab") or UNKNOWN).partition(" ")[0]
+        if asked and has != UNKNOWN and not (has.startswith(asked) or asked.startswith(has)):
+            self._wrong(f"the engine flies RoboLab at {has}, and the experiment says {asked}")
         before = self.runner.ledger.last("engine_ready")
         name = str(said.get("engine") or "")
-        if before is not None and (before["versions"], before["engine"]) != (versions, name):
+        if before is not None and (
+            before["engine"] != name or differ(before["versions"], versions)
+        ):
             self._wrong(
                 f"this engine is {name} {versions}, and the episodes before were flown in "
                 f"{before['engine']} {before['versions']}"
@@ -699,6 +711,8 @@ class _Flying:
         self.episode = status.episode
         self.status = status
         self.over = False
+        self.left = False
+        """Whether the engine has gone, with this episode's row written."""
         self.seated = False
         """Whether the far end ever said a pilot was there."""
         self.steps = 0
@@ -726,12 +740,8 @@ class _Flying:
 
     def _look(self) -> None:
         """One look at the far end, and at the clocks."""
-        self.status = status = _status(self.engine, self.line)
-        self._still.look(status)
-        if status.episode == self.episode:
-            self.seated = self.seated or status.pilot
-            self.steps = max(self.steps, status.steps)
-        self.over = status.episode != self.episode or status.phase != "running"
+        if not self.left:
+            self._ask()
         now = time.monotonic()
         if self._waiting or now < self.record.waits_until:
             self.waited_s += now - self._ticked
@@ -740,6 +750,25 @@ class _Flying:
         self._ticked = now
         self.runner.limits.note(self.record.last_limits)
 
+    def _ask(self) -> None:
+        """What the far end says of the episode, or its row where there is no far end any more.
+
+        After a task's last run an engine writes the row and leaves, often between two looks. That
+        is no death: the episode is over, and its session has a closing sentence still to say. One
+        that leaves without the row died with the episode in the air, whatever its exit code."""
+        try:
+            self.status = status = _status(self.engine, self.line)
+        except (EngineFailed, Gone, Refused):
+            if row_of(self.engine.output, self.key[1]) is None:
+                raise
+            self.over = self.left = True
+            return
+        self._still.look(status)
+        if status.episode == self.episode:
+            self.seated = self.seated or status.pilot
+            self.steps = max(self.steps, status.steps)
+        self.over = status.episode != self.episode or status.phase != "running"
+
     def _watch(self) -> Landed | Ending:
         """Until the session's process ends or has to. An `Ending` is one to go on after."""
         checked = False
@@ -747,25 +776,28 @@ class _Flying:
         while True:
             ended = not self.session.runs
             ending = self.session.ending() if ended else None
-            self._look()
-            now = time.monotonic()
             init = self.record.init
             if init is not None and not checked:
                 checked = True
                 refused = self._check(init)
                 if refused is not None:
                     return refused
+            self._look()
+            now = time.monotonic()
             if ending is not None:
                 return self._judge(ending)
             if self.over:
                 over_since = over_since or now
-                unseated_since = 0.0 if self.status.pilot else unseated_since or now
+                # an engine that has left begins no other episode for the session to stray into
+                seated = self.left or self.status.pilot
+                unseated_since = 0.0 if seated else unseated_since or now
                 if now - over_since > self.options.grace_s or (
                     unseated_since and now - unseated_since > UNSEATED_S
                 ):
                     self.session.stop(ask_s=ASK_S)
                     return Landed("episode_over", "the session talked on and was stopped")
-            others = [name for name in self.record.llms if not self._is_ours(name)]
+            asked = self.session.expected.llm
+            others = [name for name in self.record.llms if not is_ours(name, asked)]
             if others:
                 why = f"{', '.join(others)} answered in place of the LLM that was asked for"
                 self.session.stop()
@@ -779,15 +811,13 @@ class _Flying:
             if self.waited_s > self.options.wait_s:
                 self.session.stop(ask_s=ASK_S)
                 return Landed("outage", f"it had waited {self.waited_s / 60:.0f} minutes")
-            if now - max(self.record.heard, self.record.waits_until) > self.options.silent_s:
+            quiet_s = now - max(self.record.heard, self.record.waits_until)
+            if quiet_s > self.options.silent_s:
                 self.session.stop()
+                # a lost connection's time is the service's and not the pilot's
+                self.active_s, self.waited_s = self.active_s - quiet_s, self.waited_s + quiet_s
                 return Ending("outside", "the session fell silent")
             time.sleep(self.options.poll_s)
-
-    def _is_ours(self, name: str) -> bool:
-        """An answer's name for the LLM is the one asked for, or that with its date."""
-        ours = self.session.expected.llm.removesuffix("[1m]")
-        return name == ours or name.startswith(f"{ours}-20")
 
     # ── judging ──────────────────────────────────────────────────────────────────────────────
 
@@ -798,13 +828,13 @@ class _Flying:
             return None
         self.session.stop()
         self._look()
-        moved = self.steps > 0 or self.record.calls > 0
         if server_failed(init, self.session.expected):
             why = "the robot's server did not come up"
             if self.resumed:
                 return Ending("never_began", why)
-            if not moved and not self.seated:
+            if not self.steps and not self.seated:
                 return Landed("refused", why, flown=False)
+        moved = self.steps > 0 or self.record.calls > 0
         why = f"invalid_session: {'; '.join(found)}"
         return Landed("refused", why, flown=moved, halt=why)
 

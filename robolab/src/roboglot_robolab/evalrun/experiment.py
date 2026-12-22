@@ -18,6 +18,7 @@ anything else is refused with the names of what changed. The way out is a new fo
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -264,6 +265,10 @@ def draw(tasks: Iterable[str], seed: int, count: int | None, skip: int = 0) -> l
 # ── what was flown with ───────────────────────────────────────────────────────────────────────
 
 
+CHANGES = "+changes"
+"""What follows a commit where the files flown were not that commit's."""
+
+
 def commit_of(folder: Path) -> str:
     """The commit a checkout is at, with `+changes` where its files are not that commit's, or
     nothing where this is no checkout."""
@@ -285,37 +290,57 @@ def commit_of(folder: Path) -> str:
     if head is None:
         return ""
     changes = git("status", "--porcelain", "--untracked-files=no")
-    return head.strip() + ("" if changes == "" else "+changes")
+    return head.strip() + ("" if changes == "" else CHANGES)
 
 
 FLIES = ("roboglot", "roboglot_robolab")
 """The packages whose code is between the pilot and the simulator."""
 
 
-def code_hash() -> str:
-    """One hash over the files of the packages that fly, less this runner, which decides nothing
-    in an episode. A commit says what was meant to run and this says what did."""
-    import importlib.util
+READ = (".py", ".md", ".glot", ".json", ".yaml", ".yml", ".toml")
 
-    whole = hashlib.sha256()
-    for package in FLIES:
-        spec = importlib.util.find_spec(package)
-        if spec is None or not spec.submodule_search_locations:
-            raise Refusal(f"{package} is not installed beside {sys.executable}")
-        root = Path(next(iter(spec.submodule_search_locations)))
-        for path in sorted(root.rglob("*")):
-            inside = path.relative_to(root).as_posix()
-            if (
-                path.suffix not in (".py", ".md", ".glot", ".json", ".yaml", ".yml", ".toml")
-                or "__pycache__" in path.parts
-                or (package == "roboglot_robolab" and inside.startswith("evalrun/"))
-            ):
-                continue
-            whole.update(f"{package}/{inside}\0".encode())
-            # by its text and not its bytes, or a checkout on Windows is other code than one on
-            # Linux
-            whole.update(path.read_bytes().replace(b"\r\n", b"\n") + b"\0")
-    return whole.hexdigest()
+
+class Code:
+    """The files of the packages that fly, less this runner, which decides nothing in an episode.
+
+    A commit says what was meant to run, and their hash says what did. It is asked for again
+    before every session, so files whose size and time are as they were are not read again."""
+
+    def __init__(self) -> None:
+        self._roots: dict[str, str] = {}
+        for package in FLIES:
+            spec = importlib.util.find_spec(package)
+            if spec is None or not spec.submodule_search_locations:
+                raise Refusal(f"{package} is not installed beside {sys.executable}")
+            self._roots[package] = next(iter(spec.submodule_search_locations))
+        self._seen: list[tuple[str, int, int]] = []
+        self._hash = ""
+
+    def _files(self, folder: str, inside: str) -> Iterator[tuple[str, str, int, int]]:
+        with os.scandir(folder) as entries:
+            found = sorted(entries, key=lambda entry: entry.name)
+        for entry in found:
+            name = f"{inside}/{entry.name}"
+            if entry.is_dir():
+                if entry.name != "__pycache__" and name != "roboglot_robolab/evalrun":
+                    yield from self._files(entry.path, name)
+            elif entry.name.endswith(READ):
+                about = entry.stat()
+                yield name, entry.path, about.st_size, about.st_mtime_ns
+
+    def hash(self) -> str:
+        files = [f for package, root in self._roots.items() for f in self._files(root, package)]
+        seen = [(name, size, changed) for name, _path, size, changed in files]
+        if seen != self._seen:
+            whole = hashlib.sha256()
+            for name, path, _size, _changed in files:
+                with open(path, "rb") as f:
+                    data = f.read()
+                # by its text and not its bytes, or a checkout on Windows is other code than one
+                # on Linux
+                whole.update(name.encode() + b"\0" + data.replace(b"\r\n", b"\n") + b"\0")
+            self._seen, self._hash = seen, whole.hexdigest()
+        return self._hash
 
 
 def text_hash(text: str) -> str:
@@ -323,9 +348,9 @@ def text_hash(text: str) -> str:
 
 
 __all__ = [
+    "Code",
     "Experiment",
     "Refusal",
-    "code_hash",
     "commit_of",
     "differences",
     "draw",
