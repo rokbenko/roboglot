@@ -165,6 +165,13 @@ TIPS_PAST = "1 to 2 cm"
 """How far the fingertips reach past the tool point. Robotiq gives 162.8 mm from flange to tip with
 the fingers closed, which is 19 mm past the pads' midpoint; silos-0 notes that in RoboLab its lowest
 close left the mount 0.151 m above the table, which leaves 7."""
+CLOSE_ABOVE_CM = 3
+"""Closed from nearer to a table than this, fingers that point down run into it: the 19 mm of
+Robotiq's drawing, and the 14 mm that closing carries the pads on."""
+TIPS_ACROSS_CM, HAND_ACROSS_CM, HAND_BEHIND_CM = 11, 15, 2
+"""How wide the open hand is, the way its pads part: at the fingertips, and from so far behind the
+tool point on. Measured on MuJoCo Menagerie's meshes of the 2F-85, 109 to 115 and 148 mm. They put
+the pads' midpoint 130.7 mm from the mount, and RoboLab's table 130.1."""
 
 # ── looking ──────────────────────────────────────────────────────────────────────────────────
 
@@ -533,8 +540,8 @@ class _Leg:
     """What one full step covers, metres and radians."""
     joints: np.ndarray | None = None
     """In the `joint` action space the seven joints at every step, `(n, 7)`, which go with the
-    segments: a transport that solves each segment alone does not see where the line goes on to,
-    and got to the end of 330 of those 497 lines, where the line solved whole gets to 439."""
+    segments. One segment does not show where the line goes on to: of the 497 lines `_leg` was
+    tried on, 330 got to their end solved segment by segment, and 439 solved whole."""
     q: Any = None
     """The joints at its end, by reckoning, where any are known: the next leg begins there."""
 
@@ -1162,7 +1169,8 @@ REPORT_STATE = (
 MOVE_TOOL = (
     "Move the tool point in a straight line and wait until it arrives. The tool point is midway "
     f"between the finger pads; the fingertips reach {TIPS_PAST} past it, and the pads are 2 cm "
-    "wide.\n"
+    f"wide. Open, the hand is {TIPS_ACROSS_CM} cm wide at the tips and {HAND_ACROSS_CM} cm wide "
+    f"from {HAND_BEHIND_CM} cm behind the tool point on.\n"
     "x, y, z: metres, x forward from the robot's base, y to its left, z up.\n"
     "pitch, yaw, roll: degrees, which way the fingers point. pitch 90 is straight down, 0 is "
     "level, 45 halfway, over 90 leans back toward the base. yaw is where they face, seen from "
@@ -1195,7 +1203,8 @@ GRIPPER = (
     "action open or close, and wait until the fingers stop. The answer gives the gap between the "
     "pads: 85 mm open, 2 mm closed on nothing. A gap that stays after closing proves that "
     "something that thick is between them. It does not prove what it is, nor that it will hold. "
-    "Closing carries the pads up to 14 mm further the way the fingers point."
+    "Closing carries pads and tips up to 14 mm further the way the fingers point: with the tool "
+    f"point less than {CLOSE_ABOVE_CM} cm above a table, the tips run into it."
 )
 WAIT = (
     f"Hold still while the scene goes on, up to {MAX_WAIT_S:g} seconds, for something to stop "
