@@ -548,7 +548,7 @@ def test_how_the_llm_was_paid_for_and_named_is_told_as_it_was(tmp_path: Path) ->
             "Joint positions",
             "RoboLab's stock joint position control follows those. So that the arm itself keeps to "
             "the line, each joint is commanded ahead of it by what RoboLab's own drives, with "
-            "their damping, make it trail: by its speed there times 0.2 s, and never past its "
+            "their damping, make it trail: by its speed there times 0.17 s, and never past its "
             "limits.",
             "AbsIK",
         ),

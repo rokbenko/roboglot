@@ -474,7 +474,7 @@ async def test_connecting_is_a_hello_and_one_reading_and_moves_nothing() -> None
             "gripper": 0.0,
             "q": START_Q.tolist(),
             "q_sent": None,
-            "lead_s": 0.2,
+            "lead_s": kinematics.LEAD_S,
             "time_limit_s": 60.0,
             "seconds_left": 60.0,
             "step_s": STEP_S,
@@ -991,7 +991,7 @@ async def test_joints_are_sent_ahead_by_what_they_trail_and_the_line_stays_the_l
     speeds[-1] = 0.1
     async with flown() as (far, arm):
         assert (await arm.send_intent(pose(steps=12, joints=given, speeds=speeds))).accepted
-        assert far.acts[0][:, :7] == pytest.approx(given + 0.2 * speeds)
+        assert far.acts[0][:, :7] == pytest.approx(given + kinematics.LEAD_S * speeds)
         extras = await read(arm)
         assert extras["commanded"] == pytest.approx(ASIDE.tolist())
         assert extras["q_sent"] == pytest.approx(given[-1].tolist())
@@ -1031,14 +1031,14 @@ async def test_no_joint_is_sent_past_its_limit_and_no_move_refused_for_the_lead(
     given = np.tile(start, (5, 1))
     given[:, 6] = np.linspace(2.45, 2.85, 5)
     speeds = speeds_on(given, start)
-    assert (given + 0.2 * speeds)[:, 6].max() > high[6] + 0.03
+    assert (given + kinematics.LEAD_S * speeds)[:, 6].max() > high[6] + 0.03
     far = Far()
     far.arm = Tabletop(start)
     async with flown(far) as (_, arm):
         end = kinematics.forward(given[-1])
         assert (await arm.send_intent(pose(end, joints=given, speeds=speeds))).accepted
         [rows] = far.acts
-        assert rows[:, :7] == pytest.approx(np.clip(given + 0.2 * speeds, low, high))
+        assert rows[:, :7] == pytest.approx(np.clip(given + kinematics.LEAD_S * speeds, low, high))
         await arm.sleep(1.0)
         extras = await read(arm)
         assert extras["q"] == pytest.approx(given[-1].tolist(), abs=2e-3)
@@ -1064,7 +1064,7 @@ async def flown_along(start: np.ndarray, poses: np.ndarray, *, led: bool) -> np.
             assert (await arm.send_intent(sent)).accepted
             assert arm.last_trace is not None
             read_.append(arm.last_trace)
-        lead = 0.2 * speeds if led else 0.0
+        lead = kinematics.LEAD_S * speeds if led else 0.0
         assert np.concatenate(far.acts)[:, :7] == pytest.approx(line + lead)
         await arm.sleep(1.0)
         assert arm.last_trace is not None
@@ -1086,7 +1086,7 @@ async def test_a_tilt_on_the_spot_swings_less_when_the_joints_are_sent_ahead() -
         return max(off_it)
 
     without, with_them = await swing(led=False), await swing(led=True)
-    assert without > 0.005 and with_them < 0.0015, (without, with_them)
+    assert without > 0.005 and with_them < 0.0025, (without, with_them)
 
 
 async def test_a_move_whose_joints_are_sent_ahead_ends_sooner_and_never_past_its_end() -> None:
@@ -1177,7 +1177,7 @@ async def test_a_move_of_the_tools_is_sent_as_the_tools_worked_it_out(space: str
         for intent, rows in zip(sent, far.acts[1:], strict=True):
             if "joints" in intent.params:
                 joints = np.array(intent.params["joints"])
-                lead = 0.2 * np.array(intent.params.get("speeds", 0.0 * joints))
+                lead = kinematics.LEAD_S * np.array(intent.params.get("speeds", 0.0 * joints))
                 assert rows[:, :7] == pytest.approx(np.clip(joints + lead, *LIMITS_RAD.T))
                 brought += len(joints)
             elif space == "abs_ik":

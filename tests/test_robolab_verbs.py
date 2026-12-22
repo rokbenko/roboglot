@@ -178,7 +178,7 @@ class FakeArm:
             self.q_sent = self.q_sent if told is None else told
             self.q_ahead = None
             if speed is not None:
-                self.q_ahead = np.clip(told + kinematics.LAG_S * speed, *kinematics.LIMITS_RAD.T)
+                self.q_ahead = np.clip(told + kinematics.LEAD_S * speed, *kinematics.LIMITS_RAD.T)
             self._step(row)
             if self.over:
                 break
@@ -241,7 +241,7 @@ class FakeArm:
                 "gripper": self.closure if self.readable else None,
                 "q": None if self.q is None or not self.readable else self.q.tolist(),
                 "q_sent": None if self.q_sent is None else self.q_sent.tolist(),
-                "lead_s": kinematics.LAG_S if self.space == "joint" and self.leads else 0.0,
+                "lead_s": kinematics.LEAD_S if self.space == "joint" and self.leads else 0.0,
                 "time_limit_s": self.limit,
                 "seconds_left": self.limit - self.t,
                 "episode": 1,
@@ -284,17 +284,32 @@ class FakeArm:
         raise AssertionError("no tool here sleeps: simulated time passes in an intent")
 
 
+HEAVY = 3.5
+"""What the arm's second joint has to turn with the hand 0.75 m out, kg m2, and no joint more: read
+off MuJoCo Menagerie's Panda with the 2F-85 on it."""
+
+
 class SolvedArm(FakeArm):
     """An arm of seven joints that end at their limits, moved as the simulator moves it at each of
     its 8 physics steps: in `joint` towards the joints it is sent, and in `abs_ik` as Isaac Lab's
     damped least squares take it to a pose, which know of no limit."""
 
     def __init__(
-        self, space: str, *, q: Any = kinematics.START_RAD, kilos: float = 0.0, **options: Any
+        self,
+        space: str,
+        *,
+        q: Any = kinematics.START_RAD,
+        kilos: float = 0.0,
+        inertia: float = 0.0,
+        **options: Any,
     ) -> None:
         super().__init__(space=space, limit=1e6, **options)
         self.kilos = kilos
         """How heavy the thing is that the pads hold, whose weight the arm's springs give way to."""
+        self.inertia = inertia
+        """What every joint has to turn, kg m2. One with nothing to turn goes at once as fast as its
+        drive's spring and damper say, and never runs past what it is sent."""
+        self.turning = np.zeros(7)
         self.q = np.array(q, dtype=float)
         self.tool = kinematics.forward(self.q)
         self.commanded = self.tool.copy()
@@ -316,7 +331,12 @@ class SolvedArm(FakeArm):
             if self.kilos and self.closed and self.closure > 0.1:
                 way = way + self.levers(q)[2] * -9.81 * self.kilos / 400
             most = kinematics.SPEED_RAD_S
-            q = np.clip(q + np.clip(way / 0.2, -most, most) / 120, *kinematics.LIMITS_RAD.T)
+            speed = way / 0.2
+            if self.inertia:  # a spring of 400 and a damper of 80, solved as PhysX solves them
+                held = 80 / 120 + 400 / 120**2
+                speed = (self.inertia * self.turning + 400 * way / 120) / (self.inertia + held)
+            self.turning = np.clip(speed, -most, most)
+            q = np.clip(q + self.turning / 120, *kinematics.LIMITS_RAD.T)
         self.q, self.tool = q, kinematics.forward(q)
         if np.any((held := self.wall(self.point)) != self.point):
             tool = g.base_for_point(held, self.tool[3:], g.pad_forward(self.closure))
@@ -726,7 +746,7 @@ def test_joints_that_are_sent_ahead_keep_the_tool_point_where_the_hand_turns_abo
         fly.arm.beside = beside
         fly.ok("move_tool", pitch=0, yaw=40)
         swings[leads] = max(off)
-    assert swings[False] > 0.015 and swings[True] < 0.005
+    assert swings[False] > 0.015 and swings[True] < 0.006
 
 
 def test_only_where_the_arm_is_to_rest_is_a_joint_not_sent_ahead() -> None:
@@ -741,15 +761,41 @@ def test_only_where_the_arm_is_to_rest_is_a_joint_not_sent_ahead() -> None:
     assert over[2] < 0 and min(ends[:-1]) > 0.1
 
 
+@pytest.mark.parametrize("inertia", [0.0, HEAVY])
+@pytest.mark.parametrize("speed", [verbs.SPEED_M_S, verbs.SPEED_MAX_M_S])
+def test_joints_that_are_sent_ahead_keep_to_their_rows_and_do_not_run_past_the_end(
+    speed: float, inertia: float
+) -> None:
+    """What is sent is held for a whole step. Joints sent ahead by all of their lag ran 11 to 25 mm
+    ahead of their rows here, and those with much to turn 9 to 13 mm past the end. On MuJoCo an
+    arm that did so was said to have stopped there."""
+    arm = SolvedArm("joint", inertia=inertia)
+    fly = Pilot(arm)
+    fly.ok("move_tool", x=0.5, y=-0.25, z=0.3)
+    fly.ok("wait", seconds=1)
+    first, went, rows = len(arm.sent), [], []
+
+    async def beside() -> None:
+        went.append(float(arm.point[1]))
+        rows.append(float(arm.told(-1)[1]))
+
+    arm.beside = beside
+    fly.ok("move_tool", y=0.25, speed=speed)
+    assert max(went) < 0.25 + 0.004
+    middle = [i for i, row in enumerate(rows) if -0.05 < row < 0.10]
+    assert len(middle) >= 2 and first + len(rows) == len(arm.sent)
+    assert max(abs(went[i] - rows[i]) for i in middle) < 0.01
+
+
 def test_a_move_of_the_joints_is_as_long_as_its_way_and_a_little_more() -> None:
-    """Drives that trail by 0.2 s cost no time where they are sent ahead by it, and what is left at
-    the end is a step or two."""
+    """Drives that trail cost no time where they are sent ahead for it, and what is left at the end
+    is a few steps."""
     took = {}
     for leads in (False, True):
         fly = Pilot(SolvedArm("joint", leads=leads))
         took[leads] = cost_in(fly.ok("move_tool", y=0.3, z=0.2))
     assert took[True] <= took[False] - 0.3
-    assert took[True] <= math.dist((0.0, START_HIGH), (0.3, 0.2)) / verbs.SPEED_M_S + 0.25
+    assert took[True] <= math.dist((0.0, START_HIGH), (0.3, 0.2)) / verbs.SPEED_M_S + 0.35
 
 
 def test_a_move_away_from_what_blocked_it_is_not_called_blocked() -> None:

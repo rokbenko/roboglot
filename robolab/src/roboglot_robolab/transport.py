@@ -54,10 +54,11 @@ every step of it:
   Beside them may come `"speeds": [n rows of 7]`, how fast each joint turns at that row,
   radians a second. Every joint trails its target on its own (`kinematics.LAG_S`), so the tool
   point swings off its line while the hand turns. With the speeds each is sent ahead of its
-  row by what it trails, as far as its limit, and the arm itself keeps to the line. That line
-  is what `commanded` and `q_sent` go on saying. A last row with a speed aims past its end, so
-  where the arm is to rest the speed is 0, and that is the verb's to say. Speeds that no joint
-  turns at are left out, and so are all of them where the joints are.
+  row by what it would trail it by when the step ends (`kinematics.LEAD_S`), as far as its
+  limit, and the arm itself keeps to the line. That line is what `commanded` and `q_sent` go on
+  saying. A last row with a speed aims past its end, so where the arm is to rest the speed is
+  0, and that is the verb's to say. Speeds that no joint turns at are left out, and so are all
+  of them where the joints are.
   In `abs_ik` the simulator's own solver folds the arm, and a segment is refused whose end is
   out of reach by the chain here, unless `"reckoned": True` came along: a verb that has taken
   its whole line through that solver knows better than another one does.
@@ -1037,7 +1038,7 @@ class RoboLabTransport:
             "gripper": float(reading.gripper) if math.isfinite(reading.gripper) else None,
             "q": _numbers(reading.q),
             "q_sent": None if self._joints is None else _numbers(self._joints),
-            "lead_s": kinematics.LAG_S if self.action_space == "joint" else 0.0,
+            "lead_s": kinematics.LEAD_S if self.action_space == "joint" else 0.0,
             "time_limit_s": limit,
             "seconds_left": max(0.0, limit - self._clock),
             "step_s": self.step_s,
@@ -1403,7 +1404,7 @@ def _ahead(line: np.ndarray, speeds: np.ndarray | None) -> np.ndarray:
     if speeds is None:
         return line
     low, high = kinematics.LIMITS_RAD.T
-    return np.asarray(np.clip(line + kinematics.LAG_S * speeds, low, high))
+    return np.asarray(np.clip(line + kinematics.LEAD_S * speeds, low, high))
 
 
 def _fit(joints: np.ndarray, poses: np.ndarray, seed: np.ndarray, step_s: float) -> bool:

@@ -131,10 +131,10 @@ is what a stop and a blocked arm wait for, and it costs one message on the loopb
 millisecond beside a simulator's step, so at speed the last two bound it, to two steps."""
 RAMP = (1 / 3, 2 / 3)
 """The first steps of a move that starts at rest go at these shares of its speed, and the last ones
-of a move that ends at rest at the same, backwards. A joint that is sent ahead by its lag takes up
-its speed within a thirtieth of a second. Reckoned for one of 0.3 kg m2 at 0.5 m/s, that pulls at 27
-m/s2 without a ramp, at 19 with one step at half the speed and at 12 with these two, which end as
-soon; and at 7 where nothing is sent ahead, with any ramp or none."""
+of a move that ends at rest at the same, backwards. A joint that is sent ahead takes up its speed
+within a thirtieth of a second. Reckoned for one of 0.3 kg m2 at 0.5 m/s, that pulls at 24 m/s2
+without a ramp, at 16 with one step at half the speed and at 11 with these two, which end as soon;
+and at 7 where nothing is sent ahead, with any ramp or none."""
 
 ARRIVED_M = 0.005
 ARRIVED_RAD = math.radians(3.0)
@@ -154,7 +154,7 @@ by it, which saves a quarter of a second from 0.5 m/s."""
 SETTLE_S = 1.5
 """The longest a move waits after its last segment for an arm that is still closing in, or for
 fingers that still close. From the lag of 10 cm at 0.5 m/s an arm in free air is within `ARRIVED_M`
-in 0.6 s, and one that was sent ahead by it in 0.1."""
+in 0.6 s, and one whose joints were sent ahead in 0.2."""
 CREEP_M = 0.0005
 CREEP_RAD = math.radians(0.3)
 STILL_STEPS = 2
@@ -881,8 +881,8 @@ def _led(legs: Sequence[_Leg], q: Any, step: float) -> list[_Leg]:
     trails at that speed. It is 0 where the arm is to rest, since a joint that is sent ahead there
     runs past the end. `q` is where the joints are before the first of them.
 
-    Reckoned over 40 turns on the spot and 40 straight moves, the tool point was off its line by 0.7
-    mm (median) with these, by 2.8 with the way out alone, and by 5.9 with neither."""
+    Reckoned over 40 turns on the spot and 40 straight moves at 0.5 m/s, the tool point was at worst
+    2.3 mm off its line (median) with these, 4.9 with the way out alone, and 8.2 with neither."""
     led = list(legs)
     onward: np.ndarray | None = None
     for i in reversed(range(len(legs))):

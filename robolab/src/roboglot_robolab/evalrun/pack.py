@@ -1043,8 +1043,8 @@ def _how_it_moves(by_joints: bool) -> str:
             ", our own inverse kinematics turns it into joint positions, and RoboLab's stock joint "
             "position control follows those. So that the arm itself keeps to the line, each joint "
             "is commanded ahead of it by what RoboLab's own drives, with their damping, make it "
-            f"trail: by its speed there times {kinematics.LAG_S:g} s, and never past its limits. "
-            "That is reckoned, and nothing that is measured goes into it.",
+            f"trail: by its speed there times {kinematics.LEAD_S:.2g} s, and never past its "
+            "limits. That is reckoned, and nothing that is measured goes into it.",
             "our inverse kinematics",
             " One on which a joint could not keep up is flown slower than was asked.",
         )

@@ -134,6 +134,11 @@ LAG_S = 80.0 / 400.0
 `robolab/robots/droid.py` gives all seven. By that a joint makes up `1 - exp(-STEP_S / LAG_S)` of
 what is left at each step, 28.3 percent. In the recorded episode joints 2 to 7 make up 28.3 to 28.6
 and joint 1 makes up 25.0, each its median."""
+LEAD_S = STEP_S / math.expm1(STEP_S / LAG_S)
+"""How many seconds of its speed a joint is sent ahead of its row, to be on that row when the step
+ends: 0.1685. All of `LAG_S` would be half a step too much, since a target is held for a whole one:
+a hand at 0.8 m/s would run 25 mm ahead of its line. It is reckoned from the lag. In recordings of
+RoboLab that others have published the arm trails its targets by 0.155."""
 
 
 # ── forward ──────────────────────────────────────────────────────────────────────────────────
