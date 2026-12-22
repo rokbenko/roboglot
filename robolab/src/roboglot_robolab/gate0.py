@@ -68,6 +68,12 @@ SEGMENT_STEPS = 15
 LAG_READS_S = 0.15
 """What drives that trail by `kinematics.LAG_S`, 0.2 s, read as here. It is less, since a reading is
 of the end of the step its row was sent for. A lag of 0.15 s reads as 0.11, and 0.25 as 0.19."""
+LAG_GOOD_S = (0.13, 0.19)
+"""Where it may read for the pilot's moves to end well, since the tools send every joint ahead by
+what `kinematics.LAG_S` says. Reckoned for a way of 41 cm at 0.5 m/s, with 0 to 3.5 kg m2 for each
+joint to turn: in here the hand runs at most 7 mm past its point, and ends at most 0.3 s later than
+with drives that trail as they should. Where 0.127 is read it runs up to 14 mm past, and where 0.21
+is read it ends 0.4 to 0.5 s later."""
 CLOSED_REACH_M = 0.1628
 """From `base_link` to the closed fingertips, by Robotiq's drawing of the 2F-85."""
 PADS_AT = ((0.0, (0.625, 0.721)), (1.0, (0.614, 0.676)))
@@ -509,8 +515,16 @@ async def _poses(arm: Arm, report: Report, targets: list[np.ndarray], hold_chain
         "arrival, height", float(off[:, 2].mean()), "mm", "near 0", None, "a mean below 0 sags"
     )
     report.add("arrival, rotation, worst", max(turns), "deg", "under 2", max(turns) < 2)
-    behind, trails = float(np.nanmedian(lags)), "as drives read that trail by kinematics.LAG_S"
-    report.add("lag on the way", behind, "s", f"about {LAG_READS_S:g}", None, trails)
+    behind, (low, high) = float(np.nanmedian(lags)), LAG_GOOD_S
+    report.add(
+        "lag on the way",
+        behind,
+        "s",
+        f"{low:g} to {high:g}",
+        low <= behind <= high,
+        f"drives that trail by kinematics.LAG_S read {LAG_READS_S:g}; with less the hand runs past "
+        "its points, and with more it comes late",
+    )
     for name, values in (("5 mm", after_5), ("2 mm", after_2)):
         worst = math.nan if any(math.isnan(v) for v in values) else max(values)
         report.add(f"within {name} after, worst", worst, "s", "", None)
