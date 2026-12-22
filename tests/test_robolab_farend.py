@@ -53,13 +53,20 @@ def rows(count: int, at: float = 0.4) -> np.ndarray:
 
 
 def picture(spec: Any, shade: int = 7) -> Any:
+    rgb = np.full((spec.height, spec.width, 3), shade, dtype=np.uint8)
+    rgb[-1, -1] += 1  # with that one pixel it is a picture, and without it plain
     return wire.Camera(
         name=spec.name,
-        rgb=np.full((spec.height, spec.width, 3), shade, dtype=np.uint8),
+        rgb=rgb,
         depth=np.full((spec.height, spec.width), 0.75, dtype=np.float32),
         k=np.eye(3),
         pose=np.eye(4),
     )
+
+
+def plain(spec: Any, shade: int = 0) -> Any:
+    """What a renderer that has gone black gives, or a camera that is pressed against something."""
+    return replace(picture(spec), rgb=np.full((spec.height, spec.width, 3), shade, dtype=np.uint8))
 
 
 class Engine(threading.Thread):
@@ -838,6 +845,71 @@ def test_an_episode_its_pilot_ended_blind_is_not_one_to_judge(far: Any, clients:
 
     with pytest.raises(RuntimeError, match="not one to judge"):
         engine.done()
+
+
+@pytest.mark.parametrize("shades", [(0, 0), (9, 200)], ids=["both black", "each its own"])
+def test_pictures_that_are_each_one_single_colour_are_a_failed_look(
+    far: Any, clients: Any, tmp_path: Path, shades: tuple[int, int]
+) -> None:
+    """A renderer that goes black raises nothing, and every episode after that would be judged as
+    if it had been seen."""
+    engine = Engine(far, look=lambda _: [plain(*of) for of in zip(CAMERAS, shades, strict=True)])
+    pilot = clients(far.port)
+    engine.start()
+    running(far)
+
+    for _ in range(server.FAILED_LOOKS):
+        why = refused(pilot.ask("observe", episode=1, cameras=None), "bad_request")
+        assert why.startswith("no picture: ")
+        assert "each of the 2 pictures is one single colour" in why
+
+    with pytest.raises(RuntimeError, match=r"no picture at 3 looks in a row.*one single colour"):
+        engine.done()
+    looks = [r for r in log_of(tmp_path) if r["kind"] == "observe"]
+    assert [r["cameras"] for r in looks] == [[]] * server.FAILED_LOOKS
+    assert all("one single colour" in r["failed"] for r in looks)
+
+
+def test_one_camera_alone_never_fails_a_look(far: Any, clients: Any) -> None:
+    """A hand pressed against a surface may see one colour. That picture is given like any other,
+    and it says nothing of the renderer: after a failed look it is no good one either."""
+    pressed = {"wrist"}
+
+    def look(names: Any) -> list[Any]:
+        wanted = [spec for spec in CAMERAS if names is None or spec.name in names]
+        return [plain(spec) if spec.name in pressed else picture(spec) for spec in wanted]
+
+    engine = Engine(far, look=look)
+    pilot = clients(far.port)
+    engine.start()
+    running(far)
+
+    def sees(names: Any) -> list[str]:
+        seen = pilot.ask("observe", episode=1, cameras=names)
+        return [camera.name for camera in wire.cameras_in(seen)]
+
+    for _ in range(server.FAILED_LOOKS):
+        assert sees(["wrist"]) == ["wrist"]
+    assert sees(None) == ["shoulder", "wrist"], "beside a picture of something"
+
+    pressed.add("shoulder")
+    for _ in range(server.FAILED_LOOKS - 1):
+        refused(pilot.ask("observe", episode=1, cameras=None), "bad_request")
+        assert sees(["wrist"]) == ["wrist"]
+    assert engine.is_alive()
+    refused(pilot.ask("observe", episode=1, cameras=None), "bad_request")
+    with pytest.raises(RuntimeError, match="no picture at 3 looks in a row"):
+        engine.done()
+
+
+@pytest.mark.parametrize("high", [1, 40, 41, 95])
+def test_one_pixel_that_differs_makes_it_a_picture(high: int) -> None:
+    rgb = np.full((high, 5, 3), (1, 2, 3), dtype=np.uint8)
+    assert server._one_colour(rgb)
+    for at in itertools.product((0, -1), (0, -1), range(3)):
+        other = rgb.copy()
+        other[at] += 1
+        assert not server._one_colour(other), at
 
 
 # ── peers that are none ──────────────────────────────────────────────────────────────────────

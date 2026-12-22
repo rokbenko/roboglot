@@ -30,6 +30,14 @@ an order that the seed 20261222 alone decides, and takes them from the front:
 | Check | 24 | `--task-shuffle-seed 20261222 --task-draw 24 --task-draw-skip 40` | one look at the finished system, to decide whether to fly the scored run at all | `8bc847464f9daa4a1ae35a90da04d4cb5ef796e5e18b9373510f21c3349dd116` |
 | Rest | 56 | `--task-shuffle-seed 20261222 --task-draw 56 --task-draw-skip 64` | nothing before the scored run | `958fecfb61c261a912900389bbaced49522141e0153105f3fba49f6c8786633d` |
 
+## Before there was a machine
+
+RoboLab's simulator needs a GPU that was not there at first. Until it was, the practice tasks were
+flown in a program of our own: RoboLab's scenes, things and success checks at the commit above, with
+MuJoCo on the CPU for the physics and the pictures. The rules below hold there as well: the 40
+practice tasks and no other, moved layouts only, and a row in the log for every change that came of
+it. How a pilot did there is not a result on RoboLab, and is given as none.
+
 ## The rules
 
 1. **Practice and the check fly moved layouts only,** with RoboLab's own `--init-pose-noise 0.1`: up

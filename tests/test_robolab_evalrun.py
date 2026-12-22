@@ -1325,6 +1325,8 @@ class SimSession:
         )
         self.opens, *plan = sim.plans.pop(0) if len(sim.plans) > 1 else sim.plans[0]
         self.plan = list(plan)
+        self.opening: dict[str, Any] | None = None
+        """An opening event that is still to come, while its server sits at the robot already."""
         self.running = False
         self.code: int | None = None
         self.starts: list[bool] = []
@@ -1372,6 +1374,10 @@ class SimSession:
         down = self.plan[:1] == ["down"]
         if down:
             self.plan.pop(0)
+        if self.opens is LATE:
+            assert self.sim.engine is not None
+            self.sim.engine.pilot, self.opening = True, LATE
+            return
         self.feed(self.events.init(**(DOWN if down else self.opens or {})))
 
     def finish(self) -> None:
@@ -1390,6 +1396,10 @@ class SimSession:
             return
         if engine.moves:  # its tool has not answered yet, and Claude Code says that it waits
             self.feed(self.events.thinking())
+            return
+        if self.opening is not None:
+            self.feed(self.events.init(**self.opening))
+            self.opening = None
             return
         engine.pilot = not self.opens
         what = self.plan.pop(0) if self.plan else "stop"
@@ -2143,10 +2153,16 @@ DOWN = {"tools": [], "mcp_servers": [{"name": "robot", "status": "failed"}]}
 """The opening event of a session whose robot server did not come up, as a real one said it."""
 
 
+LATE = dict(DOWN)
+"""The same of one that came up later than Claude Code waited for it, and by then sat at the robot:
+on a computer with too much to do that took it more than three minutes (22 December 2026)."""
+
+
+@pytest.mark.parametrize("opens", [DOWN, LATE], ids=["never", "too late"])
 def test_a_server_that_did_not_come_up_is_started_again_with_a_new_session(
-    sims: Callable[..., Sim],
+    sims: Callable[..., Sim], opens: dict[str, Any]
 ) -> None:
-    sim = sims(episodes=1, plans=[[DOWN], [DOWN], [None, "win"]])
+    sim = sims(episodes=1, plans=[[opens], [opens], [None, "win"]])
     assert sim.fly() == DONE
     sim.check()
     flight = sim.flight(0)
