@@ -6,7 +6,8 @@
 #     driver      the driver's graphics libraries where the image has none, and no upgrades
 #     docker      Docker and NVIDIA's container toolkit, and whether a container can draw
 #     robolab     RoboLab's code, its 7 GB of assets and its image
-#     roboglot    uv, this repository at --branch NAME (robolab/sprint), its Python 3.12
+#     roboglot    uv, this repository at --branch NAME (robolab/sprint), its Python 3.12.
+#                 NAME may be a tag.
 #     claude      Claude Code at the pinned version, with its updates off
 #     smoke       RoboLab's own smallest episode, then a list of what is ready
 #   bash setup_box.sh token        the owner of the Claude subscription saves its token, unseen
@@ -298,9 +299,12 @@ get_roboglot() {
   tar -xzf "$BOX/uv.tar.gz" -C "$PROGRAMS" --strip-components 1
   [ -d "$ROBOGLOT" ] || git clone "$ROBOGLOT_URL" "$ROBOGLOT"
   # Where somebody has worked on the machine itself, git refuses here and nothing is lost.
-  git -C "$ROBOGLOT" fetch origin
+  git -C "$ROBOGLOT" fetch --tags origin
   git -C "$ROBOGLOT" checkout "$BRANCH"
-  git -C "$ROBOGLOT" merge --ff-only "origin/$BRANCH"
+  # A branch is brought up to date. A tag stays where it is, and one that somebody moved is
+  # refused by the fetch.
+  [ -n "$(git -C "$ROBOGLOT" tag --list "$BRANCH")" ] \
+    || git -C "$ROBOGLOT" merge --ff-only "origin/$BRANCH"
   (cd "$ROBOGLOT" && "$PROGRAMS/uv" sync --locked)
 }
 
@@ -517,8 +521,10 @@ do_measure() {
 # Docker's client and never the container, which would keep its part of the card. But Docker closes
 # the container's input when its client goes, so the container watches that and ends. By hand, in a
 # terminal, Ctrl-C ends it.
+# What the container writes belongs to root. The runner is another user, and has to shorten a file
+# whose last row a dead engine left half written. So everybody on the machine may write to them.
 do_python() {
-  local word inside='trap "exit 143" INT TERM; '
+  local word inside='umask 0; trap "exit 143" INT TERM; '
   [ $# -gt 0 ] || die "say which file: python /workspace/roboglot/bridge/robolab/run.py --help"
   need_robolab
   for word in "$@"; do
