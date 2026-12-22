@@ -1,8 +1,8 @@
 """`roboglot-robolab status`: where an experiment stands, from its settings and its ledger alone.
 
-It writes nothing, so it may be asked at any time, while a runner flies too. A run may take days
-and be looked at from a phone, so the first line has in short whether all is well, how much is done,
-when the rest will be, and what to do where it is not well."""
+It writes nothing, so it may be asked at any time, while a runner flies too. A run may take days,
+so the first line has in short whether all is well, how much is done, when the rest will be, and
+what to do where it is not well."""
 
 from __future__ import annotations
 
