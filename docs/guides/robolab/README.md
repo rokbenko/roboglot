@@ -234,7 +234,7 @@ that was stopped goes on from there.
 | `roboglot-robolab run` | flies the episodes that are left. Each is one session of Claude Code, with the robot's tools and no others, and all that it said is kept |
 | `roboglot-robolab status` | says what is done, running and left, at any time, and how many episodes succeeded |
 | `roboglot-robolab timing` | works out the two times the leaderboard's form asks for: how long the LLM takes to answer, and how long the arm waits for it |
-| `roboglot-robolab pack` | holds the rows RoboLab wrote against the runner's own ledger, and writes the folder that is submitted, or says why there is none. `form.md` in it answers the leaderboard's form, and marks what only a person can say. With `--rehearsal` it packs one that may not be sent, to look at |
+| `roboglot-robolab pack` | holds the rows RoboLab wrote against the runner's own ledger, and writes the folder that is submitted, or says why there is none. `form.md` in it answers the leaderboard's form, and marks what only a person can say. Practice can be packed too, to look at, and what is written then is marked `PRACTICE, not for the form`. What was flown in the small world needs `--rehearsal` besides |
 | `roboglot-robolab probe` | starts one session that calls nothing, and shows what it opens with |
 
 This rehearses one episode in the mock's small world, which `--engine world` puts in RoboLab's
@@ -292,6 +292,11 @@ uv run --no-sync roboglot-robolab status scored --groups 20261222:40,24,56
   three in a row over all of them, stop the run with exit code 4. A slot is one of the engines that
   `--slots` runs side by side, one by default. `roboglot-robolab --help` says what each exit code
   means.
+- **A usage limit stops it too.** No session begins once nine tenths of one of the account's limits
+  are used, or once the account pays beyond its plan. `--stop-at-utilization` takes another share,
+  and with `--when-limited wait` the run waits for the reset and goes on. An episode that meets a
+  limit in the air waits for the reset either way, up to six hours, while the simulator stands
+  still.
 - **Who pays is said too.** A session signs in with the token in `CLAUDE_CODE_OAUTH_TOKEN`, or with
   the key in `ANTHROPIC_API_KEY` under `--billing api`. `--own-sign-in` takes the sign-in that
   Claude Code has on this computer, for trying things out.

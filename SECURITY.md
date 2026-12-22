@@ -97,7 +97,9 @@ issue.
 
 The sign-in that `roboglot-robolab run` hands to Claude Code, `CLAUDE_CODE_OAUTH_TOKEN` or
 `ANTHROPIC_API_KEY`, is such a key. It has no place on a command line or in an experiment's folder,
-and neither the simulator's process nor the robot's server is given it.
+and neither the simulator's process nor the robot's server is given it. `roboglot-robolab pack`
+takes it out of what it writes, with whatever else has the shape of a credential, and writes nothing
+where one stands in RoboLab's own files.
 
 ### What a pilot built on OpenAI's SDK sends besides the request
 
