@@ -250,8 +250,15 @@ TIPS_ACROSS_CM, HAND_ACROSS_CM, HAND_BEHIND_CM = 11, 15, 2
 tool point on. Measured on MuJoCo Menagerie's meshes of the 2F-85, 109 to 115 and 148 mm. They put
 the pads' midpoint 130.7 mm from the mount, and RoboLab's table 130.1."""
 PALM_CM = 4
-"""How deep a thing fits between the open fingers, from the tool point back to the palm: 41 to 43 mm
-on the same meshes, and 29 to 41 where it is 6 to 8 cm wide and meets the fingers' links."""
+"""How deep a thin thing fits between the fingers, from the tool point back to the palm: 40 mm by
+the shapes in RoboLab's own robot file, and 41 to 43 by Menagerie's meshes."""
+ROOM_CM, THIN_CM = 2.5, 2
+"""How deep anything wider fits before the inner links of the fingers meet it ahead of the pads. In
+another entry's recordings from RoboLab one thing with straight sides, 58 mm apart, left the same
+gap from 15 to 24 mm deep, and one that was wider by 1, 5 and 10 mm at 26, 31 and 39: there the
+links held it and not the pads. By the shapes in RoboLab's robot file alone it would begin at 19 to
+24 mm for sides 30 to 80 mm apart, and at 33 for 20. What is round and lies across the pads fits
+with its axis at the tool point."""
 
 # ── looking ──────────────────────────────────────────────────────────────────────────────────
 
@@ -1967,8 +1974,9 @@ MOVE_TOOL = (
     "Move the tool point in a straight line and wait until it arrives. It is midway between the "
     f"finger pads; the fingertips reach {TIPS_PAST} past it, and the pads are 2 cm wide. "
     f"Open, the hand is {TIPS_ACROSS_CM} cm wide at the tips and {HAND_ACROSS_CM} cm from "
-    f"{HAND_BEHIND_CM} cm behind the point on. {PALM_CM} cm behind it is the palm: nothing "
-    "fits between the fingers deeper than that.\n"
+    f"{HAND_BEHIND_CM} cm behind the point on. Behind the point {ROOM_CM:g} cm of a thing fit "
+    f"between the fingers, up to their inner links, and {PALM_CM} cm, up to the palm, where it is "
+    f"thinner than {THIN_CM} cm.\n"
     "x, y, z: metres, x forward from the robot's base, y to its left, z up.\n"
     "pitch, yaw, roll: degrees, which way the fingers point. pitch 90 is straight down, 0 is "
     "level, 45 halfway, over 90 leans back from the way yaw faces. Level, the wrist meets a table "

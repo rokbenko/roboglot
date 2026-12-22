@@ -290,7 +290,8 @@ uv run --no-sync roboglot-robolab status scored --groups 20261222:40,24,56
   as fewer tasks than 120, and says why. `--practice` lets it through, and practice it then stays.
 - **The pilot reads the path of its session's folder,** because Claude Code names the file beside
   each picture. Those folders are made inside the experiment's, whose name is then in the path.
-  `--air` makes them in another place: give it one whose name tells the LLM nothing.
+  `--air` makes them in another place: give it one whose name tells the LLM nothing. A later `run`
+  takes it from the folder.
 - **Every start says how many sessions it may begin,** with `--max-sessions`, so nobody starts a
   thousand by mistake. Ctrl-C finishes what is in the air and begins nothing more. On Linux a run
   flies on where its terminal goes away, as when the connection to the machine is lost.

@@ -20,7 +20,7 @@ The pictures are taken from other sides, so do not judge a place or a direction 
 - Choose where to hold it: square across a side under 75 mm. Where the thing is wider, take a narrower part, its rim or its handle. Hold what is tall or heavy near its heavy part.
 - Turn the hand while it is still in clear space, then go straight in, the way the fingers point, each finger about a centimetre beside the thing.
 - Have its middle within 8 mm of the middle between the pads, and within 2 cm of it along them. Work that out from both its edges, by `locate` and not by eye.
-- Go deep, since a grip near the top slips off: from above, the tool point 2 to 3 cm below its top, but no lower than 2.5 cm above what it stands on, where the tips would press on that.
+- Grip with the whole pad: from above, the tool point 2 cm below its top, but no lower than 2.5 cm above what it stands on, where the tips would press on that. Nearer to its top it slips off. Deeper than 2.5 cm the links behind the pads meet it first, unless it is thinner than 2 cm: it is wedged and not held, and the gap reads some millimetres more than it is wide.
 - Lift 2 cm and look. A gap that is still there after the lift says that something is between the pads. Only a picture says that it is the right thing and that it came along.
 - What you hold is seldom where the hand is. See where it sits against the tool point, bring that over the goal and not the hand, and carry it so that its lowest part clears everything on the way.
 - Lower it until it is just above where it should rest, open, and back straight out before you turn or move on.
@@ -29,7 +29,7 @@ The pictures are taken from other sides, so do not judge a place or a direction 
 
 # When something does not work
 
-Look, and work out why, before you do anything else. A move that ended short was stopped by something: at a fingertip, a side of the hand or the palm, or at what it holds. A hand that closed on nothing was above the thing or beside it. What slid out on the way up was held too near its top, off its middle, where it is too wide, or far from its heavy part. Fingers that stay open press on something.
+Look, and work out why, before you do anything else. A move that ended short was stopped by something: at a fingertip, a side of the hand or the palm, or at what it holds. A hand that closed on nothing was above the thing or beside it. What slid out on the way up was held too near its top or too deep, off its middle, where it is too wide, or far from its heavy part. Fingers that stay open press on something.
 
 Then change one thing for that reason: the height, the side, the angle or the way there. Change it by centimetres, since the same call gives the same result and one a few millimetres beside it mostly does too. A move that is refused has cost nothing, and its answer says what goes instead.
 
