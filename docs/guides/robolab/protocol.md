@@ -86,6 +86,7 @@ it. How a pilot did there is not a result on RoboLab, and is given as none.
 | 22 December 2026 | Read in the same episodes: with the pads up to 5 degrees off a thing's side 88% of 467 grips held for a second, with 10 to 20 degrees 71% of 14, with 20 to 30 degrees 47% of 19 and with more 1 of 8 | The prompt asks for both pads to lie flat on the side, and for the hand to lean as the thing leans | `95bf5fcd` |
 | 22 December 2026 | Reckoned, in a second look at the cards: a hand nearer to level than 30 degrees goes along the line from the base in 1 of 14 poses at 0.1 to 0.2 m, and in 12 of 14 over 0.3 m. The card had advised against it at every height, and so against the straight way into a thing that opens towards the robot | The card says it of places under 0.3 m alone | `95bf5fcd` |
 | 22 December 2026 | In our own program, in one flight: half a kilogram was kept as 0.8 after a fast move, since the arm had swung a little past its place when it was weighed | A weight that is known is changed by two quiet readings in a row and not by one | `95bf5fcd` |
+| 22 December 2026 | In our own program, in 1 of 445 moves that ended with something in the hand: 0.9 kg still swung a few millimetres beside its place, came no nearer for two steps, and the move ended as not reached, with nothing in its way | An arm counts as stopped only once it stands still, and not once it comes no nearer | `ebb222bf` |
 
 No practice flight has been flown on RoboLab's simulator yet.
 
