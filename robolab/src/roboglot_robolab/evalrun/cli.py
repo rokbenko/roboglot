@@ -503,7 +503,7 @@ def _shown(
 def _status(args: argparse.Namespace) -> int:
     from .status import survey, table
 
-    said = survey(Experiment.load(args.experiment.resolve()))
+    said = survey(Experiment.load(args.experiment.resolve()), args.groups)
     for line in [json.dumps(said, indent=2)] if args.json else table(said):
         _say(line)
     return DONE
@@ -597,6 +597,12 @@ def _share(text: str) -> float:
     return value
 
 
+GROUPS = (
+    "tell success apart for groups of the tasks too: the first N that a draw by SEED gives "
+    "(--task-shuffle-seed), the next N, and so on"
+)
+
+
 def parser() -> argparse.ArgumentParser:
     asked = argparse.ArgumentParser(
         prog="roboglot-robolab",
@@ -627,6 +633,8 @@ def parser() -> argparse.ArgumentParser:
         reads.set_defaults(do=do)
         reads.add_argument("experiment", type=Path)
         reads.add_argument("--json", action="store_true")
+        if do is _status:
+            reads.add_argument("--groups", metavar="SEED:N,N,...", help=GROUPS)
 
     pack = commands.add_parser("pack", help="write the submission, or say why there is none")
     pack.set_defaults(do=_pack)

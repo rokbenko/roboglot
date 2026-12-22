@@ -145,6 +145,24 @@ def test_a_draw_is_the_seeds_alone_and_two_draws_share_no_task() -> None:
         experiments.draw(tasks, 7, 90, skip=40)
 
 
+def test_groups_are_cut_from_the_order_that_draws(capsys: pytest.CaptureFixture[str]) -> None:
+    """So the group that was practised on is the very draw that practice flew."""
+    tasks = [f"Task{n}" for n in range(120)]
+    groups = experiments.groups_of(tasks[::-1], "7:40,24,56")
+    assert list(groups) == ["1 to 40", "41 to 64", "65 to 120"]
+    assert groups["1 to 40"] == experiments.draw(tasks, 7, 40)
+    assert groups["41 to 64"] == experiments.draw(tasks, 7, 24, skip=40)
+    assert groups["65 to 120"] == experiments.draw(tasks, 7, 56, skip=64)
+    for wrong, why in (
+        ("40,24,56", "SEED:N,N"),
+        ("7:40,", "SEED:N,N"),
+        ("7:40,24", "have 64 tasks, and this experiment has 120"),
+        ("7:120,0", "each of its tasks"),
+    ):
+        with pytest.raises(Refusal, match=why):
+            experiments.groups_of(tasks, wrong)
+
+
 def test_the_hash_of_what_flies_leaves_out_what_does_not(tmp_path: Path) -> None:
     """Between two starts of one experiment the runner may be mended, and nothing that a pilot, its
     session or the simulator runs."""
@@ -900,6 +918,34 @@ def test_status_says_what_is_done_and_what_it_took(sims: Callable[..., Sim]) -> 
     assert "1 of 2 sessions summed up by Claude Code on its way: A run 1 (1x)" in text
     assert "--max-sessions 2 have been started" in text
     assert "1 task has not begun" in text
+
+
+def test_status_tells_the_success_of_a_draw_and_of_each_group(
+    sims: Callable[..., Sim], capsys: pytest.CaptureFixture[str]
+) -> None:
+    named = [f"Task{n}" for n in range(9)]
+    drawn = experiments.draw(named, 7, 4, skip=2)
+    sim = sims(
+        tasks=drawn,
+        episodes=1,
+        draw={"seed": 7, "skip": 2, "of": 9},
+        plans=[[None, "win"], [None, "act"], [None, "win"]],
+    )
+    assert sim.fly(max_sessions=3) == STOPPED
+    groups = statuses.survey(sim.experiment, "7:2,1,1")["groups"]
+    assert [(g["done"], g["successes"], g["rate"]) for g in groups.values()] == [
+        (2, 1, 0.5),
+        (1, 1, 1.0),
+        (0, 0, None),
+    ]
+    assert cli.main(["status", str(sim.experiment.root), "--groups", "7:2,1,1"]) == DONE
+    said = capsys.readouterr().out
+    assert "tasks        4 of the 9 named, drawn by the seed 7 after its first 2\n" in said
+    assert "successes    2 of 3, 66.7% (Wilson" in said
+    assert "group        tasks 1 to 2: 1 of 2, 50.0% (Wilson 95%: 9.5% to 90.5%)\n" in said
+    assert "group        tasks 4 to 4: none is done\n" in said
+    assert cli.main(["status", str(sim.experiment.root), "--groups", "7:3"]) == REFUSED
+    assert "have 3 tasks, and this experiment has 4" in capsys.readouterr().err
 
 
 def test_a_window_that_began_anew_does_not_take_away_what_was_used() -> None:

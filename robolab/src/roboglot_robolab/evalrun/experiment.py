@@ -268,6 +268,28 @@ def draw(tasks: Iterable[str], seed: int, count: int | None, skip: int = 0) -> l
     return chosen
 
 
+def groups_of(tasks: Sequence[str], said: str) -> dict[str, list[str]]:
+    """The groups that `SEED:N,N,...` cuts the tasks into, in the order that the seed decides
+    (`draw`): the first N of them, the next N, and so on. Every task is in one of them.
+
+    So practice and the scored run are told apart by the same words that drew the practice."""
+    found = re.fullmatch(r"(-?\d+):(\d+(?:,\d+)*)", said.strip())
+    if found is None:
+        raise Refusal(f"groups are given as SEED:N,N,..., such as 7:40,24,56, and not as {said!r}")
+    sizes = [int(size) for size in found[2].split(",")]
+    if 0 in sizes or sum(sizes) != len(tasks):
+        raise Refusal(
+            f"the groups of {said} have {sum(sizes)} tasks, and this experiment has {len(tasks)}: "
+            "each of its tasks has to be in one of them"
+        )
+    left = draw(tasks, int(found[1]), None)
+    groups, before = {}, 0
+    for size in sizes:
+        groups[f"{before + 1} to {before + size}"] = left[before : before + size]
+        before += size
+    return groups
+
+
 # ── what was flown with ───────────────────────────────────────────────────────────────────────
 
 
@@ -403,6 +425,7 @@ __all__ = [
     "commit_of",
     "differences",
     "draw",
+    "groups_of",
     "installed",
     "same_commit",
     "tasks_from",

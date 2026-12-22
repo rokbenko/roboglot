@@ -8,7 +8,7 @@ from collections import Counter
 from collections.abc import Iterable
 from typing import Any
 
-from .experiment import Experiment
+from .experiment import Experiment, groups_of
 from .figures import in_words, many, mean, percentile, wilson
 from .ledger import CLOSED, ENDED, FLYING, HOW, Flight, fold, read, stamp
 from .pack import not_for_the_form
@@ -18,8 +18,9 @@ SAME_WINDOW_S = 3600.0
 of the shortest limit there is resets five hours after the last."""
 
 
-def survey(experiment: Experiment) -> dict[str, Any]:
-    """Everything `status` tells, as numbers."""
+def survey(experiment: Experiment, groups: str | None = None) -> dict[str, Any]:
+    """Everything `status` tells, as numbers. `groups` are told apart besides, and are given as
+    `experiment.groups_of` takes them."""
     events = read(experiment.ledger)
     flights = fold(events)
     tasks: list[dict[str, Any]] = []
@@ -36,7 +37,6 @@ def survey(experiment: Experiment) -> dict[str, Any]:
             }
         )
     closed = [f for f in flights.values() if f.state == CLOSED]
-    successes = sum(bool(f.success) for f in closed)
     flown = [f for f in flights.values() if f.state in (ENDED, CLOSED)]
     minutes = [(f.ended - f.began) / 60 for f in flown if f.how != "runner_died"]
     told = [f.told for f in flown if f.told.get("whole")]
@@ -63,12 +63,14 @@ def survey(experiment: Experiment) -> dict[str, Any]:
         },
         "episodes": {
             "asked": len(experiment.keys),
-            "done": len(closed),
             "in_the_air": sum(t["in_the_air"] for t in tasks),
             "left": left,
-            "successes": successes,
-            "rate": successes / len(closed) if closed else None,
-            "wilson_95": wilson(successes, len(closed)),
+            **{k: v for k, v in _score(tasks).items() if k != "tasks"},
+        },
+        "draw": experiment.frozen["draw"],
+        "groups": {
+            name: _score([one for one in tasks if one["task"] in members])
+            for name, members in (groups_of(experiment.tasks, groups) if groups else {}).items()
         },
         "tasks": tasks,
         "minutes": {
@@ -89,6 +91,28 @@ def survey(experiment: Experiment) -> dict[str, Any]:
         "grounded": sum(len(f.grounded) for f in flights.values()),
         "hours_left": _hours_left(events, left),
     }
+
+
+def _score(tasks: list[dict[str, Any]]) -> dict[str, Any]:
+    """How often these tasks' episodes succeeded, of those that are done."""
+    done, successes = sum(t["done"] for t in tasks), sum(t["successes"] for t in tasks)
+    return {
+        "tasks": len(tasks),
+        "done": done,
+        "successes": successes,
+        "rate": successes / done if done else None,
+        "wilson_95": wilson(successes, done),
+    }
+
+
+def _score_in_words(score: dict[str, Any]) -> str:
+    if not score["done"]:
+        return "none is done"
+    low, high = score["wilson_95"]
+    return (
+        f"{score['successes']} of {score['done']}, {score['rate']:.1%} (Wilson 95%: {low:.1%} to "
+        f"{high:.1%})"
+    )
 
 
 def _tokens(told: list[dict[str, Any]]) -> dict[str, Any]:
@@ -193,16 +217,20 @@ def table(said: dict[str, Any]) -> list[str]:
         lines.append(f"runner       none: the last, of {runner['since']}, died")
     else:
         lines.append(f"runner       none: {runner['stopped_because'] or 'the last one finished'}")
+    draw = said["draw"]
+    if draw:
+        lines.append(
+            f"tasks        {len(said['tasks'])} of the {draw['of']} named, drawn by the seed "
+            f"{draw['seed']}" + (f" after its first {draw['skip']}" if draw["skip"] else "")
+        )
     lines += [
         f"episodes     {episodes['done']} of {episodes['asked']} done, "
         f"{episodes['in_the_air']} in the air, {episodes['left']} left",
     ]
     if episodes["done"]:
-        low, high = episodes["wilson_95"]
-        lines.append(
-            f"successes    {episodes['successes']} of {episodes['done']}, "
-            f"{episodes['rate']:.1%} (Wilson 95%: {low:.1%} to {high:.1%})"
-        )
+        lines.append(f"successes    {_score_in_words(episodes)}")
+    for name, score in said["groups"].items():
+        lines.append(f"group        tasks {name}: {_score_in_words(score)}")
     if minutes["p50"] is not None:
         lines.append(
             f"minutes      {minutes['mean']:.1f} an episode (P50 {minutes['p50']:.1f}, "
