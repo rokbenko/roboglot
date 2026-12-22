@@ -630,7 +630,10 @@ class _No(_Cut):
         return self.why.partition(": ")[0].removesuffix(", and no way round it was found")
 
 
-UNREADABLE = "the simulator's reading of the arm is not a number, so no move can be worked out"
+UNREADABLE = (
+    "the simulator's reading of the arm is not a number, so no move can be worked out: a short "
+    "wait reads it again"
+)
 
 
 async def _read(ctx: VerbContext) -> Arm:
@@ -640,8 +643,8 @@ async def _read(ctx: VerbContext) -> Arm:
     return arm
 
 
-async def _played(ctx: VerbContext, intent: Intent) -> Arm:
-    """Send one segment and read the arm after it."""
+async def _sent(ctx: VerbContext, intent: Intent) -> RobotState:
+    """Send one segment, and what the simulator said once it had played."""
     if (why := ctx.interrupted()) is not None:
         ended = {"ended_by": STOP_ENDED} if why == STOPPED else {}
         raise _Cut(f"{why}, so nothing more was sent", interrupted=why, **ended)
@@ -653,7 +656,12 @@ async def _played(ctx: VerbContext, intent: Intent) -> Arm:
         raise _Cut(ENDED if state.t > began else over)
     if not ack.accepted:
         raise _Cut(ack.reason or "the move was refused, and no reason came with it")
-    arm = Arm.of(state)
+    return state
+
+
+async def _played(ctx: VerbContext, intent: Intent) -> Arm:
+    """Send one segment and read the arm after it."""
+    arm = Arm.of(await _sent(ctx, intent))
     if arm is None:
         raise _Cut(UNREADABLE)
     return arm
@@ -1586,20 +1594,25 @@ async def gripper(ctx: VerbContext, p: GripperParams) -> VerbResult:
 
 
 async def wait(ctx: VerbContext, p: WaitParams) -> VerbResult:
+    """The gripper is told what it was told last, which holds the arm where it was sent last. That
+    needs no reading, so it goes where every other tool is refused for want of one, and brings the
+    next: a reading is of the last step that was played."""
     transport: Any = ctx.transport
     async with transport.move_lock:
+        began = state = await transport.get_state()
+        told = {"open": not state.extras["closed"]}
+        steps = math.ceil(p.seconds / _step_s(ctx) - 1e-6)
         try:
-            before = arm = await _read(ctx)
-            steps = math.ceil(p.seconds / _step_s(ctx) - 1e-6)
             for done in range(0, steps, SEGMENT_STEPS):
-                some = min(SEGMENT_STEPS, steps - done)
-                arm = await _played(ctx, _held(arm, arm.sent_at, arm.sent_turn, some))
+                some = {**told, "steps": min(SEGMENT_STEPS, steps - done)}
+                state = await _sent(ctx, Intent(kind="gripper", params=some))
         except _Cut as cut:
             return await _stopped(ctx, cut, f"Stopped: {cut.why}.")
-        said = "; ".join(
-            filter(None, [f"Held, took {arm.t - before.t:.1f} s", _slipped(before, arm)])
-        )
-        return VerbResult.success(f"{said}. {_line(ctx, await transport.get_state())}")
+        before, after = Arm.of(began), Arm.of(state)
+        said = f"Held, took {state.t - began.t:.1f} s"
+        if before is not None and after is not None and (slip := _slipped(before, after)):
+            said += f"; {slip}"
+        return VerbResult.success(f"{said}. {_line(ctx, state)}")
 
 
 # ── looking ──────────────────────────────────────────────────────────────────────────────────

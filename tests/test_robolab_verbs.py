@@ -1478,6 +1478,30 @@ def test_an_arm_that_cannot_be_read_is_not_moved() -> None:
     assert not fly.arm.sent
 
 
+@pytest.mark.parametrize("closed", [False, True])
+def test_a_wait_goes_without_a_reading_and_brings_the_next(closed: bool) -> None:
+    """A reading is of the last step that was played, so for one that was no number to be read
+    again some time has to pass, and nothing else would let it."""
+    arm = FakeArm(thing_mm=30)
+    fly = Pilot(arm)
+    if closed:
+        fly.ok("gripper", action="close")
+    stood, arm.readable = arm.point, False
+    said = fly.no("move_tool", z=0.2)
+    assert "so no move can be worked out: a short wait reads it again. The arm's reading" in said
+    said = fly.ok("wait", seconds=0.2)
+    assert said.startswith("Held, took 0.2 s. The arm's reading is not a number now; "), said
+
+    async def beside() -> None:
+        arm.readable = True
+
+    arm.beside = beside
+    said = fly.ok("wait", seconds=1)
+    assert said.startswith("Held, took 1.0 s. Tool point (0.450, 0.000, "), said
+    assert arm.closed is closed and arm.point == pytest.approx(stood, abs=1e-6), "it held"
+    assert "Reached" in fly.ok("move_tool", z=0.2)
+
+
 def test_calls_asked_for_together_happen_one_after_the_other() -> None:
     """A move and the look after it can come in one reply, whatever the client does with them."""
     fly = Pilot()
