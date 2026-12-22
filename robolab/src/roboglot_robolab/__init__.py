@@ -256,6 +256,9 @@ class RoboLabAdapter:
     async def send_intent(self, intent: Intent) -> Ack:
         return await self.transport.send_intent(intent)
 
+    def let_off(self) -> None:
+        self.transport.let_off()
+
     async def stop(self) -> None:
         await self.transport.stop()
 

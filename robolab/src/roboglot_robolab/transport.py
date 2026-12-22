@@ -15,7 +15,8 @@ again once and bound to the same episode, or fails.
 by then. `connect()` only watches until N runs and takes the pilot's seat then and not before, since
 until then the seat is another session's. It fails at once where N is over.
 
-**What a verb may use** on `ctx.transport`, all of it read-only but `send_intent`:
+**What a verb may use** on `ctx.transport`, all of it read-only but `send_intent`, `let_off` and
+`set_window`:
 
 - `get_state()`: a `RobotState` with `t` the simulated seconds of the episode and these `extras`:
 
@@ -60,6 +61,12 @@ still, and a verb that is interrupted sends no more.
 
 A verb plans its own path, speed and arrival out of these: nothing here retries, corrects or adds
 a step nobody asked for.
+
+**A move that ends early is let off.** An arm on its way trails the pose sent last by about 0.2 s,
+and whatever plays next, a hold too, would take it on to there: 5 to 12 cm. After `let_off()` the
+arm counts as sent where it stands, `commanded` and `q_sent` say so, and the next segment starts
+there. Nothing is sent for it and no time passes. A verb calls it where it ends its move before
+the end, and the transport does where the verb itself is ended inside `send_intent`.
 
 **The books stay right whoever stops waiting.** The simulator plays what it was sent to its end,
 also for a verb the executor ends in the middle of a segment, and a connection can drop before the
@@ -594,6 +601,8 @@ class _Segment:
     rows: np.ndarray = field(default_factory=lambda: np.empty((0, TARGET_WIDTH)))
     began: int = 0
     """The arm's step count before it."""
+    let_off: bool = False
+    """Whether the arm is let off once this has played."""
 
 
 class RoboLabTransport:
@@ -957,6 +966,23 @@ class RoboLabTransport:
                 self._joints = sent.rows[played - 1, :7].copy()
         self._trace = trace
         self._read_off(state)
+        if sent.let_off:
+            self._stand(state)
+
+    def let_off(self) -> None:
+        """Count the arm as sent where it stands, or where it will once what is in the air has
+        played: for a move that ends before its end, and that a hold or the next move would else
+        go on with. Sends nothing, and no time passes."""
+        if self._sent is not None:
+            self._sent.let_off = True
+        elif self._reading is not None:
+            self._stand(self._reading)
+
+    def _stand(self, state: State) -> None:
+        self._commanded = None
+        if self._joints is not None:
+            self._joints = self._q
+        self._read_off(state)
 
     async def _settle(self) -> int:
         """Read the arm after an answer that never came or a connection opened again, and enter
@@ -1017,7 +1043,11 @@ class RoboLabTransport:
             wanted = _segment_in(intent)
         except _No as e:
             return Ack(accepted=False, reason=str(e))
-        return await self._play(wanted)
+        try:
+            return await self._play(wanted)
+        except BaseException:  # the verb is ended, by a cancel or for want of an answer
+            self.let_off()
+            raise
 
     async def _play(self, wanted: _Segment) -> Ack:
         """Send a segment once it is its turn, and wait until it has played. A verb that is ended
