@@ -89,6 +89,42 @@ def test_drives_that_trail_their_rows_read_as_less(trails: float, reads: float) 
     assert gate0.lag(path, seen, STEP) == pytest.approx(reads, abs=0.01)
 
 
+@pytest.mark.parametrize(
+    "trails, good",
+    [(0.15, False), (0.18, True), (kinematics.LAG_S, True), (0.22, True), (0.28, False)],
+)
+async def test_a_lag_that_the_tools_lead_does_not_fit_is_one_to_look_at(
+    trails: float, good: bool
+) -> None:
+    """The tools send the joints ahead by a number that was read. With drives that trail by less
+    the hand runs past its points, and by more it comes late, and nothing else here shows it: held
+    for a second, every one of these arms stands where it was sent."""
+    down = np.array([0.45, 0.0, 0.35, *geo.DOWN])
+    hand = SimpleNamespace(told=down, at=down)
+
+    async def commanded() -> np.ndarray:
+        return hand.told
+
+    async def go(target: np.ndarray, *, steps: int, **_: Any) -> np.ndarray:
+        rows = np.zeros((steps, 17))
+        for row, pose in zip(rows, geo.segment(hand.told, target, steps), strict=True):
+            hand.at = hand.at + (1 - math.exp(-STEP / trails)) * (pose - hand.at)
+            row[2:9] = hand.at
+        hand.told = target
+        return rows
+
+    async def nothing_more() -> None:
+        pass
+
+    report = gate0.Report()
+    arm: Any = SimpleNamespace(commanded=commanded, go=go, steps_for=lambda *_: 12, step_s=STEP)
+    targets = [down + np.array([0, y, 0, 0, 0, 0, 0]) for y in (0.3, 0.0, -0.3)]
+    await gate0._poses(arm, report, targets, nothing_more)
+    checks = {check.name: check for check in report.checks}
+    assert checks["lag on the way"].ok is good, checks["lag on the way"]
+    assert checks["arrival after a second, worst"].ok
+
+
 def test_settled_is_from_the_last_reading_that_was_not() -> None:
     errors = np.array([9, 6, 3, 6, 4, 2, 1]) / 1000
     assert gate0.settled_after(errors, 0.005, STEP) == pytest.approx(4 * STEP)
