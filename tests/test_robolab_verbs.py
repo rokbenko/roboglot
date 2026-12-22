@@ -15,7 +15,7 @@ import math
 import random
 import re
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, ClassVar
 
 import numpy as np
@@ -255,8 +255,12 @@ class SolvedArm(FakeArm):
     its 8 physics steps: in `joint` towards the joints it is sent, and in `abs_ik` as Isaac Lab's
     damped least squares take it to a pose, which know of no limit."""
 
-    def __init__(self, space: str, *, q: Any = kinematics.START_RAD, **options: Any) -> None:
+    def __init__(
+        self, space: str, *, q: Any = kinematics.START_RAD, kilos: float = 0.0, **options: Any
+    ) -> None:
         super().__init__(space=space, limit=1e6, **options)
+        self.kilos = kilos
+        """How heavy the thing is that the pads hold, whose weight the arm's springs give way to."""
         self.q = np.array(q, dtype=float)
         self.tool = kinematics.forward(self.q)
         self.commanded = self.tool.copy()
@@ -274,6 +278,8 @@ class SolvedArm(FakeArm):
                 angle = 2 * math.atan2(half, abs(float(turn[0]))) * math.copysign(1, turn[0])
                 error = np.append(target[:3] - here[:3], turn[1:] / max(half, 1e-12) * angle)
                 way = columns.T @ np.linalg.solve(columns @ columns.T + 1e-4 * np.eye(6), error)
+            if self.kilos and self.closed and self.closure > 0.1:
+                way = way + self.levers(q)[2] * -9.81 * self.kilos / 400
             most = kinematics.SPEED_RAD_S
             q = np.clip(q + np.clip(way / 0.2, -most, most) / 120, *kinematics.LIMITS_RAD.T)
         self.q, self.tool = q, kinematics.forward(q)
@@ -284,6 +290,12 @@ class SolvedArm(FakeArm):
 
     def _read_joints(self) -> None:
         pass
+
+    def levers(self, q: np.ndarray) -> np.ndarray:
+        """How the tool point moves with each joint, `(3, 7)`."""
+        columns = kinematics.jacobian(q)
+        reach = g.pad_forward(self.closure) * g.matrix(kinematics.forward(q)[3:])[:, 0]
+        return columns[:3] + np.array([np.cross(turn, reach) for turn in columns[3:].T]).T
 
 
 class Pilot:
@@ -449,6 +461,63 @@ def test_a_hand_that_was_pushed_askew_goes_back_to_the_turn_it_was_told() -> Non
 
     assert after(8) == pytest.approx(90, abs=0.1)
     assert after(50) == pytest.approx(140, abs=0.1)
+
+
+@pytest.mark.parametrize("space", ["abs_ik", "joint"])
+def test_an_arm_that_hangs_by_the_weight_it_holds_has_arrived(space: str) -> None:
+    """Its drives are springs. A path with something heavy goes on to its end, the answer says how
+    the arm stands, and moves that leave the height out do not go down, each from the last."""
+    fly = Pilot(SolvedArm(space, kilos=0.7, thing_mm=36))
+    said = fly.ok(
+        "move_tool_path",
+        waypoints=[{"x": 0.5, "z": 0.03, "grip": "close"}, {"z": 0.2}, {"x": 0.55, "y": 0.2}],
+    )
+    assert "closed on 36 mm at 1; at 3 with its load it stands " in said
+    assert re.search(r"stands \d mm back, \d mm right and \d mm down from there\. Tool", said), said
+    hangs = fly.arm.point[2]
+    assert 0.187 < hangs < 0.195
+    for x, y in ((0.5, 0.0), (0.6, 0.15), (0.5, -0.25), (0.55, 0.0)):
+        assert "; with its load it stands " in fly.ok("move_tool", x=x, y=y)
+        assert fly.arm.point[2] == pytest.approx(hangs, abs=0.004), "and no lower with each"
+    said = fly.ok("move_tool_path", waypoints=[{"z": 0.1, "grip": "open"}, {"z": 0.3}])
+    assert "at 1 with its load" in said and "; opened to 85 mm at 1." in said
+    assert fly.arm.point[2] == pytest.approx(0.3, abs=verbs.ARRIVED_M)
+
+
+def test_only_a_weight_is_taken_for_one() -> None:
+    """A table holds the hand up, and a wall holds it back: neither is the way a weight bends the
+    arm, and an empty hand holds none."""
+    arm = SolvedArm("joint", kilos=0.7, thing_mm=36)
+    fly = Pilot(arm)
+    fly.ok("move_tool", x=0.5, z=0.15)
+    fly.ok("gripper", action="close")
+    fly.ok("move_tool", z=0.15)
+    state = fly.run(arm.get_state())
+    reads = verbs.Arm.of(state)
+    assert reads is not None
+    levers = arm.levers(np.array(arm.q))
+    down = -(levers @ levers[2]) / np.linalg.norm(levers @ levers[2])
+    assert down[2] < -0.7, "mostly down"
+
+    def there(off: np.ndarray, **changed: Any) -> bool:
+        return replace(reads, **changed).there(reads.at - off, reads.turn)
+
+    assert there(0.012 * down) and there(0.018 * down)
+    assert not there(0.012 * down, closed=False, closure=0.0), "an empty hand"
+    assert not there(0.012 * down, closure=1.0), "closed on nothing"
+    assert not there(0.025 * down), "more than a weight does"
+    assert not there(np.array([0.0, 0.0, 0.008])), "held up from below"
+    assert not there(np.array([-0.012, 0.0, -0.002])), "held back from in front"
+    assert not there(np.array([0.0, 0.008, 0.0])), "held from the side"
+    assert there(np.array([-0.003, 0.0, 0.003])), "near enough whatever keeps it"
+
+
+def test_a_held_thing_that_is_pressed_onto_the_table_is_not_taken_for_a_weight() -> None:
+    fly = Pilot(SolvedArm("joint", kilos=0.7, thing_mm=36, wall=floor(0.05)))
+    fly.ok("move_tool", x=0.5, z=0.1)
+    fly.ok("gripper", action="close")
+    said = fly.no("move_tool", z=0.035)
+    assert re.search(r"NOT reached, .* mm up from there, and holds there\.", said), said
 
 
 def test_an_arm_that_runs_as_fast_as_it_can_is_not_called_blocked() -> None:
