@@ -133,7 +133,7 @@ def picture(spec: wire.CameraSpec) -> wire.Camera:
 class Arm:
     """An arm that is where it was sent, or `short` of it by so much."""
 
-    def __init__(self, space: str = "abs_ik") -> None:
+    def __init__(self, space: str = "joint") -> None:
         self.space = space
         self.tool, self.q, self.gripper = HOME.copy(), START_Q.copy(), 0.0
         self.short = np.zeros(7)
@@ -174,7 +174,7 @@ class Far:
     """A far end that answers the truth about its arm, but for what `script` has it answer to the
     next questions of a kind."""
 
-    def __init__(self, *, space: str = "abs_ik", running: bool = True) -> None:
+    def __init__(self, *, space: str = "joint", running: bool = True) -> None:
         self.welcome: dict[str, Any] = {
             "wire": wire.WIRE,
             "engine": "scripted",
@@ -448,7 +448,7 @@ async def test_connecting_is_a_hello_and_one_reading_and_moves_nothing() -> None
             "episode": 1,
             "over": False,
             "instruction": INSTRUCTION,
-            "action_space": "abs_ik",
+            "action_space": "joint",
         }
         assert far.kinds() == ["hello", "observe"], "a reading is kept and not asked for again"
 
@@ -736,7 +736,7 @@ async def test_the_clock_goes_on_by_the_steps_where_the_time_is_no_number() -> N
 
 
 async def test_a_pose_is_one_straight_segment_in_equal_strides() -> None:
-    async with flown() as (far, arm):
+    async with flown(Far(space="abs_ik")) as (far, arm):
         assert arm.last_trace is None
         ack = await arm.send_intent(pose(ASIDE, steps=3))
         assert (ack.accepted, ack.reason) == (True, None)
@@ -753,7 +753,7 @@ async def test_a_pose_is_one_straight_segment_in_equal_strides() -> None:
 
 
 async def test_a_segment_starts_from_the_pose_last_sent_and_not_from_where_the_arm_is() -> None:
-    async with flown() as (far, arm):
+    async with flown(Far(space="abs_ik")) as (far, arm):
         far.arm.short[2] = 0.01
         await arm.send_intent(pose(ASIDE))
         extras = await read(arm)
@@ -764,7 +764,7 @@ async def test_a_segment_starts_from_the_pose_last_sent_and_not_from_where_the_a
 
 
 async def test_the_gripper_works_while_the_pose_is_held_and_stays_as_it_was_told() -> None:
-    async with flown() as (far, arm):
+    async with flown(Far(space="abs_ik")) as (far, arm):
         await arm.send_intent(pose(ASIDE))
         assert (await arm.send_intent(jaws(opened=False, steps=4))).accepted
         assert far.acts[1] == pytest.approx(np.tile([*ASIDE, 1.0], (4, 1)))
@@ -944,7 +944,7 @@ async def test_in_joints_a_move_may_bring_its_own_and_the_next_goes_on_from_them
 
 
 async def test_joints_are_left_out_where_the_simulator_solves_for_itself() -> None:
-    async with flown() as (far, arm):
+    async with flown(Far(space="abs_ik")) as (far, arm):
         given = np.tile(START_Q, (3, 1))
         assert (await arm.send_intent(pose(ASIDE, steps=3, joints=given))).accepted
         assert far.acts[0][:, :7] == pytest.approx(segment(HOME, ASIDE, 3))
@@ -1054,7 +1054,7 @@ async def test_in_joints_a_move_faster_than_a_joint_turns_is_refused_in_words() 
 
 
 async def test_a_sleep_holds_the_arm_for_simulated_time_and_no_less() -> None:
-    async with flown() as (far, arm):
+    async with flown(Far(space="abs_ik")) as (far, arm):
         await arm.send_intent(pose(ASIDE, steps=3))
         began = arm.now()
         await arm.sleep(3.0)
@@ -1265,7 +1265,7 @@ async def test_a_segment_whose_answer_is_lost_is_counted_by_the_arm_and_never_se
 async def test_a_segment_that_was_never_answered_is_entered_before_the_next_goes_out(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async with flown() as (far, arm):
+    async with flown(Far(space="abs_ik")) as (far, arm):
 
         def plays_and_says_nothing(message: wire.Message) -> bytes:
             far.plays(message)
@@ -1506,7 +1506,8 @@ async def test_a_verb_ended_in_a_segment_leaves_it_playing_and_the_books_right()
         assert not reading.done(), "where the arm is, is where it is once the segment has played"
         far.go.set()
         state = await reading
-        assert state.extras["tool"] == state.extras["commanded"] == pytest.approx(ASIDE.tolist())
+        for said in ("tool", "commanded"):
+            assert state.extras[said] == pytest.approx(ASIDE.tolist(), abs=1e-6)
         assert state.t == pytest.approx(5 * STEP_S)
 
 
@@ -1550,8 +1551,25 @@ async def test_after_a_move_that_ends_early_the_arm_is_held_where_it_stands(
         assert far.arm.steps == 20 and far.arm.tool == pytest.approx(stood)
 
 
-async def test_a_segment_that_has_not_gone_out_when_its_verb_ends_does_not_go() -> None:
+async def test_an_arm_that_cannot_be_read_keeps_what_it_was_sent() -> None:
+    """There is no saying where it stands. Held as it was, time can pass, and the next reading
+    may be one."""
     async with flown() as (far, arm):
+        assert (await arm.send_intent(pose(ASIDE))).accepted
+        far.arm.short[0] = math.nan
+        await arm.look()
+        arm.let_off()
+        extras = await read(arm)
+        assert extras["tool"] is None and extras["commanded"] == pytest.approx(ASIDE.tolist())
+        await arm.sleep(STEP_S)
+        assert len(far.acts) == 2
+
+
+async def test_a_segment_that_has_not_gone_out_when_its_verb_ends_does_not_go() -> None:
+    """And the one that another verb waits for is not touched by it: that move goes on."""
+    far = Far()
+    far.arm = Trailing("joint")
+    async with flown(far) as (_, arm):
         far.go.clear()
         first = asyncio.create_task(arm.send_intent(pose(ASIDE)))
         await far.playing.wait()
@@ -1562,7 +1580,7 @@ async def test_a_segment_that_has_not_gone_out_when_its_verb_ends_does_not_go() 
             await second
         far.go.set()
         assert (await first).accepted
-        assert (await read(arm))["commanded"] == pytest.approx(ASIDE.tolist())
+        assert (await read(arm))["commanded"] == pytest.approx(ASIDE.tolist(), abs=1e-6)
         assert len(far.acts) == 1
 
 
@@ -1805,7 +1823,7 @@ async def test_what_is_known_before_a_connection_is_what_is_known_after_one() ->
         assert flown_with == {
             "engine": "scripted",
             "versions": {"scripted": "1"},
-            "action_space": "abs_ik",
+            "action_space": "joint",
             "step_s": STEP_S,
             # as every robot's: the core reads names here, and joins them
             "cameras": [camera.name for camera in CAMERAS],
@@ -2068,7 +2086,7 @@ class Engine(threading.Thread):
         self.episodes, self.lasts = episodes, lasts
         self.far = server.FarEnd(
             engine="threaded",
-            action_space="abs_ik",
+            action_space="joint",
             step_s=STEP_S,
             cameras=list(CAMERAS),
             versions={"threaded": "1"},
@@ -2135,7 +2153,7 @@ async def test_the_real_far_end_takes_the_pilot_back_in_the_middle_of_a_segment(
             assert (await move).accepted
             assert (await read(arm))["commanded"] == pytest.approx(ASIDE.tolist())
             assert (engine.arm.steps, arm.now()) == (5, pytest.approx(5 * STEP_S))
-            assert (await arm.send_intent(pose(HOME, steps=2))).accepted
+            assert (await arm.send_intent(pose(HOME))).accepted
         finally:
             await arm.close()
 
@@ -2206,14 +2224,15 @@ async def test_the_mock_is_flown_by_its_tools_and_leaves_no_process() -> None:
     assert world.process is not None and world.process.returncode == 0, "it ended by itself"
 
 
-async def test_the_mock_in_joints_and_its_episodes_end() -> None:
-    world = FakeWorld([*FakeWorld().command, "--action-space", "joint", "--time-limit", "2"])
+@pytest.mark.parametrize("space", ["joint", "abs_ik"])
+async def test_the_mock_in_either_space_and_its_episodes_end(space: str) -> None:
+    world = FakeWorld([*FakeWorld().command, "--action-space", space, "--time-limit", "2"])
     arm = RoboLabTransport(name="mock", world=world)
     robot = RoboLabAdapter(arm)
     try:
         await robot.connect()
         extras = await read(arm)
-        assert (extras["action_space"], extras["time_limit_s"]) == ("joint", 2.0)
+        assert (extras["action_space"], extras["time_limit_s"]) == (space, 2.0)
         executor = executor_for(robot, with_manifest=True, confirm=allow_all)
         moved = await executor.run_verb("move_tool", {"y": -0.04, "z": 0.28})
         assert moved.ok and 0.2 < arm.now() < 1.6, moved.summary
