@@ -96,6 +96,7 @@ ANYWHERE: dict[str, str] = {
     r"model numbers?": "a servo",
     r"yolo model": "a detector",
     r"vision-language-action model": "a learned policy",
+    r"world[- ]action model": "a learned policy",
     r"base model": "a learned policy",
     r"/proc/device-tree/model": "a computer's name for itself",
     r"vendor, model\b|maker, model\b|maker and model\b": "a robot's identity",
