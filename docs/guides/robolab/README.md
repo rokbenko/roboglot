@@ -67,8 +67,9 @@ The arm has nine verbs, which the pilot calls through the MCP server's `robot_ru
 
 Each does one thing the pilot asked for, or refuses it and says why. A move that is refused is
 answered with one that goes. None tries again, corrects an aim or picks a grasp. A move that is
-blocked ends there, and the arm holds where it stands. One move may go on a curve: back to the pose
-the arm started in, where no straight line leads there.
+blocked ends there, and the arm holds where it stands. A path ends there too, and at a waypoint
+where what the hand held is gone. One move may go on a curve: back to the pose the arm started in,
+where no straight line leads there.
 
 Nothing in the prompt, the verbs or the task file was written for one of RoboLab's tasks. But counts
 over what other entries published of the same 120 tasks have shaped the prompt's advice on gripping
@@ -151,16 +152,16 @@ robot_run_verb(verb="locate", params={"camera": "wrist_cam", "points": [[640, 36
 [640, 360]: (0.436, -0.034, 0.006), depth 0.48. 60.0 of 60 s left.
 
 robot_run_verb(verb="move_tool", params={"z": 0.3})
-Reached, took 0.5 s. Tool point (0.360, 0.000, 0.304), pitch 90, yaw 0, gripper open at 85 mm, 59.5
+Reached, took 0.3 s. Tool point (0.360, 0.000, 0.304), pitch 90, yaw 0, gripper open at 85 mm, 59.7
 of 60 s left.
 
 robot_run_verb(verb="gripper", params={"action": "close"})
 Closed to 2 mm, on nothing, took 0.9 s, or on something thinner than the reading can tell. Tool
-point (0.360, 0.000, 0.286), pitch 90, yaw 0, gripper closed at 2 mm, 58.6 of 60 s left.
+point (0.360, 0.000, 0.286), pitch 90, yaw 0, gripper closed at 2 mm, 58.8 of 60 s left.
 
 robot_run_verb(verb="move_tool", params={"x": 0.8})
 Not moved. The point is 0.03 m past the arm's reach. It goes with pitch 75, or with x 0.75. Tool
-point (0.360, 0.000, 0.286), pitch 90, yaw 0, gripper closed at 2 mm, 58.6 of 60 s left.
+point (0.360, 0.000, 0.286), pitch 90, yaw 0, gripper closed at 2 mm, 58.8 of 60 s left.
 ```
 
 Looking cost none of the episode's seconds, and each move cost what it took. The last point is 3 cm
@@ -276,7 +277,13 @@ uv run --no-sync roboglot-robolab status scored --groups 20261222:40,24,56
   commanded, the code that flies and the version of every package under it. A later `run` takes
   them from the folder, and is refused where it disagrees.
 - **No episode is flown twice.** Once its session could act it counts, however that session ends,
-  and only one that never could is begun again.
+  and only one that never could is begun again. A session that an outage or a crash of Claude Code
+  breaks off is resumed where it was, in the same episode.
+- **A pilot that stops too early is sent on.** RoboLab ends an episode the moment its success check
+  passes, so a pilot whose turn ends before that has stopped too early. The same session is then
+  told one thing, which is the same for every task: "The episode is still running, N s are left.
+  Look and go on until a tool says that it is over." After three times in a row without a move it
+  ends. `--no-send-on` leaves this out.
 - **Practice and score are told apart.** `--init-pose-noise` moves the layouts, for practice, and
   `--default-layouts` are the ones that are scored. The first `run` in a folder is refused where it
   is given neither. It is refused too where its settings could be no entry for the leaderboard, such
@@ -285,13 +292,15 @@ uv run --no-sync roboglot-robolab status scored --groups 20261222:40,24,56
   each picture. Those folders are made inside the experiment's, whose name is then in the path.
   `--air` makes them in another place: give it one whose name tells the LLM nothing.
 - **Every start says how many sessions it may begin,** with `--max-sessions`, so nobody starts a
-  thousand by mistake. Ctrl-C finishes what is in the air and begins nothing more.
-- **A fault that repeats stops the run.** An episode that something other than the pilot cost counts
-  as its row says, and the folder's `ledger.jsonl` names what it was: `engine_died` is a simulator
-  that died, and `no_picture` one that had no picture to give any more. Two in a row in one slot, or
-  three in a row over all of them, stop the run with exit code 4. A slot is one of the engines that
-  `--slots` runs side by side, one by default. `roboglot-robolab --help` says what each exit code
-  means.
+  thousand by mistake. Ctrl-C finishes what is in the air and begins nothing more. On Linux a run
+  flies on where its terminal goes away, as when the connection to the machine is lost.
+- **An episode that a fault cost is counted, and the fault is named.** It counts as its row says,
+  and the folder's `ledger.jsonl` has the fault: `engine_died` is a simulator that died, and
+  `no_picture` one that had no picture to give any more.
+- **A fault that repeats stops the task, or the run.** `--slots` runs engines side by side, one by
+  default. Where one slot loses two in a row of one task, that task is set aside and the slot flies
+  the next. Where they are of two tasks, or where three in a row are lost over all slots, the run
+  stops. Either way it ends with exit code 4. `roboglot-robolab --help` says what each code means.
 - **A usage limit stops it too.** No session begins once nine tenths of one of the account's limits
   are used, or once the account pays beyond its plan. `--stop-at-utilization` takes another share,
   and with `--when-limited wait` the run waits for the reset and goes on. An episode that meets a

@@ -631,10 +631,12 @@ async def _played(ctx: VerbContext, intent: Intent) -> Arm:
     if (why := ctx.interrupted()) is not None:
         ended = {"ended_by": STOP_ENDED} if why == STOPPED else {}
         raise _Cut(f"{why}, so nothing more was sent", interrupted=why, **ended)
+    began = ctx.transport.now()
     ack = await ctx.transport.send_intent(intent)
     state = await ctx.transport.get_state()
     if (over := _episode_running(state)) is not None:
-        raise _Cut(ENDED if ack.accepted else over)
+        # a segment that the end cut short is refused, though some of it was played
+        raise _Cut(ENDED if state.t > began else over)
     if not ack.accepted:
         raise _Cut(ack.reason or "the move was refused, and no reason came with it")
     arm = Arm.of(state)

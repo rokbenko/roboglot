@@ -42,7 +42,9 @@ one request.
 **Claude Code is the pilot, over Roboglot's MCP server.** One headless session flies one
 episode, with one MCP server, `roboglot serve-mcp --robot robolab:sim`, and no tool but that
 server's. So the allow-list, the budgets, the brake and the record of every call stand between the
-LLM and this arm as they do on a real one, and nothing new was written for them.
+LLM and this arm as they do on a real one, and nothing new was written for them. Where the pilot
+ends its turn while the episode still runs, the runner tells the same session so, in one message
+that is the same for every task. `--no-send-on` leaves that out.
 
 **The arm is sent joint angles.** RoboLab takes them, which is its own default for this arm, or it
 takes poses of the hand, for which Isaac Lab's solver finds the joints. The code calls the two
@@ -79,12 +81,14 @@ and Gate 0 can measure both.
 **The tools are thin.** Each of the nine does one thing the pilot asked for, or refuses it and says
 why. A move that is refused is answered with one that would go, and it is left to the pilot to ask
 for that. None tries again, aims elsewhere or adds a waypoint, and none knows of a task, an object
-or a scene. Three things happen that nobody asked for:
+or a scene. Four things happen that nobody asked for:
 
 - Where a move was blocked or cut short, the arm's command is set back to where the arm stands, so
   that it does not go on pressing. Nothing is sent for that and no time passes.
 - In `joint` a move runs slower than asked where one of the arm's joints would have to turn faster
   than it can.
+- A path of several moves ends at the first waypoint the arm does not reach, and at one where what
+  the hand held is gone. The answer says which, and that nothing after it was tried.
 - A move back to the pose the arm started in is never refused. Where no straight line leads there,
   every joint turns back to where it began, and the answer says that the way was a curve.
 
