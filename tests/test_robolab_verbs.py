@@ -726,6 +726,16 @@ def test_a_weight_that_was_known_is_weighed_anew_by_two_quiet_readings_in_a_row(
     assert not swing and fly.arm.load_n == told
 
 
+def test_an_arm_that_still_swings_beside_its_place_has_not_stopped_there() -> None:
+    """In free air: it hung 5 mm low, came no nearer for two steps and was called stopped."""
+    fly = Pilot(SolvedArm("joint", kilos=0.5, thing_mm=30, inertia=HEAVY, stands=True))
+    fly.ok("move_tool", x=0.52, y=0.1, z=0.05)
+    fly.ok("gripper", action="close")
+    way = [{"z": 0.2}, {"x": 0.5, "y": -0.01, "z": 0.31}, {"x": 0.47, "y": -0.12, "z": 0.28}]
+    said = fly.ok("move_tool_path", waypoints=[{**point, "speed": 0.4} for point in way])
+    assert carries(said) == pytest.approx(0.5, abs=0.21)
+
+
 def test_the_prompt_leans_the_hand_over_a_finger_and_turns_it_no_other_way() -> None:
     said = (Path(verbs.__file__).parent / "pilot.md").read_text(encoding="utf-8")
     assert "straight down that is pitch 60, with yaw and roll each 90 more than before" in said

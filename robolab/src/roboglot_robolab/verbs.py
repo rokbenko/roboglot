@@ -186,8 +186,9 @@ in 0.6 s, and one whose joints were sent ahead in 0.2."""
 CREEP_M = 0.0005
 CREEP_RAD = math.radians(0.3)
 STILL_STEPS = 2
-"""An arm that came nearer by less than this in each of so many control steps has stopped. In free
-air one that is 5 mm short comes 1.4 mm nearer in a step."""
+"""An arm that came nearer by less than this in each of so many control steps, and went no further
+than this any other way, has stopped. In free air one that is 5 mm short comes 1.4 mm nearer in a
+step, and with something heavy in its hand it swings beside its place before that."""
 STALL_M = 0.02
 STALL_RAD = math.radians(10.0)
 STALL_SHARE = 0.25
@@ -1529,7 +1530,8 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
         last, arm = arm, await _played(ctx, _held(arm, goal, load))
         held, now = True, arm.off(goal.at, goal.turn)
         nearer = off[0] - now[0] >= CREEP_M or off[1] - now[1] >= CREEP_RAD
-        still = 0 if nearer or load is not None or _hurried(last, arm) else still + 1
+        moves = nearer or float(np.linalg.norm(arm.at - last.at)) >= CREEP_M
+        still = 0 if moves or load is not None or _hurried(last, arm) else still + 1
         # as slow as an arm in free air is that has come within `ARRIVED_M`
         share = 1.0 - math.exp(-step / kinematics.LAG_S)
         slow = float(np.linalg.norm(arm.at - last.at)) <= share * ARRIVED_M
