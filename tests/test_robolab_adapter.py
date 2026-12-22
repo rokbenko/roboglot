@@ -881,6 +881,7 @@ async def test_an_episode_that_has_ended_meanwhile_is_over_for_the_next_move() -
 
 async def test_in_joints_a_move_is_solved_from_the_joints_last_sent() -> None:
     async with flown(Far(space="joint")) as (far, arm):
+        assert (await read(arm))["q_sent"] is None
         await arm.send_intent(jaws(opened=False, steps=2))
         assert far.acts[0] == pytest.approx(np.tile([*START_Q, 1.0], (2, 1)))
 
@@ -893,6 +894,9 @@ async def test_in_joints_a_move_is_solved_from_the_joints_last_sent() -> None:
 
         far.arm.q = far.arm.q - 0.02  # it lags, as an arm does, and what is held is what was sent
         await arm.look()
+        extras = await read(arm)
+        assert extras["q"] == pytest.approx((solved[-1] - 0.02).tolist())
+        assert extras["q_sent"] == pytest.approx(solved[-1].tolist())
         await arm.sleep(2 * STEP_S)
         assert far.acts[2] == pytest.approx(np.tile([*solved[-1], 1.0], (2, 1)))
         await arm.send_intent(pose(HOME, steps=12, closed=True))
@@ -929,6 +933,7 @@ async def test_joints_are_left_out_where_the_simulator_solves_for_itself() -> No
         given = np.tile(START_Q, (3, 1))
         assert (await arm.send_intent(pose(ASIDE, steps=3, joints=given))).accepted
         assert far.acts[0][:, :7] == pytest.approx(segment(HOME, ASIDE, 3))
+        assert (await read(arm))["q_sent"] is None, "since none ever was"
 
 
 def unfit(fault: str) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -1003,6 +1008,22 @@ async def test_a_pose_out_of_reach_is_refused_in_words_before_it_is_sent(space: 
         assert not ack.accepted and "too high for the arm: lower it by" in (ack.reason or "")
         assert not far.acts
         assert (await read(arm))["commanded"] == pytest.approx(HOME.tolist())
+
+
+@pytest.mark.parametrize(
+    ("space", "word", "goes"),
+    [("abs_ik", True, True), ("abs_ik", "yes", False), ("joint", True, False)],
+)
+async def test_a_pose_the_simulators_own_solver_was_asked_for_is_not_asked_for_again(
+    space: str, word: Any, goes: bool
+) -> None:
+    """A verb says that of a line it has reckoned through. Where the arm is folded here, there is
+    nothing to send all the same."""
+    wanted = pose(off(z=0.9), steps=30).params
+    async with flown(Far(space=space)) as (far, arm):
+        ack = await arm.send_intent(Intent(kind="pose", params={**wanted, "reckoned": word}))
+        assert ack.accepted is goes and len(far.acts) == goes
+        assert not goes or far.acts[0][-1, :7] == pytest.approx(wanted["tool"])
 
 
 async def test_in_joints_a_move_faster_than_a_joint_turns_is_refused_in_words() -> None:

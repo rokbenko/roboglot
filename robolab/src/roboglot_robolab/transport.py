@@ -24,12 +24,13 @@ until then the seat is another session's. It fails at once where N is over.
       closed        whether the gripper was last told to close
       gripper       its measured closure, 0 open to 1 closed, or None
       q             the seven joints, radians, or None
+      q_sent        the joints last sent, radians, or None: in `joint` alone, and once any were
       time_limit_s, seconds_left   of the episode, simulated
       step_s        how long one control step is, simulated
       episode, over, instruction, action_space
 
 - `look()`: every camera's picture with depth and calibration (`Seen`), now, no simulated time.
-  Kept as `last_look`, which `locate` reads, since the pilot's pixels are of that picture.
+  Kept as `last_look`.
 - `get_frames()`: `look()` as the pictures the pilot sees, the primary first, and the close-up
   last while `window` is set.
 - `window`: the close-up `zoom` asked for (`geometry.Window`), or None. The one thing a verb sets,
@@ -47,6 +48,9 @@ every step of it:
   or sends the ones that came along, `"joints": [n rows of 7 angles]`, where they fit: inside
   the limits, no faster than a joint turns, and the gripper on the segment at every row. A verb
   that has solved its whole line knows where it goes on to, which one segment does not show.
+  In `abs_ik` the simulator's own solver folds the arm, and a segment is refused whose end is
+  out of reach by the chain here, unless `"reckoned": True` came along: a verb that has taken
+  its whole line through that solver knows better than another one does.
 - `Intent(kind="gripper", params={"open": bool, "steps": n})`: hold the pose, change the gripper.
 
 The answer is an `Ack` once the segment has been played. It is refused, in words the pilot can act
@@ -582,6 +586,10 @@ class _Segment:
     pose is what was asked for. So the ones that do not fit it are left out and not refused, and
     in `abs_ik`, where the simulator's own solver folds the arm, all of them are: nothing there
     could follow them, and the pose lacks nothing without them."""
+    reckoned: bool = False
+    """Whether whoever asked has taken it through the simulator's own solver, which gets to the
+    end of lines that the chain here gives up. In `abs_ik` its end is then not asked for again;
+    in `joint` it changes nothing, since there the chain here is what folds the arm."""
     poses: np.ndarray = field(default_factory=lambda: np.empty((0, 7)))
     rows: np.ndarray = field(default_factory=lambda: np.empty((0, TARGET_WIDTH)))
     began: int = 0
@@ -982,6 +990,7 @@ class RoboLabTransport:
             "closed": self._told_to_close,
             "gripper": float(reading.gripper) if math.isfinite(reading.gripper) else None,
             "q": _numbers(reading.q),
+            "q_sent": None if self._joints is None else _numbers(self._joints),
             "time_limit_s": limit,
             "seconds_left": max(0.0, limit - self._clock),
             "step_s": self.step_s,
@@ -1087,7 +1096,7 @@ class RoboLabTransport:
         if self.action_space == "joint":
             rows[:, :7] = self._joints_through(poses, wanted.joints, still=still)
         else:
-            if not still and (why := self._out_of_reach(end)):
+            if not still and not wanted.reckoned and (why := self._out_of_reach(end)):
                 raise _No(why)
             rows[:, :7] = poses
         if not np.isfinite(rows).all():
@@ -1303,7 +1312,8 @@ def _segment_in(intent: Intent) -> _Segment:
     except (TypeError, ValueError, OverflowError) as e:
         raise _No(f"tool is seven numbers, x, y, z, qw, qx, qy and qz: {_said(e, 200)}") from e
     joints = _angles(params.get("joints"), steps)
-    return _Segment(steps=steps, tool=tool, closed=params["closed"], joints=joints)
+    reckoned = params.get("reckoned") is True
+    return _Segment(steps, tool, params["closed"], joints, reckoned)
 
 
 def _angles(given: Any, steps: int) -> np.ndarray | None:
