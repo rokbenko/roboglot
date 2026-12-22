@@ -25,7 +25,6 @@ code no commit has, is packed with `--rehearsal` alone.
 from __future__ import annotations
 
 import hashlib
-import inspect
 import json
 import math
 import os
@@ -39,13 +38,13 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
-from . import pilot, timing
+from . import timing
 from .engine import UNKNOWN, differ, world
 from .experiment import CHANGES, Code, Experiment, Refusal, groups_of, same_commit, text_hash
 from .far import NOT_THE_PILOT, read_log
 from .figures import many, percentile, wilson
 from .ledger import CLOSED, HOW, ROW_LOST, Flight, LedgerError, fold, read
-from .pilot import BILLINGS, RESUME_PROMPT, ROBOT_TOOLS
+from .pilot import BILLINGS, RESUME_PROMPT, ROBOT_TOOLS, SENT_IN_A_ROW
 from .rows import NAME, Row, RowError, rows
 from .stream import clean, is_ours
 
@@ -1006,12 +1005,12 @@ def _sent_on(frozen: Mapping[str, Any]) -> str:
     words = frozen["session"].get("send_on")
     if not words:
         return ""
-    most = getattr(pilot, "SENT_IN_A_ROW", 0)
-    ends = f" After {_word(most)} times in a row without a move the session ends." if most else ""
     return (
-        " A session whose LLM ends its turn while the episode still runs is told one sentence and "
-        f'goes on. It is the same for every task and every episode: "{words}" The simulated '
-        f"seconds left are the only thing in it that changes.{ends}"
+        " A session whose LLM ends its turn while the episode still runs is told one fixed "
+        f'message and goes on. It is the same for every task and every episode: "{words}" The '
+        "simulated seconds left are the only thing in it that changes. It is sent at most "
+        f"{_word(SENT_IN_A_ROW)} times in a row without a move or a wait in between, and then the "
+        "session ends."
     )
 
 
@@ -1022,31 +1021,6 @@ def _claude(llm: str) -> str:
         return llm
     family, major, minor = found.groups()
     return f"Claude {family.title()} {major}{f'.{minor}' if minor else ''} ({llm})"
-
-
-def _led() -> str:
-    """How the verbs have a joint sent ahead of the line, where they do: they say how fast it turns
-    there (`speeds`), and `transport.py` does the rest."""
-    from roboglot_robolab import verbs
-    from roboglot_robolab.farend import kinematics
-
-    if '"speeds"' not in inspect.getsource(verbs):
-        return ""
-    return (
-        " So that the arm itself keeps to the line, each joint is commanded ahead of it by what "
-        "RoboLab's own drives, with their damping, make it trail: by its speed there times "
-        f"{kinematics.LAG_S:g} s, and never past its limits. That is reckoned, and nothing that is "
-        "measured goes into it."
-    )
-
-
-def _where_none_is_given() -> str:
-    """How fast a move goes that the LLM gave no speed."""
-    from roboglot_robolab import verbs
-
-    holding = getattr(verbs, "HOLDING_M_S", None)
-    slower = f", or {holding:g} with something in the hand," if holding else ""
-    return f"{verbs.SPEED_M_S:g} m/s{slower} where it gives none"
 
 
 def _path_ends() -> str:
@@ -1062,11 +1036,15 @@ def _how_it_moves(by_joints: bool) -> str:
     """From the LLM's words to the arm, with everything that stands between them. It is one
     paragraph, since the form has a single line for it."""
     from roboglot_robolab import verbs
+    from roboglot_robolab.farend import kinematics
 
     follow, by, slower = (
         (
             ", our own inverse kinematics turns it into joint positions, and RoboLab's stock joint "
-            f"position control follows those.{_led()}",
+            "position control follows those. So that the arm itself keeps to the line, each joint "
+            "is commanded ahead of it by what RoboLab's own drives, with their damping, make it "
+            f"trail: by its speed there times {kinematics.LAG_S:g} s, and never past its limits. "
+            "That is reckoned, and nothing that is measured goes into it.",
             "our inverse kinematics",
             " One on which a joint could not keep up is flown slower than was asked.",
         )
@@ -1079,7 +1057,8 @@ def _how_it_moves(by_joints: bool) -> str:
     )
     return (
         "The LLM itself. Each call carries the targets it chose: an absolute position and angles "
-        f"of the gripper's tool point, a speed, which is {_where_none_is_given()}, and open or "
+        f"of the gripper's tool point, a speed, which is {verbs.SPEED_M_S:g} m/s, or "
+        f"{verbs.HOLDING_M_S:g} with something in the hand, where it gives none, and open or "
         f"close, one to {_word(verbs.MAX_WAYPOINTS)} of them. Our code lays the straight line to "
         f"each out in control steps{follow} No tool picks an object, a grasp or a place. There is "
         "no planner, nothing avoids an obstacle, and nothing changes the pose that was asked for. "
@@ -1107,9 +1086,9 @@ def _context(
     sizes = _listed(sorted({f"{camera['width']}x{camera['height']}" for camera in cameras}))
     pictures = f"{_listed(_cameras(ready))} at {sizes}" if cameras else "the policy's cameras"
     folders = (
-        "an empty working folder"
+        " and an empty working folder"
         if frozen["session"]["own_sign_in"]
-        else "an empty working folder and a new configuration folder"
+        else ", an empty working folder and a new configuration folder"
     )
     return (
         "One session flies one episode. It starts with one fixed system prompt, the tools and the "
@@ -1131,7 +1110,7 @@ def _context(
         "over the LLM is told that, and not why.\n\n"
         "External memory: none. Roboglot's own memory and Claude Code's are both off.\n\n"
         f"Limits: {_summed_up(frozen, whole)} Nothing carries over between episodes: each has a "
-        f"new session, {folders}. {_gone_on(whole)}"
+        f"new session{folders}. {_gone_on(whole)}"
     )
 
 
@@ -1181,9 +1160,10 @@ def _resumed(whole: Iterable[tuple[Flight, Row]]) -> list[Flight]:
 def _gone_on(whole: Sequence[tuple[Flight, Row]]) -> str:
     """How often a session broke off and went on, and with which words."""
     return (
-        "A session that broke off, for a usage limit, an outage or a lost connection, went on with "
-        f'its own history and the words "{RESUME_PROMPT}", while the simulator stood still. That '
-        f"happened in {len(_resumed(whole))} of {many(len(whole), 'session')}."
+        "A session that broke off, for a usage limit, an outage, a lost connection or a crash of "
+        f'Claude Code, went on with its own history and the words "{RESUME_PROMPT}", while the '
+        f"simulator stood still. That happened in {len(_resumed(whole))} of "
+        f"{many(len(whole), 'session')}."
     )
 
 
@@ -1329,7 +1309,7 @@ READ = (
     "closes, holds and lets go, and for what made their pilots fail. So counts over the same "
     f"{TASKS} tasks have shaped the prompt's advice on gripping and some of the tools' defaults. "
     "Only what holds for any object was taken from there, and the same log names each change that "
-    "came of it."
+    "came of it. The message for a pilot that ends its turn too early is one of them."
 )
 """Both are that page's word and nothing this program can see, so a person holds the first of them
 to how it went."""
@@ -1366,7 +1346,8 @@ def _boxes(
         "task's name and gives it to no session.",
         f"`tests/test_robolab_task_words.py` at {commit} keeps the names of the benchmark's tasks, "
         "scenes and objects out of the package. Counts over other entries' episodes on the same "
-        "tasks have shaped its advice on gripping, as the notes say. A person has to know: was any "
+        "tasks have shaped its advice on gripping, some of its tools' defaults and the message for "
+        "a pilot that ends its turn too early, as the notes say. A person has to know: was any "
         f"change in the log of {PROTOCOL} made for one of them?",
         "The LLM chose every target, and our code laid out the way there: a straight line, or home "
         "by the joints, as Action generator name tells. The runner commands the arm nothing. Where "
@@ -1549,12 +1530,13 @@ def _how_it_went(frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]])
     )
     return [
         "How the episodes ended. RoboLab ends an episode, by its success check or its time limit. "
-        f"In {first} of {total} it did so while the session still ran."
+        f"In {first} of {total} it did so before the session had ended."
         + "".join(f" {_times(n)} {HOW.get(how, how)}." for how, n in hows.most_common())
         + " Whichever ended first, an episode counts as RoboLab's row says.",
-        f"Time. A session has {frozen['session_minutes']:g} minutes for its episode, and its waits "
-        f"for the service are not counted in them. {hows['out_of_time']} of "
-        f"{many(len(flights), 'session')} used them up.",
+        "Time. In one episode the robot stands and waits for its pilot for "
+        f"{frozen['session_minutes']:g} minutes at most, all together. What the simulator takes to "
+        "play a move is not counted, and neither is a wait for a limit or an outage. "
+        f"{hows['out_of_time']} of {many(len(flights), 'session')} used them up.",
         *_stopped_early(frozen, whole),
         "Second starts. RoboLab begins a run again whose row it never wrote. "
         + (
@@ -1589,10 +1571,10 @@ def _stopped_early(frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]
     counted, left = _figures(whole, "sent_on")
     times = [int(told["sent_on"]) for told in counted if told["sent_on"]]
     often = (
-        f"That happened {_times(sum(times)).lower()}, in {len(times)} of "
+        f"It was sent {_times(sum(times)).lower()}, in {len(times)} of "
         f"{many(len(counted), 'session')}."
         if times
-        else f"That happened in none of {many(len(counted), 'session')}."
+        else f"It was sent in none of {many(len(counted), 'session')}."
     )
     return [f"Turns that ended too early.{_sent_on(frozen)} {often}{left}"]
 
