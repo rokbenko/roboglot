@@ -26,6 +26,7 @@ from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import from_matrix, point_at
 from roboglot_robolab.farend.wirecodec import Camera
 from roboglot_robolab.movements.earlier import Earlier, before, same
+from roboglot_robolab.movements.over import whole_hand
 from roboglot_robolab.movements.own import Own
 
 SPANS_M, FINE = (0.1, 0.2, 0.4), 100
@@ -1326,7 +1327,8 @@ async def measure(ctx: VerbContext, p: Params) -> VerbResult:
     left = f"{v._capital(v._left(state))}."
     if isinstance(thing, str):
         return VerbResult.fail(f"{here}: {thing}. {left}")
-    said = [f"{here}: {words(thing)}", left]
+    more = await asyncio.to_thread(whole_hand, (seen, *v._memory(ctx).looks), thing)
+    said = [f"{here}: {words(thing)}", *more, left]
     if (age := state.t - seen.state.t) > v._step_s(ctx) / 2:
         said.insert(0, f"The picture is {age:.1f} s old: what moved since is no longer there.")
     return VerbResult.success("\n".join(said))
