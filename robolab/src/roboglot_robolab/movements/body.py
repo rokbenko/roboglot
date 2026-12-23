@@ -6,8 +6,8 @@ changes a number it was given, or tries again: the pilot does, from what the ans
 
 It knows the arm through a `Body` alone: read it, take it along a line or any other way while asking
 what it feels, close the hand, open it, wait. What it feels is reckoned from the joints, which are
-springs, as a real arm's are that is told its load: how far the tool point is off where it is due is
-how hard something pushes on it. So nothing here is about one arm, one job or one scene."""
+springs, as a real arm's are that is told its load: how far each is off where it is due is how hard
+something pushes on the hand. So nothing here is about one arm, one job or one scene."""
 
 from __future__ import annotations
 
@@ -109,8 +109,9 @@ class Body:
     by what it feels. Every way begins with none, from where the arm stands by then."""
     even: int = 0
     """For how many steps running a way has gone on, and round, by as much as in the one before."""
-    _off: tuple[np.ndarray, np.ndarray] = field(default_factory=lambda: (np.zeros(3), np.zeros(3)))
-    """How far the tool point was off where it was due, one step ago and now."""
+    _off: tuple[np.ndarray, np.ndarray] = field(default_factory=lambda: (np.zeros(10),) * 2)
+    """How far the arm was off where it was due, one step ago and now: the tool point along x, y and
+    z, metres, and then each joint, radians."""
     _moved: np.ndarray = field(default_factory=lambda: np.zeros(3))
     """How far it went in the last step."""
 
@@ -133,15 +134,20 @@ class Body:
 
     @property
     def _rest(self) -> np.ndarray:
-        """How far off its place the arm would come to rest by what pushes on it now, metres: in
-        every step a drive makes up a share of what is left, so two readings say so."""
+        """How far off its place the arm would come to rest by what pushes on it now, as `_off` has
+        it: in every step a drive makes up a share of what is left, so two readings say so."""
         last, now = self._off
         return np.asarray(last + (now - last) / (1.0 - math.exp(-self.step_s / kinematics.LAG_S)))
 
     @property
+    def _moves(self) -> np.ndarray:
+        """How far the tool point goes with each joint, metres a radian, (3, 7)."""
+        return kinematics.levers(self.arm.q, pad_forward(self.arm.closure))
+
+    @property
     def _gives(self) -> np.ndarray:
         """How far the tool point gives way to a push on it, metres a newton, (3, 3)."""
-        moves = kinematics.levers(self.arm.q, pad_forward(self.arm.closure))
+        moves = self._moves
         return np.asarray(moves @ moves.T / kinematics.STIFFNESS_NM)
 
     @property
@@ -149,10 +155,14 @@ class Body:
         """What pushes on the hand, newtons, along x, y and z, by the last step of a way or by how
         it stands (`still`). Good where the arm goes slowly or stands: what it trails by itself
         reads as a push too, and from another side than it goes. Nothing once the fingers have
-        moved or a lift, until it goes or stands again."""
+        moved or a lift, until it goes or stands again.
+
+        By what each joint's spring gives way to, and not by how far the tool point is off: that
+        turns with the hand as the arm gives way, and read 30 N where 38 pushed."""
         if not self.joint:
             return np.zeros(3)
-        return np.asarray(np.linalg.solve(self._gives, self._rest))
+        moves, turns = self._moves, kinematics.STIFFNESS_NM * self._rest[3:]
+        return np.asarray(np.linalg.solve(moves @ moves.T, moves @ turns))
 
     def yields(self, push: np.ndarray) -> np.ndarray:
         """How far the tool point gives way to a push, metres."""
@@ -167,7 +177,7 @@ class Body:
         along = _one(way)
         if not self.joint or not along.any():
             return 0.0
-        return -float(self._rest @ along) / float(along @ self._gives @ along)
+        return -float(self._rest[:3] @ along) / float(along @ self._gives @ along)
 
     def speed(self, way: np.ndarray) -> float:
         """How fast the tool point went along this way in the last step, metres a second."""
@@ -294,8 +304,7 @@ class Body:
             if joints is not None and speeds is not None:
                 sent = np.clip(joints + last.lead_s * speeds, *kinematics.LIMITS_RAD.T)
                 due = v._driven(due, sent, self.step_s)
-                there = point_ahead(kinematics.forward(due), pad_forward(self.arm.closure))
-                self._off = (self._off[1], self.arm.at - there)
+                self._off = (self._off[1], self._behind(due))
             if held and not self.arm.holds:
                 return await self._end(LOST)
             trails = place.at - kinematics.LAG_S * place.goes
@@ -374,11 +383,11 @@ class Body:
             beside = self._beside(leg, row)
             last, self.arm = self.arm, await self._step(leg, row, beside)
             self._moved = self.arm.at - last.at
-            self._off = (self._off[1], self.arm.at - self._due(leg, sends, due, i))
             if due is not None and sends is not None:
                 due = v._driven(due, sends[row : row + 1] + beside, self.step_s)
-                there = point_ahead(kinematics.forward(due), pad_forward(self.arm.closure))
-                self._off = (self._off[0], self.arm.at - there)
+                self._off = (self._off[1], self._behind(due))
+            else:
+                self._off = (self._off[1], np.append(self.arm.at - self._due(leg, i), np.zeros(7)))
             evenly = on_the_way and np.allclose(strides[i], strides[i + 1], rtol=0.01, atol=1e-6)
             self.even = self.even + 1 if evenly else 0
             if held and not self.arm.holds:
@@ -423,17 +432,23 @@ class Body:
         intent = v._pose_intent(mount, self.arm.closed, 1, joints, speeds, load)
         return await v._played(self.ctx, intent)
 
-    def _due(self, leg: v._Leg, sends: Any, due: Any, i: int) -> np.ndarray:
+    def _behind(self, due: Any, arm: v.Arm | None = None) -> np.ndarray:
+        """How far the arm, or that reading of it, is off where its joints are due by now."""
+        arm = self.arm if arm is None else arm
+        there = point_ahead(kinematics.forward(due), pad_forward(arm.closure))
+        return np.append(arm.at - there, np.subtract(arm.q, due))
+
+    def _due(self, leg: v._Leg, i: int) -> np.ndarray:
         """Where the tool point is due by now, if nobody knows what the joints are told: where the
         way was a lag ago."""
-        if due is not None or leg.curve is None:
+        if leg.curve is None:
             return self.arm.at
         ago = i - round(kinematics.LAG_S / self.step_s)
         return leg.from_at if ago < 0 else leg.curve[0][min(ago, len(leg.parts) - 1)]
 
     def _too_hard(self, held: bool, most_n: float | None) -> bool:
         if most_n is None or not self.joint:
-            return float(np.linalg.norm(self._off[1])) > v.STALL_M + v.SAG_M * held
+            return float(np.linalg.norm(self._off[1][:3])) > v.STALL_M + v.SAG_M * held
         return float(np.linalg.norm(self.felt)) > most_n
 
     async def _end(self, how: str) -> str:
@@ -455,7 +470,7 @@ class Body:
 
     def _forget(self) -> None:
         """What it felt and how fast it went before is no reading of what comes now."""
-        self._off, self._moved = (np.zeros(3), np.zeros(3)), np.zeros(3)
+        self._off, self._moved = (np.zeros(10), np.zeros(10)), np.zeros(3)
 
     async def still(self) -> np.ndarray:
         """Stand where the arm is until it moves no more, nor do its fingers, for a second at the
@@ -467,7 +482,8 @@ class Body:
             last = self.arm
             intent = v._held(last, goal, v._dropped(last))
             self.arm = await v._played(self.ctx, intent)
-            self._off = last.at - goal.at, self.arm.at - goal.at
+            if self.joint and self.arm.q_sent is not None:
+                self._off = (self._behind(self.arm.q_sent, last), self._behind(self.arm.q_sent))
             shuts = abs(self.arm.closure - last.closure) >= v.GRIP_STILL
             if not shuts and float(np.linalg.norm(self.arm.at - last.at)) < STILL_M:
                 break
