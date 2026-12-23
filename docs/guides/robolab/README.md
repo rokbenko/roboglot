@@ -126,6 +126,37 @@ Nothing in the prompt, the verbs or the task file was written for one of RoboLab
 over what other entries published of the same 120 tasks have shaped the prompt's advice on gripping
 and some defaults of the verbs ([What cannot be claimed](protocol.md#what-cannot-be-claimed)).
 
+### What each has earned
+
+Counted in our own programs and in recordings that others published of RoboLab's own arm, never in
+RoboLab's simulator. "Without it" is the best chain of plain moves that we could write for the same
+scenes, or of other movements where they are named. [The log](protocol.md#the-log) has each count,
+with what was tried and left out.
+
+| Movement | With it | Without it |
+|---|---|---|
+| `room` | a free place named at 125 of 133 pixels that had one, 2 of 304 places wrong | 69 of 133, 15 of 87 wrong |
+| `take`, `carry` and `set_down`, leaning | 16 of 20 things of 0.6 to 1.2 kg stood at their place | 7 of 20 by the same three, the hand leaning on the way alone |
+| `carry`, leaning | 3 of 15 things of 0.6 to 1.5 kg lost on the way, for one number | 11 of 15 with the hand straight down, 3 with three angles that the pilot reckons |
+| `lay_down` | 7 of 9 long things that hung with an end down laid within 4 cm of their place | 2 of 9 within 5 cm, by `set_down` |
+| `stand_up` | 19 of 19 things that lay | 7 of 12 by `take`, `carry` and `set_down`, 8 of 14 by a push with `swing` |
+| `pull` | 21 of 24 drawers and doors opened, no hinge named | 17 of 24, with the hinge named to 3 cm |
+| `press` | the push held for its second on 10 of 10 tables | 2 of 10 |
+| `wipe` | in touch all of the way on 9 of 10 tables, near its push on 80% of it | 6 of 10, 36% |
+| `twist` | 25 of 30 caps, knobs and taps, one call each, and it names the stop | 23 of 30, up to 17 calls, no stop named |
+| `give` | let go in 63 of 63 scenes as somebody took it, in none of 147 with nobody there | 42 of 42, and 21 of 147 |
+| `travel` | there with nothing touched in 38 of 45 tries, in one call and with no heights to read off | 44 of 45 by a path up, across and down that was told the true heights, 10 by a straight move |
+
+`feel`, `take`, `set_down`, `push` and `swing` do what no plain move does: that goes on until the arm
+gets no further, and does not say how hard it pushed. `measure` names the right grip first at 308
+of 424 pixels in the practice scenes.
+
+A script without an LLM put them together too, from one pixel on a thing and one on its place. The
+movements brought 48 of 77 things of the practice scenes there, in 6 calls each. `measure` with
+plain moves brought 50, in 11 calls each, and plain moves without it 11. So there the gain is in
+`measure`, and the others save calls. But a script does not read their answers, and the LLM goes by
+those.
+
 ## What runs where
 
 | Part | Where | What it needs |
