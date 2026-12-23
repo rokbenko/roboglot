@@ -683,6 +683,22 @@ def test_a_carry_that_ends_against_something_says_so(short_mm: int) -> None:
     assert fly.arm.point[1] < met[1] + 0.0005, "it had gone on pressing"
 
 
+def test_what_slips_out_as_the_arm_comes_to_stand_was_not_carried(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fly, stands = holding(0.5), Body.still
+
+    async def still(body: Body) -> np.ndarray:
+        fly.arm.kilos, fly.arm.thing_mm = 0.0, 0.0
+        return await stands(body)
+
+    monkeypatch.setattr(Body, "still", still)
+    said = fly.no("carry", y=0.3, z=0.2)
+    assert said.startswith("What the hand held is gone, 40 cm across. Before that: 14 cm up."), said
+    monkeypatch.undo()
+    assert "hangs" not in fly.ok("wait", seconds=1) and fly.arm.load_n == 0
+
+
 def test_a_carry_with_nothing_in_the_hand_says_so() -> None:
     fly = Pilot(SolvedArm("joint"))
     assert re.match(r".* cm across, .*felt no touch; the hand is open\. ", fly.ok("carry", y=0.1))
