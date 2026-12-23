@@ -197,7 +197,7 @@ class Body:
         # The arm gives way aslant: what pushes on it from a side presses it on or lifts it off.
         aslant = float(gives @ (felt + hard * way)) / float(gives @ way)
         self.aside = float((self.arm.at - start) @ way) * way
-        self.presses = min(newtons - aslant, max(0.0, hard) + most) * way
+        self.presses = (min(newtons, max(0.0, hard) + most) - aslant) * way
 
     # ── going ────────────────────────────────────────────────────────────────────────────────
 

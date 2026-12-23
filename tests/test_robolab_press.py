@@ -14,6 +14,8 @@ pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab import verbs
 from roboglot_robolab.farend import kinematics
+from roboglot_robolab.farend.geometry import matrix
+from roboglot_robolab.movements.body import Body
 from tests.test_robolab_verbs import (
     STEP,
     Loses,
@@ -142,3 +144,26 @@ def test_a_press_ends_where_what_was_held_is_gone() -> None:
     fly.ok("move_tool", z=0.17)
     said = fly.no("press", z=0.24)
     assert re.match(r"What the hand held is gone, after \d\.\d cm, took ", said), said
+
+
+@pytest.mark.parametrize("newtons", [5.0, 20.0])
+def test_a_light_push_stays_as_hard_where_the_hand_is_pushed_from_a_side(
+    newtons: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The arm gives way aslant, so that lifts the hand off what it presses on. It is made up for in
+    full, however light the push and however slowly it may go: 5 N had come to rest at 3 or 4."""
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.1, z=0.2, pitch=50)
+    body = fly.run(Body.of(fly.executor.context()))
+    way = matrix(body.arm.turn)[:, 0]
+    gives = body._moves @ body._moves.T / kinematics.STIFFNESS_NM
+    aslant = gives @ way - (way @ gives @ way) * way
+    push = -newtons * way - 0.8 * newtons * aslant / np.linalg.norm(aslant)
+    monkeypatch.setattr(Body, "felt", property(lambda _: push))
+    body.leans(way, newtons, body.arm.at, 0.005)
+    assert way @ gives @ (body.presses + push) == pytest.approx(0, abs=1e-6), "it stays there"
+
+    monkeypatch.setattr(Body, "felt", property(lambda _: np.zeros(3)))
+    body.leans(way, newtons, body.arm.at, 0.005)
+    ahead = 0.005 * kinematics.LAG_S  # where nothing pushes yet, no faster than it may
+    assert way @ gives @ body.presses == pytest.approx(min(newtons * way @ gives @ way, ahead))
