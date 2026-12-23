@@ -1,0 +1,55 @@
+"""Which of the points that a camera shows are the arm itself, its hand, or what that holds."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from roboglot_robolab import verbs as v
+from roboglot_robolab.farend.geometry import as_pose, pad_forward, pad_gap, pose_matrix
+from roboglot_robolab.farend.kinematics import link_points
+
+ARM_M, HELD_M = 0.12, 0.12
+"""How near to the middle of the arm its skin is, and to the tool point what the hand holds."""
+ACROSS_M, THICK_M, PAST_M = 0.09, 0.05, 0.02
+"""How far the open hand reaches to both sides, how far the other way, and past the tool point."""
+
+
+@dataclass(frozen=True)
+class Own:
+    """The arm as it stood at a look."""
+
+    links: np.ndarray
+    """The points it runs through, from the base to the hand's mount."""
+    mount: np.ndarray
+    """Where that is, 4 by 4."""
+    ahead: float
+    """How far ahead of it the tool point is."""
+    holds: bool
+
+    @classmethod
+    def of(cls, state: Any) -> Own | None:
+        """None where the simulator's numbers for the arm are none."""
+        if not state.readable:
+            return None
+        closure = float(state.gripper)
+        holds = v.NOTHING_MM < 1000 * pad_gap(closure) <= v.OPEN_MM
+        mount = pose_matrix(as_pose(state.tool))
+        return cls(link_points(state.q), mount, pad_forward(closure), holds)
+
+    def has(self, points: np.ndarray) -> np.ndarray:
+        """Which points are the arm's, the hand's, or of what that holds."""
+        flat = points.reshape(-1, 3).astype(np.float32)
+        out = np.zeros(len(flat), dtype=bool)
+        links, mount = self.links.astype(np.float32), self.mount.astype(np.float32)
+        for a, way in zip(links[:-1], np.diff(links, axis=0), strict=True):
+            share = np.clip((flat - a) @ way / max(float(way @ way), 1e-9), 0.0, 1.0)
+            out |= ((flat - a - share[:, None] * way) ** 2).sum(axis=1) < ARM_M**2
+        x, y, z = ((flat - mount[:3, 3]) @ mount[:3, :3]).T
+        hand = (np.abs(y) < ACROSS_M) & (np.abs(z) < THICK_M)
+        out |= hand & (x > 0) & (x < self.ahead + PAST_M)
+        if self.holds:
+            out |= (x - self.ahead) ** 2 + y**2 + z**2 < HELD_M**2
+        return np.asarray(out.reshape(points.shape[:-1]))
