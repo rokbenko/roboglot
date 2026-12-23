@@ -53,7 +53,7 @@ CARD = (
 
 
 async def run(body: Body, p: Params) -> str:
-    return await set_down.put(body, set_down.Params(z=p.z, back_cm=p.back_cm), _round)
+    return await set_down.put(body, set_down.Params.model_validate(p.model_dump()), _round)
 
 
 async def _round(body: Body, start: np.ndarray, z: float) -> None:
@@ -69,7 +69,8 @@ async def _round(body: Body, start: np.ndarray, z: float) -> None:
     leans = _one(np.cross(up, shuts))
     weight = v._memory(body.ctx).weight
     firm_n = FIRM_N + (weight[1] if weight else 0.0)
-    push, count, side, slant, far = np.zeros(3), 0, 0.0, 0.0, math.inf
+    push: np.ndarray = np.zeros(3)
+    count, side, slant, far = 0, 0.0, 0.0, math.inf
     heights: deque[float] = deque(maxlen=RESTS_STEPS + 1)
 
     def onto(body: Body) -> Place | None:
