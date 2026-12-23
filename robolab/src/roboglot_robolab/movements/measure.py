@@ -66,10 +66,10 @@ ASIDE_M, SPARE_M, WITHIN_M = 0.008, 0.002, 0.01
 away from what is there, by how much more it is moved, and how far a thing stays inside the open
 pads. The first pad that touches draws the hand or the thing to the middle, which holds as well up
 to about so far."""
-LONG_M, LONG, BALANCE_M = 0.1, 1.7, 0.022
+LONG_M, LONG, BALANCE_M = 0.1, 1.7, 0.02
 """A thing this long, and by so much longer than wide, is gripped where it should balance, if that
-is farther than this from the middle of its box. Up to 20 mm the middle was as near to the true
-middle of mass or nearer at 7 of 8 places, and from 25 mm on the point was nearer at 19 of 22."""
+is farther than this from the middle of its box. Up to there the middle was as near to the true
+middle of mass or nearer at 7 of 8 places, and beyond it the point was nearer at 23 of 30."""
 AT_END = 0.8
 """Where something begins beside it from this part of the way from its middle to its end on, it may
 go on there, and where it balances is not told: at 6 such places the point was 91 mm off, once
