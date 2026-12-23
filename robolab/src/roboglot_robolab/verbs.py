@@ -169,6 +169,13 @@ LOAD_BESIDE = 0.5
 thing that drags on something, or hangs far off the pads, pulls aside too. In a flight on our own
 engine 2.3 kg did so by a third of how far it took the hand down."""
 G_M_S2 = 9.81
+TELLS = 4
+"""How many joints, from the first on, tell what pushes on a hand whose fingers press on something.
+The wrist's three read a turn of their own then, which nothing on the hand makes and the first four
+do not feel. In 497 carries that others recorded of RoboLab's own arm joint 5 read 1.5 N m of it in
+the middle and 3.2 in one of ten, and 33 in the middle of 165 more, whose fingers had run wholly
+shut on something thin. In RoboLab's one recording on Isaac Sim 5.0 it was 2.0. An open hand has
+none of it, and there seven read what pushes with little more than half the noise of four."""
 SLIDES, SLIDE_LEAN = ((2.45, 0.0007), (4.9, 0.002)), 0.3
 """RoboLab's own hand lets what it holds slide out while it moves and not while it rests: for each
 newton over the first number of a pair by the second one a second, both pairs added up, and in the
@@ -528,6 +535,11 @@ class Arm:
     def holds(self) -> bool:
         """Whether something is between the pads, as far as their reading tells."""
         return self.closed and self.gap_mm > NOTHING_MM
+
+    @property
+    def tells(self) -> int:
+        """How many of its joints, from the first on, tell what pushes on the hand (`TELLS`)."""
+        return TELLS if self.closed else 7
 
     @property
     def bend(self) -> np.ndarray:
@@ -1383,11 +1395,16 @@ def _sags(last: Arm, arm: Arm, goal: _Goal, step: float) -> tuple[float, bool]:
     share of what is left, so they say where the arm will come to rest. A weight leaves it below its
     place: along `bend` once the thing hangs, and straight down while it stands on something that
     holds it fast, for the drives pull at it then with less than it weighs. What stops the hand
-    from in front or beside leaves it another way."""
+    from in front or beside leaves it another way. While the fingers press only the joints count
+    that tell it (`TELLS`)."""
     share = 1.0 - math.exp(-step / kinematics.LAG_S)
-    rest = last.at + (arm.at - last.at) / share - goal.at
-    more = float(rest[2] / arm.bend[2])
-    beside = float(np.linalg.norm(_without(rest[:2], more * arm.bend[:2])))
+    rest, bend = last.at + (arm.at - last.at) / share - goal.at, arm.bend
+    if arm.tells < 7 and arm.q_sent is not None:  # as if the wrist were stiff
+        moves = kinematics.levers(arm.q, pad_forward(arm.closure))[:, : arm.tells]
+        off = last.q + np.subtract(arm.q, last.q) / share - np.asarray(arm.q_sent)
+        rest, bend = moves @ off[: arm.tells], -(moves @ moves[2]) / kinematics.STIFFNESS_NM
+    more = float(rest[2] / bend[2])
+    beside = float(np.linalg.norm(_without(rest[:2], more * bend[:2])))
     return more, beside <= max(ARRIVED_M, LOAD_BESIDE * abs(float(rest[2])))
 
 

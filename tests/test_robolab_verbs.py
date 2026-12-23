@@ -345,6 +345,11 @@ HEAVY = 3.5
 off MuJoCo Menagerie's Panda with the 2F-85 on it."""
 
 
+WRIST = (3.0, 0.8, -1.8)
+"""What turns joints 5 to 7 of RoboLab's own arm by itself while its fingers press on something, in
+N m: as much as in one of ten of the carries that others recorded."""
+
+
 class SolvedArm(FakeArm):
     """An arm of seven joints that end at their limits, moved as the simulator moves it at each of
     its 8 physics steps: in `joint` towards the joints it is sent, and in `abs_ik` as Isaac Lab's
@@ -360,6 +365,7 @@ class SolvedArm(FakeArm):
         inertia: float = 0.0,
         lag: float = kinematics.LAG_S,
         stands: bool = False,
+        wrist: Any = (0.0, 0.0, 0.0),
         **options: Any,
     ) -> None:
         super().__init__(space=space, limit=1e6, **options)
@@ -374,6 +380,9 @@ class SolvedArm(FakeArm):
         drive's spring and damper say, and never runs past what it is sent."""
         self.lag = lag
         """What such a joint trails its row by, seconds: its damper against its spring."""
+        self.wrist = np.array([0.0, 0.0, 0.0, 0.0, *wrist])
+        """What turns joints 5 to 7 while the fingers press on something, N m, and nothing on the
+        hand makes (`verbs.TELLS`)."""
         self.turning = np.zeros(7)
         self.q = np.array(q, dtype=float)
         self.tool = kinematics.forward(self.q)
@@ -395,6 +404,8 @@ class SolvedArm(FakeArm):
                 way = columns.T @ np.linalg.solve(columns @ columns.T + 1e-4 * np.eye(6), error)
             if bears := self.hung + (self.kilos if self.grips else 0.0):
                 way = way + self.levers(q)[2] * -9.81 * bears / 400
+            if self.grips:
+                way = way + self.wrist / 400
             most = kinematics.SPEED_RAD_S
             speed = way / self.lag
             if self.inertia:  # a spring of 400 and a damper of 80, solved as PhysX solves them
@@ -404,9 +415,10 @@ class SolvedArm(FakeArm):
             q = np.clip(q + self.turning / 120, *kinematics.LIMITS_RAD.T)
         self.q, self.tool = q, kinematics.forward(q)
         if np.any((held := self.wall(self.point)) != self.point):
-            tool = g.base_for_point(held, self.tool[3:], g.pad_forward(self.closure))
-            self.q = self.joints_at(tool, q)
-            self.tool = kinematics.forward(self.q)
+            for _ in range(4):  # what stops the tool point pushes there, and every joint yields
+                moves = self.levers(self.q)
+                self.q = self.q + moves.T @ np.linalg.solve(moves @ moves.T, held - self.point)
+                self.tool = kinematics.forward(self.q)
 
     @property
     def grips(self) -> bool:
@@ -823,11 +835,16 @@ def test_a_weight_is_told_from_what_stops_the_hand_by_where_that_takes_it() -> N
     fly.ok("move_tool", z=0.15)
     arm = verbs.Arm.of(fly.run(fly.arm.get_state()))
     assert arm is not None and arm.load_n is not None
+    moves = fly.arm.levers(np.array(arm.q_sent))
 
     def told(*off_mm: float, least_n: float = 0.0) -> float | None:
-        """What the drives are to hold up where the hand rests that far off its place."""
-        goal = verbs._Goal(arm.at - np.array(off_mm) / 1000, arm.turn, (0, 90, 0), 0.2)
-        return verbs._weighed(arm, arm, goal, STEP, least_n)[1]
+        """What the drives are to hold up where the hand rests that far off its place, by what each
+        joint gives way to."""
+        off = np.array(off_mm) / 1000
+        bent = arm.q_sent + moves.T @ np.linalg.solve(moves @ moves.T, off)
+        rests = replace(arm, q=bent)
+        goal = verbs._Goal(arm.at - off, arm.turn, (0, 90, 0), 0.2)
+        return verbs._weighed(rests, rests, goal, STEP, least_n)[1]
 
     for off in ((-7, -6, -26), (-4, -8, -33), (-12, 0, -17), (-4, -2, -16), (0, 0, -20)):
         more = told(*off)
