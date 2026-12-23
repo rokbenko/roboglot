@@ -551,7 +551,27 @@ def test_fingers_that_slide_on_something_that_stays_have_taken_nothing(
     said = fly.no("take", z=0.04)
     assert re.match(why, said), said
     assert "Before that: closed on 16 mm at (" in said and "gripper closed at 16 mm" in said
-    assert "lies elsewhere now: measure it again, and grip nearer to that side. Took " in said
+    assert "open where it is, measure it anew, and grip it nearer to that side, or " in said
+
+
+def test_what_is_held_by_its_wall_and_turns_with_it_is_told_from_what_is_too_heavy() -> None:
+    """The wall lies along the pads then, which are far nearer to each other than they closed."""
+
+    class Turns(Stays):
+        def _step(self, target: np.ndarray) -> None:
+            super()._step(target)
+            if self.grips and self.point[2] > 0.06:
+                self.thing_mm = 6.0
+
+    fly = Pilot(Turns("joint", thing_mm=28))
+    fly.arm.rubs = 0.006
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
+    said = fly.no("take", z=0.04)
+    assert re.match(
+        r"It does not hang free: up to \d+ N push up .*\. It seems to have turned", said
+    )
+    assert "its wall lies along the pads, 28 mm apart as they closed and 6 mm now, " in said
+    assert "take it by its wall with the hand leaning as that wall leans. Took " in said
 
 
 def test_as_wide_as_open_it_is_known_by_its_weight_alone() -> None:
