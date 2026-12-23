@@ -2084,6 +2084,7 @@ def test_the_end_of_the_episode_ends_a_tool_and_nothing_is_sent_after_it(
         ("zoom", {"camera": "top", "u": 1, "v": 1}),
         ("report_state", {}),
         ("measure", {"camera": "top", "u": 1, "v": 1}),
+        ("room", {"camera": "top", "u": 1, "v": 1, "length_cm": 5}),
     ]
     for name, given in looks + MOVES:
         assert EPISODE_OVER in fly.no(name, **given), name

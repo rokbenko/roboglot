@@ -62,6 +62,7 @@ through `robot_observe`, which brings the pictures:
 | `zoom` | sets a close-up that the next `observe` brings, that one alone | no |
 | `report_state` | where the gripper's tip is and how it is turned, and what the gripper reads | no |
 | `measure` | says how large the thing under one pixel is, where its middle is and which way it lies, from depth alone, and what of it no camera sees | no |
+| `room` | says where a thing of a given size can be put down on the surface under one pixel, inside walls too: up to three places, how it lies there and how far each is free on its four sides, or what is missing | no |
 | `move_tool` | one move of the tip, in a straight line, to a pose the pilot chose | yes |
 | `move_tool_path` | up to six such poses in turn, opening or closing the gripper on arrival | yes |
 | `gripper` | opens or closes it, and reads it once it has settled | yes |
