@@ -569,7 +569,9 @@ The verbs the LLM can pick from are the robot's real, existing capabilities and 
 
 ## The three systems
 
-In Daniel Kahneman's *Thinking, Fast and Slow*, System 1 is fast and automatic and System 2 is slow and deliberate. Robotics borrowed both names: System 1 for the fast part that moves the robot, System 2 for the slow part that reads the scene and the words. In Roboglot System 1 is a learned policy, System 2 is an LLM that reasons, and a third stands beside them. **System 0 is Code as a Policy:** Python that does no thinking at all while the arm moves. It is either a program written for one task, or one of many small general movements, such as going down until something is touched, that an LLM chains into a task nobody prepared. The loop above is System 2 alone.
+In Daniel Kahneman's *Thinking, Fast and Slow*, System 1 is fast and automatic and System 2 is slow and deliberate. Robotics borrowed both names: System 1 for the fast part that moves the robot, System 2 for the slow part that reads the scene and the words. In Roboglot System 1 is a learned policy, System 2 is an LLM that reasons, and a third stands beside them. The loop above is System 2 alone.
+
+**System 0 is Code as a Policy:** Python that does no thinking at all while the arm moves. It is either a program written for one task, or one of many small general movements, such as going down until something is touched, that an LLM chains into a task nobody prepared.
 
 | | System 0 | System 1 | System 2 |
 |---|---|---|---|
