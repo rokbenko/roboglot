@@ -497,7 +497,7 @@ def test_where_a_finger_has_no_room_the_nearest_place_along_a_long_thing_is_name
     assert 0.019 <= beside.aside < 0.026 and beside.size == pytest.approx(0.03, abs=0.003)
     assert re.search(
         r"mm at \(0\.5\d\d, -?0\.00\d\), and both fingers have room, \d\d mm beside where it "
-        r"balances\.",
+        r"balances, since they have none there\.",
         measure.words(thing),
     )
     # where there is no such place, or where there is room, one place is enough
@@ -505,6 +505,18 @@ def test_where_a_finger_has_no_room_the_nearest_place_along_a_long_thing_is_name
     for more, free in (((wall,), 2), ((), 0)):
         (only,) = under(scene(bar, *more, eyes=(SHOULDER, ABOVE)), (0.45, 0.0, 0.03)).grips
         assert only.free == free and not only.aside
+
+
+@pytest.mark.parametrize(("inner", "at"), [(0.005, -0.003), (-0.01, 0.068)])
+def test_room_is_looked_for_towards_a_long_things_middle_first(inner: float, at: float) -> None:
+    def across(on: float) -> measure.Grip:
+        """Room begins 2 cm on from the balance towards the heavy end, and somewhere before it."""
+        met = None if on > 0.0599 or on < inner + 0.0001 else measure.Beside(0.01, 0.1)
+        return measure.Grip(0.0, 0.03, np.zeros(2), np.array([on, 0.0]), 0.1, 0.08, met)
+
+    grip = measure._farther(across, 0.04, 0.1)
+    # 35 mm on is near enough to come before 20 on the heavy side, and 50 is not
+    assert grip is not None and grip.at[0] == pytest.approx(at)
 
 
 def test_sides_that_lean_in_come_after_upright_ones_and_are_told_with_where_they_stand() -> None:
