@@ -531,10 +531,11 @@ def test_a_step_of_a_chain_that_ran_is_a_call_of_its_verb(tmp_path: Path) -> Non
     feed(events.init())  # at 100
     alone = events.calls("robot_run_verb", {"verb": "move"})
     feed(alone)
-    chain = events.calls("robot_run_verbs", {"steps": steps})
-    chain["message"]["id"] = alone["message"]["id"]  # a second call of the same answer
-    feed(chain)
     feed(events.answered(alone, [{"type": "text", "text": "{}"}]))
+    # a second call of the same answer, which Claude Code often tells of after the first's result
+    chain = events.calls("robot_run_verbs", {"steps": steps})
+    chain["message"]["id"] = alone["message"]["id"]
+    feed(chain)
     # at 140: the second step ended it, the third was not tried, and the look at its end was taken
     feed(events.answered(chain, report({1: True, 2: False, 4: True})))
     whole = events.calls("robot_run_verbs", {"steps": steps[:3]})
