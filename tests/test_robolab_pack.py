@@ -660,6 +660,9 @@ def test_every_movement_is_told_by_its_own_card(scored: SimpleNamespace) -> None
     assert how.startswith(f"The LLM itself, by plain moves and by our library of {count} small ")
     never = "None picks a target, changes a number that it was given or tries again"
     assert never in new and never in how
+    looks = pack._listed([f"`{one.name}`" for one in MOVEMENTS if one.looks])
+    assert f"Nothing moves in {looks}: there the code only looks." in how
+    assert answers["lm_tools"][-1].endswith(f"and sizes and places worked out from it, by {looks}")
     assert "of a movement also where something stopped or touched it" in answers["lm_context"]
     assert "a library of small movements in code, with no learned robot" in answers["description"]
     [box] = [one for one in scored.told["boxes"] if one["box"].startswith("No scripted actions")]

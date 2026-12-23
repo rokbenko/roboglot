@@ -979,14 +979,20 @@ def _movements(frozen: Mapping[str, Any]) -> dict[str, str]:
     return found
 
 
-def _library(frozen: Mapping[str, Any]) -> str:
-    """The movements, one a line, for the question that asks what is new."""
+def _that_look(frozen: Mapping[str, Any]) -> list[str]:
+    """Those among them that only look."""
     from roboglot_robolab import verbs
 
+    ours = verbs.robolab_verbs()
+    return [name for name in _movements(frozen) if ours[name].read_only]
+
+
+def _library(frozen: Mapping[str, Any]) -> str:
+    """The movements, one a line, for the question that asks what is new."""
     ones = _movements(frozen)
     if not ones:
         return ""
-    looks = {name for name, verb in verbs.robolab_verbs().items() if verb.read_only}
+    looks = _that_look(frozen)
     told = "\n".join(
         f"- `{name}`{' (moves nothing)' if name in looks else ''}: {said}"
         for name, said in ones.items()
@@ -1007,6 +1013,7 @@ def _skills(frozen: Mapping[str, Any]) -> str:
     """The same, for the question that asks what produces the actions, and in one paragraph."""
     if not _movements(frozen):
         return ""
+    looks = [f"`{name}`" for name in _that_look(frozen)]
     feels = (
         "what the arm feels, which is reckoned from how far its joints give way"
         if _by_joints(frozen)
@@ -1019,7 +1026,9 @@ def _skills(frozen: Mapping[str, Any]) -> str:
         f"mostly by {feels}. By that it may also press on, or give way beside its line, where it "
         "pushes something. Then it says what came of it. None picks a target, changes a number "
         "that it was given or tries again, and each way that one goes is checked as a plain move's "
-        "is before the arm goes it. What each does and what ends it stands under What's new."
+        "is before the arm goes it."
+        + (f" Nothing moves in {_listed(looks)}: there the code only looks." if looks else "")
+        + " What each does and what ends it stands under What's new."
     )
 
 
@@ -1084,6 +1093,7 @@ def _whats_new(frozen: Mapping[str, Any]) -> str:
 def _pilot(
     frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]], ready: Mapping[str, Any]
 ) -> dict[str, Answer]:
+    looks = [f"`{name}`" for name in _that_look(frozen)]
     reached = (
         "signed in with a Claude subscription"
         if frozen["session"]["billing"] == "subscription"
@@ -1105,7 +1115,7 @@ def _pilot(
             "Image tools (crop, zoom)",
             "Motion planner or IK",
             "Other: depth of the pixels the LLM picks, as 3D points"
-            + (", and the size of the thing under one" if "measure" in frozen["verbs"] else ""),
+            + (f", and sizes and places worked out from it, by {_listed(looks)}" if looks else ""),
         ],
     }
 
