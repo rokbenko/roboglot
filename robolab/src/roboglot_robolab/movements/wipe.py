@@ -21,14 +21,7 @@ from roboglot_robolab import verbs as v
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import matrix
 from roboglot_robolab.movements.body import BLOCKED, LOST, THERE, Body, Short, movement
-from roboglot_robolab.movements.press import (
-    BACK_M_S,
-    FREE_STEPS,
-    LIGHT_N,
-    NEAR_M_S,
-    rises,
-    usual,
-)
+from roboglot_robolab.movements.press import BACK_M_S, LIGHT_N, NEAR_M_S, rises
 
 REACH_M = 0.05
 """How far along the fingers it looks for something to touch."""
@@ -118,8 +111,7 @@ async def run(body: Body, p: Params) -> str:
     if far < v.ARRIVED_M:
         raise Short("Not moved: name a point to the side of the fingers and not along them.")
     body.goes(start + across)
-    free = deque[float](maxlen=FREE_STEPS)
-    touches = rises(into, free)
+    touches = rises(into)
     met: np.ndarray | None = None
 
     def meets(body: Body) -> bool:
@@ -143,7 +135,8 @@ async def run(body: Body, p: Params) -> str:
     way = _Along(at, now, across, speed)
     share = 1.0 - math.exp(-body.step_s / kinematics.LAG_S)
     pushes, sank = list[float](), deque[float](maxlen=SANK_STEPS)
-    last, gone, held, eased, deep, own = at, 0, 0.0, 0.0, 0.0, usual(free)
+    last, gone, held, eased, deep = at, 0, 0.0, 0.0, 0.0
+    own = -float(body.usual() @ into)
 
     def follows(body: Body) -> bool:
         nonlocal last, gone, held, eased, deep

@@ -11,8 +11,7 @@ way until that pushes back as hard.
 
 from __future__ import annotations
 
-from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 
 import numpy as np
 from pydantic import Field
@@ -33,10 +32,9 @@ NEAR_M_S, LIGHT_N, BACK_M_S = 0.02, 10.0, 0.2
 is to press with less than so many newtons, and how fast back. Tips that rub knock on what is firm
 with up to 8 N for each millimetre the drives are ahead, which is a fifth of a second of its way: at
 this speed with some 30."""
-RISES_N, RISES_STEPS, KNOCK_N, FREE_STEPS = 2.0, 3, 8.0, 15
+RISES_N, RISES_STEPS, KNOCK_N = 2.0, 3, 8.0
 """A touch is a push along the way that is so much harder for so many steps running, or by the third
-of these in one, than so many steps before. What a soft thing pushes back with grows by some tenths
-of a newton in a step, so the steps just before tell nothing."""
+of these in one, than what the hand read in free air just before (`Body.usual`)."""
 OFF_N, OFF = 1.0, 0.2
 """It presses as told where it is off by no more than so many newtons, or by this share of them."""
 COMES_S = 3.0
@@ -66,29 +64,19 @@ CARD = (
 )
 
 
-def usual(free: Iterable[float]) -> float:
-    """What the hand read along its way before it touched: the middle one of the first third of its
-    last steps. The later ones may be of the touch by then."""
-    before = sorted(list(free)[: FREE_STEPS // 3])
-    return before[len(before) // 2] if before else 0.0
-
-
-def rises(way: np.ndarray, free: deque[float]) -> Callable[[Body], np.ndarray | None]:
+def rises(way: np.ndarray) -> Callable[[Body], np.ndarray | None]:
     """Asked after every step of an even way: where the tool point was as it began to press on
     something, once it does. By all of the push along the way: what the tips rub on and cannot
-    slide aside from `against` hardly feels, or not at all. `free` takes what it read until then."""
+    slide aside from `against` hardly feels, or not at all."""
     over = list[np.ndarray]()
 
     def rule(body: Body) -> np.ndarray | None:
-        push = -float(body.felt @ way)
-        more = push - usual(free)
+        more = -float((body.felt - body.usual()) @ way)
         even = body.even >= RISES_STEPS  # until then the arm's own gathering of speed reads as one
         if more > (RISES_N if even else KNOCK_N):
             over.append(body.arm.at - body._moved)
         else:
             over.clear()
-            if even:
-                free.append(push)
         return over[0] if over and (len(over) == RISES_STEPS or more > KNOCK_N) else None
 
     return rule
@@ -101,7 +89,7 @@ async def run(body: Body, p: Params) -> str:
     if far < v.ARRIVED_M:
         raise Short("Not moved: the tool point is there already. Name a point behind the surface.")
     way, speed = (to - start) / far, NEAR_M_S * min(1.0, p.newtons / LIGHT_N)
-    touches = rises(way, deque(maxlen=FREE_STEPS))
+    touches = rises(way)
     met: np.ndarray | None = None
 
     def deep_enough(body: Body) -> bool:

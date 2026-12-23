@@ -102,7 +102,7 @@ async def run(body: Body, p: Params) -> str:
         gone, push = False, -float(body.felt @ way)
         if met is None:
             if (met := touches(body)) is not None:
-                usual = -float(body.usual(but=MET_STEPS) @ way)
+                usual = -float(body.usual() @ way)
         else:
             pushes.append(push - usual)
             gone = len(pushes) >= GONE_STEPS and max(pushes[-GONE_STEPS:]) < GONE_N
