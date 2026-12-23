@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
-from itertools import pairwise
+from itertools import pairwise, product
 from typing import Any
 
 import numpy as np
@@ -49,6 +49,14 @@ WAY_M, WAY_RAD = 0.01, math.radians(4.0)
 """How far apart the poses are at which a way of the loaded hand is held against the map."""
 TRIED = 4
 """So many of the points between the pads are tried for the thing they are of, the middle first."""
+OUT_M, LONG_M, HIDDEN = 0.035, 0.45, 4
+"""What is in the hand is seen beside the pads, so far on from there at the least. All that hangs
+together with that may be held, unless some of it is so far off: then it is more than the thing.
+And behind a finger so many cells of it are hidden."""
+PARTS, NEAR_M, ROUND_M = 3, 0.25, 0.10
+"""It is held if it has no more than so many times the points of the thing that a picture shows
+there, since one shows a part only, or, where none shows any, if all of it is so near. And where the
+thing hangs together with all the rest, what is so near to it may be of it too."""
 MEETS_M, HIGHER_M, CLEAR_M = 0.005, 0.01, 0.03
 """What hangs from the hand meets a thing where a point of the one comes so near to one of the
 other, and that goes so much higher than the lower side of the first. And so far over it the hand
@@ -207,9 +215,18 @@ def in_the_way(body: Body, way: Sequence[Pose]) -> str:
     looks = [one for one in (memory.shown, *memory.looks) if one is not None and one.state.readable]
     if not looks or (memory.touched and memory.grip is None):
         return ""
+    at, turn, q = arm.leaves()
+    mount = base_for_point(at, turn, pad_forward(arm.closure))
+    points = s.Space.seen(looks, s.body_of(q, mount, arm.closure, s.lens_of(looks[0]))).points
     # where the hand had what it holds in each look, or came to take it
     held = [memory.grip] if memory.touched and memory.grip else [_stood(look) for look in looks]
-    load = _Load(looks, arm, held if arm.holds else [])
+    hangs, stands = np.empty((0, 3)), np.ones(len(points), dtype=bool)
+    if arm.holds:
+        told = _hangs(looks[0], points, *held[0], arm.gap_mm / 1000, not memory.touched)
+        if told is None:
+            return ""
+        hangs, stands = told
+    load = _Load(points[stands], arm, hangs, held)
     if (met := load.meets(way)) is None:
         return ""
     what = "the lower side of what you hold" if len(load.radii) > load.hand else "the fingertips"
@@ -251,14 +268,13 @@ class _Load:
     """The closed hand with what hangs from it, as points and spheres round the tool point, and all
     that the looks show but that."""
 
-    def __init__(self, looks: Sequence[Any], arm: v.Arm, held: Sequence[Pose]) -> None:
-        at, turn, q = arm.leaves()
-        mount = base_for_point(at, turn, pad_forward(arm.closure))
-        now = s.body_of(q, mount, arm.closure, s.lens_of(looks[0]))
-        self.points, hand = s.Space.seen(looks, now).points, s.Hand.of(arm.closure)
-        self.at, self.radii, self.hand = hand.at, hand.radii, len(hand.radii)
+    def __init__(
+        self, points: np.ndarray, arm: v.Arm, hangs: np.ndarray, held: Sequence[Pose]
+    ) -> None:
+        (at, turn, _), hand = arm.leaves(), s.Hand.of(arm.closure)
+        self.points, self.at, self.radii, self.hand = points, hand.at, hand.radii, len(hand.radii)
         self.needs = hand.radii - TIPS_IN_M
-        if held and len(hangs := _hangs(looks[0], self.points, *held[0], arm.gap_mm / 1000)):
+        if len(hangs):
             for place, turned in (*held, (at, turn)):
                 own = place + hangs @ matrix(turned).T
                 own = np.column_stack((own, np.full(len(own), COLUMN_M)))
@@ -302,28 +318,88 @@ def _stood(look: Any) -> Pose:
 
 
 def _hangs(
-    look: Any, points: np.ndarray, at: np.ndarray, turn: np.ndarray, gap: float
-) -> np.ndarray:
+    look: Any, points: np.ndarray, at: np.ndarray, turn: np.ndarray, gap: float, held: bool
+) -> tuple[np.ndarray, np.ndarray] | None:
     """The points of what is between the pads there, as a look shows it, from the tool point and as
-    the hand is turned; none where it does not show that."""
+    the hand is turned, none where that shows nothing of what was `held` by then; and which of all
+    points are for sure of something else. Or None where nobody knows what it is."""
+    off, sure = (points - at) @ matrix(turn), np.ones(len(points), dtype=bool)
+    beside = gap / 2 + OUT_M if held else PAD_M
+    between = (np.abs(off) < np.array([BACK_M, gap / 2 + PAD_M, beside])).all(axis=1)
+    if held and not between.any():
+        return off[between], sure
+    if (both := _together(off, between) if held else None) is not None:
+        its, sure = both
+    near = points[between][np.argsort(np.linalg.norm(off[between], axis=1))[:TRIED]]
+    if (thing := _shown(look, near)) is not None:
+        if both is not None and np.count_nonzero(its) <= PARTS * len(thing):
+            return off[its], sure
+        if held and both is None:
+            sure = ~s.near_any(points, np.column_stack((thing, np.full(len(thing), ROUND_M))))
+        return (thing - at) @ matrix(turn), sure
+    if both is None or np.linalg.norm(off[its], axis=1).max() > NEAR_M:
+        return None
+    return off[its], sure
+
+
+def _shown(look: Any, some: np.ndarray) -> np.ndarray | None:
+    """The points of the thing that a camera shows at the first of these places where one does."""
     from roboglot_robolab.movements.measure import Thing, _pixels, grow  # which asks `whole_hand`
 
-    off = (points - at) @ matrix(turn)
-    between = (np.abs(off) < np.array([BACK_M, gap / 2 + PAD_M, PAD_M])).all(axis=1)
-    near = points[between][np.argsort(np.linalg.norm(off[between], axis=1))[:TRIED]]
     cameras = {name: one for name, one in look.cameras.items() if v._placed(one)}
-    for point in near:
-        for name, camera in cameras.items():
-            column, row, deep = (float(one) for one in _pixels(camera, point))
-            high, wide = camera.depth.shape
-            if not (deep > 0 and 0 <= column <= wide - 1 and 0 <= row <= high - 1):
-                continue
-            if abs(float(camera.depth[round(row), round(column)]) - deep) > MEETS_M:
-                continue
-            thing = grow(cameras, name, round(column), round(row), Own.of(look))
-            if isinstance(thing, Thing) and len(thing.points):
-                return np.asarray((s._thinned(thing.points) - at) @ matrix(turn))
-    return np.empty((0, 3))
+    for point, (name, camera) in product(some, cameras.items()):
+        column, row, deep = (float(one) for one in _pixels(camera, point))
+        high, wide = camera.depth.shape
+        if not (deep > 0 and 0 <= column <= wide - 1 and 0 <= row <= high - 1):
+            continue
+        if abs(float(camera.depth[round(row), round(column)]) - deep) > MEETS_M:
+            continue
+        thing = grow(cameras, name, round(column), round(row), Own.of(look))
+        if isinstance(thing, Thing) and len(thing.points):
+            return s._thinned(thing.points)
+    return None
+
+
+def _together(points: np.ndarray, some: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    """Which points hang together with some of them, from one cell to the next, and which are for
+    sure of something else, or None where the first go on for farther from the middle than a thing
+    does. The fingers hide some of it, so what is near and hangs together with nothing that goes on
+    like that is of it too, if it is no larger. If it is, nobody knows."""
+    cells = [tuple(cell) for cell in np.rint(points / s.CELL_M).astype(int).tolist()]
+    far = {cell for cell, off in zip(cells, points, strict=True) if off @ off > LONG_M**2}
+    left = set(cells)
+
+    def piece(todo: list[tuple[int, ...]]) -> set[tuple[int, ...]]:
+        got, goes_on = set(), False
+        while todo:
+            cell = todo.pop()
+            if cell in left:
+                left.remove(cell)
+                got.add(cell)
+                goes_on |= cell in far
+                if cell not in far:
+                    todo += _beside(cell, 1)
+        return set() if goes_on else got
+
+    found = new = piece([cells[i] for i in np.flatnonzero(some)])
+    if not found:
+        return None
+    unsure = set[tuple[int, ...]]()
+    while new:
+        near, new = {one for cell in new for one in _beside(cell, HIDDEN)} & left, set()
+        for one in map(piece, ([cell] for cell in near)):
+            if len(one) <= len(found):
+                new |= one
+            else:
+                unsure |= one
+        found = found | new
+    its = np.array([cell in found for cell in cells])
+    return its, ~its & np.array([cell not in unsure for cell in cells])
+
+
+def _beside(cell: tuple[int, ...], many: int) -> list[tuple[int, ...]]:
+    """The cells up to so many beside one."""
+    return list(product(*(range(n - many, n + many + 1) for n in cell)))
 
 
 def _stands(over: Over, grip: Grip) -> Meets | str | None:
