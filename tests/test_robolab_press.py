@@ -250,3 +250,95 @@ def test_a_wipe_ends_where_what_was_held_is_gone() -> None:
     fly.arm.wall = lambda point: np.array([*point[:2], max(point[2], rising(point[1]))])
     said = fly.no("wipe", y=0.3)
     assert re.match(r"What the hand held is gone, took .*? Before that: touched at ", said), said
+
+
+# ── give ─────────────────────────────────────────────────────────────────────────────────────
+
+
+def pushed(arm: SolvedArm, push: Any, begins: float, ends: float = math.inf) -> None:
+    """Something that pushes on the hand, or draws at it, with so many newtons along x, y and z from
+    so many seconds from now on. They may be a function of the seconds since then."""
+    now = arm.t
+
+    def gives_way(point: np.ndarray) -> np.ndarray:
+        if not begins <= arm.t - now < ends:
+            return point
+        moves = arm.levers(np.array(arm.q))
+        share = 1 - math.exp(-STEP / kinematics.LAG_S)
+        newtons = push(arm.t - now - begins) if callable(push) else push
+        return np.asarray(point + share * moves @ moves.T @ np.array(newtons) / 400)
+
+    arm.wall = gives_way
+
+
+def held_out(arm: type[SolvedArm] = SolvedArm) -> Pilot:
+    """The hand holds 300 g up in the air."""
+    fly = holding(0.3, arm)
+    fly.ok("move_tool", z=0.18)
+    return fly
+
+
+@pytest.mark.parametrize(
+    ("push", "side"),
+    [
+        ([0, 0, 7], "up"),
+        ([0, -9, 0], "right"),
+        ([-8, 0, 0], "back"),
+        ([6, 6, 0], "forward and left"),
+    ],
+)
+def test_the_hand_opens_as_somebody_takes_hold_of_what_it_gives(push: Any, side: str) -> None:
+    fly = held_out()
+    pushed(fly.arm, push, 2.0)
+    said = fly.ok("give")
+    found = re.match(
+        r"The push on the hand changed by (\d+) N ([a-z ]+) after (\d\.\d) s, and the hand "
+        r"is open to (\d+) mm\. ",
+        said,
+    )
+    assert found is not None and found[2] == side and int(found[4]) > 80, said
+    assert float(found[1]) == pytest.approx(np.linalg.norm(push), abs=2)
+    assert 2 < float(found[3]) < 3.5 and not fly.arm.closed
+
+
+def test_what_somebody_has_hold_of_already_is_given_at_once() -> None:
+    fly = held_out()
+    pushed(fly.arm, [0, 8, 0], 0.0)
+    found = re.match(r"The push on the hand changed by \d N left after (\d\.\d) s", fly.ok("give"))
+    assert found is not None and float(found[1]) < 2
+
+
+@pytest.mark.parametrize(
+    ("push", "begins", "ends"),
+    [
+        ([20, 0, 0], 1.0, 1.15),
+        ([0, 2.5, 0], 1.0, math.inf),
+        (lambda t: [0, 6 * math.cos(5.3 * t), 0], 0.0, math.inf),
+    ],
+    ids=["a knock", "a light touch", "a thing that swings"],
+)
+def test_nothing_but_somebody_who_draws_at_it_opens_a_hand_that_gives(
+    push: Any, begins: float, ends: float
+) -> None:
+    fly = held_out()
+    stood = fly.arm.point
+    pushed(fly.arm, push, begins, ends)
+    said = fly.no("give", seconds=4)
+    assert said.startswith("Nobody took it within 4 s: the hand is as it was.")
+    assert fly.arm.grips, "it holds it as before"
+    assert np.linalg.norm(fly.arm.point - stood) < 0.01
+
+
+def test_what_is_drawn_out_of_a_hand_that_gives_is_said_to_be_gone() -> None:
+    fly = held_out(Loses)
+    pushed(fly.arm, [0, 0, 40], 1.0)
+    said = fly.no("give", newtons=30)
+    assert re.match(r"What the hand held is gone after \d\.\d s: drawn out, or it slid\. ", said)
+
+
+def test_a_hand_that_is_shut_on_nothing_has_nothing_to_give() -> None:
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("gripper", action="close")
+    sent = len(fly.arm.sent)
+    assert fly.no("give").startswith("Not moved: the hand is closed on nothing.")
+    assert len(fly.arm.sent) == sent

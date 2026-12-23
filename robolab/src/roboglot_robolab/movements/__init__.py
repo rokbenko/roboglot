@@ -13,6 +13,7 @@ from roboglot.verbs.registry import VerbContext, VerbResult
 from roboglot_robolab.movements import (
     carry,
     feel,
+    give,
     look_at,
     measure,
     press,
@@ -44,6 +45,7 @@ MOVEMENTS = (
     Movement("take", take.CARD, take.take, take.Params),
     Movement("carry", carry.CARD, carry.carry, carry.Params),
     Movement("set_down", set_down.CARD, set_down.set_down, set_down.Params),
+    Movement("give", give.CARD, give.give, give.Params),
     Movement("swing", swing.CARD, swing.swing, swing.Params),
     Movement("push", push.CARD, push.push, push.Params),
     Movement("press", press.CARD, press.press, press.Params),
