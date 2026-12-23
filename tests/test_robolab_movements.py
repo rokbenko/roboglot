@@ -961,18 +961,43 @@ def test_a_carry_that_ends_against_something_says_so(short_mm: int) -> None:
     assert fly.arm.point[1] < met[1] + 0.0005, "it had gone on pressing"
 
 
-def test_an_arm_that_still_sways_at_the_end_is_looked_at_again(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("reads", "free"), [([4.5, 3.9, 0.4, 0.4], True), ([0.9, 1.2, 1.4, 4.5, 4.5, 4.5], False)]
+)
+def test_the_end_of_a_carry_is_looked_at_until_it_is_quiet_or_something_stands_there(
+    reads: list[float], free: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fly, stands, reads = holding(0.3), Body.still, [0.4, 1.9, 2.5]
+    """At the first look the hand may still sway, or the arm still come on against what is there."""
+    fly, stands, left = holding(0.3), Body.still, list(reads)
 
     async def still(body: Body) -> np.ndarray:
         await stands(body)
-        return np.array([0.0, reads.pop() if reads else 2.5, 0.0])
+        return np.array([0.0, left.pop(0), 0.0])
 
     monkeypatch.setattr(Body, "still", still)
-    assert "felt no touch" in fly.ok("carry", y=0.1, z=0.2) and not reads
-    assert "but not free there" in fly.no("carry", y=0.0)
+    said = fly("carry", y=0.1, z=0.2)
+    assert said.ok is free and not left, said.summary
+    assert ("but not free there" in said.summary) is not free, said.summary
+
+
+@pytest.mark.parametrize(("goes_n", "stood_n"), [(-3.0, -3.0), (3.0, 0.0)])
+def test_what_the_hand_reads_on_the_way_does_not_stand_at_its_end(
+    goes_n: float, stood_n: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RoboLab's own arm reads a push in some carries that nothing makes, at the end as on the way.
+    And what an arm trails by, or is ahead by, reads as one that is gone once it stands."""
+    fly, felt, still = holding(0.3), Body.__dict__["felt"].fget, Body.still
+    goes, stood = np.array([0.0, goes_n, 0.0]), np.array([0.0, stood_n, 0.0])
+
+    async def stands(body: Body) -> np.ndarray:
+        await still(body)
+        return np.asarray(felt(body) + stood)
+
+    monkeypatch.setattr(Body, "felt", property(lambda body: felt(body) + goes))
+    monkeypatch.setattr(Body, "still", stands)
+    assert "felt no touch" in fly.ok("carry", y=0.1, z=0.2)
+    fly.arm.wall = beside_of_what_is_held(fly.arm, 0.197)
+    assert "but not free there: something pushed right with " in fly.no("carry", y=0.2)
 
 
 def test_what_slips_out_as_the_arm_comes_to_stand_was_not_carried(

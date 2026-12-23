@@ -32,13 +32,11 @@ harder in one. As it meets something it knocks on it for a step or two, stretche
 second with up to 90 N on what weighs a kilogram."""
 BEHIND_M = 0.04
 """How far beyond its point the way goes on, for an arm that is behind by what it pushes with."""
-GONE_STEPS, GONE_N, FREE_STEPS = 3, 0.5, 8
+GONE_STEPS, GONE_N = 3, 0.5
 """A thing that goes along pushes back all the way, one of 100 g with 1.3 N and more. Where nothing
 pushes by this much for so many steps running, it fell over, went ahead or was left behind, and to
-go on would push it about where it lies. That counts from what the hand read in free air, in the
-last so many steps before it touched: in what others recorded of RoboLab's own arm a shut hand read
-between 1.6 N too little and 1 too much there in 98 steps of 100. While the arm gathers speed it
-reads up to 5 N of its own, so what it touches sooner than that counts from nothing."""
+go on would push it about where it lies. That counts from what the hand read in free air just before
+it touched (`Body.usual`)."""
 ALONG = 0.7
 """From how much of the way on that lies along the line on which the fingers close the hand meets a
 thing with its knuckles, which stand out to both sides and sit 6 cm and more above the tips."""
@@ -93,8 +91,7 @@ async def run(body: Body, p: Params) -> str:
     way, touches = (to - start) / far, _touches((to - start) / far, p.speed)
     up = np.array([0.0, 0.0, 1.0]) - way[2] * way
     met: np.ndarray | None = None
-    free, usual = deque[float](maxlen=FREE_STEPS), 0.0
-    pushes: list[float] = []
+    usual, pushes = 0.0, list[float]()
     gave_up = False
 
     def past(at: np.ndarray) -> float:
@@ -104,11 +101,8 @@ async def run(body: Body, p: Params) -> str:
         nonlocal met, usual, gave_up
         gone, push = False, -float(body.felt @ way)
         if met is None:
-            met = touches(body)
-            if met is None and body.speed(way) > EVEN * p.speed:
-                free.append(push)
-            elif met is not None and len(free) == FREE_STEPS:  # in the last of them it touched
-                usual = float(np.median(list(free)[: 1 - MET_STEPS]))
+            if (met := touches(body)) is not None:
+                usual = -float(body.usual(but=MET_STEPS) @ way)
         else:
             pushes.append(push - usual)
             gone = len(pushes) >= GONE_STEPS and max(pushes[-GONE_STEPS:]) < GONE_N
