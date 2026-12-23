@@ -1316,7 +1316,7 @@ async def measure(ctx: VerbContext, p: Params) -> VerbResult:
     if not (np.isfinite(camera.depth[row, column]) and camera.depth[row, column] > 0):
         return VerbResult.fail(f"{here}: nothing within the camera's range.")
     cameras = {name: one for name, one in seen.cameras.items() if v._placed(one)}
-    own = Own.of(seen.state)
+    own = Own.of(seen)
     thing = await asyncio.to_thread(grow, cameras, camera.name, column, row, own, before(ctx))
     state = await transport.get_state()
     left = f"{v._capital(v._left(state))}."

@@ -17,7 +17,15 @@ from roboglot_robolab.movements import measure
 from roboglot_robolab.movements.earlier import Earlier
 from roboglot_robolab.movements.own import Own
 from tests.test_robolab_measure import SHOULDER, Box, scene, straight_down
-from tests.test_robolab_verbs import FakeArm, Pilot, _loops_closed, floor, pixel
+from tests.test_robolab_verbs import (
+    THIN,
+    FakeArm,
+    Pilot,
+    SolvedArm,
+    _loops_closed,
+    floor,
+    pixel,
+)
 
 __all__ = ["_loops_closed"]
 
@@ -152,3 +160,17 @@ def test_a_pilot_that_goes_round_a_thing_and_looks_again_measures_both_sides() -
     u, w = pixel(now, (0.5, 0.0, 0.1))
     said = fly.ok("measure", camera="top", u=u, v=w)
     assert "Seen in 2 looks." in said and "Hidden" not in said
+
+
+@pytest.mark.parametrize(("wrist", "ours"), [(THIN, True), ((0.0, 0.0, 0.0), False)])
+def test_a_look_knows_something_thin_in_the_hand_for_its_own(
+    wrist: tuple[float, ...], ours: bool
+) -> None:
+    """RoboLab's own fingers read shut on it, as on nothing, and its wrist alone tells the two."""
+    fly = Pilot(SolvedArm("joint", thing_mm=1, wrist=wrist))
+    fly.ok("move_tool", x=0.5, y=0.0, z=0.18)
+    fly("gripper", action="close")
+    fly.ok("observe")
+    own = Own.of(fly.arm.last_look)
+    hangs = np.array([(x, 0.0, z) for x in (0.45, 0.5, 0.55) for z in (0.11, 0.13, 0.15)])
+    assert own is not None and own.has(hangs).tolist() == [ours] * len(hangs)

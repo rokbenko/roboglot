@@ -30,12 +30,14 @@ class Own:
     holds: bool
 
     @classmethod
-    def of(cls, state: Any) -> Own | None:
-        """None where the simulator's numbers for the arm are none."""
+    def of(cls, seen: Any) -> Own | None:
+        """None where the simulator's numbers for the arm are none. The fingers of RoboLab's own arm
+        read shut on something thin, and the look says of that whether it was there."""
+        state = seen.state
         if not state.readable:
             return None
         closure = float(state.gripper)
-        holds = v.NOTHING_MM < 1000 * pad_gap(closure) <= v.OPEN_MM
+        holds = seen.pinches or v.NOTHING_MM < 1000 * pad_gap(closure) <= v.OPEN_MM
         mount = pose_matrix(as_pose(state.tool))
         return cls(link_points(state.q), mount, pad_forward(closure), holds)
 
