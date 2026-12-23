@@ -54,7 +54,7 @@ def test_a_card_is_short_and_a_name_is_nobody_elses() -> None:
     ("to", "wall", "at"),
     [({"z": 0.02}, floor(0.1), [0.5, 0.1, 0.1]), ({"y": -0.3}, beside(-0.05), [0.5, -0.05, 0.25])],
 )
-@pytest.mark.parametrize("speed", [0.03, 0.2])
+@pytest.mark.parametrize("speed", [0.02, 0.03, 0.2])
 def test_feeling_ends_at_what_is_in_the_way_and_presses_no_more(
     to: dict[str, float], wall: Any, at: list[float], speed: float
 ) -> None:
@@ -100,6 +100,26 @@ def test_what_the_hand_holds_touches_for_it(kilos: float) -> None:
     said = fly.ok("feel", z=0.02)
     assert said.startswith("Touched at (") and "gripper closed at 36 mm" in said
     assert fly.arm.point[2] == pytest.approx(stood[2], abs=0.004)
+
+
+@pytest.mark.parametrize("newtons", [5, 10])
+def test_a_slow_way_ends_with_little_more_than_the_push_that_was_named(newtons: float) -> None:
+    """At 2 cm a second a push grows by about 1 N a step. Told by the three steps before alone it
+    was no touch, and the arm went on until it was 2 cm behind."""
+    fly = Pilot(SolvedArm("joint", wall=beside(-0.05)))
+    fly.ok("move_tool", x=0.5, y=0.1, z=0.25)
+    said = fly.ok("feel", y=-0.3, speed=0.02, newtons=newtons)
+    found = re.match(r"Touched at \(0\.500, -0\.050, 0\.250\) after 15\.0 cm, with (\d+) N, ", said)
+    assert found and newtons <= int(found[1]) <= newtons + 3, said
+
+
+@pytest.mark.parametrize("speed", [0.03, 0.1])
+def test_joints_that_run_as_fast_as_they_can_are_no_touch(speed: float) -> None:
+    """With the upper arm upright, joints 1 and 3 swing against each other on these 9 cm, faster
+    than they can at the beginning of a step and not at its end."""
+    fly = Pilot(SolvedArm("joint", q=np.radians([-43, -5, 53, -157, 19, 183, -9])))
+    said = fly.no("feel", x=0.55, y=0.038, z=0.085, speed=speed)
+    assert said.startswith("Touched nothing on 9 cm, "), said
 
 
 def test_feeling_ends_where_what_was_held_is_gone() -> None:

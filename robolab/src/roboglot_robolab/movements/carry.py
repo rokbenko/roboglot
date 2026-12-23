@@ -7,8 +7,6 @@ still holds what it carried. A plain move goes on to its end and says so afterwa
 
 from __future__ import annotations
 
-from collections import deque
-
 import numpy as np
 from pydantic import Field
 
@@ -54,7 +52,7 @@ class _Meets:
 
     def __init__(self, way: np.ndarray) -> None:
         self.way, self.rule = way, touch(way)
-        self.felt = deque[np.ndarray](maxlen=4)
+        self.felt: list[np.ndarray] = []
         """In every step what pushed against the way, and then along x, y and z, newtons."""
 
     def __call__(self, body: Body) -> bool:
@@ -62,8 +60,8 @@ class _Meets:
         return self.rule(body) and body.even >= EVEN_STEPS
 
     def __str__(self) -> str:
-        """`back with 12 N`: what the last step feels more than the ones before it, and to which
-        side the most of that goes."""
+        """`back with 12 N`: what the last step feels more than the middle one of the way before it,
+        and to which side the most of that goes."""
         *before, now = self.felt
         against, *push = now - np.median(before, axis=0)
         most = max(abs(n) for n in push)

@@ -1432,10 +1432,14 @@ def _hurried(before: Arm, after: Arm) -> bool:
 
 def _driven(q: np.ndarray, sent: np.ndarray, step: float) -> np.ndarray:
     """Where the joints are after these rows if nothing stands in their way: in each step one makes
-    up a share of what is left, and no more than it can turn."""
-    share, most = 1.0 - math.exp(-step / kinematics.LAG_S), kinematics.SPEED_RAD_S * step
+    up a share of what is left. One that is so far behind that it would have to turn faster than it
+    can goes as fast as it can until it is not, which may be in the middle of a step."""
+    most, lag = kinematics.SPEED_RAD_S, kinematics.LAG_S
     for row in sent:
-        q = q + np.clip(share * (row - q), -most, most)
+        left = row - q
+        full = np.clip(np.abs(left) / most - lag, 0.0, step)  # seconds as fast as it can
+        ran = np.sign(left) * most * full
+        q = q + ran + (left - ran) * (1.0 - np.exp((full - step) / lag))
     return q
 
 

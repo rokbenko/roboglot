@@ -36,12 +36,17 @@ THERE, TOUCHED, BLOCKED, LOST = "there", "touched", "blocked", "lost"
 further, or where what the hand held was gone."""
 
 TOUCH_N = 5.0
-"""A touch: so many newtons more against the way than in the three steps before. In what others
+"""A touch: so many newtons more against the way than on the way before (`touch`). In what others
 recorded of RoboLab's own arm, at 1 to 40 cm a second, the push up and down stayed within about 1 N
-of the middle one of those three in 99 steps of 100 with an empty hand, and within 2 to 4 N with
-something in it. What the arm meets pushes with 1 N for each millimetre its drives are ahead, which
-is a fifth of a second of its way, and does so from the first step on: 6 N at 3 cm a second, 12 at
-6, 40 at 20."""
+of the middle one of the three steps before in 99 steps of 100 with an empty hand, and within 2 to
+4 N with something in it. What the arm meets pushes with 1 N for each millimetre its drives are
+ahead, which is a fifth of a second of its way, and does so from the first step on: 6 N at 3 cm a
+second, 12 at 6, 40 at 20."""
+BACK_STEPS, BACK_M_N = 3, 0.004
+"""How far back a touch looks: over so much of its way for each of its newtons, and over three steps
+at the least. A push grows by what the arm is sent on, 1 N or less for each millimetre. So at 2 cm a
+second it never grows by 5 N in three steps; over 2 cm of way it does, in the second or third step
+of a touch. What is read in free air stays as near to the middle of these as to that of three."""
 STILL_M = 0.0005
 BEARS_KG = 0.2
 """What hangs on an open hand is told from here on. On our practice engine 9 of 10 things of 200 g
@@ -425,19 +430,22 @@ def _one(way: np.ndarray) -> np.ndarray:
 
 def touch(way: np.ndarray, newtons: float = TOUCH_N) -> Callable[[Body], bool]:
     """A rule for `until`: something stands against the way by so many newtons more than in the
-    middle one of the three steps before. So what pushes all the time, which is a weight or the arm
-    itself, is no touch, and one odd step before does not hide one. Neither is what an arm trails by
-    while it gathers speed."""
-    before: deque[float] = deque(maxlen=3)
-    was = 0.0
+    middle one of the steps before, as far as it looks back (`BACK_M_N`). So what pushes all the
+    time, which is a weight or the arm itself, is no touch, and one odd step before does not hide
+    one. Neither is what an arm trails by while it gathers speed."""
+    before: deque[tuple[float, float]] = deque()
+    was = gone = 0.0
 
     def rule(body: Body) -> bool:
-        nonlocal was
+        nonlocal was, gone
         against, speed = body.against(way), body.speed(way)
         gathers, was = speed > 1.1 * was + 0.005, speed
-        push = against - sorted(before)[len(before) // 2] if len(before) > 1 else 0.0
-        before.append(against)
-        return push > newtons and not gathers
+        gone += speed * body.step_s
+        while len(before) > BACK_STEPS and gone - before[0][0] > BACK_M_N * newtons:
+            before.popleft()
+        middle = sorted(n for _, n in before)[len(before) // 2] if len(before) > 1 else against
+        before.append((gone, against))
+        return against - middle > newtons and not gathers
 
     return rule
 
