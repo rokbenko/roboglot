@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import math
 import sys
 from collections.abc import Callable, Container, Iterator, Sequence
@@ -2366,7 +2367,12 @@ def cards(allowed: Container[str] | None = None) -> str:
 
 
 def _call(name: str, params: type[BaseModel]) -> str:
-    fields = list(params.model_fields)
+    """The call, and in it what counts for a value that is left out, where the verb has one of its
+    own: the pilot flies by it and has to know it, whether the card has room for it or not."""
+    fields = []
+    for key, field in params.model_fields.items():
+        own = None if field.is_required() else field.default
+        fields.append(key if own is None else f"{key}={json.dumps(own).removesuffix('.0')}")
     if params is MoveToolPathParams:
         fields = [f"waypoints: [{{{', '.join(Waypoint.model_fields)}}}, ...]"]
     return f"{name} {{{', '.join(fields)}}}"

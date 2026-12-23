@@ -75,11 +75,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "Carry what the hand holds: straight up to z, then level to x, y, turning evenly to yaw, "
-    "pitch, roll; what you leave out stays. It stops at the first touch and says where, how hard "
-    "and to which side. What is light gives way unfelt, as does the lower end of what is long or "
-    "swings between the fingers: choose z to clear all, and look afterwards. speed: 0.2 if left "
-    "out; faster, its first 5 cm feel nothing. lean: 30 keeps over 0.5 kg from sliding out."
+    "Carry what the hand holds: straight up to z, then level to x, y, turning to yaw, pitch, roll; "
+    "what you leave out stays. It stops at the first touch and says where and how hard. What is "
+    "light gives way unfelt, as does the lower end of what is long or swings between the fingers: "
+    "choose z to clear all, and look afterwards. speed, after a slow start: 0.2 if left out; "
+    "faster, its first 5 cm feel nothing. lean: 30 keeps over 0.5 kg from sliding out."
 )
 
 
@@ -251,12 +251,15 @@ async def run(body: Body, p: Params) -> str:
             end = await body.way(*lay(body.arm.leaves()), speed=p.speed, until=meets)
         went = f"{100 * float(np.linalg.norm(body.arm.at - here)):.0f} cm {name}"
         went = went if far else "as the hand turned"
-        if end == LOST:
-            raise Short(f"What the hand held is gone, {went}.")
         off, newtons = body.arm.at - at, body.against(at - here) if far else 0.0
         if end == THERE and name == ends:
             newtons = float(np.linalg.norm((await body.still())[:2]))
             off = (body.arm.at - at)[:2]
+            if held and not body.arm.holds:  # what is heavy slides on until it stands
+                await body.let_off()
+                end, memory.weight = LOST, None
+        if end == LOST:
+            raise Short(f"What the hand held is gone, {went}.")
         met = _met(off, newtons)  # the hand gives way to the side that it is pushed to
         if end == TOUCHED:
             why = f"Stopped at the first touch, {went}, at {v._numbers(body.arm.at)}: {meets}."

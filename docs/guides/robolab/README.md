@@ -94,8 +94,9 @@ A job is then a chain of movements that the LLM puts together, and no program is
 What is asked of each of them:
 
 - **The LLM decides and the movement carries out.** Where, which way, how far and how hard come from
-  the call, or are a default that the verb's own text names. A movement picks no target, changes no
-  number it was given and never tries again. It may stop early, and then says where and why.
+  the call, or are a default that stands in the call as the LLM reads it. A movement picks no
+  target, changes no number it was given and never tries again. It may go slower than it was asked
+  to. It may stop early, and then says where and why.
 - **It is general.** Nothing in it is about one job, one thing or one scene.
 - **It chains.** It starts from wherever the arm is, ends at rest, and its answer has what the next
   call needs.

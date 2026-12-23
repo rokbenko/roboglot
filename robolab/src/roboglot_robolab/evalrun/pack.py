@@ -965,6 +965,13 @@ ENDS = re.compile(r"\b(?:stops?|until|gives up|only if|not let go|straight line)
 """What the sentences in a movement's card have that say how it goes and what ends it by itself."""
 
 
+NEVER = (
+    "None picks a target, changes a number that it was given or tries again. A movement may go "
+    "slower than the speed it was given, as where it lifts what was just gripped."
+)
+"""What holds of each of them. How slowly it lifts that is `OFF_M_S` in `movements/body.py`."""
+
+
 def _movements(frozen: Mapping[str, Any]) -> dict[str, str]:
     """The movements that the contract allows, each with what it does and what ends it: the first
     sentence of its card and those that say so, word for word. So the form has of each what the LLM
@@ -1002,10 +1009,9 @@ def _library(frozen: Mapping[str, Any]) -> str:
         "Roboglot's words, since no LLM is called while one runs. The LLM chains them with the "
         "plain moves, and there is no program for a job. Each is run by one call with the LLM's "
         "own numbers, has a loop of its own at the control rate, and ends by its own rule: at a "
-        "touch, at a push that is too hard, or where what the hand held is gone. None picks a "
-        "target, changes a number that it was given or tries again. What the LLM is told that each "
-        "does, and what ends it, where a name that ends in _cm or _n is a number of the call in "
-        f"centimetres or newtons:\n{told}\n\n"
+        f"touch, at a push that is too hard, or where what the hand held is gone. {NEVER} What the "
+        "LLM is told that each does, and what ends it, where a name that ends in _cm or _n is a "
+        f"number of the call in centimetres or newtons:\n{told}\n\n"
     )
 
 
@@ -1021,12 +1027,12 @@ def _skills(frozen: Mapping[str, Any]) -> str:
     )
     return (
         " The movements are small general skills in code, and no LLM is called while one runs. "
-        "Each is run by one call, with the numbers that the LLM gave it or a default that its card "
-        "names, and has a loop of its own at the control rate. What ends it is its own rule, "
-        f"mostly by {feels}. By that it may also press on, give way beside its line, or follow the "
-        "way that what it holds can go. Then it says what came of it. None picks a target, changes "
-        "a number that it was given or tries again. Each way is checked as a plain move's line is "
-        "before the arm goes it, or step by step where it is only found as the arm goes."
+        "Each is run by one call, with the numbers that the LLM gave it, or the default that the "
+        "LLM was told where it gave none, and has a loop of its own at the control rate. What ends "
+        f"it is its own rule, mostly by {feels}. By that it may also press on, give way beside its "
+        "line, or follow the way that what it holds can go. Then it says what came of it. "
+        f"{NEVER} Each way is checked as a plain move's line is before the arm goes it, or step by "
+        "step where it is only found as the arm goes."
         + (f" Nothing moves in {_listed(looks)}: there the code only looks." if looks else "")
         + " What each does and what ends it stands under What's new."
     )

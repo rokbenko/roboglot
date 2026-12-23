@@ -99,6 +99,8 @@ def test_what_the_hand_holds_touches_for_it(kilos: float) -> None:
     fly.arm.wall = floor(float(stood[2]))
     said = fly.ok("feel", z=0.02)
     assert said.startswith("Touched at (") and "gripper closed at 36 mm" in said
+    felt = re.search(r"after \S+ cm, with (\d+) N, ", said)
+    assert felt and int(felt[1]) >= 5, f"as it was touched, and not as the hand stood then: {said}"
     assert fly.arm.point[2] == pytest.approx(stood[2], abs=0.004)
 
 
@@ -167,6 +169,55 @@ def test_a_hand_goes_along_a_wall_and_presses_on_it() -> None:
     pushes = np.array(felt[8:-4])
     assert np.all((pushes[:, 1] > 5) & (pushes[:, 1] < 12)), pushes[:, 1]
     assert np.all(pushes[:, 1] > np.abs(pushes[:, [0, 2]]).max(axis=1))
+
+
+def test_a_way_that_begins_elsewhere_is_refused_and_nothing_moves() -> None:
+    """It had begun with a jump: from 10 cm off the first step went at 0.85 m/s, asked for 0.1."""
+    fly = Pilot(SolvedArm("joint"))
+    sent = len(fly.arm.sent)
+
+    async def run(body: Body, _: Any) -> str:
+        at, turn, _q = body.arm.leaves()
+        left = np.array([0.0, 0.1, 0.0])
+        return await body.way(lambda s: (at + (1 + s) * left, turn), 0.1, 0.0, speed=0.1)
+
+    said = fly.run(movement(run)(fly.executor.context(), None)).summary
+    assert said.startswith("Not moved: its way begins 10.0 cm from where the hand is."), said
+    assert len(fly.arm.sent) == sent
+
+
+def test_every_way_begins_with_nothing_aside() -> None:
+    """What the way before had pressed with was still there: the next ended as far off its point."""
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.1, z=0.25)
+
+    async def run(body: Body, _: Any) -> str:
+        def press(body: Body) -> bool:
+            body.aside = np.array([0.0, 0.01, 0.0])
+            return False
+
+        first = await body.line(np.array([0.55, 0.1, 0.25]), speed=0.1, until=press)
+        assert body.arm.at == pytest.approx([0.55, 0.11, 0.25], abs=0.003)
+        return f"{first}, {await body.line(np.array([0.55, 0.1, 0.35]), speed=0.1)}"
+
+    said = fly.run(movement(run)(fly.executor.context(), None)).summary
+    assert said.startswith("there, there "), said
+    assert fly.arm.point == pytest.approx([0.55, 0.1, 0.35], abs=0.003)
+
+
+def test_what_a_hand_felt_is_forgotten_as_its_fingers_move_and_read_anew_as_it_stands() -> None:
+    fly = Pilot(SolvedArm("joint", wall=floor(0.1)))
+    fly.ok("move_tool", x=0.5, y=0.1, z=0.15)
+
+    async def run(body: Body, _: Any) -> str:
+        await body.seek(np.array([0.5, 0.1, 0.05]), speed=0.1)
+        assert body.felt[2] > 5 and body.against(np.zeros(3)) == 0.0
+        await body.close()
+        assert not body.felt.any()
+        assert await body.still() == pytest.approx(body.felt)
+        return "Done."
+
+    assert fly.run(movement(run)(fly.executor.context(), None)).ok
 
 
 # ── swing ────────────────────────────────────────────────────────────────────────────────────
@@ -667,6 +718,22 @@ def test_a_carry_that_ends_against_something_says_so(short_mm: int) -> None:
     met, fly.arm.wall = fly.arm.point.copy(), lambda point: point
     fly.ok("wait", seconds=1)
     assert fly.arm.point[1] < met[1] + 0.0005, "it had gone on pressing"
+
+
+def test_what_slips_out_as_the_arm_comes_to_stand_was_not_carried(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fly, stands = holding(0.5), Body.still
+
+    async def still(body: Body) -> np.ndarray:
+        fly.arm.kilos, fly.arm.thing_mm = 0.0, 0.0
+        return await stands(body)
+
+    monkeypatch.setattr(Body, "still", still)
+    said = fly.no("carry", y=0.3, z=0.2)
+    assert said.startswith("What the hand held is gone, 40 cm across. Before that: 14 cm up."), said
+    monkeypatch.undo()
+    assert "hangs" not in fly.ok("wait", seconds=1) and fly.arm.load_n == 0
 
 
 def test_a_carry_with_nothing_in_the_hand_says_so() -> None:
