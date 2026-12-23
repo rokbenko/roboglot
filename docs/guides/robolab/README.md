@@ -103,6 +103,16 @@ What is asked of each of them:
 
 [ADR-0086](../../adr/0086-system-0-grows-as-small-movements-that-the-llm-chains.md) has the reasons.
 
+To write one, start from a copy of `feel.py`, the shortest. In `robolab/src/roboglot_robolab/`:
+
+| Step | Where | What it is |
+|---|---|---|
+| 1. The file | `movements/NAME.py` | `Params`, the numbers that the LLM gives, each with its bounds, and with a default where it can be left out |
+| 2. The card | `CARD`, in that file | All that the LLM is told of it, in 450 characters: what it does, what each number means, what ends it, and what its answer does not prove |
+| 3. The loop | `async def run(body, p)`, in that file, and `NAME = movement(run)` below it | `body` is the arm (`Body`, in `movements/body.py`). Its `line` goes straight to a point and asks `until` after every step whether to end there, by what `body.felt` or `body.against` says of a push, and `seek` goes until something is touched. `run` returns what it has done as a sentence, or raises `Short` with why it ended early, which makes it a step that failed |
+| 4. The line | `MOVEMENTS` in `movements/__init__.py` | It is a verb with that, and its card is in the prompt. The LLM may use it once `allow` in `tasks/tabletop.glot` has its name, too |
+| 5. The tests | `tests/test_robolab_movements.py` | A part of its own: something in the way, nothing in the way, a hand that holds something, one that loses it, and a place out of reach. The tests that are there ask for the rest: a row in the table above and in [the log](protocol.md#the-log), a card that says what ends it, and no word of the benchmark's |
+
 Nothing in the prompt, the verbs or the task file was written for one of RoboLab's tasks. But counts
 over what other entries published of the same 120 tasks have shaped the prompt's advice on gripping
 and some defaults of the verbs ([What cannot be claimed](protocol.md#what-cannot-be-claimed)).
