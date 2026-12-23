@@ -66,8 +66,9 @@ SERVER_START_MS = 180_000
 """How long the robot's server may take to come up. On a machine under load it took 71 seconds,
 and Claude Code's own limit of 30 let the session go on without a robot (a real session, 21
 December 2026)."""
-TOOL_CALL_MS = 1_800_000
-"""How long one tool call may take. A verb ends itself within 600 seconds of wall time."""
+TOOL_CALL_MS = CHAIN_MAX * 600_000
+"""How long one tool call may take. A verb ends itself within 600 seconds of wall time, and a chain
+is up to `CHAIN_MAX` of them."""
 
 COMPACT_WINDOW = 1_000_000
 """How full a session's context may get, in tokens, before Claude Code sums it up and goes on from

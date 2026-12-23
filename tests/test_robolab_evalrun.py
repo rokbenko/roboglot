@@ -762,9 +762,12 @@ def test_the_prompt_has_the_cards_of_what_the_contract_allows(tmp_path: Path) ->
 
 def test_the_robots_tools_are_the_servers() -> None:
     from roboglot import mcp_server
+    from roboglot_robolab.verbs import MOVE_TIMEOUT_S
 
     assert tuple(mcp_server.TOOL_NAMES) == pilot.ROBOT_TOOLS
     assert mcp_server.CHAIN_MAX == pilot.CHAIN_MAX
+    longest = 1000 * MOVE_TIMEOUT_S * mcp_server.CHAIN_MAX
+    assert longest <= pilot.TOOL_CALL_MS, "Claude Code would leave a chain while its robot moves"
 
 
 def test_the_sessions_command_line(recipe: pilot.Recipe, tmp_path: Path) -> None:
@@ -1517,8 +1520,9 @@ class SimSession:
     summed up, `less`, which has something taken out of it, `talk` and `silent` for ever, `stop`,
     which ends its turn with the episode running, `refuse`, which ends it so that it may not go on,
     `limit`, `outage`, `error`, `odd error`, which names no cause, `crash`, `slow N`, which is an
-    `act` that takes N looks, `cut N`, which is an outage with a move in the air for N more looks
-    that ends the episode, and a stop by itself after the last.
+    `act` that takes N looks, `mute N`, which is one that nothing is said in, `cut N`, which is an
+    outage with a move in the air for N more looks that ends the episode, and a stop by itself after
+    the last.
 
     Where it is sent on, its process waits once a turn has ended. After `leave` it does not, and
     before `deaf` it goes as it is told more. `down` has the turn that begins there open without the
@@ -1556,6 +1560,7 @@ class SimSession:
         self.plan = list(plan)
         self.opening: dict[str, Any] | None = None
         """An opening event that is still to come, while its server sits at the robot already."""
+        self.mute = False
         self.running = False
         self.code: int | None = None
         self.starts: list[bool] = []
@@ -1623,8 +1628,9 @@ class SimSession:
         assert engine is not None
         if self.idle:
             return
-        if engine.moves:  # its tool has not answered yet, and Claude Code says that it waits
-            self.feed(self.events.thinking())
+        if engine.moves:  # its tool has not answered yet, and Claude Code may say that it waits
+            if not self.mute:
+                self.feed(self.events.thinking())
             return
         if self.opening is not None:
             self.feed(self.events.init(**self.opening))
@@ -1654,9 +1660,10 @@ class SimSession:
         elif isinstance(what, tuple):
             shares, overage = what
             self.feed(self.events.limits(shares, overage=overage))
-        elif what.startswith("slow "):
+        elif what.startswith(("slow ", "mute ")):
             self.feed(self.events.calls("robot_run_verb", {"verb": "act"}))
-            engine.moves = int(what.removeprefix("slow "))
+            how, _, looks = what.partition(" ")
+            engine.moves, self.mute = int(looks), how == "mute"
         elif what.startswith("llm "):
             self.events.llm = what.removeprefix("llm ")
         elif what.startswith("cut "):
@@ -1985,6 +1992,16 @@ def test_what_a_session_that_ends_so_means_for_its_episode(
     assert (flight.how, flight.success) == (how, success)
     assert sim.ends == ([0] if ended_for_it else [])
     assert len(sim.sessions) == 1
+
+
+def test_what_the_robot_plays_is_no_silence_of_its_pilots(sims: Callable[..., Sim]) -> None:
+    """Claude Code may say nothing while the robot plays, and one call may be a chain of many
+    moves. That was taken for a lost connection, and the session was ended with the arm in the
+    middle of one."""
+    sim = sims(episodes=1, plans=[[None, "mute 80", "win"]], steps=30)
+    assert sim.fly(silent_s=10.0) == DONE
+    flight = sim.flight(0)
+    assert (flight.how, flight.success, flight.waits) == ("episode_over", True, [])
 
 
 # ── a pilot that stops too early ──────────────────────────────────────────────────────────────

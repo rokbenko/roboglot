@@ -139,8 +139,10 @@ class Options:
     """How long a session may talk on once its episode is over, and how long its process may take to
     leave once nothing more is said to it."""
     silent_s: float = 900.0
-    """How long a session may say nothing at all. While the LLM thinks and while a tool runs,
-    Claude Code says so every few seconds."""
+    """How long a session may say nothing at all while the robot stands. While the LLM thinks,
+    Claude Code says so every few seconds. While the robot plays it may say nothing: eight moves of
+    up to 56 seconds passed without a word (real flights, December 2026), and one call may be a
+    chain of many."""
     still_s: float = 1800.0
     """How long an engine may answer nothing at all while its process runs, and how long it may show
     no change while it is not waiting for the pilot. After an `end` it plays what is left of the
@@ -1023,6 +1025,8 @@ class _Flying:
         """Whether the far end ever said a pilot was there."""
         self.steps = 0
         self.active_s = self.waited_s = 0.0
+        self._played = 0.0
+        """When the robot was last seen at a move, on `time.monotonic`'s clock."""
         self.outages = self.failures = 0
         self._calls = 0
         """How many tools the pilot had called when its session broke off the last time."""
@@ -1072,6 +1076,8 @@ class _Flying:
             self.waited_s += now - self._ticked
         elif self.heard and self.status.waiting:  # while the robot moves, its pilot waits too
             self.active_s += now - self._ticked
+        if self.heard and not self.status.waiting:
+            self._played = now
         self._ticked = now
         self.runner.limits.note(self.record.last_limits)
 
@@ -1147,7 +1153,7 @@ class _Flying:
             if self.waited_s > self.options.wait_s:
                 self.session.stop(ask_s=ASK_S)
                 return self._outlasted(f"it had waited {self.waited_s / 60:.0f} minutes")
-            quiet_s = now - max(self.record.heard, self.record.waits_until)
+            quiet_s = now - max(self.record.heard, self.record.waits_until, self._played)
             its_turn = not (self.session.waits or finished)
             if quiet_s > self.options.silent_s and its_turn:
                 self.session.stop()
