@@ -510,7 +510,8 @@ its way, before it sends anything
 * **A stop asked for from beside a verb ends it before its next twist,** and so does an MCP
   session's `stop`. These read it as Roboglot ships them: `move`, `go_to`, `search_scan`,
   `approach_and`, the arm's `move_joints`, `gripper` and `place`, and what the other bodies
-  bring that moves an arm, a head or a lift.
+  bring that moves an arm, a head or a lift. In a chain of verbs sent over MCP no later step that
+  moves the body starts ([guides/mcp.md](../guides/mcp.md#several-verbs-in-one-call)).
 * **A skill the robot plays out,** a `kick` or a `grab`, is stopped from starting. Once it has
   gone out, the verb stops waiting on it and says the robot plays it out, since nothing on those
   robots ends one.

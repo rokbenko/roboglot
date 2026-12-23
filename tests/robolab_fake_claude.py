@@ -46,9 +46,9 @@ was 0 once standard input had closed. That `modelUsage` runs on over processes a
 (agent-sdk/cost-tracking) and not seen. GUESSED from the documentation and the SDK's published
 types, and never seen: `system/api_retry`, and the `result` of a session that failed.
 
-**`robot`** is a quick robot server with the nine tools' names, on the real far end's wire. The real
-one takes seconds to start. **`engine`** is a quick engine behind the real far end: an episode
-succeeds once the pilot closes the gripper, and `--fault` has it die or hang where asked.
+**`robot`** is a quick robot server with the names of the real one's tools, on the real far end's
+wire. The real one takes seconds to start. **`engine`** is a quick engine behind the real far end:
+an episode succeeds once the pilot closes the gripper, and `--fault` has it die or hang where asked.
 """
 
 from __future__ import annotations
@@ -77,6 +77,7 @@ TOOLS = (
     "robot_list_verbs",
     "robot_assess_task",
     "robot_run_verb",
+    "robot_run_verbs",
     "robot_observe",
     "robot_say",
     "robot_load_glotfile",
@@ -744,17 +745,29 @@ def robot(argv: Sequence[str]) -> int:
 
     pilot = Pilot(argv[argv.index("--address") + 1]) if "--address" in argv else None
 
-    def run_verb(params: Mapping[str, Any]) -> list[dict[str, Any]]:
+    def play(params: Mapping[str, Any]) -> tuple[bool, str]:
+        """Whether the far end took it, and what it said."""
         assert pilot is not None
         if pilot.tool is None:
             said = pilot.ask("observe", {"episode": pilot.episode, "cameras": None})
             if said.kind == "refused":
-                return [{"type": "text", "text": json.dumps(said.header)}]
+                return False, json.dumps(said.header)
             pilot.tool = State.from_row(said.arrays["state"]).tool
         row = [*pilot.tool, float(bool(params.get("closed")))]
         targets = np.array([row] * int(params.get("steps", 5)))
         said = pilot.ask("act", {"episode": pilot.episode}, {"targets": targets})
-        return [{"type": "text", "text": json.dumps(said.header)}]
+        return said.kind != "refused", json.dumps(said.header)
+
+    def run_verbs(steps: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        """The real one's report on a chain, which ends at the first step that is refused."""
+        ran: list[dict[str, Any]] = []
+        for number, step in enumerate(steps, 1):
+            ok, said = play(step.get("params") or {})
+            ran.append({"step": number, "verb": step["verb"], "ok": ok, "summary": said})
+            if not ok:
+                break
+        done = sum(step["ok"] for step in ran)
+        return {"ok": ran[-1]["ok"], "summary": f"{done} of {len(steps)} done", "steps": ran}
 
     def observe() -> list[dict[str, Any]]:
         assert pilot is not None
@@ -780,7 +793,9 @@ def robot(argv: Sequence[str]) -> int:
         given = params.get("arguments") or {}
         content = [{"type": "text", "text": "{}"}]
         if params["name"] == "robot_run_verb":
-            content = run_verb(given.get("params") or {})
+            content = [{"type": "text", "text": play(given.get("params") or {})[1]}]
+        elif params["name"] == "robot_run_verbs":
+            content = [{"type": "text", "text": json.dumps(run_verbs(given["steps"]), indent=2)}]
         elif params["name"] == "robot_observe":
             content = observe()
         return {"content": content, "isError": False}

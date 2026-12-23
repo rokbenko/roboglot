@@ -94,6 +94,7 @@ def survey(experiment: Experiment, groups: str | None = None) -> dict[str, Any]:
         "tokens_summed": _tokens(summed),
         "turns": mean([float(t["turns"]) for t in told]),
         "context": _context(flown),
+        "chains": _chains(flown),
         "sent_on": {f"{f.task} run {f.run}": n for f in flown if (n := f.told.get("sent_on"))},
         "cost_usd": sum(float(t["cost_usd"] or 0) for t in told),
         "limits": limits(flown),
@@ -215,6 +216,16 @@ def _context(flown: list[Flight]) -> dict[str, Any]:
         "pictures": mean([float(f.told["pictures"]) for f in counted]),
         "most_picture_bytes": max((f.told.get("picture_bytes", 0) for f in counted), default=0),
         "cut": those("context_cuts"),
+    }
+
+
+def _chains(flown: list[Flight]) -> dict[str, int]:
+    """How often these pilots sent several verbs in one call, and what came of it."""
+    sent = [chain for f in flown for chain in f.told.get("chains") or []]
+    return {
+        "sent": len(sent),
+        "verbs": sum(chain["steps"] for chain in sent),
+        "cut_short": sum(not chain["done"] for chain in sent),
     }
 
 
@@ -371,6 +382,12 @@ def table(said: dict[str, Any]) -> list[str]:
             f"{context['most_picture_bytes'] / 1e6:.1f} MB at the most, and "
             + _those(context["cut"], context["sessions"], cut),
         ]
+    chains = said["chains"]
+    if chains["sent"]:
+        lines.append(
+            f"chains       {many(chains['sent'], 'call')} of several verbs, {chains['verbs']} "
+            f"verbs run in them, and {chains['cut_short']} ended early"
+        )
     if said["sent_on"]:
         lines.append(
             f"sent on      {many(sum(said['sent_on'].values()), 'time')}, where a pilot stopped "

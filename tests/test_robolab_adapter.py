@@ -2032,6 +2032,25 @@ async def test_a_session_that_looks_judges_and_stops_lets_no_simulated_time_pass
     assert (far.now.phase, far.kinds().count("end")) == ("running", 0), "and it ends no episode"
 
 
+async def test_a_chain_that_ends_with_a_look_brings_the_pictures() -> None:
+    """Run as a verb, this arm's `observe` takes no picture, since none would reach the pilot. At
+    the end of a chain they do."""
+    async with served(Far()) as (_arm, client, _):
+        judged = {"verdict": "feasible", "reason": "in reach"}
+        await client.call_tool("robot_assess_task", judged)
+        steps = [{"verb": "wait", "params": {"seconds": 0.2}}, {"verb": "observe"}]
+        ran = await client.call_tool("robot_run_verbs", {"steps": steps})
+        kinds = [part.type for part in ran.content]
+        report = json.loads(ran.content[0].text)
+        assert (report["ok"], [step["verb"] for step in report["steps"]]) == (
+            True,
+            ["wait", "observe"],
+        ), report
+        assert kinds.count("image") == 2
+        alone = await client.call_tool("robot_run_verb", {"verb": "observe"})
+        assert alone.structured_content is not None and not alone.structured_content["ok"]
+
+
 async def test_no_word_the_server_hands_the_pilot_names_the_benchmark() -> None:
     """Not its instructions, its tools, the arm's data or an answer, also where the connection
     is lost for good. What is left is `robot_list`'s `adapter`, which is the core's word and

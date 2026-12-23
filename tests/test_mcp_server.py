@@ -31,6 +31,8 @@ TOOLS = {
     "robot_list",
     "robot_list_verbs",
     "robot_run_verb",
+    # several verbs in one call, ending at the first that fails
+    "robot_run_verbs",
     # 0.9: the pilot says whether the body can do the task before it moves
     "robot_assess_task",
     "robot_observe",

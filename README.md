@@ -368,7 +368,7 @@ claude mcp add arm -- D:\Development\lerobot-test\.venv\Scripts\roboglot.exe ser
 
 </details>
 
-Nine `robot_*` tools appear, behind the executor every run has: the same allowlist, budgets, feasibility verdict before anything moves, and refusal of a joint goal outside the range your calibration recorded. Unlike in a `--goal` run, you choose each verb and each number yourself. You can ask for one verb and stop, and ask a real arm for a camera frame on purpose. A call typed at `roboglot drive` does both too.
+Ten `robot_*` tools appear, behind the executor every run has: the same allowlist, budgets, feasibility verdict before anything moves, and refusal of a joint goal outside the range your calibration recorded. Unlike in a `--goal` run, you choose each verb and each number yourself. You can ask for one verb and stop, and ask a real arm for a camera frame on purpose. A call typed at `roboglot drive` does both too.
 
 **No MCP session has yet driven a real arm.** [Part 2 of docs/adapters/lerobot/first-run.md](docs/adapters/lerobot/first-run.md#part-2-from-claude-over-mcp) is that path in fifteen steps, the half of the page with the least behind it. It has both clients configured, what each tool answers, what every refusal means, and which moments move the arm without anybody asking.
 
@@ -900,7 +900,7 @@ Version 0.37, one real arm and mocks for the rest. No team and no learned policy
 | Piece | Status |
 |---|---|
 | Manifests and core verbs (`roboglot list-adapters`, `roboglot list-verbs --robot`) | ✅ eight adapters, twelve core verbs that appear only where the manifest meets their requirements, speed limits from the manifest, `manifest.schema.json` generated and drift tested |
-| MCP server (`roboglot serve-mcp`) | ✅ for Claude Code and Claude Desktop, its nine `robot_*` tools tested in process against the mocks, no Claude Desktop session on record |
+| MCP server (`roboglot serve-mcp`) | ✅ for Claude Code and Claude Desktop, its ten `robot_*` tools tested in process against the mocks, no Claude Desktop session on record |
 | Driving by hand (`roboglot drive`) | ✅ tested offline against the mock Microduck and the scripted pilot. 🧪 one session has driven a real robot from a keyboard, the SO-101 in [E186](docs/examples/lerobot/e186/README.md) ([docs/guides/drive.md](docs/guides/drive.md)) |
 | Memory between runs (`roboglot memory`, `remember`) | ✅ tested end to end offline. 🧪 the `remember` tool exercised by one cloud LLM on a real robot, `gpt-6-astra` on 2026-09-15 ([What happened in that run](#what-happened-in-that-run), [docs/guides/memory.md](docs/guides/memory.md)) |
 | Places (`mark_place`, `map`, `forget_place`, `go_to_place`, `roboglot map`, `roboglot places`) | ✅ against the Microduck mock's scripted pose, against a stand-in for a rosbridge base, and from the command line on `rosbridge:mock`. 🧪 Roboglot's `mapd` client has met only a stand-in, never `mapd`, the real duck's own mapper, which Roboglot read on a branch before robotd's releases had it (UNVERIFIED), and no real robot has walked back to a place ([docs/concepts/places.md](docs/concepts/places.md)) |
@@ -1303,7 +1303,7 @@ Then, in Claude Code or Claude Desktop: *"List the duck's verbs, then walk forwa
 - **It has a budget.** Without a `.glot` loaded the session runs on a default of 40 verb steps and five minutes. Load one with `robot_load_glotfile`, or start with `--glotfile`, and its allowlist and budgets apply instead.
 - **It can drive several robots.** Pass `--robots duck=microduck:mock,arm=lerobot:mock`, or `--team NAME` for a stored team, with one executor, budget and heartbeat per robot. That is one LLM driving each in turn. For robots that pilot themselves and divide the work use [team mode](#team-mode) instead (`roboglot run <task> --team NAME`).
 
-Config for both clients, the nine `robot_*` tools, and a two minute script: [docs/guides/mcp.md](docs/guides/mcp.md).
+Config for both clients, the ten `robot_*` tools, and a two minute script: [docs/guides/mcp.md](docs/guides/mcp.md).
 
 ### Drive it yourself
 

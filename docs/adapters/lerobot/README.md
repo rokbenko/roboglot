@@ -1189,7 +1189,7 @@ today, and the only ways to run exactly one verb and stop:
   absolute path, `.venv/bin/roboglot` on macOS and Linux. Do not use `uvx`: it builds a second
   environment on whichever interpreter it picks, and [on any but 3.12 or 3.13](#installing-it)
   that one has no LeRobot in it.
-- **The tools.** Nine `robot_*` tools appear. Call `robot_list_verbs` first, then
+- **The tools.** Ten `robot_*` tools appear. Call `robot_list_verbs` first, then
   `robot_assess_task` with a verdict, which `robot_run_verb` requires before anything that moves
   the body, then `robot_run_verb(verb="move_joints", params={...})`.
 - **The session parks the arm at both ends,** as a run does, so keep your hands clear. It

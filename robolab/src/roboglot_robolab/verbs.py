@@ -63,7 +63,7 @@ import asyncio
 import contextlib
 import math
 import sys
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Container, Iterator, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from itertools import pairwise
@@ -2034,8 +2034,9 @@ def _size(camera: Camera, window: Window | None) -> tuple[int, int]:
 
 def _nobody_sees(ctx: VerbContext) -> bool:
     """Whether the pictures of this call would reach no one. Over MCP they go out with
-    `robot_observe` alone, which waits for them in `_OBSERVED` of its module; `robot_run_verb`
-    returns a verb's words. The pilot would then name pixels of the pictures it had before."""
+    `robot_observe`, or at the end of a chain (`robot_run_verbs`), and both wait for them in
+    `_OBSERVED` of their module; `robot_run_verb` returns a verb's words. The pilot would then name
+    pixels of the pictures it had before."""
     server = sys.modules.get(str(getattr(ctx.on_frames, "__module__", "")))
     waits = getattr(server, "_OBSERVED", None)
     return waits is not None and waits.get() is None
@@ -2348,11 +2349,14 @@ def robolab_verbs() -> dict[str, Verb]:
     }
 
 
-def cards() -> str:
+def cards(allowed: Container[str] | None = None) -> str:
     """Every tool as the pilot reads it in its prompt: the call, then the card. They are the words
-    `robot_list_verbs` returns, without the JSON around them, which is as long again."""
+    `robot_list_verbs` returns, without the JSON around them, which is as long again. With
+    `allowed`, the verbs of a task contract, those alone."""
     return "\n\n".join(
-        f"{_call(verb.name, verb.params)}\n{verb.description}" for verb in robolab_verbs().values()
+        f"{_call(verb.name, verb.params)}\n{verb.description}"
+        for verb in robolab_verbs().values()
+        if allowed is None or verb.name in allowed
     )
 
 
