@@ -78,6 +78,7 @@ through `robot_observe`, which brings the pictures:
 | `press` | goes straight and slowly until it touches something, presses on it with the newtons and for the seconds the pilot names, and draws back: for a button or a switch, or to find out whether something is firm. It says how hard it really pressed and by how much that gave way | yes |
 | `wipe` | goes along the fingers until they touch, and then along that surface to a place, pressing on it as hard as the pilot says and following it up and down: to wipe, spread or draw, or to find an edge. It ends where the touch is lost or something stands in the way, and says where | yes |
 | `pull` | pulls or pushes what the hand holds and lets it lead: straight on, or round a hinge that nobody named, as far as the pilot says. It says what way that was, so that `swing` can come back on it | yes |
+| `twist` | closes on a knob, a tap or a cap and turns it by as many degrees as the pilot says, round the line on which the fingers point. Where the wrist runs out it lets go, turns back and grips again. It ends where it gets harder to turn, as at a stop, and says how far the hand turned | yes |
 | `stop` | ends the move under way, and the arm stands still | no |
 
 Each does one thing the pilot asked for, or refuses it and says why. A move that is refused is

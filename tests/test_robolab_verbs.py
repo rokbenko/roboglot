@@ -2016,6 +2016,7 @@ MOVES: list[tuple[str, dict[str, Any]]] = [
     ("press", {"y": 0.4}),
     ("wipe", {"y": 0.4}),
     ("pull", {"y": 0.4}),
+    ("twist", {"degrees": 90}),
     ("look_at", {"x": 0.5, "y": 0.1, "z": 0.05, "yaw": 90, "pitch": 45}),
 ]
 

@@ -2,8 +2,8 @@
 
 A thing that turns has a line of its own, a few millimetres and degrees off the hand's. A hand that
 turns stiffly round its own drags at it twice a turn, so this one gives way to what it feels. And a
-wrist turns by no more than its range: there the hand lets go, draws back, turns back by half a turn,
-which is the same grip for two fingers, and goes on.
+wrist turns by no more than its range: there the hand lets go, draws back, turns back by half a
+turn, which is the same grip for two fingers, and goes on.
 """
 
 from __future__ import annotations
@@ -25,14 +25,18 @@ GIVES, GIVES_M = 1 / 3, 0.01
 """How much of what it feels it lets go of in a step, and how far it goes aside for that at the
 most: pads that slide round a thing that has stopped hold nothing sideways either, and a hand that
 only gives way walks off it."""
-EVEN_STEPS, LATELY, HARD_STEPS = 2, 8, 2
-"""Its own trailing reads as up to 2 N m while the wrist gathers speed, and as 0.4, even to 0.02 from
-one step to the next, once it turns evenly. So from so many steps of that on it goes by how much
-harder it gets than in the middle one of so many steps before, and gives up where that has been too
-much so often running. A cap of 3 cm that stops got harder by 0.11 on our practice engine, wider
+EVEN_STEPS, LATELY, HARD_STEPS = 1, 8, 2
+"""Its own trailing reads as up to 2 N m while the wrist gathers speed, and as 0.4 once it turns
+evenly, the same to 0.02 from one step to the next. So after so many steps of that it goes by how
+much harder it gets than in the middle one of so many steps before, and gives up where that has been
+too much so often running. A cap of 3 cm that stops got harder by 0.11 on our practice engine, wider
 ones by 0.2 to 0.35: then the pads slipped round them."""
-SPARE_RAD = 0.05
-"""How far from its limit the wrist stops, and what is left of a turn that is not worth a grip."""
+SPARE_RAD = 0.35
+"""How far from its limit the wrist ends a turn. It is sent ahead of its way by what it trails, and
+nothing is sent past a limit, so nearer to it the wrist slows down, and that reads as a stop."""
+LEAST_RAD, REST_RAD = 0.2, 0.05
+"""It grips anew where the wrist has less than this left, and what is left of a turn is not worth it
+where it is less than that."""
 BACK_M, BACK_M_S, IN_M_S = 0.04, 0.2, 0.1
 """How far it draws back for a new grip: twice as far as its tips reach beyond the tool point."""
 
@@ -45,9 +49,9 @@ class Params(v._Params):
 CARD = (
     "Close on a knob, a tap or a cap and turn it round the line on which the fingers point: by so "
     "many degrees, 3 turns at most, clockwise as you look along them, which shuts a cap, below 0 "
-    "the other way. Where the wrist runs out it lets go, draws back 4 cm, turns back and grips again. "
-    "Ends where it gets harder by most_nm, 0.08 if left out, as at a stop, but misses one in the "
-    "first 15 degrees. Says how far the hand turned: look whether the thing did."
+    "the other way. Where the wrist runs out it lets go, draws back 4 cm, turns back and grips "
+    "again. Ends where it gets harder by most_nm, 0.08 if left out, as at a stop, but misses one "
+    "in the first 20 degrees. Says how far the hand turned: look whether the thing did."
 )
 
 
@@ -141,20 +145,21 @@ async def run(body: Body, p: Params) -> str:
             raise Short("Not turned: the hand closed on nothing.")
     done, grips, stops, end = 0.0, 1, 0.0, ""
     before: list[tuple[float, float]] = []
-    while asked - done > SPARE_RAD and not stops and end != LOST:
+    while asked - done > REST_RAD and not stops and end != LOST:
         fingers = matrix(body.arm.leaves()[1])[:, 0]
         room = _room(body, fingers, way)
-        if room < min(asked - done, 4 * SPARE_RAD):
+        if room < min(asked - done, LEAST_RAD):
             body.done.append(f"the hand turned {math.degrees(done):.0f} degrees in {grips} grips")
             await _anew(body, way)
             body.done.pop()
             grips += 1
             if not body.arm.holds:
-                raise Short(f"What it turned is gone from between the fingers after {_said(done, way)}.")
+                so_far = _said(done, way)
+                raise Short(f"What it turned is gone from between the fingers after {so_far}.")
             continue
         gone, stops, end = await _turns(body, min(asked - done, room), way, p.most_nm, before)
         done += gone
-        if end != LOST and not stops and gone < SPARE_RAD / 2:
+        if end != LOST and not stops and gone < REST_RAD / 2:
             raise Short(f"Stopped, the hand turns no further: {_said(done, way)}.")
     said = f"{_said(done, way)}{'' if grips == 1 else f' in {grips} grips'}, took {body.took:.1f} s"
     if end == LOST:
