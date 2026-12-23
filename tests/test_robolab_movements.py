@@ -767,6 +767,35 @@ def test_what_something_stops_far_over_the_height_that_was_named_is_not_let_go()
     assert ", opened to 85 mm, drew back 8 cm, took " in fly.ok("set_down")
 
 
+class Presses(SolvedArm):
+    """One whose pads lose what they hold by and by, once it has come to stand on something."""
+
+    lowered = touched = False
+
+    def _stands(self, point: np.ndarray) -> np.ndarray:
+        there = super()._stands(point)
+        self.touched |= self.lowered and bool(np.any(there != point))
+        return there
+
+    def _step(self, target: np.ndarray) -> None:
+        super()._step(target)
+        if self.touched and self.grips:
+            self.thing_mm = max(0.0, self.thing_mm - 3.0)
+            self.closure = self.held
+
+
+@pytest.mark.parametrize("under", [0.0, 0.07])
+def test_what_is_pressed_out_by_and_by_as_it_touches_is_gone(under: float) -> None:
+    """The answer said of an empty hand that it had not let go, or that it had."""
+    fly = holding(0.5, Presses)
+    foot = float(fly.arm.point[2])
+    fly.ok("move_tool", z=foot + 0.15)
+    fly.arm.lowered = True  # type: ignore[attr-defined]
+    said = fly.no("set_down", z=foot - under)
+    assert re.match(r"What the hand held is gone, 1[45] cm further down\. Tool", said), said
+    assert "gripper closed at 2 mm" in said
+
+
 def test_what_touches_nothing_is_not_let_go() -> None:
     fly = holding(0.5)
     fly.ok("move_tool", z=0.25)

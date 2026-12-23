@@ -70,7 +70,7 @@ async def put(body: Body, p: Params, lays: Lays | None = None) -> str:
     """Down until something stops it, and let go of it there, or once `lays` has laid it down."""
     if body.arm.closed and not body.arm.holds:
         raise Short("Not moved: the hand is closed on nothing.")
-    start, turn, _ = body.arm.leaves()
+    wide, (start, turn, _) = body.arm.holds and not body.arm.thin, body.arm.leaves()
     lowest = start[2] - p.down_cm / 100 if p.z is None else p.z - UNDER_M
     if lowest >= start[2]:
         raise Short("Not moved: the tool point is more than 4 cm under this z.")
@@ -87,6 +87,8 @@ async def put(body: Body, p: Params, lays: Lays | None = None) -> str:
     if end == THERE:
         raise Short(f"Not let go: it touched nothing on {went:z.0f} cm down.")
     await body.still()
+    if wide and not body.arm.holds:  # what is pressed out as it touches goes by and by
+        raise Short(f"What the hand held is gone, {went:z.0f} cm further down.")
     stood, out, back = body.arm.at, matrix(turn)[:, 0], p.back_cm / 100
     at = f"with the tool point at {v._numbers(stood)}"
     over = 0.0 if p.z is None else float(stood[2] - p.z)
