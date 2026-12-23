@@ -1156,9 +1156,9 @@ def test_no_credential_is_in_what_is_published(
     shaped, borne = "sk-ant-" + "looks-like-one", "abcdefgh.ijkl"
     monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", signed)
     engine = {
-        "command": ["C:/Users/somebody/venv/python.exe", "/home/somebody/run.py", "--headless"],
+        "command": ["C:/Users/that-user/venv/python.exe", "/home/that-user/run.py", "--headless"],
         "env": {"DOWNLOAD_TOKEN": given, "KEYS": "1", "ACCEPT_EULA": "Y"},
-        "cwd": "/home/somebody",
+        "cwd": "/home/that-user",
     }
     [task] = TASKS[:1]
     flown = Flown(tmp_path / "run", tasks=[task], episodes=3, engine=engine)
@@ -1171,7 +1171,7 @@ def test_no_credential_is_in_what_is_published(
     assert len(written) > 5
     for path in written:
         data = path.read_bytes()
-        for secret in (signed, given, json.dumps(given)[1:-1], shaped, borne, "somebody"):
+        for secret in (signed, given, json.dumps(given)[1:-1], shaped, borne, "that-user"):
             assert secret.encode() not in data, path
     first, second, third = (
         json.loads(line) for line in (out / "episodes.jsonl").read_text("utf-8").splitlines()
