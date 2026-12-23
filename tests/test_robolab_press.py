@@ -208,6 +208,24 @@ def test_a_light_push_stays_as_hard_where_the_hand_is_pushed_from_a_side(
     assert way @ gives @ body.presses == pytest.approx(min(newtons * way @ gives @ way, ahead))
 
 
+def test_a_press_with_something_held_says_that_the_tips_may_have_pressed() -> None:
+    """What it felt is the push on the hand, and only at first that of what it holds."""
+    slid = r" \(by the hand: what it holds may have slid up, and the tips pressed\)"
+    fly = holding(0.2)
+    fly.ok("move_tool", z=0.17)
+    fly.arm.wall = Cushion(fly.arm, 0.15)
+    said = fly.ok("press", z=0.13)
+    assert re.search(
+        r"pressed with 10 N, \d+ to \d+, for 1 s" + slid + ", and that gave way", said
+    ), said
+    fly.ok("move_tool", z=0.17)
+    fly.arm.wall = Cushion(fly.arm, 0.15, 400, 0.05)
+    said = fly.no("press", z=0.14)
+    assert re.search(r"it gave way as far as the point, by \d+ mm at \d N" + slid, said), said
+    empty, _ = over(0.1)
+    assert "slid up" not in empty.ok("press", z=0.08)
+
+
 # ── wipe ─────────────────────────────────────────────────────────────────────────────────────
 
 WIPED = re.compile(
@@ -297,12 +315,29 @@ def test_a_wipe_goes_slowly_where_the_arm_would_press_tips_that_stick_on_the_har
     assert took["away"] > took["back"] + 2
 
 
-def test_a_wipe_goes_on_over_a_groove() -> None:
-    """A centimetre wide, which the tips are over in a step or two."""
-    fly, _ = over(lambda point: 0.05 if -0.01 < point[1] < 0 else 0.1)
-    found = WIPED.search(fly.ok("wipe", y=-0.1).replace("Touched", "touched"))
-    assert found is not None and float(found[1]) == pytest.approx(20, abs=1)
-    assert float(found[3]) == 0, "it says that it pressed with nothing there"
+def grooved(*places: float) -> Pilot:
+    """A shut hand over a surface with a groove a centimetre wide beyond each of these along y."""
+    return over(lambda point: 0.05 if any(y - 0.01 < point[1] < y for y in places) else 0.1)[0]
+
+
+def test_a_wipe_goes_on_over_a_groove_and_says_how_much_of_its_way_it_was_in_touch() -> None:
+    """The tips are over it in a step or two."""
+    said = grooved(0.0).ok("wipe", y=-0.1)
+    found = re.search(
+        r"went (\d+\.\d) cm along, in touch on (\d+) % of it, pressed with 5 N, 0 to ", said
+    )
+    assert found is not None and float(found[1]) == pytest.approx(20, abs=1), said
+    assert 91 <= int(found[2]) <= 97, said
+
+
+def test_a_wipe_that_was_off_for_a_tenth_of_its_way_and_more_was_not_done() -> None:
+    said = grooved(0.06, 0.03, 0.0, -0.03, -0.06).no("wipe", y=-0.1)
+    found = re.match(
+        r"In touch on only (\d+) % of the way: go over it once more, or the other way along\. "
+        r"Before that: touched at \(.*?\); went \d+\.\d cm along, in touch on (\d+) % of it; ",
+        said,
+    )
+    assert found is not None and found[1] == found[2] and 65 <= int(found[1]) < 90, said
 
 
 def test_a_wipe_over_nothing_says_so_and_one_that_cannot_be_gone_moves_nothing() -> None:
