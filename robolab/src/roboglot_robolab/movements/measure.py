@@ -1607,7 +1607,7 @@ async def measure(ctx: VerbContext, p: Params) -> VerbResult:
 def _grip_words(grip: Grip, size: str, spot: str, m: Callable[[float], str]) -> str:
     """One grip from above, and whether the fingers of the open hand have room for it."""
 
-    def where(two: tuple[Beside | None, Beside | None], *between: bool) -> str:
+    def where(two: Sequence[Beside | None], *between: bool) -> str:
         return " and ".join(
             f"{1000 * one.off:.0f} mm to its {name}, up to z {m(one.top)}"
             for name, one in zip(("left", "right"), two, strict=True)

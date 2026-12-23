@@ -625,9 +625,10 @@ def _found(body: Body, goal: v._Goal, room: s.Space, hand: s.Hand, p: Params, tr
         for laid in some:
             way = search.rounded(laid)
             plan = _Plan(search, way, laid, _times(search, way, p.speed))
-            if (bad := _arm_goes(body, plan, p.speed)) is None:
+            bad = _arm_goes(body, plan, p.speed)
+            if bad is None:
                 return plan
-        place, why = bad
+            place, why = bad
         search.sticks(place)
     raise Short(f"Not moved: {_no_way(search, why)}")
 
