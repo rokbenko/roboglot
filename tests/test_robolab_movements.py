@@ -231,9 +231,7 @@ def test_a_hand_that_stands_feels_what_pushes_on_it_however_far_it_gives_way(
 
     async def run(body: Body, _: Any) -> str:
         fly.arm.hung = newtons / 9.81  # type: ignore[attr-defined]
-        for _ in range(3):
-            felt = await body.still()
-        assert felt == pytest.approx([0, 0, -newtons], abs=0.02 * newtons)
+        assert await body.still() == pytest.approx([0, 0, -newtons], abs=0.02 * newtons)
         return "Done."
 
     assert fly.run(movement(run)(fly.executor.context(), None)).ok
