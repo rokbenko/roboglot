@@ -98,7 +98,8 @@ def test_such_an_arm_goes_as_fast_as_it_is_told_and_still_stops_at_what_stands_t
     how much is reckoned, and RoboLab's own drives trailed by the shorter one in recordings."""
     fly = Pilot(SolvedArm("abs_ik", lag=lag))
     fly.ok("move_tool", x=0.5, y=-0.25, z=0.25)
-    assert "50 cm across" in fly.ok("carry", y=0.25, speed=speed)
+    said = fly.ok("carry", y=0.25, speed=speed)
+    assert "50 cm across" in said and "touch" not in said, "it feels none, and nobody knows"
     fly.arm.wall = beside(0.0)
     said = fly.no("carry", y=-0.25, speed=speed)
     assert said.startswith("The arm got no further, 25 cm across, at (0.500, "), said
