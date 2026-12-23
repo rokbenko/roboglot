@@ -2034,6 +2034,7 @@ MOVES: list[tuple[str, dict[str, Any]]] = [
     ("carry", {"y": 0.4, "z": 0.35}),
     ("set_down", {}),
     ("lay_down", {"z": 0.02}),
+    ("give", {}),
     ("swing", {"x": 0.45, "y": 0.1, "z": 0.3, "degrees": 60}),
     ("push", {"y": 0.4}),
     ("press", {"y": 0.4}),
@@ -2044,9 +2045,18 @@ MOVES: list[tuple[str, dict[str, Any]]] = [
 ]
 
 
+def arm_for(verb: str, limit: float = 60.0) -> FakeArm:
+    """The arm, and in its hand what `give` has to have there."""
+    arm = FakeArm(limit=limit, hand=True)
+    if verb == "give":
+        arm.thing_mm, arm.closed = 40.0, True
+        arm.closure = arm.held
+    return arm
+
+
 @pytest.mark.parametrize(("verb", "params"), MOVES)
 def test_a_stop_ends_a_tool_between_two_segments(verb: str, params: dict[str, Any]) -> None:
-    arm = FakeArm(hand=True)
+    arm = arm_for(verb)
     fly = Pilot(arm)
     fly.ok("observe")
 
@@ -2083,7 +2093,7 @@ def test_a_stopped_arm_stays_where_its_answer_says_it_is() -> None:
 def test_the_end_of_the_episode_ends_a_tool_and_nothing_is_sent_after_it(
     verb: str, params: dict[str, Any]
 ) -> None:
-    fly = Pilot(FakeArm(limit=0.4, hand=True))
+    fly = Pilot(arm_for(verb, limit=0.4))
     fly.ok("observe")
     said = fly.no(verb, **params)
     assert said == verbs.ENDED and "it ended during this call. Write one closing sentence" in said

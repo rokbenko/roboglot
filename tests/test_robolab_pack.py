@@ -599,10 +599,13 @@ def test_the_way_of_control_is_the_one_that_was_flown(
 
 
 def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> None:
-    """The contract is what the pilot is allowed, so the verbs that are told are those it names."""
+    """The contract is what the pilot is allowed, so the verbs that are told are those it names. It
+    leaves `give` out: that waits for somebody to take a thing, nobody stands at RoboLab's table,
+    and each card costs the LLM attention in every episode."""
     contract = Path(roboglot_robolab.__file__).parent / "tasks" / "tabletop.glot"
     [allowed] = re.findall(r"^  allow: \[(.*)\]$", contract.read_text("utf-8"), re.MULTILINE)
-    assert allowed.split(", ") == [*verbs.robolab_verbs(), "stop"]
+    ours = [name for name in verbs.robolab_verbs() if name != "give"]
+    assert allowed.split(", ") == [*ours, "stop"]
     count = pack._word(len(verbs.robolab_verbs()) + 1)
     assert "by default there is" not in scored.told["answers"]["obs_changes"]
     assert "and the pose of the exterior one. " in scored.told["answers"]["obs_changes"]
