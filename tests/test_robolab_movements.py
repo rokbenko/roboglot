@@ -422,7 +422,7 @@ def test_a_hand_that_closed_on_nothing_says_so_after_the_lift() -> None:
         r"apart, 4 cm further up, took ",
         said,
     )
-    assert "Before that: closed to 2 mm at (" in said
+    assert "Before that: closed to 2 mm at (" in said and "elsewhere" not in said
     assert fly.no("take", z=0.04).startswith("Not moved: the hand is closed. Open it first")
 
 
@@ -499,6 +499,7 @@ def test_fingers_that_slide_on_something_that_stays_have_taken_nothing(
     said = fly.no("take", z=0.04)
     assert re.match(why, said), said
     assert "Before that: closed on 16 mm at (" in said and "gripper closed at 16 mm" in said
+    assert "lies elsewhere now: measure it again, and grip nearer to that side. Took " in said
 
 
 def test_as_wide_as_open_it_is_known_by_its_weight_alone() -> None:
