@@ -49,6 +49,13 @@ BACK_STEPS, BACK_M_N = 3, 0.004
 at the least. A push grows by what the arm is sent on, 1 N or less for each millimetre. So at 2 cm a
 second it never grows by 5 N in three steps; over 2 cm of way it does, in the second or third step
 of a touch. What is read in free air stays as near to the middle of these as to that of three."""
+FREE_FROM, FREE_STEPS = 3, 9
+"""What pushes is counted from what the hand read in free air just before (`Body.usual`), in the
+middle one of the last so many steps, from where the arm had been sent on evenly for so many: it is
+at its speed by then. In what others recorded of RoboLab's own arm a shut hand read between 1.6 N
+too little and 1 too much along its way there, in 98 steps of 100. What it touches sooner than that
+counts from nothing: while the arm gathers speed a light touch is not told yet, so what it reads by
+then may be the thing."""
 STILL_M = 0.0005
 BEARS_KG = 0.2
 """What hangs on an open hand is told from here on. On our practice engine 9 of 10 things of 200 g
@@ -113,6 +120,8 @@ class Body:
     by what its spring gives way to that (`leans`). Every way begins with none of this either."""
     even: int = 0
     """For how many steps running a way has gone on, and round, by as much as in the one before."""
+    free: deque[np.ndarray] = field(default_factory=lambda: deque(maxlen=FREE_STEPS))
+    """What the hand read in the last of these steps, newtons along x, y and z."""
     _off: tuple[np.ndarray, np.ndarray] = field(default_factory=lambda: (np.zeros(10),) * 2)
     """How far the arm was off where it was due, one step ago and now: the tool point along x, y and
     z, metres, and then each joint, radians."""
@@ -169,6 +178,14 @@ class Body:
         tell = self.arm.tells
         moves, turns = self._moves[:, :tell], kinematics.STIFFNESS_NM * self._rest[3 : 3 + tell]
         return np.asarray(np.linalg.solve(moves @ moves.T, moves @ turns))
+
+    def usual(self, but: int = 0) -> np.ndarray:
+        """What the hand read in free air on this way, newtons along x, y and z, from which what
+        pushes now is counted: in all but the last so many steps, if it has touched something in
+        those already. Nothing where the way has not gone on evenly for long enough."""
+        if len(self.free) < FREE_STEPS:
+            return np.zeros(3)
+        return np.asarray(np.median(list(self.free)[: FREE_STEPS - but], axis=0))
 
     def yields(self, push: np.ndarray) -> np.ndarray:
         """How far the tool point gives way to a push, metres."""
@@ -414,6 +431,7 @@ class Body:
         poses = [(leg.from_at, leg.from_turn), *zip(*(leg.curve or ((), ())), strict=True)]
         strides = [(0.0, 0.0), *(_stride(*pair) for pair in pairwise(poses))]
         self.even = 0
+        self.free.clear()
         while still < v.STILL_STEPS and self.arm.t < by:
             on_the_way = i < len(leg.parts)
             if not on_the_way and self._there(goal):
@@ -429,6 +447,8 @@ class Body:
                 self._off = (self._off[1], np.append(self.arm.at - self._due(leg, i), np.zeros(7)))
             evenly = on_the_way and np.allclose(strides[i], strides[i + 1], rtol=0.01, atol=1e-6)
             self.even = self.even + 1 if evenly else 0
+            if self.even >= FREE_FROM:
+                self.free.append(self.felt)
             if held and not self.arm.holds:
                 return await self._end(LOST)
             if until is not None and until(self):

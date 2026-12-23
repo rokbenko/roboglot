@@ -1067,13 +1067,13 @@ async def test_the_wrist_is_sent_against_what_turns_it_by_itself() -> None:
     far = Far()
     far.arm = Turned()
     async with flown(far) as (far, arm):
-        await arm.look()
+        assert (await arm.look()).pinches is False
         assert (await read(arm))["pinches"] is None
         for _ in range(4):
             await arm.send_intent(jaws(opened=False, steps=1))
         assert np.concatenate(far.acts)[:, :7] == pytest.approx(np.tile(START_Q, (4, 1)))
         extras = await read(arm)
-        assert extras["pinches"] is True
+        assert extras["pinches"] is True and (await arm.look()).pinches is True
         assert np.abs(np.subtract(extras["q"], START_Q)).max() > 0.05
         for _ in range(20):
             await arm.send_intent(pose(HOME, steps=1, closed=True, joints=START_Q[None]))

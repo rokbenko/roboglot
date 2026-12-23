@@ -250,6 +250,9 @@ class Seen:
     state: State
     cameras: dict[str, Camera] = field(default_factory=dict)
     """By name, in the far end's order."""
+    pinches: bool = False
+    """Whether the wrist told then of something thin in the fingers, which in that reading are shut
+    as on nothing (`wrist.py`)."""
 
 
 class World(Protocol):
@@ -979,7 +982,8 @@ class RoboLabTransport:
                 raise WireError(f"a picture from {_said(name, 64)}, which the welcome did not list")
             if 0 in camera.rgb.shape:
                 raise WireError(f"a picture from {name} with nothing in it")
-        return Seen(state, {name: came[name] for name in known if name in came})
+        pictures = {name: came[name] for name in known if name in came}
+        return Seen(state, pictures, bool(self._wrist.pinches))
 
     async def _ready(self) -> None:
         """Have a connection that stands and books that are right before the engine is asked for

@@ -316,6 +316,21 @@ def test_a_wipe_over_nothing_says_so_and_one_that_cannot_be_gone_moves_nothing()
     assert re.match(r"Touched nothing on [45]\.\d cm along the fingers, took \d", said), said
 
 
+def test_a_wipe_with_something_held_says_that_the_tips_may_have_pressed() -> None:
+    """What it felt is the push on the hand, and not that of what it holds."""
+    fly = holding(0.2)
+    fly.ok("move_tool", z=0.17)
+    fly.arm.wall = Cushion(fly.arm, 0.15)
+    said = fly.ok("wipe", y=0.05)
+    assert re.search(
+        r"pressed with \d+ N, \d+ to \d+ \(by the hand: what it holds may have slid up, and the "
+        r"tips pressed\), drew back 3 cm",
+        said,
+    ), said
+    empty, _ = over(0.1)
+    assert "slid up" not in empty.ok("wipe", y=-0.05)
+
+
 def test_a_wipe_ends_where_what_was_held_is_gone() -> None:
     fly = holding(0.5, Loses)
     fly.ok("move_tool", z=0.17)

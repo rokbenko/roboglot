@@ -23,6 +23,8 @@ from roboglot_robolab.farend.geometry import (
 )
 from roboglot_robolab.movements import MOVEMENTS
 from roboglot_robolab.movements.body import Body, movement
+from tests.test_robolab_measure import scene
+from tests.test_robolab_over import ABOVE, FRONT
 from tests.test_robolab_verbs import (
     THIN,
     WRIST,
@@ -428,6 +430,82 @@ def test_a_hand_that_is_stopped_before_its_point_closes_there_and_says_so() -> N
     assert fly.no("take", z=0.04).startswith("Not moved: the hand is closed. Open it first")
 
 
+@pytest.mark.parametrize(
+    ("space", "to", "wall", "said_so", "back"),
+    [
+        (
+            "joint",
+            {"z": 0.04},
+            floor(0.095),
+            r"5\.5 cm before the point, at \(0\.500, -0\.100, 0\.095\), with \d+ N",
+            [0.5, -0.1, 0.105],
+        ),
+        (
+            "joint",
+            {"y": -0.35},
+            beside(-0.2),
+            r"15\.0 cm before the point, at \(0\.500, -0\.200, 0\.120\), with \d+ N",
+            [0.5, -0.19, 0.12],
+        ),
+        (
+            "abs_ik",
+            {"z": 0.04},
+            floor(0.095),
+            r"5\.5 cm before the point, at \(0\.500, -0\.100, 0\.095\)",
+            [0.5, -0.1, 0.105],
+        ),
+    ],
+)
+def test_a_hand_that_is_stopped_long_before_its_point_does_not_close(
+    space: str, to: dict[str, float], wall: Any, said_so: str, back: list[float]
+) -> None:
+    """In our practice flights 18 of 48 takes that something stopped later than that brought
+    something up, and none of 14 that it stopped as early."""
+    fly = Pilot(SolvedArm(space, kilos=0.4, thing_mm=36, wall=wall))
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
+    said = fly.no("take", **to)
+    assert re.match(rf"Not closed: something stopped the open hand {said_so}\. Look what ", said)
+    assert "gripper open at 85 mm" in said and "grips here" not in said
+    fly.arm.wall = lambda point: point
+    fly.ok("wait", seconds=1)
+    assert fly.arm.point == pytest.approx(back, abs=0.004), "it had gone on pressing"
+
+
+def test_where_it_was_stopped_early_it_closes_once_it_is_sent_no_further() -> None:
+    """Something tall stops the palm, for a point that is too deep between the fingers."""
+    fly = above(kilos=0.4, thing_mm=36, wall=floor(0.095))
+    assert "do not go so far in" in fly.no("take", z=0.04)
+    assert "lifted 3 cm, carries about 0.4 kg" in fly.ok("take", z=0.09)
+
+
+@pytest.mark.parametrize(
+    ("height", "said_so"),
+    [
+        (
+            0.095,
+            r"Not closed: .*, with \d+ N\. By {}\. If that is the thing itself, do not go so ",
+        ),
+        (0.07, r"Something stopped it 3\.0 cm before the point, where by {}, closed on 36 mm at "),
+    ],
+)
+def test_what_stopped_early_or_late_is_told_where_a_look_knew_of_it(
+    height: float, said_so: str
+) -> None:
+    tall = (0.5, -0.19, 0.1), (0.3, 0.1, 0.2), 0.0  # 4 cm to the right of where the hand goes
+    stands = r"the looks so far the [a-z ]+ would stand in what is \d cm to its right, at \(.*\), "
+    for looked, touched in ((True, False), (False, False), (True, True)):
+        fly = above(kilos=0.4, thing_mm=36, wall=floor(height))
+        fly.arm.cameras = scene(tall, eyes=(FRONT, ABOVE))
+        if looked:
+            fly.ok("observe")
+        if touched:
+            fly.ok("gripper", action="close")
+            fly.ok("gripper", action="open")
+        said, knows = fly("take", z=0.04).summary, looked and not touched
+        told = re.match(said_so.format(stands + r"up to z 0\.(?:19|20)\d"), said)
+        assert (told is not None) is knows and ("by the looks" in said.lower()) is knows, said
+
+
 def test_tips_that_stand_on_the_table_just_before_the_point_close_all_the_same() -> None:
     fly = above(kilos=0.4, thing_mm=30, wall=floor(0.044))
     assert "carries about 0.4 kg" in fly.ok("take", z=0.04)
@@ -580,11 +658,16 @@ def test_as_wide_as_open_it_is_known_by_its_weight_alone() -> None:
     assert said.startswith("Nothing of 200 g or more hangs in the hand: its fingers are 83 mm ap")
 
 
-def test_something_too_thin_to_read_is_known_by_its_weight() -> None:
-    fly = above(thing_mm=0, hung=0.3)
-    said = fly.ok("take", z=0.04)
-    assert said.startswith("Closed to 2 mm at (")
-    assert "something of about 0.3 kg hangs on the hand" in said
+def test_a_hand_that_ran_wholly_shut_holds_nothing_whatever_pulls_at_it() -> None:
+    """Something thin the wrist tells. In a practice flight what stood beside such a hand pushed on
+    it, that read as 200 g, and the answer was that it had taken something."""
+    said = above(thing_mm=0, hung=0.3).no("take", z=0.04)
+    assert re.match(
+        r"Nothing is between the fingers: they are 2 mm apart, and the wrist reads nothing thin "
+        r"there\. Something of about 0\.3 kg hangs on the hand, or holds it down or back, 4 cm "
+        r"further up, took ",
+        said,
+    ), said
 
 
 # ── set_down ─────────────────────────────────────────────────────────────────────────────────
@@ -957,18 +1040,43 @@ def test_a_carry_that_ends_against_something_says_so(short_mm: int) -> None:
     assert fly.arm.point[1] < met[1] + 0.0005, "it had gone on pressing"
 
 
-def test_an_arm_that_still_sways_at_the_end_is_looked_at_again(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("reads", "free"), [([4.5, 3.9, 0.4, 0.4], True), ([0.9, 1.2, 1.4, 4.5, 4.5, 4.5], False)]
+)
+def test_the_end_of_a_carry_is_looked_at_until_it_is_quiet_or_something_stands_there(
+    reads: list[float], free: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    fly, stands, reads = holding(0.3), Body.still, [0.4, 1.9, 2.5]
+    """At the first look the hand may still sway, or the arm still come on against what is there."""
+    fly, stands, left = holding(0.3), Body.still, list(reads)
 
     async def still(body: Body) -> np.ndarray:
         await stands(body)
-        return np.array([0.0, reads.pop() if reads else 2.5, 0.0])
+        return np.array([0.0, left.pop(0), 0.0])
 
     monkeypatch.setattr(Body, "still", still)
-    assert "felt no touch" in fly.ok("carry", y=0.1, z=0.2) and not reads
-    assert "but not free there" in fly.no("carry", y=0.0)
+    said = fly("carry", y=0.1, z=0.2)
+    assert said.ok is free and not left, said.summary
+    assert ("but not free there" in said.summary) is not free, said.summary
+
+
+@pytest.mark.parametrize(("goes_n", "stood_n"), [(-3.0, -3.0), (3.0, 0.0)])
+def test_what_the_hand_reads_on_the_way_does_not_stand_at_its_end(
+    goes_n: float, stood_n: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """RoboLab's own arm reads a push in some carries that nothing makes, at the end as on the way.
+    And what an arm trails by, or is ahead by, reads as one that is gone once it stands."""
+    fly, felt, still = holding(0.3), Body.__dict__["felt"].fget, Body.still
+    goes, stood = np.array([0.0, goes_n, 0.0]), np.array([0.0, stood_n, 0.0])
+
+    async def stands(body: Body) -> np.ndarray:
+        await still(body)
+        return np.asarray(felt(body) + stood)
+
+    monkeypatch.setattr(Body, "felt", property(lambda body: felt(body) + goes))
+    monkeypatch.setattr(Body, "still", stands)
+    assert "felt no touch" in fly.ok("carry", y=0.1, z=0.2)
+    fly.arm.wall = beside_of_what_is_held(fly.arm, 0.197)
+    assert "but not free there: something pushed right with " in fly.no("carry", y=0.2)
 
 
 def test_what_slips_out_as_the_arm_comes_to_stand_was_not_carried(

@@ -217,13 +217,56 @@ def test_it_stops_at_the_first_touch_of_what_no_look_has_shown() -> None:
     assert "Look first." in fly.no("travel", z=0.35)
 
 
-def test_a_turn_the_arm_cannot_hold_there_is_refused_with_one_that_it_can() -> None:
-    fly = at(pilot(), x=0.45, y=0.0, z=0.35)
-    asked = {"x": 0.7, "y": 0.0, "z": 0.1, "yaw": 180.0, "pitch": 0.0}
+def turns(said: str) -> list[dict[str, float]]:
+    """The other turns of the hand that a refusal names."""
+    assert "At that place the hand has room and a way with" in said, said
+    found = re.findall(r"pitch (-?\d+), yaw (-?\d+)(?= and|\.)", said)
+    return [{"pitch": float(pitch), "yaw": float(yaw)} for pitch, yaw in found]
+
+
+def test_a_turn_the_arm_cannot_hold_there_is_refused_with_two_that_go() -> None:
+    begin = {"x": 0.45, "y": 0.0, "z": 0.35}
+    asked = {"x": 0.7, "y": 0.0, "z": 0.12, "yaw": 180.0, "pitch": 0.0}
+    others = turns(at(pilot(), **begin).no("travel", **asked))
+    assert len(others) == 2
+    for turned in others:
+        at(pilot(), **begin).ok("travel", **{**asked, **turned})
+
+
+def test_where_the_wrist_runs_out_of_turn_it_names_the_same_grip_with_the_pads_changed_over() -> (
+    None
+):
+    fly = at(pilot(), x=0.53, y=0.25, z=0.08, yaw=58.0)
+    asked = {"x": 0.615, "y": -0.025, "z": 0.16, "yaw": -15.0, "pitch": 5.0}
+    sent = len(fly.arm.sent)
     said = fly.no("travel", **asked)
-    found = re.search(r" It can hold the hand there with (yaw|pitch|roll) (-?\d+)\.", said)
-    assert found is not None, said
-    fly.ok("travel", **{**asked, found[1]: float(found[2])})
+    assert "the wrist runs out of turn" in said and len(fly.arm.sent) == sent
+    same = " With roll 180, the same grip with the pads changed over, there is a way."
+    assert same in said and "At that place" not in said, said
+    fly.ok("travel", **asked, roll=180.0)
+    assert verbs.angle_between(fly.arm.tool[3:], verbs.rotation_of(-15.0, 5.0, 180.0)) < 0.1
+
+
+def test_a_pose_from_above_under_a_roof_is_refused_with_one_from_the_side() -> None:
+    roof: Box = (0.7, 0.0, 0.33), (0.28, 0.5, 0.02), 0.0
+    fly = at(
+        pilot(roof, eyes=(NEAR, FAR, ((-0.3, 0.3, 0.4), (0.6, 0.0, 0.1)))), x=0.4, y=0.0, z=0.45
+    )
+    asked = {"x": 0.65, "y": 0.0, "z": 0.15}
+    sent = len(fly.arm.sent)
+    said = fly.no("travel", **asked)
+    others = turns(said)
+    assert others and all(one["pitch"] < 90 for one in others), said
+    assert len(fly.arm.sent) == sent
+    fly.ok("travel", **asked, **others[0])
+    assert gaps(fly, roof).min() > 0
+
+
+def test_where_the_hand_has_no_room_however_it_is_turned_it_says_so() -> None:
+    block: Box = (0.6, 0.0, 0.15), (0.2, 0.2, 0.3), 0.0
+    said = at(pilot(block), x=0.4, y=-0.2, z=0.45).no("travel", x=0.6, y=0.0, z=0.27)
+    assert "would be in what stands at" in said
+    assert "Nor has it room at that place turned otherwise, in steps of 45 degrees." in said
 
 
 def test_it_is_for_the_empty_hand() -> None:
