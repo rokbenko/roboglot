@@ -548,8 +548,11 @@ class Body:
             memory.weight = None
             await self.let_off()
             rose = 100 * float(lost.firm.at[2] - start[2])
+            gone = "its fingers ran shut"
+            if lost.firm.thin:
+                gone = "its wrist read nothing thin between the fingers any more"
             raise Short(
-                f"Nothing hangs in the hand: its fingers ran shut {rose:.0f} cm further up, took "
+                f"Nothing hangs in the hand: {gone} {rose:.0f} cm further up, took "
                 f"{self.took:.1f} s. It slipped out, or they had stopped on nothing."
             ) from None
         if not there:

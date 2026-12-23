@@ -37,6 +37,7 @@ from roboglot_robolab.farend import kinematics, play
 from roboglot_robolab.farend.wirecodec import Camera, State
 from roboglot_robolab.movements import MOVEMENTS
 from roboglot_robolab.transport import EPISODE_OVER, MAX_SEGMENT_STEPS, Seen
+from roboglot_robolab.wrist import Wrist
 
 STEP = 1.0 / 15.0
 START = np.array([0.45, 0.0, 0.30])
@@ -348,6 +349,8 @@ off MuJoCo Menagerie's Panda with the 2F-85 on it."""
 WRIST = (3.0, 0.8, -1.8)
 """What turns joints 5 to 7 of RoboLab's own arm by itself while its fingers press on something, in
 N m: as much as in one of ten of the carries that others recorded."""
+THIN = (33.0, 5.0, -12.0)
+"""And as much as in the middle one of those with something thin, on which they read wholly shut."""
 
 
 class SolvedArm(FakeArm):
@@ -383,17 +386,20 @@ class SolvedArm(FakeArm):
         self.wrist = np.array([0.0, 0.0, 0.0, 0.0, *wrist])
         """What turns joints 5 to 7 while the fingers press on something, N m, and nothing on the
         hand makes (`verbs.TELLS`)."""
+        self.reads = Wrist()
         self.turning = np.zeros(7)
         self.q = np.array(q, dtype=float)
         self.tool = kinematics.forward(self.q)
         self.commanded = self.tool.copy()
 
     def _step(self, target: np.ndarray) -> None:
-        q = np.array(self.q)
+        q = began = np.array(self.q)
         super()._step(target)
+        told = self.q_sent if self.q_ahead is None else self.q_ahead
+        if told is not None and self.closed:  # as the transport sends them
+            told = self.reads.against(told)
         for _ in range(8):
             if self.space == "joint":
-                told = self.q_sent if self.q_ahead is None else self.q_ahead
                 way = np.zeros(7) if told is None else told - q
             else:
                 here, columns = kinematics.forward(q), kinematics.jacobian(q)
@@ -419,6 +425,15 @@ class SolvedArm(FakeArm):
                 moves = self.levers(self.q)
                 self.q = self.q + moves.T @ np.linalg.solve(moves @ moves.T, held - self.point)
                 self.tool = kinematics.forward(self.q)
+        if told is None or not self.closed:
+            self.reads.forget()
+        elif self.space == "joint":
+            self.reads.feel(began, told, self.q, self.closure, STEP)
+
+    async def get_state(self) -> RobotState:
+        state = await super().get_state()
+        state.extras["pinches"] = self.reads.pinches if self.space == "joint" else False
+        return state
 
     @property
     def grips(self) -> bool:
@@ -1738,6 +1753,20 @@ def test_a_path_ends_where_a_grip_closes_fully_and_may_hold_something_thin(thing
     assert "; closed to 2 mm, on nothing at 2, or on something thinner than the reading" in said
 
 
+def test_a_path_goes_on_with_something_thin_that_the_wrist_tells_of() -> None:
+    """RoboLab's own fingers read shut on what is up to 13 mm thick, and turn the wrist with it."""
+    way = [{"z": 0.05, "grip": "close"}, {"z": 0.3}, {"y": 0.2, "grip": "open"}]
+    said = Pilot(SolvedArm("joint", thing_mm=1, wrist=THIN)).ok("move_tool_path", waypoints=way)
+    assert "All 3 reached" in said and "; closed on something thin at 1; " in said, said
+    lost = Pilot(Loses("joint", thing_mm=1, wrist=THIN)).no("move_tool_path", waypoints=way)
+    assert re.search(
+        r"^Nothing is held any more, took \d\.\d s: on the way to waypoint 2 the wrist read "
+        r"nothing thin between the fingers any more just past "
+        r"\(0\.36\d, -?0\.00\d, 0\.2\d\d\), so ",
+        lost,
+    ), lost
+
+
 def test_a_rim_of_three_millimetres_is_held() -> None:
     fly = Pilot(FakeArm(thing_mm=3))
     said = fly.ok("move_tool_path", waypoints=[{"z": 0.05, "grip": "close"}, {"z": 0.3}])
@@ -2002,6 +2031,35 @@ def test_fingers_that_begin_late_or_close_fast_are_judged_by_what_they_read(
     said = Pilot(Fingers()).ok("gripper", action="close")
     assert said.startswith("Closed to 2 mm, on nothing, took "), said
     assert cost_in(said) == pytest.approx((late + quick + verbs.GRIP_STILL_STEPS) * STEP, abs=0.08)
+
+
+def test_the_wrist_tells_something_thin_from_nothing_and_has_the_hand_back_by_then() -> None:
+    fly = Pilot(SolvedArm("joint", thing_mm=1, wrist=THIN))
+    fly.ok("move_tool", x=0.5, y=0.1, z=0.2, pitch=60)
+    stood = fly.arm.point
+    said = fly.ok("gripper", action="close")
+    assert re.match(
+        r"Closed on something thin, took [12]\.\d s, as the wrist reads: the fingers read shut on "
+        r"what is up to 13 mm thick\. Tool point .*, gripper closed at 2 mm, on something thin, ",
+        said,
+    ), said
+    assert fly.arm.point == pytest.approx(stood, abs=0.003), "15 mm off, but for what is sent"
+    assert fly.ok("move_tool", z=0.3).startswith("Reached, ")
+    fly.ok("gripper", action="open")
+    fly.arm.thing_mm = 0.0
+    said = fly.ok("gripper", action="close")
+    assert said.startswith("Closed to 2 mm, on nothing, took 1.") and "thinner than the" in said
+
+
+def test_how_many_joints_tell_what_pushes_goes_by_what_is_between_the_fingers() -> None:
+    arm = verbs.Arm(0.0, START, g.DOWN, START, g.DOWN, 0.0, False)
+    assert arm.tells == 7, "an open hand"
+    assert replace(arm, closure=0.5, closed=True).tells == 4
+    shut = replace(arm, closure=1.0, closed=True, pinches=None)
+    assert shut.asks and shut.tells == 4 and not shut.holds
+    assert replace(shut, pinches=True).tells == 4 and replace(shut, pinches=True).holds
+    empty = replace(shut, pinches=False)
+    assert empty.tells == 7 and not empty.holds and not empty.asks
 
 
 def test_a_gripper_already_told_so_is_not_told_again() -> None:

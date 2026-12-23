@@ -388,22 +388,22 @@ def test_a_handle_that_rises_over_what_holds_it_is_what_the_pads_close_on() -> N
     assert "With the hand at yaw 90 the pads close on 20 mm at (0.500, 0.075), " in said
 
 
-def test_a_long_thing_is_gripped_in_the_middle_of_its_area_which_is_nearer_to_its_heavy_end() -> (
-    None
-):
+def test_a_long_thing_is_gripped_where_it_should_balance_which_is_nearer_to_its_wide_end() -> None:
     shaft = (0.5, 0.0, 0.01), (0.2, 0.02, 0.02), 0.0
     head = (0.62, 0.0, 0.01), (0.04, 0.08, 0.02), 0.0
     thing = under(scene(shaft, head, eyes=(SHOULDER, ABOVE)), (0.45, 0.0, 0.02))
     assert thing.middle == pytest.approx([0.52, 0.0], abs=0.002)
-    assert thing.balance == pytest.approx(0.0333, abs=0.004)
+    # as flat as it is it balances at 0.553, and were it round at 0.591
+    assert thing.balance == pytest.approx(0.0538, abs=0.005)
     (grip,) = thing.grips
-    assert (grip.size, *grip.at) == pytest.approx((0.02, 0.553, 0.0), abs=0.004)
-    said = measure.words(thing)
+    assert (grip.size, *grip.at) == pytest.approx((0.02, 0.574, 0.0), abs=0.005)
     assert re.search(
-        r"The middle of its area is (29|3\d) mm nearer to its end towards yaw 0,", said
+        r"By its width all along it should balance at \(0\.57\d, -?0\.00\d\), 5\d mm from its "
+        r"middle towards yaw 0\.",
+        measure.words(thing),
     )
     plain = under(scene(shaft, eyes=(SHOULDER, ABOVE)), (0.45, 0.0, 0.02))
-    assert plain.balance == 0.0 and "area" not in measure.words(plain)
+    assert plain.balance == 0.0 and "balance" not in measure.words(plain)
     assert plain.grips[0].at == pytest.approx([0.5, 0.0], abs=0.002)
 
 

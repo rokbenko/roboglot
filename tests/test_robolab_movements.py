@@ -24,6 +24,7 @@ from roboglot_robolab.farend.geometry import (
 from roboglot_robolab.movements import MOVEMENTS
 from roboglot_robolab.movements.body import Body, movement
 from tests.test_robolab_verbs import (
+    THIN,
     WRIST,
     Loses,
     Pilot,
@@ -400,6 +401,24 @@ def test_what_turns_the_wrist_by_itself_is_no_weight_and_no_push(
     assert "felt no touch" in fly.ok("carry", x=0.55, y=0.0, z=0.25)
 
 
+@pytest.mark.parametrize("own", [THIN, (-20.0, 45.0, 30.0)])
+def test_something_thin_is_taken_and_carried_and_set_down(own: tuple[float, ...]) -> None:
+    """Of which the fingers read nothing. By them the hand held nothing, and by its wrist, which
+    was not sent against that turn, it got nowhere."""
+    fly = above(kilos=0.4, thing_mm=1, stands=True, wrist=own)
+    fly.ok("move_tool", yaw=30)
+    said = fly.ok("take", z=0.04)
+    assert said.startswith("Closed on something thin at (0.500, -0.100, 0.04"), said
+    assert "lifted 3 cm, carries about 0.4 kg" in said
+    said = fly.ok("carry", x=0.55, y=0.05, z=0.25, yaw=0)
+    assert "felt no touch" in said and "on something thin" in said
+    assert fly.arm.point == pytest.approx([0.55, 0.05, 0.25], abs=0.003)
+    fly.arm.wall = floor(0.18)
+    said = fly.ok("set_down")
+    assert re.search(r"stopped from below with the tool point at \(0\.5\d\d, 0\.050, 0\.18", said)
+    assert fly.arm.point[:2] == pytest.approx([0.55, 0.05], abs=0.003)
+
+
 def test_a_hand_that_is_stopped_before_its_point_closes_there_and_says_so() -> None:
     """In what others recorded every second such grip held."""
     fly = above(kilos=0.4, thing_mm=36, wall=floor(0.075))
@@ -418,8 +437,8 @@ def test_a_hand_that_closed_on_nothing_says_so_after_the_lift() -> None:
     fly = above(thing_mm=0)
     said = fly.no("take", z=0.04)
     assert re.match(
-        r"Nothing hangs in the hand, or it is light and under 3 mm thin: its fingers are 2 mm "
-        r"apart, 4 cm further up, took ",
+        r"Nothing hangs in the hand, or it is light and thin: its fingers are 2 mm apart, 4 cm "
+        r"further up, took ",
         said,
     )
     assert "Before that: closed to 2 mm at (" in said and "elsewhere" not in said
@@ -455,6 +474,17 @@ def test_what_slips_out_on_the_lift_was_not_taken() -> None:
     assert re.match(r"Nothing hangs in the hand: its fingers ran shut [2-4] cm further up, ", said)
     assert "It slipped out, or they had stopped on nothing. Before that: closed on 36 mm" in said
     assert "gripper closed at 2 mm" in said
+
+
+def test_something_thin_that_slips_out_on_the_lift_is_told_by_the_wrist() -> None:
+    fly = Pilot(Loses("joint", kilos=0.1, thing_mm=1, wrist=THIN))
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.17)
+    said = fly.no("take", lift_cm=10)
+    assert re.match(
+        r"Nothing hangs in the hand: its wrist read nothing thin between the fingers any more "
+        r"[3-6] cm further up, took ",
+        said,
+    ), said
 
 
 def test_what_slips_out_after_the_lift_was_not_taken(monkeypatch: pytest.MonkeyPatch) -> None:
