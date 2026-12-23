@@ -18,6 +18,7 @@ from roboglot_robolab.farend.geometry import matrix
 from roboglot_robolab.movements.body import Body
 from tests.test_robolab_verbs import (
     STEP,
+    WRIST,
     Loses,
     Pilot,
     SolvedArm,
@@ -57,10 +58,16 @@ class Cushion:
         return np.asarray(point + push * eases)
 
 
-def over(top: Any, stiff: float = FIRM, gives: float = math.inf) -> tuple[Pilot, Cushion]:
-    """The shut hand 4 cm over it, fingers straight down."""
-    fly = Pilot(SolvedArm("joint"))
-    fly.ok("move_tool", x=0.5, y=0.1, z=0.14)
+def over(
+    top: Any,
+    stiff: float = FIRM,
+    gives: float = math.inf,
+    turn: tuple[float, float] = (90, 0),
+    **arm: Any,
+) -> tuple[Pilot, Cushion]:
+    """The shut hand 4 cm over it, fingers straight down if its pitch and yaw are not given."""
+    fly = Pilot(SolvedArm("joint", **arm))
+    fly.ok("move_tool", x=0.5, y=0.1, z=0.14, pitch=turn[0], yaw=turn[1])
     fly.ok("gripper", action="close")
     thing = Cushion(fly.arm, top, stiff, gives)  # type: ignore[arg-type]
     fly.arm.wall = thing
@@ -100,6 +107,14 @@ def test_it_presses_as_hard_as_it_was_told_on_what_is_firm_and_what_is_soft(
     assert len(pressed) >= 15, "for a second, by what it really felt"
     assert max(thing.pushes) <= max(1.25 * newtons, newtons + 3), "and never much harder"
     assert thing.pushes[-1] == 0 and fly.arm.point[2] == pytest.approx(0.13, abs=0.012)
+
+
+def test_it_presses_as_hard_with_something_in_a_hand_whose_wrist_turns_by_itself() -> None:
+    """By all seven joints a level hand pressed 2 N harder or less hard than it said."""
+    fly, thing = over(0.1, turn=(0, 45), thing_mm=36, wrist=WRIST)
+    assert "pressed with 10 N" in fly.ok("press", z=0.08, newtons=10, seconds=1)
+    pressed = [push for push in thing.pushes if push > 1]
+    assert np.median(pressed) == pytest.approx(10, abs=1), pressed
 
 
 def test_what_gives_way_as_far_as_the_point_was_not_pressed_as_told() -> None:

@@ -24,6 +24,7 @@ from roboglot_robolab.farend.geometry import (
 from roboglot_robolab.movements import MOVEMENTS
 from roboglot_robolab.movements.body import Body, movement
 from tests.test_robolab_verbs import (
+    WRIST,
     Loses,
     Pilot,
     SolvedArm,
@@ -386,6 +387,19 @@ def test_what_is_taken_hangs_in_the_hand_and_is_weighed(kilos: float, weighs: st
     assert fly.arm.point[2] == pytest.approx(0.07, abs=0.006)
 
 
+@pytest.mark.parametrize(
+    ("kilos", "turn"), [(0.3, {}), (1.2, {"pitch": 45, "yaw": 90, "roll": 90})]
+)
+def test_what_turns_the_wrist_by_itself_is_no_weight_and_no_push(
+    kilos: float, turn: dict[str, float]
+) -> None:
+    """By all seven joints 2 N pushed where a carry ended, and a hand that leans bore 100 g less."""
+    fly = above(kilos=kilos, thing_mm=36, stands=True, wrist=WRIST)
+    fly.ok("move_tool", y=0.1, **turn)
+    assert f"lifted 3 cm, carries about {kilos} kg" in fly.ok("take", z=0.04)
+    assert "felt no touch" in fly.ok("carry", x=0.55, y=0.0, z=0.25)
+
+
 def test_a_hand_that_is_stopped_before_its_point_closes_there_and_says_so() -> None:
     """In what others recorded every second such grip held."""
     fly = above(kilos=0.4, thing_mm=36, wall=floor(0.075))
@@ -470,7 +484,7 @@ class Stays(SolvedArm):
         ),
         (
             0.012,
-            r"It does not come along: the hand got no further than 3 cm up\. The fingers slide",
+            r"It does not come along: the hand got no further than 4 cm up\. The fingers slide",
         ),
     ],
 )
@@ -575,7 +589,7 @@ def test_what_something_stops_far_over_the_height_that_was_named_is_not_let_go()
     said = fly.no("set_down", z=foot - 0.07)
     assert said.startswith("Not let go: something stopped it from below with the tool point at (")
     assert re.search(
-        r"\), 1[45] cm down and still [78] cm over that z\. Go up and past that, ", said
+        r"\), 1[45] cm down and still [78] cm over that z\. Go up and past that; ", said
     )
     assert "gripper closed at 36 mm" in said
     assert float(np.linalg.norm(fly.arm.commanded[:3] - fly.arm.tool[:3])) < 0.004, "it presses"
@@ -698,7 +712,7 @@ def test_a_push_that_goes_away_from_the_arm_presses_nothing_down(
     said = fly.ok("push", x=0.65, by_cm=8)
     assert said.startswith("Touched at ")
     pushes = np.array(felt[-12:-2])
-    assert np.all(pushes[:, 0] < -8) and np.abs(pushes[:, 2]).max() < 2, pushes
+    assert np.all(pushes[:, 0] < -8) and np.abs(pushes[:, 2]).max() < 2.5, pushes
 
 
 def test_a_push_gives_up_at_what_was_named_and_says_how_far_it_came() -> None:

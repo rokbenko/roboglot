@@ -14,6 +14,7 @@ from roboglot_robolab.movements import (
     carry,
     feel,
     give,
+    lay_down,
     look_at,
     measure,
     press,
@@ -23,6 +24,7 @@ from roboglot_robolab.movements import (
     set_down,
     swing,
     take,
+    twist,
     wipe,
 )
 
@@ -45,10 +47,12 @@ MOVEMENTS = (
     Movement("take", take.CARD, take.take, take.Params),
     Movement("carry", carry.CARD, carry.carry, carry.Params),
     Movement("set_down", set_down.CARD, set_down.set_down, set_down.Params),
+    Movement("lay_down", lay_down.CARD, lay_down.lay_down, lay_down.Params),
     Movement("give", give.CARD, give.give, give.Params),
     Movement("swing", swing.CARD, swing.swing, swing.Params),
     Movement("push", push.CARD, push.push, push.Params),
     Movement("press", press.CARD, press.press, press.Params),
     Movement("wipe", wipe.CARD, wipe.wipe, wipe.Params),
     Movement("pull", pull.CARD, pull.pull, pull.Params),
+    Movement("twist", twist.CARD, twist.twist, twist.Params),
 )
