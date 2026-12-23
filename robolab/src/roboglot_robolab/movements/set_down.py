@@ -89,11 +89,12 @@ async def run(body: Body, p: Params) -> str:
             raise Short("The open hand could not turn all the way.")
         body.done.append(f"turned {p.turn:g} degrees")
     ways = ((min(CLEAR_M, back), CLEAR_M_S), (back, OUT_M_S))
-    drew = [await body.line(here - far * out, speed=speed) == THERE for far, speed in ways]
+    for far, speed in ways:  # a wall beside may hold a finger up at first: the end counts
+        end = await body.line(here - far * out, speed=speed)
     came = 100 * float((here - body.arm.at) @ out)
     said = v._capital(", ".join([*body.done, f"drew back {came:.0f} cm"]))
     hung = await body.bears_kg()
-    if hung or not all(drew):
+    if hung or end != THERE:
         body.done.clear()
         left = f"and about {hung:.1f} kg still hangs on the hand" if hung else "and got no further"
         raise Short(f"{said}, {left}.")

@@ -47,6 +47,17 @@ def test_a_card_is_short_and_a_name_is_nobody_elses() -> None:
     assert len(offered) == len(set(offered)) and {one.name for one in MOVEMENTS} < set(offered)
 
 
+def test_a_way_that_is_too_fast_however_slow_asks_for_no_more_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    why = "0.02 m along the line joint 5 would have to turn at 4.0 rad/s and its limit is 2.6"
+    no = kinematics.Unreachable(f"{why}: take 1.25 times as long for the move", 1.25)
+    monkeypatch.setattr(kinematics, "follow", lambda *_: no)
+    said = Pilot(SolvedArm("joint")).no("feel", z=0.1)
+    cure = "so turn the hand otherwise, or begin somewhere else"
+    assert said.startswith(f"Not moved: {why}, even 2.0 times as slowly, {cure}. Tool"), said
+
+
 # ── feel ─────────────────────────────────────────────────────────────────────────────────────
 
 
@@ -555,6 +566,23 @@ def test_an_open_hand_says_what_still_hangs_on_it() -> None:
     assert (
         "turned 60 degrees, drew back " in said and "about 0.4 kg still hangs on the hand" in said
     )
+
+
+def test_a_finger_that_a_wall_holds_up_at_first_is_out_all_the_same() -> None:
+    fly = holding(0.2)
+    foot = float(fly.arm.point[2])
+    fly.ok("move_tool", z=foot + 0.1)
+    under = fly.arm.wall
+
+    def bowl(point: np.ndarray) -> np.ndarray:
+        """Its wall, as far as 5 cm up, holds the hand 8 mm beside once that opens in it."""
+        x, y, z = under(point)
+        inside = not fly.arm.closed and z < foot + 0.05
+        return np.array([x, min(y, -0.108) if inside else y, z])
+
+    fly.arm.wall = bowl
+    said = fly.ok("set_down", down_cm=15)
+    assert ", drew back 8 cm, took " in said and "got no further" not in said
 
 
 def test_a_hand_that_cannot_turn_so_far_does_not_let_go() -> None:
