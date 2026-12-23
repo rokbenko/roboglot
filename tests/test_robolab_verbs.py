@@ -1890,6 +1890,40 @@ def test_a_hand_whose_fingers_stand_on_a_thing_does_not_lift_it(thing_mm: float)
     assert max(rose) < 0.0045 and abs(rose[-1]) < 0.0025, rose
 
 
+class Rubs(SolvedArm):
+    """An arm on springs over a table at z 0, that the tips of its fingers rub on: while they press
+    on it with over a millimetre of its springs they stick. That fades over some steps once the
+    hand is sent back, as a drive's push does."""
+
+    def __init__(self, **options: Any) -> None:
+        super().__init__("joint", wall=floor(verbs.TIP_M), **options)
+        self.pressed_m = 0.0
+
+    def _until_the_table(self) -> float:
+        return self.closure if self.pressed_m > 0.001 else 1.0
+
+    def _step(self, target: np.ndarray) -> None:
+        super()._step(target)
+        sent = g.point_ahead(self.commanded, g.pad_forward(self.closure))
+        self.pressed_m += (max(0.0, verbs.TIP_M - float(sent[2])) - self.pressed_m) / 2
+
+
+@pytest.mark.parametrize("shuts", [0.14, 0.2, 0.3, 0.55])
+@pytest.mark.parametrize("thing_mm", [0.0, 25.0, 45.0])
+def test_a_closing_hand_gives_way_to_a_table_that_its_tips_stick_on(
+    shuts: float, thing_mm: float
+) -> None:
+    """In 9 of 111 grips of our practice flights the fingers stood 57 to 61 mm apart at first and
+    closed only as the hand rose, by when it held less of the thing, or nothing."""
+    fly = Pilot(Rubs(thing_mm=thing_mm, shuts=shuts))
+    fly.ok("move_tool", x=0.5, y=0.1, z=0.021)
+    fly.ok("wait", seconds=1)
+    said = fly.ok("gripper", action="close")
+    assert f"losed {'on' if thing_mm else 'to'} {thing_mm or 2:.0f} mm" in said, said
+    assert fly.arm.pressed_m <= 0.001, "it went on pressing"
+    assert 0.018 < fly.arm.point[2] < 0.023 and cost_in(said) <= 1.0
+
+
 def test_where_the_arm_cannot_draw_the_hand_back_the_fingers_close_all_the_same(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
