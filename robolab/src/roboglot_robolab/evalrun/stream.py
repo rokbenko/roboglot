@@ -237,6 +237,16 @@ class Record:
         self._results: dict[str, Any] = {}
         self._answers: dict[str, dict[str, Any]] = {}
         self._calls: dict[str, tuple[str, str]] = {}
+        self._chains: dict[str, dict[str, Any]] = {}
+        """What came of each `robot_run_verbs`, which is several verbs in one call: whether every
+        step was done, and the verbs of those that ran."""
+        self._given = 0.0
+        """When it was last given anything to go on from: its opening, or a tool's answer."""
+        self._spans: dict[str, list[float]] = {}
+        """From when to when the robot could be doing what each answer asked for: since the last
+        thing the LLM was given before it, until the last of its own calls was answered."""
+        self._asked_in: dict[str, str] = {}
+        """Which answer each call is in."""
         self._pictures_seen = self._picture_bytes = 0
         self._summed_up: list[int] = []
         """How many answers there were each time its context was summed up."""
@@ -292,7 +302,8 @@ class Record:
 
     def forget(self) -> None:
         """What a session that never could act added up to is not the episode's."""
-        self._results, self._answers, self._calls = {}, {}, {}
+        self._results, self._answers, self._calls, self._chains = {}, {}, {}, {}
+        self._spans, self._asked_in = {}, {}
         self._pictures_seen = self._picture_bytes = self.sent_on = 0
         self._summed_up = []
         self._retries, self._denied = Counter(), Counter()
@@ -360,6 +371,7 @@ class Record:
         if kind == "system" and subtype == "init":
             self.init = event
             self.openings += 1
+            self._given = received
         elif kind == "system" and subtype == "api_retry":
             self.retrying = str(event.get("error") or "unknown")
             self._retries[self.retrying] += 1
@@ -386,6 +398,8 @@ class Record:
             given = _pictures_in(event.get("message"))
             self._pictures_seen += len(given)
             self._picture_bytes += sum(int(_number(picture.get("bytes"))) for picture in given)
+            self._called_back(event.get("message"), received)
+            self._given = received
         elif kind == "result":
             self.result = event
             self._results = event
@@ -399,11 +413,11 @@ class Record:
             self.error_words = " ".join(str(b.get("text") or "") for b in blocks).strip()
             return
         self.error = self.error_words = ""
-        llm = str(message.get("model") or "")
+        llm, answer = str(message.get("model") or ""), str(message.get("id"))
         # Claude Code writes its own notices under the name `<synthetic>`, which is no LLM's
         if event.get("parent_tool_use_id") is None and not llm.startswith("<"):
             # One answer comes as several events of one id, a block each, and they repeat its usage.
-            self._answers[str(message.get("id"))] = {
+            self._answers[answer] = {
                 "llm": llm,
                 "usage": message.get("usage") or {},
                 "cut_short": bool(event.get("aborted")),
@@ -412,7 +426,32 @@ class Record:
             if block.get("type") == "tool_use":
                 asked = block.get("input")
                 verb = asked.get("verb") if isinstance(asked, dict) else None
-                self._calls[str(block.get("id"))] = (str(block.get("name")), str(verb or ""))
+                call = str(block.get("id"))
+                self._calls[call] = (str(block.get("name")), str(verb or ""))
+                self._asked_in[call] = answer
+                self._spans.setdefault(answer, [self._given, self._given])
+
+    def _called_back(self, message: Any, received: float) -> None:
+        """What the tools answered. Of a chain that is which of its steps ran and whether all were
+        done, in its own words: a step that was asked for and never tried was no call."""
+        content = message.get("content") if isinstance(message, dict) else None
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict) or block.get("type") != "tool_result":
+                continue
+            call = str(block.get("tool_use_id"))
+            if call in self._asked_in:
+                self._spans[self._asked_in[call]][1] = received
+            if self._calls.get(call, ("", ""))[0].endswith("__robot_run_verbs"):
+                report = _report_in(block.get("content"))
+                steps = report.get("steps")
+                self._chains[call] = {
+                    "done": report.get("ok") is True,
+                    "verbs": [
+                        str(step.get("verb"))
+                        for step in (steps if isinstance(steps, list) else [])
+                        if isinstance(step, dict)
+                    ],
+                }
 
     # ── what it came to ──────────────────────────────────────────────────────────────────────
 
@@ -462,6 +501,7 @@ class Record:
             tokens.update({name: part[name] for name in tokens})
         names = Counter(name.removeprefix("mcp__robot__") for name, _verb in self._calls.values())
         verbs = Counter(verb for _name, verb in self._calls.values() if verb)
+        verbs.update(verb for chain in self._chains.values() for verb in chain["verbs"])
         return {
             "whole": whole,
             "counted_by": SESSIONS_OWN if whole else OUR_SUM,
@@ -469,7 +509,13 @@ class Record:
             # how often it stopped while its episode ran on, and was told so
             "sent_on": self.sent_on,
             "tool_calls": dict(sorted(names.items())),
+            # each step of a chain that ran is a call of its verb, and the chain one of its tool
             "verbs": dict(sorted(verbs.items())),
+            "chains": [
+                {"steps": len(chain["verbs"]), "done": chain["done"]}
+                for chain in self._chains.values()
+            ],
+            "acted": [span for span in self._spans.values() if span[0] < span[1]],
             "llms": self.llms,
             "tokens": dict(tokens),
             "by_llm": by_llm,
@@ -498,6 +544,18 @@ class Record:
             0 < later < earlier and answers not in self._summed_up
             for answers, (earlier, later) in enumerate(pairwise(read), 1)
         )
+
+
+def _report_in(content: Any) -> dict[str, Any]:
+    """The report that `robot_run_verbs` answers with: the first text of its answer, as JSON."""
+    if isinstance(content, list):
+        texts = (block.get("text") for block in content if isinstance(block, dict))
+        content = next(filter(None, texts), None)
+    with contextlib.suppress(ValueError, TypeError, RecursionError):
+        report = json.loads(content)
+        if isinstance(report, dict):
+            return report
+    return {}
 
 
 USAGE = {

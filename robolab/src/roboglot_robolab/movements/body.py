@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import math
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from functools import wraps
 from typing import Any
@@ -37,11 +37,19 @@ further, or where what the hand held was gone."""
 
 TOUCH_N = 5.0
 """A touch: so many newtons more against the way than in the three steps before. In what others
-recorded of RoboLab's own arm, going down with something in the hand at up to 6 cm a second, 1 step
-in 100 read 2.6 N more than that, and 1 way of 5 cm in 150 read 5 N. What the arm meets pushes with
-1 N for each millimetre its drives are ahead, which is a fifth of a second of its way, and does so
-from the first step on: 6 N at 3 cm a second, 12 at 6, 40 at 20."""
+recorded of RoboLab's own arm, at 1 to 40 cm a second, the push up and down stayed within about 1 N
+of the middle one of those three in 99 steps of 100 with an empty hand, and within 2 to 4 N with
+something in it. What the arm meets pushes with 1 N for each millimetre its drives are ahead, which
+is a fifth of a second of its way, and does so from the first step on: 6 N at 3 cm a second, 12 at
+6, 40 at 20."""
 STILL_M = 0.0005
+BEARS_KG = 0.2
+"""What hangs on an open hand is told from here on. On our practice engine 9 of 10 things of 200 g
+were, and 5 of 12 of 100 to 150 g."""
+PAST_M = 0.02
+"""How far beyond its end a way is laid out that has to feel up to there (`Body.past`). Over the
+last fifth of a second its drives make up what they trail by, and they push only as far as they are
+ahead."""
 EDGE_STEPS, EDGE_N = 3, 40.0
 """While the arm gathers speed and loses it, its own weight reads as a push, in free air too: in the
 first steps of a way and from its last on, by as many newtons as this for each metre a second."""
@@ -71,6 +79,8 @@ class Body:
     """How far beside its way the tool point is sent, metres. The arm gives way by about 1 mm to a
     newton, so this is how a movement presses to a side while it goes: it sets it anew in `until`,
     by what it feels. Back to nothing before the next way begins, or that starts with a jump."""
+    even: int = 0
+    """For how many steps running a way has gone on by as much as in the step before."""
     _off: tuple[np.ndarray, np.ndarray] = field(default_factory=lambda: (np.zeros(3), np.zeros(3)))
     """How far the tool point was off where it was due, one step ago and now."""
     _moved: np.ndarray = field(default_factory=lambda: np.zeros(3))
@@ -154,6 +164,39 @@ class Body:
         turns = v.angle_between(begun, end)
         return await self.way(where, way, turns, speed=speed, until=until, most_n=most_n)
 
+    async def past(
+        self,
+        at: np.ndarray,
+        *,
+        speed: float,
+        until: Callable[[Body], bool],
+        most_n: float | None = None,
+        by: float = PAST_M,
+    ) -> str:
+        """Go straight to a point and on beyond it, at an even speed until `until` ends the way. One
+        that comes to rest at the point hardly pushes on its last centimetre, so what it meets there
+        is not felt. To the point and no further where the arm cannot go on."""
+        start, _, _ = self.arm.leaves()
+        beyond = at + by * _one(at - start)
+        try:
+            return await self.line(beyond, speed=speed, until=until, most_n=most_n)
+        except v._No:
+            return await self.line(at, speed=speed, until=until, most_n=most_n)
+
+    async def seek(self, at: np.ndarray, *, speed: float, newtons: float = TOUCH_N) -> str:
+        """Go straight towards a point until something is touched: `THERE` where nothing was."""
+        start, _, _ = self.arm.leaves()
+        way, met = at - start, False
+        rule = touch(way, newtons)
+
+        def until(body: Body) -> bool:
+            nonlocal met
+            met = rule(body)
+            return met or float((body.arm.at - at) @ way) >= 0.0
+
+        end = await self.past(at, speed=speed, until=until)
+        return THERE if end == TOUCHED and not met else end
+
     def goes(self, at: np.ndarray, turn: np.ndarray | None = None) -> None:
         """Raises what the kinematics say where the arm cannot go straight there from here. Nothing
         moves."""
@@ -161,6 +204,14 @@ class Body:
         end = begun if turn is None else turn
         metres, turns = float(np.linalg.norm(at - start)), v.angle_between(begun, end)
         self._laid(lambda s: (start + s * (at - start), slerp(begun, end, s)), metres, turns, 0.1)
+
+    async def goes_by(self, points: Sequence[np.ndarray]) -> None:
+        """The same for straight lines from one of these points to the next, turned as it is."""
+        start, turn, q = self.arm.leaves()
+        angles, holds = v.angles_of(turn), self.arm.holds
+        goals = [v._Goal(at, turn, angles, v.SPEED_M_S, holds=holds) for at in points]
+        way, closure = (start, turn, q), self.arm.closure
+        await asyncio.to_thread(v._laid, way, goals, closure, self.step_s, self.joint)
 
     async def way(
         self,
@@ -227,6 +278,9 @@ class Body:
         due = None if sends is None else np.array(self.arm.q)
         self._off, self._moved = (np.zeros(3), np.zeros(3)), np.zeros(3)
         still, i, by = 0, 0, math.inf if leg.parts else -math.inf
+        points = [leg.from_at, *(() if leg.curve is None else leg.curve[0])]
+        strides = [0.0, *np.linalg.norm(np.diff(points, axis=0), axis=1)]
+        self.even = 0
         while still < v.STILL_STEPS and self.arm.t < by:
             on_the_way = i < len(leg.parts)
             if not on_the_way and self._there(goal):
@@ -240,10 +294,15 @@ class Body:
                 due = v._driven(due, sends[row : row + 1] + beside, self.step_s)
                 there = point_ahead(kinematics.forward(due), pad_forward(self.arm.closure))
                 self._off = (self._off[0], self.arm.at - there)
+            evenly = on_the_way and math.isclose(strides[i], strides[i + 1], rel_tol=0.01)
+            self.even = self.even + 1 if evenly else 0
             if held and not self.arm.holds:
-                return LOST
+                return await self._end(LOST)
             if until is not None and until(self):
-                return await self._end(TOUCHED)
+                await self._end(TOUCHED)
+                if held:  # a weight that slips off reads as a push before the fingers have shut
+                    await self.still()
+                return LOST if held and not self.arm.holds else TOUCHED
             edge = i < EDGE_STEPS or i >= len(leg.parts) - 1
             gathers = EDGE_N * leg.stride[0] / self.step_s if edge else 0.0
             if self._too_hard(held, None if most_n is None else most_n + gathers):
@@ -308,18 +367,48 @@ class Body:
         self.arm = await v._grip(self.ctx, self.arm, opened=True)
 
     async def still(self) -> None:
-        """Stand where the arm is until it moves no more, for a second at the most."""
+        """Stand where the arm is until it moves no more, nor do its fingers, for a second at the
+        most."""
         goal = self._goal_here()
         for _ in range(round(1.0 / self.step_s)):
             last = self.arm
             intent = v._held(last, goal, v._dropped(last))
             self.arm = await v._played(self.ctx, intent)
-            if float(np.linalg.norm(self.arm.at - last.at)) < STILL_M:
+            shuts = abs(self.arm.closure - last.closure) >= v.GRIP_STILL
+            if not shuts and float(np.linalg.norm(self.arm.at - last.at)) < STILL_M:
                 return
+
+    async def lift(self, metres: float, *, speed: float) -> bool:
+        """Go straight up with what the hand holds, until the arm bears it and knows its weight.
+        Whether it got there."""
+        start, turn, _ = self.arm.leaves()
+        up = np.array([0.0, 0.0, metres])
+        leg = await asyncio.to_thread(
+            self._laid, lambda share: (start + share * up, turn), metres, 0.0, speed
+        )
+        try:
+            self.arm, there = await v._go(self.ctx, self.arm, leg)
+        except v._Lost as lost:
+            v._memory(self.ctx).weight = None
+            await self.let_off()
+            rose = 100 * float(lost.firm.at[2] - start[2])
+            raise Short(
+                f"Nothing hangs in the hand: its fingers ran shut {rose:.0f} cm further up, took "
+                f"{self.took:.1f} s. It slipped out, or they had stopped on nothing."
+            ) from None
+        if not there:
+            await self.let_off()
+        return there
+
+    def bears(self) -> str | None:
+        """What hangs in the hand, by the weight the arm bears, in the words of an answer: from
+        100 g on, and None where nobody knows it, which is so in `abs_ik`."""
+        return v._carries(v._memory(self.ctx).weight, self.arm, self.began.t)
 
     async def bears_kg(self) -> float:
         """What hangs on a hand that grips nothing, by how the arm stands at the end of its way, or
-        0: something of 100 g and more. What the arm knew of a weight before is forgotten."""
+        0: something of `BEARS_KG` and more. What the arm knew of a weight before is forgotten."""
+        await self.still()
         memory = v._memory(self.ctx)
         memory.weight = None
         self.arm = await v._hung(self.ctx, self.arm, self._goal_here())

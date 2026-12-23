@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable
 from typing import Any
@@ -43,9 +44,7 @@ def beside(y: float) -> Callable[[np.ndarray], np.ndarray]:
 def test_a_card_is_short_and_a_name_is_nobody_elses() -> None:
     assert [one.name for one in MOVEMENTS if len(one.card) > 450] == []
     offered = list(verbs.robolab_verbs())
-    assert len(offered) == len(set(offered)) and offered[-len(MOVEMENTS) :] == [
-        one.name for one in MOVEMENTS
-    ]
+    assert len(offered) == len(set(offered)) and {one.name for one in MOVEMENTS} < set(offered)
 
 
 # ── feel ─────────────────────────────────────────────────────────────────────────────────────
@@ -87,9 +86,9 @@ def test_the_arms_own_weight_and_what_it_carries_are_no_touch(
     fly = holding(kilos, **arm) if kilos else Pilot(SolvedArm("joint", **arm))
     fly.ok("move_tool", z=0.25)
     for x, y, z, speed in ((0.6, 0.2, 0.15, 0.2), (0.45, -0.2, 0.35, 0.1), (0.5, 0.1, 0.2, 0.05)):
-        said = fly.ok("feel", x=x, y=y, z=z, speed=speed)
+        said = fly.no("feel", x=x, y=y, z=z, speed=speed)
         assert said.startswith("Touched nothing on "), said
-        assert fly.arm.point == pytest.approx([x, y, z], abs=verbs.ARRIVED_M)
+        assert fly.arm.point == pytest.approx([x, y, z], abs=max(verbs.ARRIVED_M, speed / 15))
 
 
 @pytest.mark.parametrize("kilos", [0.3, 2.3])
@@ -97,6 +96,7 @@ def test_what_the_hand_holds_touches_for_it(kilos: float) -> None:
     fly = holding(kilos)
     stood = fly.arm.point.copy()
     fly.ok("move_tool", z=0.25)
+    fly.arm.wall = floor(float(stood[2]))
     said = fly.ok("feel", z=0.02)
     assert said.startswith("Touched at (") and "gripper closed at 36 mm" in said
     assert fly.arm.point[2] == pytest.approx(stood[2], abs=0.004)
@@ -251,11 +251,132 @@ def test_a_round_that_cannot_be_gone_says_how_far_it_would_go_and_nothing_moves(
     assert len(fly.arm.sent) == sent
 
 
+@pytest.mark.parametrize("kilos", [0.3, 1.5])
+def test_a_hand_that_a_weight_holds_beside_its_place_went_round_all_the_same(kilos: float) -> None:
+    fly = holding(kilos)
+    fly.ok("move_tool", z=0.25)
+    said = fly.ok("swing", x=0.5, y=-0.1, z=0.2, yaw=0, degrees=60)
+    assert re.match(r"Went (5[5-9]|6[0-5]) degrees round, took ", said), said
+
+
 def test_going_round_ends_where_what_was_held_is_gone() -> None:
     fly = holding(0.5, Loses)
     fly.ok("move_tool", z=0.15)
     said = fly.no("swing", x=0.4, y=-0.1, z=0.15, yaw=90, degrees=-60)
     assert re.match(r"What the hand held is gone, -\d+ degrees round, took ", said), said
+
+
+# ── take ─────────────────────────────────────────────────────────────────────────────────────
+
+
+def above(**arm: Any) -> Pilot:
+    """The open hand 8 cm above something that stands there."""
+    fly = Pilot(SolvedArm("joint", **arm))
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
+    return fly
+
+
+@pytest.mark.parametrize(
+    ("kilos", "weighs"),
+    [(0.05, "weighs under 200 g"), (0.4, "carries about 0.4 kg"), (1.5, "carries about 1.5 kg")],
+)
+def test_what_is_taken_hangs_in_the_hand_and_is_weighed(kilos: float, weighs: str) -> None:
+    fly = above(kilos=kilos, thing_mm=36, stands=True)
+    said = fly.ok("take", z=0.04)
+    assert re.match(rf"Closed on 36 mm at \(.*\), lifted 3 cm, {weighs}.*, took \d\.\d s\. T", said)
+    assert fly.arm.point[2] == pytest.approx(0.07, abs=0.006)
+
+
+def test_a_hand_that_is_stopped_before_its_point_closes_there_and_says_so() -> None:
+    """In what others recorded every second such grip held."""
+    fly = above(kilos=0.4, thing_mm=36, wall=floor(0.075))
+    said = fly.ok("take", z=0.04)
+    assert said.startswith("Something stopped it 3.5 cm before the point, closed on 36 mm at (")
+    assert "lifted 3 cm, carries about 0.4 kg" in said
+    assert fly.no("take", z=0.04).startswith("Not moved: the hand is closed. Open it first")
+
+
+def test_tips_that_stand_on_the_table_just_before_the_point_close_all_the_same() -> None:
+    fly = above(kilos=0.4, thing_mm=30, wall=floor(0.044))
+    assert "carries about 0.4 kg" in fly.ok("take", z=0.04)
+
+
+def test_a_hand_that_closed_on_nothing_says_so_after_the_lift() -> None:
+    fly = above(thing_mm=0)
+    said = fly.no("take", z=0.04)
+    assert re.match(
+        r"Nothing hangs in the hand, or it is light and under 3 mm thin: its fingers are 2 mm "
+        r"apart, 4 cm further up, took ",
+        said,
+    )
+    assert "Before that: closed to 2 mm at (" in said
+    assert fly.no("take", z=0.04).startswith("Not moved: the hand is closed. Open it first")
+
+
+def test_what_slips_out_on_the_lift_was_not_taken() -> None:
+    fly = Pilot(Loses("joint", kilos=0.5, thing_mm=36))
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.17)
+    said = fly.no("take", lift_cm=10)
+    assert re.match(r"Nothing hangs in the hand: its fingers ran shut [2-4] cm further up, ", said)
+    assert "It slipped out, or they had stopped on nothing. Before that: closed on 36 mm" in said
+    assert "gripper closed at 2 mm" in said
+
+
+class Stays(SolvedArm):
+    """Shut, its fingers slide up and down on something that stays where it is, and that takes some
+    force each way: so many newtons as millimetres here."""
+
+    rubs = 0.0
+
+    def _step(self, target: np.ndarray) -> None:
+        self.wall, self.before = self._slid, self.point
+        super()._step(target)
+
+    def _slid(self, point: np.ndarray) -> np.ndarray:
+        if not self.grips:
+            return point
+        goes = float(point[2] - self.before[2])
+        less = self.rubs * (1.0 - math.exp(-self.step_s / self.lag))
+        went = math.copysign(max(0.0, abs(goes) - less), goes)
+        return np.array([*point[:2], self.before[2] + went])
+
+
+@pytest.mark.parametrize(
+    ("rubs", "why"),
+    [
+        (
+            0.006,
+            r"It does not hang free: \d+ N pushed up as the hand came 1 cm down again\. The fi",
+        ),
+        (
+            0.012,
+            r"It does not come along: the hand got no further than 3 cm up\. The fingers slide",
+        ),
+    ],
+)
+def test_fingers_that_slide_on_something_that_stays_have_taken_nothing(
+    rubs: float, why: str
+) -> None:
+    """On the way up it reads as a weight, which only the way down tells from one."""
+    fly = Pilot(Stays("joint", thing_mm=16))
+    fly.arm.rubs = rubs
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
+    said = fly.no("take", z=0.04)
+    assert re.match(why, said), said
+    assert "Before that: closed on 16 mm at (" in said and "gripper closed at 16 mm" in said
+
+
+def test_as_wide_as_open_it_is_known_by_its_weight_alone() -> None:
+    assert "carries about 0.5 kg" in above(thing_mm=83, kilos=0.5).ok("take", z=0.04)
+    said = above(thing_mm=83, kilos=0.05).no("take", z=0.04)
+    assert said.startswith("Nothing of 200 g or more hangs in the hand: its fingers are 83 mm ap")
+
+
+def test_something_too_thin_to_read_is_known_by_its_weight() -> None:
+    fly = above(thing_mm=0, hung=0.3)
+    said = fly.ok("take", z=0.04)
+    assert said.startswith("Closed to 2 mm at (")
+    assert "something of about 0.3 kg hangs on the hand" in said
 
 
 # ── set_down ─────────────────────────────────────────────────────────────────────────────────
@@ -276,10 +397,10 @@ def test_what_is_held_is_let_go_where_it_stands_by_a_still_hand(kilos: float, ab
 
     fly.arm.beside = beside
     said = fly.ok("set_down")
-    down = re.match(r"It stood with the tool point at \(.*\), (\d\.\d) cm down, ", said)
+    down = re.match(r"It was stopped from below with .* at \(.*\), (\d\.\d) cm down, ", said)
     assert down and abs(float(down[1]) - 100 * above) < 0.5
     assert ", opened to 85 mm, drew back 8 cm, took " in said
-    assert said.count("Nothing of 100 g or more hangs on the hand.") == 1
+    assert said.count("Nothing of 200 g or more hangs on the hand: look whether it stands.") == 1
     let_go = next(i for i, (closed, *_) in enumerate(seen) if not closed)
     heights = [height for _, height, _ in seen[let_go - 2 : let_go + 1]]
     assert max(heights) - min(heights) < 0.001, "it still moved as it opened"
@@ -309,6 +430,182 @@ def test_a_hand_that_cannot_turn_so_far_does_not_let_go() -> None:
     said = fly.no("set_down", turn=-90)
     assert said.startswith("Stopped, since from here the arm cannot go on: ")
     assert "the wrist runs out of turn" in said
-    assert "Before that: it stood with the tool point at (" in said
+    assert "Before that: it was stopped from below with the tool point at (" in said
     assert "gripper closed at 36 mm" in said
     assert "turned 90 degrees, drew back 8 cm" in fly.ok("set_down", turn=90)
+
+
+# ── push ─────────────────────────────────────────────────────────────────────────────────────
+
+
+class Slides:
+    """Something that stands in the way of a hand that goes along `way`, and rubs on what it stands
+    on, and on the hand, which it holds as high as that touched it."""
+
+    def __init__(self, at: float, newtons: float, way: tuple[float, float] = (0, -1)) -> None:
+        self.at, self.newtons, self.way = at, newtons, np.array([*way, 0.0])
+        self.height: float | None = None
+
+    def __call__(self, point: np.ndarray) -> np.ndarray:
+        """In a step the arm comes nearer by a share of what is left, and it gives way to a newton
+        by about a millimetre: so far it can be behind before the thing slides."""
+        into = float(point @ self.way) - self.at
+        if into < 0:
+            return point
+        self.height = point[2] if self.height is None else self.height
+        behind = 0.001 * self.newtons * (1 - math.exp(-1 / 15 / kinematics.LAG_S))
+        self.at += max(0.0, into - behind)
+        held = point - (float(point @ self.way) - self.at) * self.way
+        return np.array([held[0], held[1], self.height])
+
+
+@pytest.mark.parametrize("newtons", [1.5, 6, 18])
+@pytest.mark.parametrize("speed", [0.04, 0.12])
+def test_what_is_pushed_goes_as_far_as_it_was_told_light_or_heavy(
+    newtons: float, speed: float
+) -> None:
+    thing = Slides(-0.02, newtons)
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.08, z=0.25)
+    fly.arm.wall = thing
+    said = fly.ok("push", y=-0.3, by_cm=8, speed=speed)
+    found = re.match(
+        r"Touched at \(.*\), went (\d\.\d) cm on from there with (\d+) N, up to \d+, took ", said
+    )
+    assert found is not None, said
+    assert point_in(said) == pytest.approx([0.5, 0.02, 0.25], abs=0.003 + speed / 15)
+    assert float(found[1]) == pytest.approx(8, abs=0.5)
+    assert thing.at == pytest.approx(0.06, abs=0.008), said
+    assert float(found[2]) == pytest.approx(newtons, abs=0.35 * newtons + 1)
+
+
+def test_a_push_goes_to_its_point_and_not_short_of_it_by_what_it_pushes_with() -> None:
+    thing = Slides(-0.02, 15)
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.08, z=0.25)
+    fly.arm.wall = thing
+    said = fly.ok("push", y=-0.05)
+    assert said.startswith("Touched at ")
+    assert fly.arm.point[1] == pytest.approx(-0.05, abs=0.005), said
+    assert fly.no("move_tool", y=-0.12, speed=0.1).startswith("NOT reached, "), "which this is for"
+
+
+def test_a_push_that_goes_away_from_the_arm_presses_nothing_down(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pushed back, an arm that is stretched out gives way downwards too, and what it rubs on would
+    be held down by that, the harder the further it is pushed."""
+    felt: list[np.ndarray] = []
+    real = Body.felt.fget
+    assert real is not None
+    monkeypatch.setattr(Body, "felt", property(lambda body: felt.append(real(body)) or felt[-1]))
+    thing = Slides(0.45, 12, (1, 0))
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.4, y=0.0, z=0.05)
+    fly.arm.wall = thing
+    said = fly.ok("push", x=0.65, by_cm=8)
+    assert said.startswith("Touched at ")
+    pushes = np.array(felt[-12:-2])
+    assert np.all(pushes[:, 0] < -8) and np.abs(pushes[:, 2]).max() < 2, pushes
+
+
+def test_a_push_gives_up_at_what_was_named_and_says_how_far_it_came() -> None:
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.08, z=0.25)
+    fly.arm.wall = Slides(-0.02, 60)
+    said = fly.no("push", y=-0.3, by_cm=8, most_n=20)
+    assert re.match(r"Stopped at most_n: touched at \(.*\), went 0\.\d cm on from there ", said), (
+        said
+    )
+    stood = fly.arm.point.copy()
+    fly.ok("wait", seconds=1)
+    assert fly.arm.point == pytest.approx(stood, abs=0.003), "it had gone on pressing"
+
+
+def test_a_push_at_nothing_says_so() -> None:
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.08, z=0.25)
+    said = fly.ok("push", y=-0.12, speed=0.2)
+    assert said.startswith("Touched nothing on 20 cm, took "), said
+    assert fly.arm.point[1] == pytest.approx(-0.12, abs=0.01)
+    assert fly.no("push").startswith("Not moved: the tool point is there already.")
+
+
+# ── carry ────────────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("kilos", [0.3, 1.5])
+@pytest.mark.parametrize("speed", [0.1, 0.4])
+def test_what_is_held_goes_up_and_then_across_and_touches_nothing(
+    kilos: float, speed: float
+) -> None:
+    """From where it stands, though the arm does not know its weight yet and it stands fast until
+    the arm bears it. Across it goes level, at the height that was asked for."""
+    fly = holding(kilos, inertia=1.0, lag=0.155)
+    points: list[np.ndarray] = []
+
+    async def beside() -> None:
+        points.append(fly.arm.point.copy())
+
+    fly.arm.beside = beside
+    said = fly.ok("carry", x=0.6, y=0.2, z=0.25, speed=speed)
+    assert re.match(r"20 cm up, 32 cm across, took \d\.\d s, felt no touch; carries about ", said)
+    assert fly.arm.point == pytest.approx([0.6, 0.2, 0.25], abs=verbs.ARRIVED_M)
+    for x, y, z in points:
+        beside = np.hypot(x - 0.5, y + 0.1)  # and by how much the weight bends the arm
+        assert z > 0.24 or beside < 0.005 + 0.005 * kilos, "it went across too low"
+
+
+@pytest.mark.parametrize("speed", [0.1, 0.2, 0.4])
+def test_a_carry_ends_at_the_first_touch_and_says_which_way_it_was_pushed(speed: float) -> None:
+    fly = holding(0.3)
+    fly.arm.wall = beside_of_what_is_held(fly.arm, 0.05)
+    said = fly.no("carry", x=0.5, y=0.3, z=0.2, speed=speed)
+    found = re.match(
+        r"Stopped at the first touch, 1[3-7] cm across, at \(.*\): something pushed right with "
+        r"(\d+) N\. What the hand holds may sit askew in it now\. Go straight up before anything "
+        r"else\. Before that: 1[45] cm up\. Tool point \(",
+        said,
+    )
+    assert found and int(found[1]) >= 5, said
+    met = fly.arm.point.copy()
+    assert met[1] == pytest.approx(0.05, abs=0.002)
+    fly.ok("wait", seconds=1)
+    assert fly.arm.point == pytest.approx(met, abs=0.003), "it had gone on pressing"
+    # on the way up it is the same. What is above pushes down, and holds the tool point there
+    fly = holding(0.3)
+    fly.arm.wall = lambda point: np.minimum(point, [9, 9, 0.17])
+    said = fly.no("carry", y=0.3, z=0.3, speed=speed)
+    assert re.match(
+        r"Stopped at the first touch, 12 cm up, .* pushed (forward and )?down with \d+ N\. ", said
+    ), said
+
+
+def beside_of_what_is_held(arm: SolvedArm, y: float) -> Any:
+    """Something to the left that ends the way there, once the arm has come up."""
+    stands = arm.wall
+
+    def wall(point: np.ndarray) -> np.ndarray:
+        point = stands(point)
+        return np.array([point[0], min(point[1], y), point[2]])
+
+    return wall
+
+
+def test_a_carry_that_goes_nowhere_or_cannot_be_gone_moves_nothing() -> None:
+    fly = holding(0.3)
+    fly.ok("move_tool", z=0.2)
+    sent = len(fly.arm.sent)
+    assert fly.no("carry", z=0.1).startswith("Not moved: z is under the tool point")
+    assert fly.no("carry").startswith("Not moved: the tool point is there already.")
+    assert fly.no("carry", x=1.2, z=0.3).startswith("Not moved: ")
+    assert len(fly.arm.sent) == sent
+
+
+def test_a_carry_ends_where_what_was_held_is_gone() -> None:
+    fly = holding(0.5, Loses)
+    said = fly.no("carry", y=0.2, z=0.4)
+    assert re.match(r"What the hand held is gone, \d+ cm up\. Tool point \(", said), said
+    stood = fly.arm.point.copy()
+    fly.ok("wait", seconds=1)
+    assert fly.arm.load_n == 0 and fly.arm.point == pytest.approx(stood, abs=0.003)

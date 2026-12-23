@@ -3,9 +3,10 @@
 Down until it stands, still, open, out: each of the four is where plain moves go wrong. In 1,268
 releases that others recorded of RoboLab's own arm, 60 of 70 things that stood within 5 mm of their
 place and leaned under 5 degrees stayed as they were let go. Of those let go while the hand still
-moved it was 23 of 119, and of those pressed on as the hand opened 1 of 7. A thing as wide as the
-open hand stays between its fingers: turned by 45 degrees and more on what it stands on it came free
-in 21 of 30 such cases, and in the air in 18 of 385."""
+moved it was 23 of 119, and of those pressed on as the hand opened 1 of 7. A finger that stands in
+a thing or through it takes it along: with a turn of 45 degrees and more on the spot it came free in
+25 of 45 such cases, with less in 26 of 172. What is as wide as the open hand no turn is known to
+free, and on our practice engine it jams what has corners."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from pydantic import Field
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import matrix, multiply, turned
-from roboglot_robolab.movements.body import LOST, THERE, Body, Short, movement, touch
+from roboglot_robolab.movements.body import BEARS_KG, LOST, THERE, Body, Short, movement
 
 DOWN_M_S = 0.05
 CLEAR_M, CLEAR_M_S, OUT_M_S = 0.03, 0.08, 0.25
@@ -30,28 +31,31 @@ class Params(v._Params):
 
 
 CARD = (
-    "Set down what the hand holds: straight down until it stands on something, at most down_cm, 10 "
-    "if left out; then still, open, and back along the fingers by back_cm, 8 if left out. If it "
+    "Set down what the hand holds: straight down until something stops it, at most down_cm, 10 if "
+    "left out; then still, open, and back along the fingers by back_cm, 8 if left out. If it "
     "touches nothing it is not let go. What leans over 5 degrees mostly tips, so level its "
-    "underside first. turn: how far the hand turns about its fingers before it draws back, 45 to "
-    "90 to free what hangs on the open hand. It says where it stood, and what still hangs."
+    "underside first. turn: only where a finger stands in the thing or through it, 45 to 90, by "
+    "which the open hand turns on the spot. It says what still hangs, not whether it stands."
 )
 
 
 async def run(body: Body, p: Params) -> str:
+    if body.arm.closed and not body.arm.holds:
+        raise Short("Not moved: the hand is closed on nothing.")
     start, turn, _ = body.arm.leaves()
-    down = np.array([0.0, 0.0, -1.0])
-    end = await body.line(start + p.down_cm / 100 * down, speed=DOWN_M_S, until=touch(down))
+    end = await body.seek(start - np.array([0.0, 0.0, p.down_cm / 100]), speed=DOWN_M_S)
     went = max(0.0, 100 * float(start[2] - body.arm.at[2]))
     if end == LOST:
-        raise Short(f"What the hand held is gone, after {went:.0f} cm down.")
+        raise Short(f"What the hand held is gone, {went:.0f} cm further down.")
     if end == THERE:
         raise Short(f"Not let go: it touched nothing on {went:.0f} cm down.")
     await body.still()
-    stood, out = body.arm.at, matrix(turn)[:, 0]
-    body.done.append(f"it stood with the tool point at {v._numbers(stood)}, {went:.1f} cm down")
+    stood, out, back = body.arm.at, matrix(turn)[:, 0], p.back_cm / 100
+    at = f"with the tool point at {v._numbers(stood)}"
+    body.done.append(f"it was stopped from below {at}, {went:.1f} cm down")
     spun = multiply(turned(out, math.radians(p.turn)), turn)
-    body.goes(stood, spun)  # before the thing is let go of
+    body.goes(stood, spun)  # both before the thing is let go of
+    body.goes(stood - back * out, spun)
     await body.open()
     body.done.append(f"opened to {body.arm.gap_mm:.0f} mm")
     here, _, _ = body.arm.leaves()
@@ -59,16 +63,17 @@ async def run(body: Body, p: Params) -> str:
         if await body.line(here, spun, speed=OUT_M_S) != THERE:
             raise Short("The open hand could not turn all the way.")
         body.done.append(f"turned {p.turn:g} degrees")
-    ways = ((min(CLEAR_M, p.back_cm / 100), CLEAR_M_S), (p.back_cm / 100, OUT_M_S))
+    ways = ((min(CLEAR_M, back), CLEAR_M_S), (back, OUT_M_S))
     drew = [await body.line(here - far * out, speed=speed) == THERE for far, speed in ways]
-    back = 100 * float((here - body.arm.at) @ out)
-    said = v._capital(", ".join([*body.done, f"drew back {back:.0f} cm"]))
+    came = 100 * float((here - body.arm.at) @ out)
+    said = v._capital(", ".join([*body.done, f"drew back {came:.0f} cm"]))
     hung = await body.bears_kg()
     if hung or not all(drew):
         body.done.clear()
         left = f"and about {hung:.1f} kg still hangs on the hand" if hung else "and got no further"
         raise Short(f"{said}, {left}.")
-    return f"{said}, took {body.took:.1f} s. Nothing of 100 g or more hangs on the hand."
+    light = f"Nothing of {1000 * BEARS_KG:.0f} g or more hangs on the hand"
+    return f"{said}, took {body.took:.1f} s. {light}: look whether it stands."
 
 
 set_down = movement(run)

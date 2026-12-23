@@ -31,7 +31,9 @@ reasoning, every look it took on the way, the network and our own processing.
 - *Replan delay* is each decision but the first, which follows no move.
 
 A verb plays its move as several `act`s that follow each other at once. They are one motion plan,
-so what lies between them is no decision (`SAME_MOVE_S`).
+so what lies between them is no decision (`SAME_MOVE_S`). Neither is what lies between the moves of
+one answer, be they a chain in one call or several calls: the LLM decided on all of them before the
+first was made, and the robot waits there for our own processing alone, however long that takes.
 
 A pilot that stops and is sent on (`pilot.SEND_ON`) has not moved, and the robot waits on. So its
 last words, the runner's message and what the LLM makes of it are in one decision, the one whose
@@ -75,14 +77,23 @@ class Decisions:
         return ([] if self.first is None else [self.first]) + self.later
 
 
+def one_answer(acted: Iterable[tuple[float, float]], last: float, now: float) -> bool:
+    """Whether one answer asked for two moves that follow each other, by when each arrived."""
+    return any(since < last and now <= until for since, until in acted)
+
+
 def decisions(
-    log: Iterable[Mapping[str, Any]], episode: int, waits: Iterable[tuple[float, float]] = ()
+    log: Iterable[Mapping[str, Any]],
+    episode: int,
+    waits: Iterable[tuple[float, float]] = (),
+    acted: Iterable[tuple[float, float]] = (),
 ) -> Decisions:
     """The decisions of one episode in one engine's log. `waits` are the times, from and to, when
-    the session stood still for the service's sake."""
-    waits = list(waits)
+    the session stood still for the service's sake, and `acted` those when the robot could be doing
+    what one of its answers asked for (`acted_of`)."""
+    waits, acted = list(waits), list(acted)
     found = Decisions()
-    pictures = 0.0
+    pictures = last = 0.0
     moved = False
     for row in log:
         if row.get("episode") != episode or row.get("who") in NOT_THE_PILOT:
@@ -102,7 +113,9 @@ def decisions(
             # looked for in all the time the robot stood, or the first decision of a session that
             # was lost and resumed would be only what it thought since it sat down again
             waited = any(a < arrived and b > arrived - float(row["stood_s"]) for a, b in waits)
-            if moved and decided < SAME_MOVE_S and not waited:
+            planned = decided < SAME_MOVE_S or one_answer(acted, last, arrived)
+            last = arrived
+            if moved and planned and not waited:
                 continue
             if waited:
                 found.left_out += 1
@@ -122,6 +135,12 @@ def waits_of(flight: Flight) -> list[tuple[float, float]]:
     return sorted(inside + between)
 
 
+def acted_of(flight: Flight) -> list[tuple[float, float]]:
+    """From when to when the robot could be doing what each answer of the episode's asked for. A
+    ledger from before this was kept has none, and there only `SAME_MOVE_S` tells."""
+    return [(float(a), float(b)) for a, b in flight.told.get("acted") or []]
+
+
 def measure(experiment: Experiment) -> dict[str, Any]:
     """Both times over every episode that has ended, and what they are made of."""
     events = read(experiment.ledger)
@@ -138,7 +157,7 @@ def measure(experiment: Experiment) -> dict[str, Any]:
         path = folders[flight.task] / f"farend-{flight.start}.jsonl"
         if path not in logs:
             logs[path] = read_log(path)
-        found = decisions(logs[path], flight.episode, waits_of(flight))
+        found = decisions(logs[path], flight.episode, waits_of(flight), acted_of(flight))
         count += len(found.all)
         left_out += found.left_out
         if found.all:
@@ -178,8 +197,9 @@ def notes(said: Mapping[str, Any]) -> str:
     return (
         "Execution is blocking: the simulator stands still while the LLM decides. Both times are "
         "taken in the simulator's process, from the end of one move to the arrival of the next, "
-        "less the simulator's own time for the pictures asked for in between. They hold the LLM's "
-        "reasoning, its looks at the scene, the network to the hosted LLM and our processing. "
+        "less the simulator's own time for the pictures asked for in between. The moves that one "
+        "answer of the LLM's asked for count as one. The times hold the LLM's reasoning, its looks "
+        "at the scene, the network to the hosted LLM and our processing. "
         "Inference time counts every decision of an episode, the first from the moment the pilot "
         "connected; replan delay counts all but the first. An episode's value is the mean over "
         f"its decisions. {many(said['decisions'], 'decision')} in "
@@ -203,4 +223,13 @@ def table(said: Mapping[str, Any]) -> list[str]:
     ]
 
 
-__all__ = ["Decisions", "answer", "decisions", "measure", "notes", "table"]
+__all__ = [
+    "Decisions",
+    "acted_of",
+    "answer",
+    "decisions",
+    "measure",
+    "notes",
+    "one_answer",
+    "table",
+]

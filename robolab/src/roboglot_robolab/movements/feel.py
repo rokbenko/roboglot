@@ -14,7 +14,6 @@ from roboglot_robolab.movements.body import (
     Body,
     Short,
     movement,
-    touch,
 )
 
 
@@ -40,12 +39,12 @@ async def run(body: Body, p: Params) -> str:
     to = np.array([a if b is None else b for a, b in zip(start, (p.x, p.y, p.z), strict=True)])
     if float(np.linalg.norm(to - start)) < v.ARRIVED_M:
         raise Short("Not moved: the tool point is there already. Say how far to feel.")
-    end = await body.line(to, speed=p.speed, until=touch(to - start, p.newtons))
+    end = await body.seek(to, speed=p.speed, newtons=p.newtons)
     went = 100 * float(np.linalg.norm(body.arm.at - start))
     if end == LOST:
         raise Short(f"What the hand held is gone, after {went:.0f} cm.")
     if end == THERE:
-        return f"Touched nothing on {went:.0f} cm, took {body.took:.1f} s."
+        raise Short(f"Touched nothing on {went:.0f} cm, took {body.took:.1f} s.")
     way = (to - start) / float(np.linalg.norm(to - start))
     hard = f"with {-float(body.felt @ way):.0f} N, " if end != BLOCKED else ""
     how = f"after {went:.1f} cm, {hard}took {body.took:.1f} s"

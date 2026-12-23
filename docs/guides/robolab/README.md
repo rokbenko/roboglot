@@ -2,9 +2,9 @@
 
 [RoboLab-120](https://github.com/NVLabs/RoboLab) is NVIDIA's benchmark of 120 tasks that a simulated
 arm does at a table, in Isaac Sim. `roboglot-robolab` makes that arm a Roboglot robot, `robolab`, so
-that Claude Code can fly it: one tool call at a time, through Roboglot's MCP server, with no program
-and no learned policy in between. The package also holds the runner that flies the benchmark's
-episodes.
+that Claude Code can fly it by tool calls through Roboglot's MCP server, one move or a chain of them
+in each, with no program and no learned policy in between. The package also holds the runner that
+flies the benchmark's episodes.
 
 > [!NOTE]
 > Nothing here has run on RoboLab's simulator, and there is no score. What this page says of RoboLab
@@ -61,13 +61,18 @@ through `robot_observe`, which brings the pictures:
 | `locate` | turns pixels of a camera into points in the robot's frame, from that camera's depth | no |
 | `zoom` | sets a close-up that the next `observe` brings, that one alone | no |
 | `report_state` | where the gripper's tip is and how it is turned, and what the gripper reads | no |
+| `measure` | says how large the thing under one pixel is, where its middle is and which way it lies, from depth alone, and what of it no camera sees | no |
 | `move_tool` | one move of the tip, in a straight line, to a pose the pilot chose | yes |
 | `move_tool_path` | up to six such poses in turn, opening or closing the gripper on arrival | yes |
 | `gripper` | opens or closes it, and reads it once it has settled | yes |
 | `wait` | lets the scene settle for a time the pilot gives | no, but time passes |
+| `look_at` | puts the hand where the camera on it looks at a point, from the side, the height and the distance the pilot names, and says where the point falls in the next picture and which way up that is | yes |
 | `feel` | goes straight towards a point and stops at the first touch, and says where that was and how hard | yes |
+| `take` | goes straight in with the open hand, to its point or until something stops it, closes, lifts a little, and says how wide and heavy what hangs in the hand is. It has failed where nothing hangs free after the lift | yes |
+| `carry` | takes what the hand holds straight up to a height and then level to a place, and stops at the first touch on the way: it says where that was, how hard, and which way it was pushed | yes |
 | `set_down` | goes straight down until what the hand holds stands on something, stands still, opens and draws back, turning on the way out if asked to, and says whether something still hangs on the hand | yes |
 | `swing` | goes round a line in space, the hand turning with it or not, and presses towards the line as hard as the pilot says: to tip something up, lay it down, pour or open a lid | yes |
+| `push` | goes straight on until it touches something and pushes it from there by a distance the pilot names, however heavy it is, and says how hard that was | yes |
 | `stop` | ends the move under way, and the arm stands still | no |
 
 Each does one thing the pilot asked for, or refuses it and says why. A move that is refused is

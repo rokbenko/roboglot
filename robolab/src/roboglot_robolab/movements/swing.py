@@ -20,7 +20,7 @@ import numpy as np
 from pydantic import Field
 
 from roboglot_robolab import verbs as v
-from roboglot_robolab.farend.geometry import matrix, multiply, turned
+from roboglot_robolab.farend.geometry import conjugate, matrix, multiply, turned
 from roboglot_robolab.movements.body import (
     BLOCKED,
     LOST,
@@ -42,6 +42,9 @@ steps, so it comes to what it presses with no more way ahead of the arm than the
 PRESS_S, RAMP_S = 0.8, 0.33
 """How long it stands and presses before it goes round, and how long it takes to gather speed and to
 lose it: what starts sooner reads as a push."""
+NEAR_DEG = 5.0
+"""It went all the way round when so little is left of it: what it holds or presses on pushes the
+hand a few millimetres off its place, and that is no failure."""
 PRESSED_N, FELT_N = 2.0, 6.0
 """From how much on something is felt: towards the line, and from anywhere, which the arm's own
 speeding up can read as."""
@@ -60,11 +63,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "Go round a line, the hand turning with it: tip up what you push at a side, lay down or pour "
-    "what you hold, open a lid. x, y, z: a point on the line. yaw: which way it runs, level; left "
-    "out, straight up. degrees: looking along yaw, over 0 is clockwise, what is above goes to the "
-    "right. turn_hand false: the hand keeps its angles, its tips go round. press_n: how hard it "
-    "presses towards the line. Gives up at most_n. What it felt is no proof: look."
+    "Go round a line, the hand turning with it: lay down or pour what you hold, open a lid. Or "
+    "tip up what you push at a side, low down: turn_hand false, then the hand keeps its angles and "
+    "its tips go round, and press_n 5, the push towards the line. x, y, z: a point on the line. "
+    "yaw: which way it runs, level; left out, straight up. degrees: looking along yaw, over 0 is "
+    "clockwise, what is above goes to the right. Gives up at most_n. Look after it."
 )
 
 
@@ -101,15 +104,19 @@ class _Round:
         at = self.on + matrix(spin) @ (self.at + self.tips - self.on) - self.tips
         return at, multiply(spin, self.turn) if self.radians else self.turn
 
-    def degrees(self, at: np.ndarray) -> float:
-        """How far round it has got with the tool point there."""
-        now = self.beside(at)
-        got = math.atan2(float(np.cross(self.out, now) @ self.axis), float(self.out @ now))
+    def degrees(self, at: np.ndarray, turn: np.ndarray) -> float:
+        """How far round it has got with the tool point there and the hand turned so."""
+        if self.radians:
+            by = multiply(turn, conjugate(self.turn))
+            got = 2 * math.atan2(float(by[1:] @ self.axis), float(by[0]))
+        else:
+            now = self.beside(at)
+            got = math.atan2(float(np.cross(self.out, now) @ self.axis), float(self.out @ now))
         return math.degrees(got + math.tau * round((self.whole / 2 - got) / math.tau))
 
 
 def _part(way: _Round, share: float) -> Where:
-    """The first share of a way as a way of its own."""
+    """The first part of a way, as a way of its own."""
     return lambda s: way.pose(share * s)
 
 
@@ -123,7 +130,7 @@ def _reaches(body: Body, way: _Round) -> float:
             low = half
         except v._No:
             high = half
-    return abs(way.degrees(way.pose(low)[0]))
+    return abs(way.degrees(*way.pose(low)))
 
 
 async def run(body: Body, p: Params) -> str:
@@ -139,7 +146,7 @@ async def run(body: Body, p: Params) -> str:
         inward = -out / max(float(np.linalg.norm(out)), 1e-6)
         push = float(-body.felt @ inward if p.press_n else np.linalg.norm(body.felt))
         if push >= least:
-            most, felt_at = max(most, push), way.degrees(body.arm.at)
+            most, felt_at = max(most, push), way.degrees(body.arm.at, body.arm.turn)
         if p.press_n:
             closer += PRESS_GAIN * GIVES_M_N * (p.press_n - push)
             closer = float(np.clip(closer, -WIDER_M, SLACK_M + GIVES_M_N * p.press_n))
@@ -156,13 +163,13 @@ async def run(body: Body, p: Params) -> str:
         why = re.sub(r"^\S+ (m along the straight line|degrees into the turn) ", "", no.wrong)
         of = f"{goes:.0f} of the {abs(p.degrees):g} degrees"
         raise Short(f"Not moved: from here the arm goes only {of} round: {why}.") from no
-    hard, far = float(np.linalg.norm(body.felt)), way.degrees(body.arm.at)
+    hard, far = float(np.linalg.norm(body.felt)), way.degrees(body.arm.at, body.arm.turn)
     if p.press_n and end == THERE:
         await body.let_off()
     took = f"took {body.took:.1f} s"
     if end == LOST:
         raise Short(f"What the hand held is gone, {far:.0f} degrees round, {took}.")
-    if end == BLOCKED:
+    if end == BLOCKED and abs(far) < abs(p.degrees) - NEAR_DEG:
         over = f"{hard:.0f} N, over most_n" if hard > p.most_n else f"{hard:.0f} N, no further"
         raise Short(f"Stopped {far:.0f} of {p.degrees:g} degrees round, {took}: {over}.")
     felt = f"felt nothing over {least:g} N"

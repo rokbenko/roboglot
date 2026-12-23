@@ -50,6 +50,7 @@ def settings(**changes: Any) -> dict[str, Any]:
         "claude_code": "2.1.354",
         "prompt_sha256": "0" * 64,
         "glotfile_sha256": "1" * 64,
+        "verbs": [*verbs.robolab_verbs(), "stop"],
         "action_space": "joint",
         "init_pose_noise": [],
         "seed": 0,
@@ -614,6 +615,7 @@ def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> 
         "That rate is reckoned and not measured: we fitted it to episodes another entry has "
         "published, 0.7 mm a second for each newton over 2.45 and 2 more for each over 4.9.",
         "with the last pixel of the nearer side and the point that lies there",
+        "Chaining: up to twelve of these verbs go into one call, in the LLM's order",
     ):
         assert words in said
     said = scored.told["answers"]["lm_action_gen_name"]
@@ -621,9 +623,9 @@ def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> 
         "a speed, which is 0.5 m/s, or 0.3 with something in the hand, where it gives none, and",
         "with how far short it stopped, and the arm holds there",
         'Of a path of several moves its tool says: "It ends at the first waypoint not reached, '
-        "and at one where a grip closes on nothing or what the hand held is gone, and says "
-        'which."',
+        'where a grip closes on nothing and where what the hand held is gone, and says which."',
         "until the fingers have stopped, 2 s at most",
+        "It ends at the first that is refused or not done, and no move after that one is tried.",
     ):
         assert words in said
     said = scored.told["answers"]["lm_context"]
@@ -636,6 +638,9 @@ def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> 
         assert words in said
 
 
+ACT = {"kind": "act", "episode": 1, "who": "roboglot", "wall": 1_800_000_000.0}
+
+
 def test_a_move_is_what_one_decision_brings_about() -> None:
     log = [
         {"kind": "begin", "episode": 1},
@@ -643,17 +648,29 @@ def test_a_move_is_what_one_decision_brings_about() -> None:
         *played([[1, 2, 2], [7]], 1),
         # the pictures' own time is no thinking, so this goes on with the move before it
         {"kind": "observe", "episode": 1, "who": "roboglot", "stood_s": 0.1, "took_s": 6.0},
-        {"kind": "act", "episode": 1, "who": "roboglot", "stood_s": 6.4, "played": 3},
+        {**ACT, "stood_s": 6.4, "played": 3},
         # sent as the episode was over, and never played
-        {"kind": "act", "episode": 1, "who": "roboglot", "stood_s": 9.0, "played": 0},
+        {**ACT, "stood_s": 9.0, "played": 0},
         # neither the runner nor the keeper is the pilot
-        {"kind": "act", "episode": 1, "who": far.WHO, "stood_s": 9.0, "played": 50},
-        {"kind": "act", "episode": 1, "who": "keeper", "stood_s": 9.0, "played": 50},
+        {**ACT, "who": far.WHO, "stood_s": 9.0, "played": 50},
+        {**ACT, "who": "keeper", "stood_s": 9.0, "played": 50},
         *played([[4]], 2),
     ]
     assert pack.moves(log, 1) == [5, 10]
     assert pack.moves(log, 2) == [4]
     assert pack.moves(log, 3) == []
+
+
+def test_all_that_one_answer_asked_for_is_one_move() -> None:
+    """Between two steps of a chain, or two calls of one answer, a loaded computer took over half a
+    second to hand the second on, and nobody decided anything there."""
+    log = [
+        {**ACT, "wall": 100.0, "stood_s": 9.0, "played": 4},
+        {**ACT, "wall": 103.0, "stood_s": 1.2, "played": 5},
+        {**ACT, "wall": 120.0, "stood_s": 0.8, "played": 6},
+    ]
+    assert pack.moves(log, 1) == [4, 5, 6]
+    assert pack.moves(log, 1, [(90.0, 104.0), (104.5, 121.0)]) == [9, 6]
 
 
 def test_the_action_horizon_is_counted_in_the_far_ends_log(
@@ -666,7 +683,7 @@ def test_the_action_horizon_is_counted_in_the_far_ends_log(
         "most_steps": 200,
     }
     assert scored.told["answers"]["action_horizon"] == (
-        "Varies, since the LLM chooses every move: a median of 15 actions a call, from 4 to 200"
+        "Varies, since the LLM chooses every move: a median of 15 actions an answer, from 4 to 200"
     )
     flown = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1)
     flown.fly(TASKS[0], 0, moves=())
@@ -901,15 +918,19 @@ def test_the_tools_are_told_with_what_they_do_by_themselves(scored: SimpleNamesp
     said = told_of(scored.told, "Its tools.")
     assert "The LLM has the ten tools of Roboglot's MCP server and no other: " in said
     count = pack._word(len(verbs.robolab_verbs()) + 1)
-    assert f"it has the arm's {count} verbs. " in said
+    assert f"it has the arm's {count} verbs, and through `robot_run_verbs` up to twelve " in said
     for name in (*ROBOT_TOOLS, *verbs.robolab_verbs(), "stop"):
         assert f"`{name}`" in said
-    assert "`observe`, `locate`, `zoom` and `report_state` look, and cost no simulated time" in said
+    looks = [f"`{name}`" for name, verb in verbs.robolab_verbs().items() if verb.read_only]
+    assert looks[:4] == ["`observe`", "`locate`", "`zoom`", "`report_state`"]
+    assert f"{pack._listed(looks)} look, and cost no simulated time" in said
     said = told_of(scored.told, "What the tools do by themselves.")
     for words in (
         "Nothing moves before the LLM has given a verdict on the task.",
         "is refused before the start, with the reason",
         "No verb picks a target, corrects one or tries anything twice.",
+        "ends at the first that is refused or not done, and leaves out every move after it. A look "
+        "at its end is taken all the same.",
         "every joint turns back to where it began",
         "Once a session has ended, the arm is held to what it was told last",
     ):
