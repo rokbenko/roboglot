@@ -18,6 +18,7 @@ from roboglot_robolab import verbs as v
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import base_for_point, matrix, pad_forward
 from roboglot_robolab.movements import space as s
+from roboglot_robolab.movements.own import Own
 
 IN_M, TIPS_IN_M, ARM_IN_M = 0.004, 0.006, 0.012
 """The hand has no room where it would stand in something by more than this, and its fingertips and
@@ -135,9 +136,10 @@ def whole_hand(looks: Sequence[Any], thing: Any) -> list[str]:
     """Hold the grips that `measure` found on a thing against these looks, the newest first. One
     that has room for all of the hand only with that turned half round is turned so, in `thing`,
     and one that has none either way comes after the others there. What comes back is what there is
-    to say of it all: nothing where there is room anyway."""
+    to say of it all: nothing where there is room anyway, nor while the hand holds something."""
     looks = [seen for seen in looks if seen.state.readable]
-    if not looks or not any(True for _ in _grips(thing)):
+    own = Own.of(looks[0]) if looks else None
+    if own is None or own.holds or not any(True for _ in _grips(thing)):
         return []
     over, out = Over(looks), []
     stuck: list[Grip] = []

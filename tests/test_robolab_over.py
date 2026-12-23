@@ -6,6 +6,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -78,6 +79,8 @@ def test_under_a_roof_it_says_what_is_over_it_and_names_a_lean_that_goes() -> No
     first, other = over.whole_hand([look(LOW, roof)], found(0))
     assert re.match(r"But at yaw 0 the [a-z ]+ would stand in what is ", first), first
     assert first.endswith("up to z 0.270, and turned by 180 degrees too."), first
+    holds = replace(look(LOW, roof), pinches=True)
+    assert over.whole_hand([holds], found(0)) == [], "it grips nothing more until that is let go"
     yaw, pitch, before, at = leant(other)
     assert pitch <= 60 and abs(yaw) < 1, "from the front, where it is open"
     assert at[:2] == pytest.approx([0.6, 0.0], abs=0.001)
