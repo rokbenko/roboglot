@@ -30,7 +30,7 @@ CARD = (
     "Go straight towards x, y, z with the hand as it is and stop at the first touch: to find a "
     "surface, an edge or a wall without a picture, or to put the hand on something. What you leave "
     "out stays. speed: 0.02 to 0.2, 0.06 if left out; slower is gentler. newtons: how hard a push "
-    "is a touch, 4 if left out. The answer has where the tool point stopped, how far it went and "
+    "is a touch, 5 if left out. The answer has where the tool point stopped, how far it went and "
     f"how hard it touched. The fingertips are {v.TIPS_PAST} past the tool point."
 )
 
