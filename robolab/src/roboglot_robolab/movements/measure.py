@@ -73,9 +73,10 @@ SLICE_M, HEAVIER = 0.005, 1.5
 """Where it should balance goes by its width, slice by slice along its length: each is taken to
 weigh as its width to this power, between something flat, as thick everywhere, and something round,
 whose thickness grows with its width. How high its top is says less: a handle often lies raised."""
-WALL_DEG, WALL_M = 12.0, 0.02
-"""From so far off upright on a wall or a rim leans, and the hand has to lean along it. No thicker
-than this is a wall."""
+WALL_DEG, TOP_DEG, WALL_M = 12.0, 45.0, 0.02
+"""From so far off upright on a wall or a rim leans, and the hand has to lean along it: from so far
+on what is seen is no wall but a top, as that of a round thing that lies. No thicker than this is a
+wall."""
 FLUSH_DEG, OFF_DEG = 5.0, 15.0
 """The pads hold a wall that leans up to so far more than they do, and up to so far more they hold
 it now and then: one thing of 0.5 kg and 16 cm was held by its rim in 19 of 19 tries by a hand that
@@ -87,9 +88,10 @@ one line, no farther off it than this. Else what is seen is a step or a lip."""
 CLEAR_M, FINGER_M = 0.003, 0.008
 """How far the tips of a leaning hand stay off the ground and off what they reach beside, and how
 thick they are."""
-HIGH_M, NEAR_DEG = 0.014, 1.0
+HIGH_M, NEAR_DEG, STEP_DEG = 0.014, 1.0, 0.5
 """How near to the top of a wall its pads go at the most to have room to lean along it, up to so
-far less than it leans. That thing was held in 7 of 8 tries with the pads no deeper than this."""
+far less than it leans, which is looked for in such steps. That thing was held in 7 of 8 tries with
+the pads no deeper than this."""
 SLANT_M = 0.005
 """Over the width of the pads a side that they close on goes no farther this way or that."""
 ROOT_M, OUT_M = 0.03, 0.015
@@ -1236,6 +1238,9 @@ def _leaned(
     lean, left = math.atan(abs(found[0])), np.array([-math.sin(grip.yaw), math.cos(grip.yaw)])
     if lean < math.radians(WALL_DEG):
         return lean, None
+    # a hand from above closes on no more of a wall than its thickness and how far it leans out
+    if lean > math.radians(TOP_DEG) or grip.size > UPPER_M * abs(found[0]) + WALL_M + SPARE_M:
+        return None, None
     down, along = math.copysign(1.0, found[0]) * left, np.array([left[1], -left[0]])
     far, level = (
         OPEN_M / 2 + FINGER_M,
@@ -1255,26 +1260,28 @@ def _leaned(
     seen = seen[seen[:, 2] > ground + 0.001]
 
     def room(at: np.ndarray) -> float | None:
-        """How far a hand can lean along the wall with both of its open fingers free to close."""
+        """How many degrees less than the wall a hand has to lean for both of its open fingers to be
+        free to close."""
         t, z = (seen[:, :2] - at[:2]) @ down, seen[:, 2] - at[2]
-        for by in np.arange(lean, -0.001, -math.radians(0.5)):
+        for less in np.arange(0.0, min(OFF_DEG, math.degrees(lean)) + 0.1, STEP_DEG):
+            by = lean - math.radians(less)
             aside, on = t * math.cos(by) + z * math.sin(by), t * math.sin(by) - z * math.cos(by)
             beside = (np.abs(aside) > WALL_M / 2) & (np.abs(aside) < far)
             low = v.TIP_M * math.cos(by) + OPEN_M / 2 * math.sin(by) + CLEAR_M
             if low <= at[2] - ground and not (beside & (on < v.TIP_M + CLEAR_M)).any():
-                return float(by)
+                return float(less)
         return None
 
     best = None
     for up in np.arange(0.0, GRIP_M - HIGH_M + 0.0001, 0.001):  # as deep as it can lean along it
         at = level + np.array([*(-up * found[0] * left), up])
-        if (by := room(at)) is not None and (best is None or by > best[0] + 0.001):
-            best = by, at
-            if lean - by <= math.radians(NEAR_DEG):
+        if (less := room(at)) is not None and (best is None or less < best[0]):
+            best = less, at
+            if less <= NEAR_DEG:
                 break
-    if best is None or lean - best[0] > math.radians(OFF_DEG):
+    if best is None:
         return lean, None
-    by, at = best
+    by, at = lean - math.radians(best[0]), best[1]
     way = np.array([*(math.sin(by) * down), -math.cos(by)])
     turn, eyes = _upended(way, eyes)
     off, spot = (points - at) @ turn.T, turn @ at
@@ -1283,7 +1290,7 @@ def _leaned(
     def ends(some: np.ndarray) -> tuple[float, float]:
         """From where to where they go to the left of the point, for a hand of yaw 90."""
         a, b = (-float(some.max()), -float(some.min())) if len(some) else (0.0, 0.0)
-        lacks = max(0.0, THIN_M - (b - a)) / 2  # one side of it is seen
+        lacks = max(0.0, THIN_M + 1e-6 - (b - a)) / 2  # one side of it is seen
         return a - lacks, b + lacks
 
     # the fingers go past all of it, and the pads close on what is at their own height
@@ -1293,7 +1300,8 @@ def _leaned(
         return None, None
     beside = partial(_beside, eyes, pitch)
     top = float(spot[2]) + GRIP_M
-    if (one := _closed(math.pi / 2, spot[:2], all_, top, beside, -math.inf)) is None:
+    one = _closed(math.pi / 2, spot[:2], all_, top, beside, -math.inf)
+    if one is None or one.free > 1:
         return lean, None
     aside = one.at - one.middle  # as far as it goes beside the middle, for the room of a finger
     one = replace(one, size=its[1] - its[0], middle=spot[:2], at=spot[:2] + aside)
@@ -1632,8 +1640,9 @@ def words(thing: Thing) -> str:
         )
     off = math.degrees(thing.slope or 0.0)
     leans, along = f"leans {off:.0f} degrees off upright", "the hand along it"
-    if thing.along and (less := off - 90 + thing.along[0].angles[1]) > FLUSH_DEG:
-        along = f"the hand, for its room, {less:.0f} degrees less, so the pads may slide off"
+    less = off - 90 + thing.along[0].angles[1] if thing.along else 0.0
+    if less > FLUSH_DEG + STEP_DEG / 2:  # it comes in steps, and no last bit decides
+        along = f"the hand, for its room, {less + 0.01:.0f} degrees less, so the pads may slide off"
     if thing.here:
         rim, how = "but not where the pixel is, on a rim, a wall or a handle", ":"
         if thing.slope is None:
