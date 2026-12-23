@@ -365,8 +365,12 @@ class Stays(SolvedArm):
     ("rubs", "why"),
     [
         (
+            0.00125,
+            r"It does not hang free: up to \d N push up on the hand after the lift and 1 cm down ",
+        ),
+        (
             0.006,
-            r"It does not hang free: \d+ N pushed up as the hand came 1 cm down again\. The fi",
+            r"It does not hang free: up to \d+ N push up on the hand after the lift and 1 cm down ",
         ),
         (
             0.012,
@@ -377,7 +381,8 @@ class Stays(SolvedArm):
 def test_fingers_that_slide_on_something_that_stays_have_taken_nothing(
     rubs: float, why: str
 ) -> None:
-    """On the way up it reads as a weight, which only the way down tells from one."""
+    """On the way up it reads as a weight, which only the way down tells from one. What rubs with
+    little more than 1 N is told by the hand that stands: on its way down it trails by more."""
     fly = Pilot(Stays("joint", thing_mm=16))
     fly.arm.rubs = rubs
     fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
