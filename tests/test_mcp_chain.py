@@ -93,9 +93,9 @@ async def test_a_chain_runs_its_steps_in_order_each_as_a_call_of_its_own() -> No
 @pytest.mark.parametrize(
     ("steps", "ran", "summary"),
     [
-        (5, 3, "2 of 5 done; 3, nudge, did not do what was asked: nudge 3 slipped; 4 to 5 were "),
-        (4, 3, "2 of 4 done; 3, nudge, did not do what was asked: nudge 3 slipped; 4 was "),
-        (3, 3, "2 of 3 done; 3, nudge, did not do what was asked: nudge 3 slipped"),
+        (5, 3, "2 of 5 done; 3, nudge, did not do what was asked; 4 to 5 were "),
+        (4, 3, "2 of 4 done; 3, nudge, did not do what was asked; 4 was "),
+        (3, 3, "2 of 3 done; 3, nudge, did not do what was asked"),
     ],
 )
 async def test_a_chain_ends_at_the_first_step_that_does_not_do_what_it_was_asked(
@@ -112,6 +112,7 @@ async def test_a_chain_ends_at_the_first_step_that_does_not_do_what_it_was_asked
     assert report["ok"] is False
     assert report["summary"] == summary + ("not tried" if steps > ran else "")
     assert [(s["step"], s["ok"]) for s in report["steps"]] == [(1, True), (2, True), (3, False)]
+    assert report["steps"][-1]["summary"] == "nudge 3 slipped."
 
 
 @pytest.mark.parametrize(
@@ -222,10 +223,31 @@ async def test_a_look_at_the_end_is_taken_wherever_the_chain_ended(
     assert done == [1, 2] and report["ok"] is False
     assert [(s["step"], s["ok"]) for s in report["steps"]] == [(1, True), (2, False), (last, True)]
     assert report["summary"] == (
-        f"1 of {last} done; 2, nudge, did not do what was asked: nudge 2 slipped; {between}"
+        f"1 of {last} done; 2, nudge, did not do what was asked; {between}"
         f"{last}, observe, shows where it ended"
     )
     assert [c.type for c in seen] == ["text", "text", "image", "text", "image"]
+
+
+async def test_an_answer_says_each_thing_once_and_on_one_line() -> None:
+    """A chat gives its LLM every answer again with each one that follows it."""
+    async with connected(TwoCameraMock(), registry=_registry([]), log=False) as (client, _s, _t):
+        await _cleared(client)
+        alone = (await client.call_tool("robot_observe", {})).content[0].text
+        steps = [*_nudges(1, 2, slips=2), {"verb": "observe"}]
+        answer = (await client.call_tool("robot_run_verbs", {"steps": steps})).content
+        nobody = await client.call_tool("robot_run_verbs", {"steps": steps, "robot": "nobody"})
+    report = json.loads(answer[0].text)
+    assert [s["summary"] for s in report["steps"]] == [
+        "nudged 1",
+        "nudge 2 slipped.",
+        "its pictures follow",
+    ]
+    assert answer[1].text == alone, "and what it saw stands beside them, as it does alone"
+    words = "\n".join(c.text for c in answer if c.type == "text")
+    assert [words.count(said) for said in ("nudged 1", "nudge 2 slipped.", alone)] == [1, 1, 1]
+    for text in (answer[0].text, nobody.content[0].text):
+        assert text == json.dumps(json.loads(text), ensure_ascii=False, separators=(",", ":"))
 
 
 @pytest.mark.parametrize(
@@ -295,15 +317,15 @@ async def test_a_chain_meets_the_verdict_and_an_aborted_session_as_one_call_does
     async with connected(TwoCameraMock(), registry=_registry(done)) as (client, s, _transport):
         report, _ = await _chain(client, [{"verb": "report_state"}, *_nudges(2, 3)])
         assert [step["ok"] for step in report["steps"]] == [True, False], "looking needs no verdict"
-        assert "robot_assess_task" in report["summary"]
+        assert "robot_assess_task" in report["steps"][1]["summary"]
         report, seen = await _chain(client, move_and_look)
         assert report["summary"].endswith("; 2, observe, shows where it ended")
         assert [c.type for c in seen].count("image") == 2
         await _cleared(client)
         s.executor.abort.set()
         report, _ = await _chain(client, _nudges(1, 2))
-        assert report["summary"].startswith("0 of 2 done; 1, nudge, did not do what was asked: ")
-        assert "session aborted" in report["summary"]
+        assert report["summary"].startswith("0 of 2 done; 1, nudge, did not do what was asked; ")
+        assert "session aborted" in report["steps"][0]["summary"]
         report, seen = await _chain(client, move_and_look)
         assert report["summary"].endswith("; 2, observe, failed too") and not seen
         alone = (await client.call_tool("robot_observe", {})).content
@@ -317,8 +339,9 @@ async def test_a_budget_spent_in_the_middle_of_a_chain_ends_it() -> None:
         assert _data(await client.call_tool("robot_load_glotfile", {"path": "hello-world"}))["ok"]
         report, _ = await _chain(client, [{"verb": "quack"}] * 7)
         assert _steps_charged(session) == 5
-    assert report["summary"].startswith("5 of 7 done; 6, quack, did not do what was asked: budget")
-    assert report["summary"].endswith("; 7 was not tried")
+    asked = "5 of 7 done; 6, quack, did not do what was asked; 7 was not tried"
+    assert report["summary"] == asked
+    assert report["steps"][-1]["summary"].startswith("budget")
 
 
 async def test_a_stop_sent_beside_a_chain_ends_the_whole_of_it() -> None:
@@ -343,8 +366,8 @@ async def test_a_stop_sent_beside_a_chain_ends_the_whole_of_it() -> None:
             go_on.set()
             report, _ = await chain
         assert done == [], "a step began after the brake was pulled"
-        assert report["summary"].startswith("1 of 3 done; 2, nudge, did not do what was asked: ")
-        assert "a stop was sent" in report["summary"]
+        assert report["summary"].startswith("1 of 3 done; 2, nudge, did not do what was asked; ")
+        assert "a stop was sent" in report["steps"][1]["summary"]
         # the brake was for that chain: the next one, asked for after it, runs
         assert (await _chain(client, _nudges(4)))[0]["ok"] and done == [4]
 
@@ -403,7 +426,7 @@ async def test_a_read_that_raises_still_tells_which_steps_were_done() -> None:
         ("last_move", True),
         ("nudge", False),
     ]
-    assert "the bus is gone" in report["summary"]
+    assert "the bus is gone" in report["steps"][1]["summary"]
 
 
 async def test_a_chain_without_the_log_and_one_for_nobody() -> None:

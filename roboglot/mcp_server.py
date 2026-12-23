@@ -21,6 +21,7 @@ import asyncio
 import contextlib
 import contextvars
 import functools
+import json
 import logging
 import math
 import re
@@ -908,18 +909,21 @@ class RobotSession:
             lambda: self._run(name, params),
         )
 
-    async def run_chain(self, steps: Sequence[ChainStep]) -> list[dict[str, Any] | str | Image]:
+    async def run_chain(self, steps: Sequence[ChainStep]) -> list[str | Image]:
         """`robot_run_verbs`: several verbs in one call, with one log. The report on the steps, then
-        the pictures where the last of them was an `observe`."""
+        what an `observe` at their end saw. That stands beside its pictures and not in the report
+        too, since a chat gives its LLM every answer again with each one after it."""
         captured: list[CameraFrame] = []
         report = await self._call(
             "robot_run_verbs",
             {"steps": [step.model_dump() for step in steps]},
             lambda: self._run_chain(steps, captured),
         )
-        if not (captured and report["steps"][-1]["ok"]):
-            return [report]
-        return [report, *await self._with_pictures(report["steps"][-1], captured)]
+        if not (captured and (look := report["steps"][-1])["ok"]):
+            return [_one_line(report)]
+        shown = await self._with_pictures(look, captured)
+        look["summary"] = "its pictures follow"
+        return [_one_line(report), *shown]
 
     async def _run_chain(
         self, steps: Sequence[ChainStep], captured: list[CameraFrame]
@@ -1411,14 +1415,21 @@ def _result(r: VerbResult) -> dict[str, Any]:
     return {"ok": r.ok, "summary": r.summary, "data": r.data}
 
 
+def _one_line(report: Mapping[str, Any]) -> str:
+    """A report as JSON on one line. The SDK would break a dict that stands before pictures into
+    lines and indent them, which is nothing but more for the LLM to read."""
+    return json.dumps(report, ensure_ascii=False, separators=(",", ":"), default=str)
+
+
 def _how_far(ran: Sequence[Mapping[str, Any]], total: int) -> str:
     """How far a chain of `total` steps came, in words: `3 of 6 done; 4, move, did not do what was
-    asked: ...; 5 was not tried; 6, observe, shows where it ended`."""
+    asked; 5 was not tried; 6, observe, shows where it ended`. Why it did not is what that step's
+    own summary says."""
     bad = next((step for step in ran if not step["ok"]), None)
     if bad is None:
         return f"{total} of {total} done"
-    at, why = bad["step"], str(bad["summary"]).rstrip(".")
-    said = f"{at - 1} of {total} done; {at}, {bad['verb']}, did not do what was asked: {why}"
+    at = bad["step"]
+    said = f"{at - 1} of {total} done; {at}, {bad['verb']}, did not do what was asked"
     look = ran[-1] if ran[-1] is not bad else None
     if (left := total - at - (look is not None)) == 1:
         said += f"; {at + 1} was not tried"
@@ -2013,9 +2024,9 @@ def build_team_server(
     async def robot_run_verbs(
         steps: Annotated[list[ChainStep], Field(min_length=1, max_length=CHAIN_MAX)],
         robot: str | None = None,
-    ) -> list[dict[str, Any] | str | Image]:
+    ) -> list[str | Image]:
         session = team.get(robot)
-        return await session.run_chain(steps) if session else [team.unknown(robot)]
+        return await session.run_chain(steps) if session else [_one_line(team.unknown(robot))]
 
     @mcp.tool(
         description="The observe verb on one robot, through its executor: the camera frame "
