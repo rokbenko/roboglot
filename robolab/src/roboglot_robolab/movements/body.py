@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from functools import wraps
@@ -34,11 +35,16 @@ THERE, TOUCHED, BLOCKED, LOST = "there", "touched", "blocked", "lost"
 """How a way ends: at its end, where the movement's own rule stopped it, where the arm went no
 further, or where what the hand held was gone."""
 
-TOUCH_N = 4.0
-"""A touch: so many newtons more against the way than in free motion, in two steps running, or twice
-as many in one. In free motion it is under 2 N with a drive as RoboLab sets it. An arm that goes
-6 cm a second meets what it touches with 10 N and more, since its drives are 12 mm ahead of it."""
+TOUCH_N = 5.0
+"""A touch: so many newtons more against the way than in the three steps before. In what others
+recorded of RoboLab's own arm, going down with something in the hand at up to 6 cm a second, 1 step
+in 100 read 2.6 N more than that, and 1 way of 5 cm in 150 read 5 N. What the arm meets pushes with
+1 N for each millimetre its drives are ahead, which is a fifth of a second of its way, and does so
+from the first step on: 6 N at 3 cm a second, 12 at 6, 40 at 20."""
 STILL_M = 0.0005
+EDGE_STEPS, EDGE_N = 3, 40.0
+"""While the arm gathers speed and loses it, its own weight reads as a push, in free air too: in the
+first steps of a way and from its last on, by as many newtons as this for each metre a second."""
 
 
 class Short(Exception):
@@ -109,9 +115,11 @@ class Body:
         return np.asarray(np.linalg.solve(self._gives, self._rest))
 
     def against(self, way: np.ndarray) -> float:
-        """How hard something pushes on the hand against this way, newtons, if it pushes along it.
-        Below 0 the hand is pulled along. 0 where nobody knows what the joints were told, which is
-        so in `abs_ik`."""
+        """How hard something pushes on the hand against this way, newtons, if the hand may slip to
+        a side as it gives way. What it stands on with rubbing tips pushes three to four times as
+        hard as this says (`felt` is right there), but this is the quieter of the two and tells a
+        touch best. Below 0 the hand is pulled along. 0 where nobody knows what the joints were
+        told, which is so in `abs_ik`."""
         if not self.joint:
             return 0.0
         along = _one(way)
@@ -145,6 +153,14 @@ class Body:
 
         turns = v.angle_between(begun, end)
         return await self.way(where, way, turns, speed=speed, until=until, most_n=most_n)
+
+    def goes(self, at: np.ndarray, turn: np.ndarray | None = None) -> None:
+        """Raises what the kinematics say where the arm cannot go straight there from here. Nothing
+        moves."""
+        start, begun, _ = self.arm.leaves()
+        end = begun if turn is None else turn
+        metres, turns = float(np.linalg.norm(at - start)), v.angle_between(begun, end)
+        self._laid(lambda s: (start + s * (at - start), slerp(begun, end, s)), metres, turns, 0.1)
 
     async def way(
         self,
@@ -228,7 +244,9 @@ class Body:
                 return LOST
             if until is not None and until(self):
                 return await self._end(TOUCHED)
-            if self._too_hard(held, most_n):
+            edge = i < EDGE_STEPS or i >= len(leg.parts) - 1
+            gathers = EDGE_N * leg.stride[0] / self.step_s if edge else 0.0
+            if self._too_hard(held, None if most_n is None else most_n + gathers):
                 return await self._end(BLOCKED)
             if on_the_way:
                 by = self.arm.t + v.SETTLE_S
@@ -270,10 +288,9 @@ class Body:
         return leg.from_at if ago < 0 else leg.curve[0][min(ago, len(leg.parts) - 1)]
 
     def _too_hard(self, held: bool, most_n: float | None) -> bool:
-        off = float(np.linalg.norm(self._off[1]))
         if most_n is None or not self.joint:
-            return off > v.STALL_M + v.SAG_M * held
-        return self.against(-self._rest) > most_n
+            return float(np.linalg.norm(self._off[1])) > v.STALL_M + v.SAG_M * held
+        return float(np.linalg.norm(self.felt)) > most_n
 
     async def _end(self, how: str) -> str:
         """The arm presses no more."""
@@ -290,17 +307,27 @@ class Body:
     async def open(self) -> None:
         self.arm = await v._grip(self.ctx, self.arm, opened=True)
 
-    @property
-    def hangs_kg(self) -> float:
-        """What hangs on a hand that grips nothing, by how it stood at the end of the last way, or
-        0: something of 100 g and more, which takes the hand down and hardly to a side."""
-        if not self.joint:
-            return 0.0
-        newtons = self.against(np.array([0.0, 0.0, 1.0]))
-        left = self._rest - newtons * self.arm.bend
-        if newtons <= v.LOAD_NEAR_N or float(np.linalg.norm(left)) > v.ARRIVED_M:
-            return 0.0
-        return newtons / v.G_M_S2
+    async def still(self) -> None:
+        """Stand where the arm is until it moves no more, for a second at the most."""
+        goal = self._goal_here()
+        for _ in range(round(1.0 / self.step_s)):
+            last = self.arm
+            intent = v._held(last, goal, v._dropped(last))
+            self.arm = await v._played(self.ctx, intent)
+            if float(np.linalg.norm(self.arm.at - last.at)) < STILL_M:
+                return
+
+    async def bears_kg(self) -> float:
+        """What hangs on a hand that grips nothing, by how the arm stands at the end of its way, or
+        0: something of 100 g and more. What the arm knew of a weight before is forgotten."""
+        memory = v._memory(self.ctx)
+        memory.weight = None
+        self.arm = await v._hung(self.ctx, self.arm, self._goal_here())
+        return 0.0 if memory.weight is None else round(memory.weight[1] / v.G_M_S2, 1)
+
+    def _goal_here(self) -> v._Goal:
+        at, turn, _ = self.arm.leaves()
+        return v._Goal(at, turn, v.angles_of(turn), v.SPEED_MIN_M_S)
 
 
 def _one(way: np.ndarray) -> np.ndarray:
@@ -308,21 +335,20 @@ def _one(way: np.ndarray) -> np.ndarray:
 
 
 def touch(way: np.ndarray, newtons: float = TOUCH_N) -> Callable[[Body], bool]:
-    """A rule for `until`: something stands against the way, by so many newtons more than in free
-    motion, in two steps running, or by twice as many in one. An arm that gathers speed trails by
-    its own weight, and one that trails less than its drives say is pulled along by them, the more
-    the faster it goes: neither is a touch."""
-    ease, over, was = 0.0, 0, 0.0
+    """A rule for `until`: something stands against the way by so many newtons more than in the
+    middle one of the three steps before. So what pushes all the time, which is a weight or the arm
+    itself, is no touch, and one odd step before does not hide one. Neither is what an arm trails by
+    while it gathers speed."""
+    before: deque[float] = deque(maxlen=3)
+    was = 0.0
 
     def rule(body: Body) -> bool:
-        nonlocal ease, over, was
+        nonlocal was
         against, speed = body.against(way), body.speed(way)
         gathers, was = speed > 1.1 * was + 0.005, speed
-        push = 0.0 if gathers else against - ease * speed
-        over = over + 1 if push > newtons else 0
-        if speed > v.SPEED_MIN_M_S:
-            ease = min(ease, against / speed)
-        return over >= 2 or push > 2 * newtons
+        push = against - sorted(before)[len(before) // 2] if len(before) > 1 else 0.0
+        before.append(against)
+        return push > newtons and not gathers
 
     return rule
 
