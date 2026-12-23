@@ -174,3 +174,25 @@ def test_a_look_knows_something_thin_in_the_hand_for_its_own(
     own = Own.of(fly.arm.last_look)
     hangs = np.array([(x, 0.0, z) for x in (0.45, 0.5, 0.55) for z in (0.11, 0.13, 0.15)])
     assert own is not None and own.has(hangs).tolist() == [ours] * len(hangs)
+
+
+@pytest.mark.parametrize(
+    ("thick_mm", "reads_mm", "wrist", "ours"),
+    [(5, 1, THIN, True), (5, 1, (0.0, 0.0, 0.0), False), (36, 36, (0.0, 0.0, 0.0), True)],
+)
+def test_what_the_hand_holds_over_a_thing_does_not_stand_on_it(
+    thick_mm: float, reads_mm: float, wrist: tuple[float, ...], ours: bool
+) -> None:
+    """RoboLab's own fingers read shut on a plate of 5 mm, and its wrist alone tells that it is
+    there. With a wrist that tells nothing it is a thing like others."""
+    held = (0.5, 0.0, 0.153), (0.1, thick_mm / 1000, 0.1), 0.0
+    now = replace(scene(BOX, held, eyes=(SHOULDER,))["eye0"], name="top")
+    fly = Pilot(SolvedArm("joint", thing_mm=reads_mm, wrist=wrist))
+    fly.ok("move_tool", x=0.5, y=0.0, z=0.18)
+    fly("gripper", action="close")
+    fly.arm.cameras = {"top": now}
+    fly.ok("observe")
+    u, w = pixel(now, (0.5, 0.021, 0.1))
+    said = fly.ok("measure", camera="top", u=u, v=w)
+    assert "top z 0.100, stands on z 0.000." in said, said
+    assert ("Something stands on it" in said) is not ours, said
