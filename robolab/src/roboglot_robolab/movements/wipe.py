@@ -96,11 +96,11 @@ async def run(body: Body, p: Params) -> str:
     near = NEAR_M_S * min(1.0, p.newtons / LIGHT_N)
     end = await body.past(start + REACH_M * into, speed=near, until=meets)
     if met is None:
-        went = f"{100 * float((body.arm.at - start) @ into):.1f} cm along the fingers"
+        way_in = f"{100 * float((body.arm.at - start) @ into):.1f} cm along the fingers"
         if end == LOST:
-            raise Short(f"What the hand held is gone, after {went}.")
+            raise Short(f"What the hand held is gone, after {way_in}.")
         ends = "Stopped, it goes no further: after" if end == BLOCKED else "Touched nothing on"
-        raise Short(f"{ends} {went}, took {body.took:.1f} s.")
+        raise Short(f"{ends} {way_in}, took {body.took:.1f} s.")
     body.done.append(f"touched at {v._numbers(met)}")
 
     at, now, _ = body.arm.leaves()
