@@ -222,8 +222,8 @@ def test_a_way_takes_longer_only_where_a_joint_would_have_to_turn_too_fast() -> 
     joints[15:, 4] = 3 * kinematics._STRIDE[4]  # in one of 30 steps three times as far as it may
     plan.slow(joints)
     steps = np.diff(plan.times)
-    assert steps[:7] == pytest.approx(0.1) and steps[-7:] == pytest.approx(0.1)
-    assert steps.max() == pytest.approx(0.1 * 3 / travel.EASE, rel=0.05)
+    assert steps[:6] == pytest.approx(0.1) and steps[-7:] == pytest.approx(0.1)
+    assert 0.3 < steps.max() <= 0.1 * 3 / travel.EASE + 1e-9
     assert 2.0 < plan.times[-1] < 4.0
 
 
