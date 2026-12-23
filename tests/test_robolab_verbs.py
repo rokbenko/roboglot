@@ -437,6 +437,10 @@ class SolvedArm(FakeArm):
         pass
 
 
+MINUS_ZERO = re.compile(r"-0(?:\.0*)?(?![.\d])")
+"""What no answer may hold: a hand that was pushed back by a hair came on by 0.0 cm, not by -0.0."""
+
+
 class Pilot:
     """What an MCP session does with the tools, and nothing else: calls them and reads."""
 
@@ -457,7 +461,9 @@ class Pilot:
         self.executor = Executor(registry=registry, transport=self.arm, **options)  # type: ignore[arg-type]
 
     def __call__(self, verb: str, /, **params: Any) -> VerbResult:
-        return self.run(self.executor.run_verb(verb, params))
+        result = self.run(self.executor.run_verb(verb, params))
+        assert not MINUS_ZERO.search(result.summary), result.summary
+        return result
 
     def ok(self, verb: str, /, **params: Any) -> str:
         result = self(verb, **params)

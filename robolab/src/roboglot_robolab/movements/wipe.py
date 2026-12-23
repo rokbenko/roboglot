@@ -96,7 +96,7 @@ async def run(body: Body, p: Params) -> str:
     near = NEAR_M_S * min(1.0, p.newtons / LIGHT_N)
     end = await body.past(start + REACH_M * into, speed=near, until=meets)
     if met is None:
-        way_in = f"{100 * float((body.arm.at - start) @ into):.1f} cm along the fingers"
+        way_in = f"{100 * float((body.arm.at - start) @ into):z.1f} cm along the fingers"
         if end == LOST:
             raise Short(f"What the hand held is gone, after {way_in}.")
         ends = "Stopped, it goes no further: after" if end == BLOCKED else "Touched nothing on"
@@ -129,9 +129,9 @@ async def run(body: Body, p: Params) -> str:
     metres, most_n = way.seconds * p.speed, 6 * p.newtons + 60.0
     end = await body.way(way.pose, metres, 0.0, speed=p.speed, until=follows, most_n=most_n)
     went = float((last - at) @ along)
-    body.done.append(f"went {100 * went:.1f} cm along in touch")
+    body.done.append(f"went {100 * went:z.1f} cm along in touch")
     if on := pushes[round(STANDS_S / body.step_s) : len(pushes) - gone]:
-        hard = f"{np.median(on):.0f} N, {max(0.0, min(on)):.0f} to {max(on):.0f}"
+        hard = f"{np.median(on):z.0f} N, {max(0.0, min(on)):.0f} to {max(on):.0f}"
         body.done.append(f"pressed with {hard}")
     if end == LOST:
         raise Short(f"What the hand held is gone, took {body.took:.1f} s.")

@@ -102,7 +102,7 @@ async def run(body: Body, p: Params) -> str:
 
     end = await body.past(to, speed=speed, until=meets)
     if met is None:
-        went = f"{100 * float((body.arm.at - start) @ way):.1f} cm, took {body.took:.1f} s"
+        went = f"{100 * float((body.arm.at - start) @ way):z.1f} cm, took {body.took:.1f} s"
         if end == LOST:
             raise Short(f"What the hand held is gone, after {went}.")
         ends = "Stopped, it goes no further: after" if end == BLOCKED else "Touched nothing on"
@@ -126,22 +126,22 @@ async def run(body: Body, p: Params) -> str:
     most_n = 3 * p.newtons + 30.0
     end = await body.way(lambda _: (at, now), seconds, 0.0, speed=1.0, until=holds, most_n=most_n)
     gave = 1000 * float((body.arm.at - met) @ way)
-    touched = f"touched at {v._numbers(met)} after {100 * float((met - start) @ way):.1f} cm"
+    touched = f"touched at {v._numbers(met)} after {100 * float((met - start) @ way):z.1f} cm"
     if end == LOST:
         raise Short(f"What the hand held is gone: {touched}.")
     middle = float(np.median(pushes)) if pushes else -float(body.felt @ way)
     as_told = len(pushes) > p.seconds / body.step_s and abs(middle - p.newtons) <= near
     if as_told:
-        hard = f"{middle:.0f} N, {min(pushes):.0f} to {max(pushes):.0f}, for {p.seconds:g} s"
-        said = f"{touched}, pressed with {hard}, and that gave way by {max(0.0, gave):.0f} mm"
+        hard = f"{middle:z.0f} N, {min(pushes):.0f} to {max(pushes):.0f}, for {p.seconds:g} s"
+        said = f"{touched}, pressed with {hard}, and that gave way by {max(0.0, gave):z.0f} mm"
     else:
         why = "it gave way as far as the point" if deep_enough(body) else "the push did not stay"
-        said = f"not pressed as told: {touched}, {why}, by {gave:.0f} mm at {middle:.0f} N"
+        said = f"not pressed as told: {touched}, {why}, by {gave:z.0f} mm at {middle:z.0f} N"
     back = min(p.back_cm / 100, float((at - start) @ way))
     if back > v.ARRIVED_M and await body.line(at - back * way, turn, speed=BACK_M_S) != THERE:
         body.done.append(said)
         raise Short("The hand got no further on its way back.")
-    said = f"{v._capital(said)}. Drew back {100 * back:.0f} cm, took {body.took:.1f} s."
+    said = f"{v._capital(said)}. Drew back {100 * back:z.0f} cm, took {body.took:.1f} s."
     if not as_told:
         raise Short(said)
     return said
