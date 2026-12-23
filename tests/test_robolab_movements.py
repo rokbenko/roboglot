@@ -220,6 +220,25 @@ def test_what_a_hand_felt_is_forgotten_as_its_fingers_move_and_read_anew_as_it_s
     assert fly.run(movement(run)(fly.executor.context(), None)).ok
 
 
+@pytest.mark.parametrize("newtons", [5, 20, 40])
+@pytest.mark.parametrize(("pitch", "yaw"), [(90, 0), (20, 40), (120, -30)])
+def test_a_hand_that_stands_feels_what_pushes_on_it_however_far_it_gives_way(
+    newtons: float, pitch: float, yaw: float
+) -> None:
+    """By how far the tool point was off, 40 N read as anything from 26 to 69."""
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.45, y=0.15, z=0.35, pitch=pitch, yaw=yaw)
+
+    async def run(body: Body, _: Any) -> str:
+        fly.arm.hung = newtons / 9.81  # type: ignore[attr-defined]
+        for _ in range(3):
+            felt = await body.still()
+        assert felt == pytest.approx([0, 0, -newtons], abs=0.02 * newtons)
+        return "Done."
+
+    assert fly.run(movement(run)(fly.executor.context(), None)).ok
+
+
 # ── swing ────────────────────────────────────────────────────────────────────────────────────
 
 LINE = {"x": 0.5, "y": 0.0, "z": 0.2}
@@ -481,6 +500,46 @@ def test_what_is_held_is_let_go_where_it_stands_by_a_still_hand(kilos: float, ab
     heights = [height for _, height, _ in seen[let_go - 2 : let_go + 1]]
     assert max(heights) - min(heights) < 0.001, "it still moved as it opened"
     assert abs(heights[-1] - foot) < 0.004 and seen[let_go - 1][2] < 0.004, "it still pressed"
+
+
+@pytest.mark.parametrize(("off", "told"), [(-0.05, ", 5 cm over that z"), (0.0, ""), (0.015, "")])
+def test_to_a_height_that_is_known_it_goes_quickly_and_stands_as_softly(
+    off: float, told: str
+) -> None:
+    fly = holding(0.5)
+    foot = float(fly.arm.point[2])
+    took = []
+    for given in ({}, {"z": foot + off}):
+        fly = holding(0.5)
+        fly.ok("move_tool", z=foot + 0.2)
+        pressed: list[float] = []
+
+        async def beside(fly: Pilot = fly, pressed: list[float] = pressed) -> None:
+            arm = fly.arm
+            if not arm.closed:
+                pressed.append(float(np.linalg.norm(arm.commanded[:3] - arm.tool[:3])))
+
+        fly.arm.beside = beside
+        said = fly.ok("set_down", down_cm=25, **given)
+        down = re.match(
+            r"It was stopped from below with .* at \(.*\), (\d+\.\d) cm down(.*?), op", said
+        )
+        assert down and abs(float(down[1]) - 20) < 0.5
+        assert down[2] == (told if given else "")
+        assert pressed[0] < 0.004, "it still pressed"
+        took.append(float(re.search(r"took (\d+\.\d) s", said)[1]))
+    assert took[1] < took[0] - 1.5
+
+
+def test_at_a_height_that_was_named_too_high_it_is_not_let_go() -> None:
+    fly = holding(0.5)
+    foot = float(fly.arm.point[2])
+    fly.ok("move_tool", z=foot + 0.15)
+    said = fly.no("set_down", z=foot + 0.05)
+    assert said.startswith("Not let go: it touched nothing on 12 cm down. Tool point (")
+    said = fly.no("set_down", z=foot + 0.08)
+    assert said.startswith("Not moved: the tool point is more than 2 cm under this z.")
+    assert "gripper closed at 36 mm" in said
 
 
 def test_what_touches_nothing_is_not_let_go() -> None:
@@ -965,7 +1024,7 @@ def test_what_goes_straight_is_followed_though_its_way_was_named_askew(
     assert thing.gone == pytest.approx(0.12, abs=0.006)
     assert abs(float(found[2])) >= 177 and float(found[1]) == pytest.approx(12, abs=0.6)
     assert newtons / 2 < float(found[3]) < 2 * newtons + 1
-    assert float(found[4]) < 2 * float(found[3]) + 6, "it was not drawn aside"
+    assert float(found[4]) < 2 * newtons + 8, "it was not drawn aside"
     assert np.degrees(angle_between(fly.arm.tool[3:], turn)) < 4
 
 

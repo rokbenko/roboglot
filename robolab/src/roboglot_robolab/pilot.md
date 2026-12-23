@@ -16,7 +16,7 @@ The clock is the simulator's and runs only while the arm moves, grips or waits. 
 
 Metres, degrees and seconds. x runs forward from the robot's base over the table, y to the robot's left, z up.
 
-The pictures are taken from other sides, so do not judge a place or a direction by eye. From one pixel `measure` says how long, wide and high a thing is, where its middle is, which way it lies and what room a finger has beside it. It goes by shape alone: see in the picture whether it took the whole thing and nothing else, and heed what it says is hidden. `locate` turns pixels into points on the surface you see, for a rim, a handle or an edge, and wherever `measure` cannot part two things. `room` says where on a surface, or between walls, a thing of the size you name fits, and with which yaw. Zoom in on whatever you cannot make out, and see what is hidden from another side with `look_at`.
+The pictures are taken from other sides, so do not judge a place or a direction by eye. From one pixel `measure` says how long, wide and high a thing is, where its middle is and which way it lies. It names up to two grips from above, each with the yaw of the hand and the point between the pads, how wide the thing is there, and whether both fingers have room. It goes by shape alone: see in the picture whether it took the whole thing and nothing else, and heed what it says is hidden. `locate` turns pixels into points on the surface you see, for a rim, a handle or an edge, and wherever `measure` cannot part two things. `room` says where on a surface, or between walls, a thing of the size you name fits, and with which yaw. Zoom in on whatever you cannot make out, and see what is hidden from another side with `look_at`.
 
 # Handling
 
