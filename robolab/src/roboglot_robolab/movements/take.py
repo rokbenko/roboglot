@@ -220,21 +220,22 @@ def _empty(body: Body) -> str | None:
 
 
 def _stays(body: Body, closed: v.Arm) -> str:
-    """What may hold it down, and what to do about it."""
+    """What to do about something that does not come free, and what may hold it down. In our
+    practice flights a pilot went on with it in the hand after 14 of 43 such answers: none came
+    free, 10 were lost on the way, and 4 got no further."""
     was, now, took = closed.gap_mm, body.arm.gap_mm, f"Took {body.took:.1f} s."
     if now < TURNED * was:
         return (
-            "It seems to have turned until its wall lies along the pads, "
+            "Do not carry it on: it seems to have turned until its wall lies along the pads, "
             f"{was:.0f} mm apart as they closed and {now:.0f} mm now, and its other side is still "
-            "down. It lies elsewhere once they open: open where it is, measure it anew, and take "
-            f"it by its wall with the hand leaning as that wall leans. {took}"
+            "down. It lies elsewhere once they open: open here, measure it anew, and take it by "
+            f"its wall with the hand leaning as that wall leans. {took}"
         )
     return (
-        "The fingers slide on something that stays where it is, or what they hold is too heavy, "
-        "stands on something, is caught or rubs on its neighbours. If it has tipped, the side "
-        "still down is the heavier one, and it lies elsewhere once they open: open where it is, "
-        "measure it anew, and grip it nearer to that side, or something hollow by its wall. "
-        f"{took}"
+        "Do not carry it on: open here, look, and measure it anew. What lies on it or leans "
+        "against it goes first. If it had tipped, grip it nearer to the side that stayed down, "
+        "which is the heavier one, or something hollow by its wall. If nothing moved, it is fixed "
+        f"or too heavy, and the fingers slid on it. {took}"
     )
 
 

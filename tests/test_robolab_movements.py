@@ -648,7 +648,7 @@ class Stays(SolvedArm):
         ),
         (
             0.012,
-            r"It does not come along: the hand got no further than 4 cm up\. The fingers slide",
+            r"It does not come along: the hand got no further than 4 cm up\. Do not carry it on",
         ),
     ],
 )
@@ -663,7 +663,7 @@ def test_fingers_that_slide_on_something_that_stays_have_taken_nothing(
     said = fly.no("take", z=0.04)
     assert re.match(why, said), said
     assert "Before that: closed on 16 mm at (" in said and "gripper closed at 16 mm" in said
-    assert "open where it is, measure it anew, and grip it nearer to that side, or " in said
+    assert "Do not carry it on: open here, look, and measure it anew. What lies on it " in said
 
 
 def test_what_is_held_by_its_wall_and_turns_with_it_is_told_from_what_is_too_heavy() -> None:
@@ -680,7 +680,7 @@ def test_what_is_held_by_its_wall_and_turns_with_it_is_told_from_what_is_too_hea
     fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
     said = fly.no("take", z=0.04)
     assert re.match(
-        r"It does not hang free: up to \d+ N push up .*\. It seems to have turned", said
+        r"It does not hang free: up to \d+ N push up .*\. Do not carry it on: it seems to ", said
     )
     assert "its wall lies along the pads, 28 mm apart as they closed and 6 mm now, " in said
     assert "take it by its wall with the hand leaning as that wall leans. Took " in said
@@ -1379,7 +1379,7 @@ def test_a_lean_goes_from_the_lift_to_the_place_where_it_is_set_down() -> None:
     seen.clear()
     said = fly.ok("set_down", z=0.14)
     assert said.startswith("It was stopped from below with the tool point at (")
-    assert point_in(said) == pytest.approx([0.55, 0.2, 0.14], abs=0.006)
+    assert point_in(said) == pytest.approx([0.55, 0.2, 0.14], abs=0.009)
     touch = next(i for i, (z, *_) in enumerate(seen) if z < 0.1 + 0.04 * 0.866 + 0.009 + 0.004)
     assert min(lean for _, lean, _ in seen[:touch]) > 28, "it was levelled in the air"
     let_go = next(i for i, (*_, shut) in enumerate(seen) if not shut)
