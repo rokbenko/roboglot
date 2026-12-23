@@ -55,6 +55,9 @@ STANDS_N = 1.5
 """What pushes level on the hand from here on, once it is at its place, stands there: where the arm
 slows down no touch is told. On our practice engine it read 0.5 N at most at 15 free ends, with 0.1
 to 0.8 kg in the hand, and 2 to 6 N at 15 low walls that only the thing had met."""
+LOOKS = 6
+"""How many looks running have to read that. A hand that has just turned back from its lean still
+sways, and with 0.6 to 1.4 kg in it read more than that at the first look in 3 of 12 free ends."""
 LESS_DEG, LOWER_M = 5.0, 0.05
 """Where the arm has no way, one with less of a lean and one less high are looked for in such steps,
 only to say what would go."""
@@ -178,6 +181,7 @@ def _ways(push: np.ndarray) -> str:
 
 
 def _met(push: np.ndarray, newtons: float) -> str:
+    """The hand gives way to the side that it is pushed to."""
     return f"something pushed {_ways(push)} with {newtons:.0f} N"
 
 
@@ -231,8 +235,9 @@ async def run(body: Body, p: Params) -> str:
         raise Short(f"Not moved: {no.wrong}. {instead}") from None
     first, last = (_side(part.turn) for part in parts[:2])
     leans = f"leaning {p.lean:g} degrees {first}{'' if last == first else f' and then {last}'}"
-    ends = "across" if _far(parts[1].at - parts[0].at) else "up"
     held = body.arm.holds
+    askew = " What the hand holds may sit askew in it now." if held else ""
+    askew += " Go straight up before anything else."
     for name, at, turn, lay in parts:
         here, now, _ = body.arm.leaves()
         far, end = _far(at - here), THERE
@@ -251,36 +256,36 @@ async def run(body: Body, p: Params) -> str:
             end = await body.way(*lay(body.arm.leaves()), speed=p.speed, until=meets)
         went = f"{100 * float(np.linalg.norm(body.arm.at - here)):.0f} cm {name}"
         went = went if far else "as the hand turned"
-        off, newtons = body.arm.at - at, body.against(at - here) if far else 0.0
-        if end == THERE and name == ends:
-            newtons = float(np.linalg.norm((await body.still())[:2]))
-            off = (body.arm.at - at)[:2]
-            if held and not body.arm.holds:  # what is heavy slides on until it stands
-                await body.let_off()
-                end, memory.weight = LOST, None
         if end == LOST:
             raise Short(f"What the hand held is gone, {went}.")
-        met = _met(off, newtons)  # the hand gives way to the side that it is pushed to
-        if end == TOUCHED:
-            why = f"Stopped at the first touch, {went}, at {v._numbers(body.arm.at)}: {meets}."
-        elif end == BLOCKED:
-            why = f"The arm got no further, {went}, at {v._numbers(body.arm.at)}, and holds there"
-            why += f": {met}." if newtons >= STANDS_N else "."
-        elif name == ends and newtons >= STANDS_N:
-            await body.let_off()
-            why = f"It is at its place, {went}, but not free there: {met}."
-        else:
+        if end == THERE:
             if far:
                 body.done.append(went)
             elif name == "across":
                 body.done.append("turned there, where nothing is felt")
             continue
-        why += " What the hand holds may sit askew in it now." if held else ""
-        why += " Go straight up before anything else."
-        if p.lean:
-            why += f" The hand is leaning {p.lean:g} degrees {_side(body.arm.turn)}."
-        raise Short(why)
+        if end == TOUCHED:
+            why = f"Stopped at the first touch, {went}, at {v._numbers(body.arm.at)}: {meets}."
+        else:
+            newtons = body.against(at - here) if far else 0.0
+            met = f": {_met(body.arm.at - at, newtons)}" if newtons >= STANDS_N else ""
+            why = f"The arm got no further, {went}, at {v._numbers(body.arm.at)}, and holds there"
+            why += f"{met}."
+        leant = f" The hand is leaning {p.lean:g} degrees {_side(body.arm.turn)}."
+        raise Short(f"{why}{askew}{leant if p.lean else ''}")
     memory.angles = goal.angles  # its turn goes by the name that was asked for
+    for _ in range(LOOKS):
+        newtons = float(np.linalg.norm((await body.still())[:2]))
+        if newtons < STANDS_N:
+            break
+    off = (body.arm.at - goal.at)[:2]
+    if held and not body.arm.holds:  # what is heavy slides on until it stands
+        await body.let_off()
+        memory.weight = None
+        raise Short("What the hand held is gone, as the arm came to a stand.")
+    if newtons >= STANDS_N:
+        await body.let_off()
+        raise Short(f"It is at its place, but not free there: {_met(off, newtons)}.{askew}")
     if p.lean:
         body.done.append(f"{leans} on the way")
     empty = "" if held else f"the hand is {'closed on nothing' if body.arm.closed else 'open'}"
