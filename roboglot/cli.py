@@ -5055,7 +5055,7 @@ def serve_mcp(
     robots: str | None = typer.Option(
         None,
         "--robots",
-        help="A team: name=<adapter>:<backend>,... (nine robot_* tools, one executor each).",
+        help="A team: name=<adapter>:<backend>,... (ten robot_* tools, one executor each).",
         rich_help_panel="Robot",
     ),
     team: str | None = typer.Option(

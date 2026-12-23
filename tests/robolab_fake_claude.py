@@ -46,9 +46,9 @@ was 0 once standard input had closed. That `modelUsage` runs on over processes a
 (agent-sdk/cost-tracking) and not seen. GUESSED from the documentation and the SDK's published
 types, and never seen: `system/api_retry`, and the `result` of a session that failed.
 
-**`robot`** is a quick robot server with the nine tools' names, on the real far end's wire. The real
-one takes seconds to start. **`engine`** is a quick engine behind the real far end: an episode
-succeeds once the pilot closes the gripper, and `--fault` has it die or hang where asked.
+**`robot`** is a quick robot server with the names of the real one's tools, on the real far end's
+wire. The real one takes seconds to start. **`engine`** is a quick engine behind the real far end:
+an episode succeeds once the pilot closes the gripper, and `--fault` has it die or hang where asked.
 """
 
 from __future__ import annotations
@@ -77,6 +77,7 @@ TOOLS = (
     "robot_list_verbs",
     "robot_assess_task",
     "robot_run_verb",
+    "robot_run_verbs",
     "robot_observe",
     "robot_say",
     "robot_load_glotfile",

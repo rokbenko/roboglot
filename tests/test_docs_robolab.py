@@ -118,7 +118,7 @@ async def _held(
 
 @pytest.mark.timeout(900)  # a loaded laptop has taken two minutes to import both ends
 def test_the_session_in_the_guide_is_one_the_mock_answers(tmp_path: Path) -> None:
-    """Started by the guide's own command, the server has the nine tools the guide names and the
+    """Started by the guide's own command, the server has the tools that the guide names and the
     arm the verbs of its table, and it answers each call as the guide says it does."""
     session = _quote("robot_observe(")
     lines = [exchange.split("\n", 1)[0] for exchange in session.strip("\n").split("\n\n")]

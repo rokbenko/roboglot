@@ -1987,7 +1987,7 @@ what the loop achieved. Put it with the rest of [section 14](#14-what-to-report)
 ## Part 2: from Claude, over MCP
 
 You drive the same arm from a chat, with the same executor and the same contract.
-`roboglot serve-mcp` hands Claude Code or Claude Desktop nine `robot_*` tools over a local
+`roboglot serve-mcp` hands Claude Code or Claude Desktop ten `robot_*` tools over a local
 pipe, and the LLM you are chatting with picks the verbs.
 
 **The steps `M00` to `M14` mirror Part 1's `00` to `14`.** Where a step is the same, the
@@ -2049,7 +2049,7 @@ sitting in. Roboglot chooses no LLM here and reads no API key. There is no `--ll
 commands that bring an LLM of their own. You [chose your pilot](#03-choose-your-pilot) when you
 opened Claude Code or Claude Desktop.
 
-**Nine tools, and one executor under all of them.** A client lists them like this:
+**Ten tools, and one executor under all of them.** A client lists them like this:
 
 ```
 robot_assess_task
@@ -2060,6 +2060,7 @@ robot_observe
 robot_recall
 robot_remember
 robot_run_verb
+robot_run_verbs
 robot_say
 ```
 
@@ -2897,11 +2898,11 @@ and moves again when you quit the client.
 | Claude Desktop | `%APPDATA%\Claude\logs\mcp-server-<name>.log`, and `~/Library/Logs/Claude/` on macOS |
 
 **`--no-log`, or `ROBOGLOT_LOG=0` in the environment, turns the log off.** That is both these
-stderr lines and the block that rides back on `robot_run_verb`, `robot_observe`, `robot_say`
-and `robot_assess_task`. The other five tools carry no log. Only `robot_list` among them
-reaches the arm, to read it for its health row, and none of them sends it anything. On a
-`roboglot run` that flag decides only what you watch, because the run directory gets its log
-either way. Here there is no run directory, so it is the whole record.
+stderr lines and the block that rides back on `robot_run_verb`, `robot_run_verbs`,
+`robot_observe`, `robot_say` and `robot_assess_task`. The other five tools carry no log. Only
+`robot_list` among them reaches the arm, to read it for its health row, and none of them sends it
+anything. On a `roboglot run` that flag decides only what you watch, because the run directory gets
+its log either way. Here there is no run directory, so it is the whole record.
 
 > [!IMPORTANT]
 > **If you want the record, keep the chat.** This is the one place where MCP gives you less

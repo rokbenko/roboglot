@@ -28,7 +28,7 @@ One episode is one session of Claude Code, which has Roboglot's MCP tools and no
 
 ```text
 Claude Code                          one session an episode
-  | MCP over stdio                   Roboglot's nine robot_* tools
+  | MCP over stdio                   Roboglot's ten robot_* tools
 roboglot serve-mcp                   the executor: allow-list, budgets, brake, record
   | roboglot_robolab.transport       Python 3.12 or newer
   | TCP on the loopback
@@ -51,8 +51,9 @@ RoboLab                              15 control steps a second, while a move pla
 
 ## What the pilot can do
 
-The pilot calls the arm's verbs through the MCP server's `robot_run_verb`, and `observe` through
-`robot_observe`, which brings the pictures:
+The pilot calls the arm's verbs through the MCP server's `robot_run_verb`, or
+[several in one call](../mcp.md#several-verbs-in-one-call) through `robot_run_verbs`, and `observe`
+through `robot_observe`, which brings the pictures:
 
 | Verb | What it does | Moves the arm |
 |---|---|---|
@@ -143,7 +144,7 @@ claude mcp add robolab -- uv run --no-sync roboglot serve-mcp --robot robolab:mo
 
 *"Look at the table, tell me what is on it, then move the gripper above the nearest thing."*
 
-[Pilot your robots from Claude](../mcp.md) has the rest of the server: its nine tools, the verdict
+[Pilot your robots from Claude](../mcp.md) has the rest of the server: its ten tools, the verdict
 it waits for before anything moves, and what a session leaves behind.
 
 ### What a session looks like
@@ -159,8 +160,8 @@ uv run --no-sync roboglot serve-mcp --robot robolab:mock \
 ```
 
 Its tools are those of every Roboglot server: `robot_list`, `robot_list_verbs`,
-`robot_assess_task`, `robot_run_verb`, `robot_observe`, `robot_say`, `robot_load_glotfile`,
-`robot_recall` and `robot_remember`. Flying takes three of them. These are six calls and the words
+`robot_assess_task`, `robot_run_verb`, `robot_run_verbs`, `robot_observe`, `robot_say`,
+`robot_load_glotfile`, `robot_recall` and `robot_remember`. These are six calls and the words
 each was answered with. A picture from every camera comes with the first:
 
 ```text

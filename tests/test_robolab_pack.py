@@ -899,7 +899,7 @@ def test_a_long_list_is_cut_and_says_so(tmp_path: Path) -> None:
 
 def test_the_tools_are_told_with_what_they_do_by_themselves(scored: SimpleNamespace) -> None:
     said = told_of(scored.told, "Its tools.")
-    assert "The LLM has the nine tools of Roboglot's MCP server and no other: " in said
+    assert "The LLM has the ten tools of Roboglot's MCP server and no other: " in said
     count = pack._word(len(verbs.robolab_verbs()) + 1)
     assert f"it has the arm's {count} verbs. " in said
     for name in (*ROBOT_TOOLS, *verbs.robolab_verbs(), "stop"):
