@@ -185,6 +185,48 @@ def test_it_turns_the_hand_only_where_it_is_clear_of_what_stands_beside_it_at_th
     assert min(gaps(fly, bar)[turning].min(), gaps(fly, box)[turning].min()) > 0.02
 
 
+def test_the_next_way_keeps_off_where_the_arm_got_stuck_and_turns_all_the_way_there() -> None:
+    begins, ends = verbs.rotation_of(0, 90, 0), verbs.rotation_of(90, 90, 0)
+    tool = g.base_for_point(np.array([0.5, -0.25, 0.12]), begins, 0.13)
+    look = looked(TALL, tool=tool)
+    room = space.Space.seen([look], space.body_of(look.state.q, tool, 0.0, None))
+    here, there = (np.array([0.5, y, 0.12]) for y in (-0.25, 0.25))
+    search = travel.Search(
+        room, space.Hand.of(0.0), travel._End(here, begins), travel._End(there, ends), 0.03
+    )
+    first, _ = search.ways()
+    # nothing stands beside its two ends but the table, so it turns from 1 cm over them on
+    turned = np.interp([0.1, 0.5, 0.9], *_along(first))
+    assert turned == pytest.approx([0.1, 0.5, 0.9], abs=0.1), first
+    place = search.rounded(first)
+    middle = len(place.at) // 2
+    stuck = np.append(place.at[middle], place.share[middle])
+    search.sticks(stuck)
+    for way in search.ways():
+        at = search.rounded(way)
+        near = np.abs(at.share - stuck[3]) * search.angle < travel.TURN_RAD
+        assert np.linalg.norm(at.at[near] - stuck[:3], axis=1).min() > 0.05, way
+
+
+def _along(corners: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """How much of a way is behind the hand at each corner, and how much of its turn."""
+    far = np.cumsum(np.linalg.norm(np.diff(corners[:, :3], axis=0), axis=1))
+    return np.append(0.0, far / far[-1]), corners[:, 3]
+
+
+def test_a_way_takes_longer_only_where_a_joint_would_have_to_turn_too_fast() -> None:
+    times = np.linspace(0.0, 2.0, 21)
+    way = travel.Way(np.zeros((21, 3)), np.zeros(21))
+    plan = travel._Plan(None, way, np.zeros((2, 4)), times)  # type: ignore[arg-type]
+    joints = np.zeros((31, 7))
+    joints[15:, 4] = 3 * kinematics._STRIDE[4]  # in one of 30 steps three times as far as it may
+    plan.slow(joints)
+    steps = np.diff(plan.times)
+    assert steps[:7] == pytest.approx(0.1) and steps[-7:] == pytest.approx(0.1)
+    assert steps.max() == pytest.approx(0.1 * 3 / travel.EASE, rel=0.05)
+    assert 2.0 < plan.times[-1] < 4.0
+
+
 def test_a_pose_in_a_thing_is_refused_with_the_part_and_the_point_and_nothing_moves() -> None:
     box: Box = (0.5, 0.2, 0.05), (0.06, 0.06, 0.10), 0.0
     fly = at(pilot(box), x=0.5, y=-0.1, z=0.3)

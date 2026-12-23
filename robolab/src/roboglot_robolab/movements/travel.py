@@ -63,6 +63,10 @@ PITCHES, YAWS = (0, 30, 60, 90), range(-135, 181, 45)
 NAMED, SOUGHT = 2, 3
 """Where a pose is refused, so many other turns of the hand at the same place are named at the most,
 and to so many of these a way is looked for: that takes over a second each."""
+HURRY, EASE, SLOWER = 4.0, 0.7, 2
+"""Where the arm cannot go a way in its time, it is tried with joints so many times as fast as they
+may turn. If it goes like that, the way takes longer where one of them would, so that it turns at
+such a share of its limit there. That is done so many times at the most."""
 FINE_M, FINE_RAD = 0.012, math.radians(4.0)
 """How far apart the poses are at which a way is held against the points."""
 STUCK = 2
@@ -282,11 +286,11 @@ class Search:
     # ── the way ──────────────────────────────────────────────────────────────────────────────
 
     def ways(self) -> list[np.ndarray]:
-        """Ways to try on the arm, as corners: the best one with the turn spread over it, the
-        careful path, and the best one with the turn where that costs the least."""
-        best = self.way()
-        some = [None if best is None else self.spread(best), self.careful(), best]
-        return [one for one in some if one is not None]
+        """The best way there is, as corners, to try on the arm: with the turn spread over it, and
+        with the turn where that costs the least."""
+        if (best := self.way()) is None:
+            return []
+        return [one for one in (self.spread(best), best) if one is not None]
 
     def way(self) -> np.ndarray | None:
         """The best way there is, as corners, (n, 4): places and the share of the turn."""
@@ -435,50 +439,6 @@ class Search:
         out = np.column_stack([*(np.interp(places, upto, corners[:, i]) for i in range(3)), share])
         return out if all(self.line(a, b)[0] for a, b in pairwise(out)) else None
 
-    def careful(self) -> np.ndarray | None:
-        """Out along the fingers, up, across with the turn, down and in, as low as that goes, or
-        None where it does not. It is seldom the shortest way, but the arm follows a few long lines
-        where it cannot follow many short ones."""
-        begins, ends = self._rises(self.start, 0.0), self._rises(self.goal, 1.0)
-        low = max(float(self.start.at[2]), float(self.goal.at[2]))
-        for high in np.arange(low, low + OVER_M, NODE_M):
-            outs, intos = ([at for at, top in some if top >= high] for some in (begins, ends))
-            for out, into in product(outs[:1] + outs[1:][-1:], intos[:1] + intos[1:][-1:]):
-                corners = np.array(
-                    [
-                        [*self.start.at, 0.0],
-                        [*out, 0.0],
-                        [*out[:2], max(high, out[2]), 0.0],
-                        [*into[:2], max(high, into[2]), 1.0],
-                        [*into, 1.0],
-                        [*self.goal.at, 1.0],
-                    ]
-                )
-                if self.line(corners[2], corners[3])[0]:
-                    apart = np.abs(np.diff(corners, axis=0)).max(axis=1) > 1e-6
-                    return np.asarray(corners[np.append(True, apart)])
-        return None
-
-    def _rises(self, end: _End, share: float) -> list[tuple[np.ndarray, float]]:
-        """Places to go straight up from, the end itself and others back along its fingers, each
-        with the height that the hand gets to from there."""
-        back, out = -matrix(end.turn)[:, 0], []
-        top = max(float(self.start.at[2]), float(self.goal.at[2])) + OVER_M
-        for i in range(1 + round(OUT_M / NODE_M) if back[2] < 0.97 else 1):
-            at = end.at + i * NODE_M * back
-            if i and not self.line(np.append(at - NODE_M * back, share), np.append(at, share))[0]:
-                break
-            up = at + np.arange(0.0, max(top - at[2], 0.0) + s.CELL_M, s.CELL_M)[:, None] * [
-                0,
-                0,
-                1,
-            ]
-            bad = np.flatnonzero(self.judge(up, np.full(len(up), share))[0] < -0.001)
-            free = int(bad[0]) if len(bad) else len(up)
-            if free:
-                out.append((at, float(up[free - 1][2])))
-        return out
-
     def rounded(self, corners: np.ndarray) -> Way:
         """A way that goes round these corners, as far as the points let it, in even small steps."""
         parts, begun = [], corners[0]
@@ -573,6 +533,16 @@ class _Plan:
         *at, done = self.place(share)
         return np.array(at), slerp(self.search.start.turn, self.search.goal.turn, float(done))
 
+    def slow(self, joints: np.ndarray) -> None:
+        """Take more time there where these joints, one row for each of as many even parts of the
+        time, turn faster than they may."""
+        most = (np.abs(np.diff(joints, axis=0)) / kinematics._STRIDE).max(axis=1) / EASE
+        many, edge = len(most), np.pad(np.maximum(most, 1.0), 4, mode="edge")
+        wide = np.array([edge[i : i + 5].max() for i in range(many + 4)])
+        parts = np.array([wide[i : i + 5].mean() for i in range(many)]) * self.times[-1] / many
+        upto = np.concatenate(([0.0], np.cumsum(parts)))
+        self.times = np.interp(self.times, np.linspace(0.0, self.times[-1], many + 1), upto)
+
     def lay(self, speed: float) -> tuple[Any, float, float]:
         """The way as `Body.way` takes it."""
         return self.where, max(speed * float(self.times[-1]), 1e-4), self.search.angle
@@ -664,15 +634,19 @@ def _times(search: Search, way: Way, speed: float) -> np.ndarray:
 def _arm_goes(body: Body, plan: _Plan, speed: float) -> tuple[np.ndarray, str] | None:
     """Where the arm cannot take the hand along a way, and why; None where it can."""
     points, first = plan.search.room.points, body.arm.leaves()[2]
-    try:
-        leg = body._laid(*plan.lay(speed), speed)
-    except v._No as no:
-        ahead = pad_forward(body.arm.closure)
-        many = max(2, math.ceil(float(plan.times[-1]) / body.step_s))
-        shares = np.arange(1, many + 1) / many
-        rows = [kinematics._goal(base_for_point(*plan.where(x), ahead)) for x in shares]
-        gone = len(kinematics._find(rows, [float(a) for a in first], pace=4.0, aims=2))
-        return plan.place(float(shares[min(gone, many - 1)])), no.wrong
+    for slower in range(1 + SLOWER):
+        try:
+            leg = body._laid(*plan.lay(speed), speed)
+            break
+        except v._No as no:
+            ahead = pad_forward(body.arm.closure)
+            many = max(2, math.ceil(float(plan.times[-1]) / body.step_s))
+            shares = np.arange(1, many + 1) / many
+            rows = [kinematics._goal(base_for_point(*plan.where(x), ahead)) for x in shares]
+            hurried = kinematics._find(rows, [float(a) for a in first], pace=HURRY, aims=2)
+            if len(hurried) < many or slower == SLOWER:
+                return plan.place(float(shares[min(len(hurried), many - 1)])), no.wrong
+            plan.slow(np.array([first, *hurried]))
     if leg.joints is None or not len(points):
         return None
     some = np.vstack((first, leg.joints[:: max(1, len(leg.joints) // 24)], leg.joints[-1:]))
