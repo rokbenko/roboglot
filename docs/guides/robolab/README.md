@@ -73,6 +73,7 @@ through `robot_observe`, which brings the pictures:
 | `set_down` | goes straight down until what the hand holds stands on something, stands still, opens and draws back, turning on the way out if asked to, and says whether something still hangs on the hand | yes |
 | `swing` | goes round a line in space, the hand turning with it or not, and presses towards the line as hard as the pilot says: to tip something up, lay it down, pour or open a lid | yes |
 | `push` | goes straight on until it touches something and pushes it from there by a distance the pilot names, however heavy it is, and says how hard that was | yes |
+| `pull` | pulls or pushes what the hand holds and lets it lead: straight on, or round a hinge that nobody named, as far as the pilot says. It says what way that was, so that `swing` can come back on it | yes |
 | `stop` | ends the move under way, and the arm stands still | no |
 
 Each does one thing the pilot asked for, or refuses it and says why. A move that is refused is

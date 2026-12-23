@@ -137,6 +137,10 @@ class Body:
             return np.zeros(3)
         return np.asarray(np.linalg.solve(self._gives, self._rest))
 
+    def yields(self, push: np.ndarray) -> np.ndarray:
+        """How far the tool point gives way to a push, metres."""
+        return np.asarray(self._gives @ push) if self.joint else np.zeros(3)
+
     def against(self, way: np.ndarray) -> float:
         """How hard something pushes on the hand against this way, newtons, if the hand may slip to
         a side as it gives way. What it stands on with rubbing tips pushes three to four times as
@@ -250,7 +254,8 @@ class Body:
         """Go a way that is only found as it is gone. Before every step `onto` says where the tool
         point and the hand's turn go in it, a step from where they were sent last, and how fast that
         is by the way itself, or None where the way ends. Raises what the kinematics say where the
-        arm cannot go on, and it stands there."""
+        arm cannot go on, and it stands there. One that feels nothing, in `abs_ik`, is blocked where
+        it stays behind."""
         held, (_, _, q) = self.arm.holds, self.arm.leaves()
         row = due = q
         self._off, self._moved = (np.zeros(3), np.zeros(3)), np.zeros(3)
@@ -266,6 +271,7 @@ class Body:
                 joints, row = found, found[0]
                 goes = place.goes + np.cross(place.spins, mount[:3] - place.at)
                 speeds = _solved(kinematics.jacobian(row), np.append(goes, place.spins))[None]
+                speeds /= max(1.0, float(np.abs(speeds / kinematics.SPEED_RAD_S).max()))
             intent = v._pose_intent(mount, last.closed, 1, joints, speeds, v._dropped(last))
             self.arm = await v._played(self.ctx, intent)
             self._moved = self.arm.at - last.at
@@ -276,9 +282,14 @@ class Body:
                 self._off = (self._off[1], self.arm.at - there)
             if held and not self.arm.holds:
                 return await self._end(LOST)
+            trails = place.at - kinematics.LAG_S * place.goes
+            if not self.joint and float(np.linalg.norm(self.arm.at - trails)) > v.STALL_M:
+                return await self._end(BLOCKED)
+        await self._end(TOUCHED)
+        await self.still()
         memory = v._memory(self.ctx)
         memory.angles = v.angles_of(self.arm.turn, memory.angles)
-        return await self._end(TOUCHED)
+        return LOST if held and not self.arm.holds else TOUCHED
 
     def _laid(self, where: Where, metres: float, radians: float, speed: float) -> v._Leg:
         """A way as one row for every control step, with the joints, or `_No`."""

@@ -1,9 +1,10 @@
 """Pull what the hand holds, or push it, and let it lead the way.
 
 What is fixed to something goes one way only: a drawer straight, a door or a lid round its hinge, a
-sliding door aside. Nobody has to know which. The hand starts the way it is told, goes on the way
-it went in the last centimetres, gives way to what it feels square to that, and turns as much as
-the way has turned. At the end it says what the way was, so that the hand can come back on it.
+sliding door aside. Nobody has to know where the hinge is. The hand starts the way it is told, goes
+on the way it went in the last centimetres, gives way to what it feels square to that, and turns as
+much as the way has turned where it is told that it goes round. At the end it says what the way
+was, so that the hand can come back on it.
 """
 
 from __future__ import annotations
@@ -15,7 +16,15 @@ from pydantic import Field
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import multiply, turned
-from roboglot_robolab.movements.body import LOST, Body, Place, Short, _one, movement
+from roboglot_robolab.movements.body import (
+    BLOCKED,
+    LOST,
+    Body,
+    Place,
+    Short,
+    _one,
+    movement,
+)
 
 GIVES = 1 / 3
 """How much of what it feels square to its way it lets go of in a step."""
@@ -34,9 +43,10 @@ its hinge."""
 TURNS_1_M = 12.0
 """By how much the hand's turn may change on a metre of the way, radians: more than it bends round
 the nearest hinge, and less than a first guess at the bend jumps by."""
-ROUND_RAD, LINE_RAD = math.radians(8), math.radians(10)
-"""From how much on a way that has turned is called round, and how far off level or upright the
-line may be that it went round and still be called so."""
+STRAIGHT_M, LEAST_RAD, LINE_RAD = 0.005, math.radians(5), math.radians(10)
+"""What bends off a straight line by no more than this is called straight, since the hand may have
+slipped by as much, and so is less than this of a way that was to go round. The last is how far off
+level or upright the line may be that it went round and still be called so."""
 SHUT_M = 0.01
 """What has come no further than this has not given at all."""
 
@@ -46,8 +56,8 @@ class Params(v._Params):
     y: float | None = None
     z: float | None = None
     by_cm: float | None = Field(None, gt=0.0, le=120.0)
-    degrees: float | None = Field(None, gt=0.0, le=170.0)
-    turn_hand: bool = True
+    degrees: float | None = Field(None, ge=10.0, le=170.0)
+    turn_hand: bool | None = None
     speed: float = Field(0.08, ge=v.SPEED_MIN_M_S, le=0.2)
     most_n: float = Field(30.0, ge=5.0, le=80.0)
 
@@ -55,9 +65,9 @@ class Params(v._Params):
 CARD = (
     "Pull or push what you hold and let it lead: a drawer goes straight, a door or a lid round its "
     "hinge, wherever that is. It starts towards x, y, z (what you leave out stays) and follows the "
-    "way the thing goes, by_cm of it, or degrees round, or if both are left out as far as the "
-    "point is. The hand turns with it; turn_hand false keeps its angles. Gives up at most_n, 30 if "
-    "left out. It says how far it went, on what way, and how hard."
+    "way the thing goes: by_cm of it, or degrees round its hinge, or as far as the point is. The "
+    "hand turns with it if you give degrees, or as turn_hand says. Gives up at most_n, 30 if left "
+    "out. It says how far it went, on what way, and how hard."
 )
 
 
@@ -100,15 +110,23 @@ class _Way:
         by = math.atan2(float(np.linalg.norm(across)), float(self.began @ now))
         return np.asarray(by * _one(across))
 
-    def middle(self) -> tuple[np.ndarray, float]:
-        """The point it went round, and how far that is."""
+    def circle(self) -> tuple[np.ndarray, float, np.ndarray]:
+        """The point it has gone round, how far off that is, and how far round it has gone by the
+        circle through all of it, radians, about the line it goes round. A circle through a short
+        way may be any circle: its angle counts for no more than half as much again as the way has
+        turned."""
+        by = self.turned()
         points = np.array([p for p, s in zip(self.points, self.shares, strict=True) if s > SHUT_M])
+        if len(points) < 4:
+            return self.points[0], 0.0, by
         mid = points.mean(axis=0)
-        plane = np.linalg.svd(points - mid, full_matrices=False)[2][:2]
-        flat = (points - mid) @ plane.T
+        one, two, across = np.linalg.svd(points - mid, full_matrices=False)[2]
+        flat = (points - mid) @ np.stack((one, two), axis=1)
         rows = np.column_stack((2 * flat, np.ones(len(flat))))
         x, y, c = np.linalg.lstsq(rows, (flat * flat).sum(axis=1), rcond=None)[0]
-        return mid + np.array([x, y]) @ plane, math.sqrt(max(c + x * x + y * y, 0.0))
+        middle, metres = mid + x * one + y * two, math.sqrt(max(c + x * x + y * y, 1e-9))
+        angle = min(self.gone / metres, 1.5 * float(np.linalg.norm(by)))
+        return middle, metres, np.asarray(angle * np.copysign(1.0, across @ by) * across)
 
 
 async def run(body: Body, p: Params) -> str:
@@ -118,7 +136,9 @@ async def run(body: Body, p: Params) -> str:
     if far < v.ARRIVED_M:
         raise Short("Not moved: the tool point is there already. Name a point it is to go towards.")
     whole = p.by_cm / 100 if p.by_cm else math.inf if p.degrees else far
-    way, sent, speed, by = _Way(start, (to - start) / far), start, 0.0, np.zeros(3)
+    turns = p.degrees is not None if p.turn_hand is None else p.turn_hand
+    way, sent, speed = _Way(start, (to - start) / far), start, 0.0
+    by: np.ndarray = np.zeros(3)
     pulls: list[float] = []
     felt: list[float] = []
     ended = False
@@ -130,16 +150,17 @@ async def run(body: Body, p: Params) -> str:
             pulls.append(-float(body.felt @ way.next()))
             felt.append(float(np.linalg.norm(body.felt)))
         ended = len(felt) >= HARD_STEPS and min(felt[-HARD_STEPS:]) > p.most_n
-        round_it = math.degrees(float(np.linalg.norm(way.turned())))
-        if ended or way.gone >= whole or (p.degrees is not None and round_it >= p.degrees):
+        if ended or way.gone >= whole:
+            return None
+        if p.degrees and np.linalg.norm(way.circle()[2]) >= math.radians(p.degrees):
             return None
         speed = min(p.speed, speed + p.speed * body.step_s / RAMP_S)
         on = speed * body.step_s
         goes = way.next(on)
         side = np.eye(3) - np.outer(goes, goes)
-        sent = sent + on * goes + GIVES * side @ body._gives @ side @ body.felt
+        sent = sent + on * goes + GIVES * side @ body.yields(side @ body.felt)
         more = way.turned(on) - by
-        if not p.turn_hand or not (by.any() or more.any()):
+        if not turns or not (by.any() or more.any()):
             return Place(sent, turn, speed * goes, np.zeros(3))
         more *= min(1.0, TURNS_1_M * on / max(float(np.linalg.norm(more)), 1e-9))
         by = by + more
@@ -151,14 +172,17 @@ async def run(body: Body, p: Params) -> str:
         end = await body.led(onto)
     except v._No as no:
         end, why = "", no.wrong
+    way.add(body.arm.at)
     went = f"{100 * way.gone:.1f} cm"
-    hard = f"with {np.median(pulls):.0f} N, up to {max(pulls):.0f}" if pulls else "with nothing"
+    hard = f"with {round(np.median(pulls))} N, up to {round(max(pulls))}" if pulls else "with 0 N"
     took = f"took {body.took:.1f} s"
+    said = f"{went} {_named(way, p.degrees is not None)}, {hard}, {took}"
     if end == LOST:
-        raise Short(f"What the hand held is gone after {went}, {took}.")
-    said = f"{went} {_named(way)}, {hard}, {took}"
-    if ended and way.gone < SHUT_M:
+        raise Short(f"What the hand held is gone. Until then it went {said}.")
+    if (ended or end == BLOCKED) and way.gone < SHUT_M:
         raise Short(f"It does not give: {felt[-1]:.0f} N and only {went}, {took}.")
+    if end == BLOCKED:
+        raise Short(f"Stopped, it goes no further: {said}.")
     if ended:
         raise Short(f"Stopped at most_n, it gives no further: {said}.")
     if why:
@@ -166,29 +190,30 @@ async def run(body: Body, p: Params) -> str:
     return f"Went {said}."
 
 
-def _named(way: _Way) -> str:
+def _named(way: _Way, hinged: bool) -> str:
     """The way in the words that the next call can use."""
-    by = way.turned()
+    middle, metres, by = way.circle()
     angle = float(np.linalg.norm(by))
-    if angle < ROUND_RAD:
-        goes = way.next()
-        level = math.degrees(math.atan2(goes[1], goes[0]))
-        up = math.degrees(math.asin(float(np.clip(goes[2], -1, 1))))
+    bent = angle > LEAST_RAD if hinged else way.gone * angle / 8 > STRAIGHT_M
+    if not metres or not bent:
+        goes = _one(way.points[-1] - way.points[0])
+        up = round(math.degrees(math.asin(float(np.clip(goes[2], -1, 1)))))
         if abs(up) > 80:
             return "straight up" if up > 0 else "straight down"
-        return f"straight on, by yaw {level:.0f}" + (
-            f", {up:.0f} degrees up" if abs(up) > 5 else ""
-        )
-    middle, metres = way.middle()
+        return f"straight on, by yaw {_yaw(goes)}" + (f", {up} degrees up" if abs(up) > 5 else "")
     axis, degrees = by / angle, math.degrees(angle)
     if abs(axis[2]) > math.cos(LINE_RAD):
         line, degrees = "a line straight up", math.copysign(degrees, axis[2])
     elif abs(axis[2]) < math.sin(LINE_RAD):
-        line = f"a level line with yaw {math.degrees(math.atan2(axis[1], axis[0])):.0f}"
+        line = f"a level line with yaw {_yaw(axis)}"
     else:
         line = f"a slanted line along {v._numbers(axis)}"
     far = f"{100 * metres:.0f} cm off"
     return f"round {v._numbers(middle)}, {far}, {degrees:.0f} degrees about {line}"
+
+
+def _yaw(way: np.ndarray) -> int:
+    return round(math.degrees(math.atan2(way[1], way[0])))
 
 
 pull = movement(run)
