@@ -63,11 +63,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "Go round a line, the hand turning with it: lay down or pour what you hold, open a lid. Or "
-    "tip up what you push at a side, low down: turn_hand false, then the hand keeps its angles and "
-    "its tips go round, and press_n 5, the push towards the line. x, y, z: a point on the line. "
-    "yaw: which way it runs, level; left out, straight up. degrees: looking along yaw, over 0 is "
-    "clockwise, what is above goes to the right. Gives up at most_n. Look after it."
+    "Go round a line, the hand turning with it: open a lid, lay down or pour what you hold (pads "
+    "closing across the line: along it, it just hangs). Or tip up what you push at a side, low "
+    "down: turn_hand false, then only the tips go round, and press_n 5, towards the line. x, y, z: "
+    "a point on the line. yaw: its way, level; left out, straight up. degrees: looking along yaw, "
+    "over 0 is clockwise, what is above goes right. Gives up at most_n. Look after it."
 )
 
 
