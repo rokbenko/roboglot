@@ -476,3 +476,83 @@ def test_a_push_at_nothing_says_so() -> None:
     assert said.startswith("Touched nothing on 20 cm, took "), said
     assert fly.arm.point[1] == pytest.approx(-0.12, abs=0.01)
     assert fly.no("push").startswith("Not moved: the tool point is there already.")
+
+
+# ── carry ────────────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("kilos", [0.3, 1.5])
+@pytest.mark.parametrize("speed", [0.1, 0.4])
+def test_what_is_held_goes_up_and_then_across_and_touches_nothing(
+    kilos: float, speed: float
+) -> None:
+    """From where it stands, though the arm does not know its weight yet and it stands fast until
+    the arm bears it. Across it goes level, at the height that was asked for."""
+    fly = holding(kilos, inertia=1.0, lag=0.155)
+    points: list[np.ndarray] = []
+
+    async def beside() -> None:
+        points.append(fly.arm.point.copy())
+
+    fly.arm.beside = beside
+    said = fly.ok("carry", x=0.6, y=0.2, z=0.25, speed=speed)
+    assert re.match(r"20 cm up, 32 cm across, took \d\.\d s, felt no touch; carries about ", said)
+    assert fly.arm.point == pytest.approx([0.6, 0.2, 0.25], abs=verbs.ARRIVED_M)
+    for x, y, z in points:
+        beside = np.hypot(x - 0.5, y + 0.1)  # and by how much the weight bends the arm
+        assert z > 0.24 or beside < 0.005 + 0.005 * kilos, "it went across too low"
+
+
+@pytest.mark.parametrize("speed", [0.1, 0.2, 0.4])
+def test_a_carry_ends_at_the_first_touch_and_says_which_way_it_was_pushed(speed: float) -> None:
+    fly = holding(0.3)
+    fly.arm.wall = beside_of_what_is_held(fly.arm, 0.05)
+    said = fly.no("carry", x=0.5, y=0.3, z=0.2, speed=speed)
+    found = re.match(
+        r"Stopped at the first touch, 1[3-7] cm across, at \(.*\): something pushed right with "
+        r"(\d+) N\. What the hand holds may sit askew in it now\. Go straight up before anything "
+        r"else\. Before that: 1[45] cm up\. Tool point \(",
+        said,
+    )
+    assert found and int(found[1]) >= 5, said
+    met = fly.arm.point.copy()
+    assert met[1] == pytest.approx(0.05, abs=0.002)
+    fly.ok("wait", seconds=1)
+    assert fly.arm.point == pytest.approx(met, abs=0.003), "it had gone on pressing"
+    # on the way up it is the same. What is above pushes down, and holds the tool point there
+    fly = holding(0.3)
+    fly.arm.wall = lambda point: np.minimum(point, [9, 9, 0.17])
+    said = fly.no("carry", y=0.3, z=0.3, speed=speed)
+    assert re.match(
+        r"Stopped at the first touch, 12 cm up, .* pushed (forward and )?down with \d+ N\. ", said
+    ), said
+
+
+def beside_of_what_is_held(arm: SolvedArm, y: float) -> Any:
+    """Something to the left that ends the way there, once the arm has come up."""
+    stands = arm.wall
+
+    def wall(point: np.ndarray) -> np.ndarray:
+        point = stands(point)
+        return np.array([point[0], min(point[1], y), point[2]])
+
+    return wall
+
+
+def test_a_carry_that_goes_nowhere_or_cannot_be_gone_moves_nothing() -> None:
+    fly = holding(0.3)
+    fly.ok("move_tool", z=0.2)
+    sent = len(fly.arm.sent)
+    assert fly.no("carry", z=0.1).startswith("Not moved: z is under the tool point")
+    assert fly.no("carry").startswith("Not moved: the tool point is there already.")
+    assert fly.no("carry", x=1.2, z=0.3).startswith("Not moved: ")
+    assert len(fly.arm.sent) == sent
+
+
+def test_a_carry_ends_where_what_was_held_is_gone() -> None:
+    fly = holding(0.5, Loses)
+    said = fly.no("carry", y=0.2, z=0.4)
+    assert re.match(r"What the hand held is gone, \d+ cm up\. Tool point \(", said), said
+    stood = fly.arm.point.copy()
+    fly.ok("wait", seconds=1)
+    assert fly.arm.load_n == 0 and fly.arm.point == pytest.approx(stood, abs=0.003)
