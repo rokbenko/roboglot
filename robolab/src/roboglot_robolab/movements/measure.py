@@ -66,8 +66,12 @@ away from what is there, by how much more it is moved, and how far a thing stays
 pads. The first pad that touches draws the hand or the thing to the middle, which holds as well up
 to about so far."""
 LONG_M, LONG, BALANCE_M = 0.1, 1.7, 0.015
-"""A thing this long, and by so much longer than wide, is gripped in the middle of its area where
-that is farther than this from the middle of its box: it balances nearer to there."""
+"""A thing this long, and by so much longer than wide, is gripped where it should balance, if that
+is farther than this from the middle of its box."""
+SLICE_M, HEAVIER = 0.005, 1.5
+"""Where it should balance goes by its width, slice by slice along its length: each is taken to
+weigh as its width to this power, between something flat, as thick everywhere, and something round,
+whose thickness grows with its width. How high its top is says less: a handle often lies raised."""
 SLANT_M = 0.005
 """Over the width of the pads a side that they close on goes no farther this way or that."""
 ROOT_M, OUT_M = 0.03, 0.015
@@ -564,8 +568,8 @@ class Thing:
     here: bool = False
     """Whether the grip is across what the pixel is on alone: a rim, a wall or a handle."""
     balance: float = 0.0
-    """How far along its length from the middle of its box the middle of its area is, if the grip
-    across it is there."""
+    """How far along its length from the middle of its box it should balance, if the grip across it
+    is there."""
     sides: list[Side] = field(default_factory=list)
     """Those at its two ends, then those to its left and right."""
     cut: bool = False
@@ -905,8 +909,7 @@ def _gripped(
     about where it balances, else on the upper part."""
     if out.length >= max(LONG_M, LONG * out.width) and not out.of_that:
         a = np.array([math.cos(out.yaw), math.sin(out.yaw)])
-        cells = np.unique(np.rint(points[:, :2] / 0.004), axis=0) * 0.004
-        off = float(cells.mean(axis=0) @ a - out.middle @ a)
+        off = _balance(points, a) - float(out.middle @ a)
         off = off if abs(off) > BALANCE_M else 0.0
         more = out.sides[3].added, out.sides[2].added
 
@@ -949,6 +952,18 @@ def _gripped(
         off_ = (whole[:, :2] - at) @ np.array([-math.sin(turn), math.cos(turn)])
         lower = whole[np.abs(off_) - size / 2 > WIDER_M, 2]
         out.upper = long, wide, float(lower.max()) if len(lower) else None
+
+
+def _balance(points: np.ndarray, way: np.ndarray) -> float:
+    """How far along its length a long thing should balance."""
+    along, across = points[:, :2] @ way, points[:, :2] @ np.array([-way[1], way[0]])
+    n = ((along - along.min()) / SLICE_M).astype(int)
+    low, high = np.full(n.max() + 1, np.inf), np.full(n.max() + 1, -np.inf)
+    np.minimum.at(low, n, across)
+    np.maximum.at(high, n, across)
+    at, seen = along.min() + SLICE_M * (np.arange(len(low)) + 0.5), np.isfinite(low)
+    weighs = np.interp(at, at[seen], (high - low)[seen]) ** HEAVIER
+    return float((at * weighs).sum() / weighs.sum())
 
 
 def _farther(across: Callable[[float], Grip | None], on: float, most: float) -> Grip | None:
@@ -1429,9 +1444,11 @@ def words(thing: Thing) -> str:
         lines.append(f"The top 3 cm {of}are {mm(long)} by {mm(wide)} mm{wider}.")
     if thing.balance:
         towards = yaw if (thing.balance > 0) != back else turned(180)
+        ahead = np.array([math.cos(thing.yaw), math.sin(thing.yaw)])
+        there = thing.middle + thing.balance * ahead
         lines.append(
-            f"The middle of its area is {mm(abs(thing.balance))} mm nearer to its end towards yaw "
-            f"{towards}, and so is about where it balances: the pads' place is taken there."
+            f"By its width all along it should balance at {spot(there)}, "
+            f"{mm(abs(thing.balance))} mm from its middle towards yaw {towards}."
         )
     if thing.here:
         lines.append(
