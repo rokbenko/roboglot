@@ -15,6 +15,7 @@ import asyncio
 import math
 from collections import deque
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from functools import wraps
 from itertools import pairwise
@@ -27,10 +28,13 @@ from roboglot_robolab import verbs as v
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import (
     base_for_point,
+    matrix,
+    multiply,
     pad_forward,
     point_ahead,
     segment,
     slerp,
+    turned,
 )
 
 THERE, TOUCHED, BLOCKED, LOST = "there", "touched", "blocked", "lost"
@@ -67,6 +71,14 @@ ahead."""
 EDGE_STEPS, EDGE_N = 3, 40.0
 """While the arm gathers speed and loses it, its own weight reads as a push, in free air too: in the
 first steps of a way and from its last on, by as many newtons as this for each metre a second."""
+LEANS_RAD = math.radians(1.0)
+"""A hand that leans by so much more than it is to lean may lean over its other finger instead."""
+STILL_LEANS_RAD = math.radians(5.0)
+"""A hand that has turned by less than this since it was leaned for something heavy leans for it
+still."""
+FINGER_M = 0.01
+"""How far a finger reaches beyond the face of its pad, about, which is what goes down with the pad
+as the hand leans."""
 OFF_M, OFF_M_S = 0.03, 0.1
 """How far and how fast at the most something is lifted before the arm knows its weight: it comes
 off what it stands on, which pushes too. Of what weighed over 600 g in those recordings 12 of 14
@@ -287,6 +299,14 @@ class Body:
         end = await self.past(at, speed=speed, until=until)
         return THERE if end == TOUCHED and not met else end
 
+    def level(self) -> tuple[np.ndarray, v.Angles] | None:
+        """How a hand that leans for what is heavy is to be turned where it lets go of it, and which
+        name that goes by. None for a hand that does not, or has been turned since."""
+        level = v._memory(self.ctx).level
+        if level is None or v.angle_between(self.arm.leaves()[1], level[2]) > STILL_LEANS_RAD:
+            return None
+        return level[0], level[1]
+
     def goes(self, at: np.ndarray, turn: np.ndarray | None = None) -> None:
         """Raises what the kinematics say where the arm cannot go straight there from here. Nothing
         moves."""
@@ -295,12 +315,38 @@ class Body:
         metres, turns = float(np.linalg.norm(at - start)), v.angle_between(begun, end)
         self._laid(lambda s: (start + s * (at - start), slerp(begun, end, s)), metres, turns, 0.1)
 
-    def goes_by(self, lays: Sequence[Lay], speed: float) -> None:
-        """The same for ways of any kind, each from where the one before it ends."""
+    def goes_by(self, lays: Sequence[Lay], speed: float) -> Begin:
+        """The same for ways of any kind, each from where the one before it ends, and how the arm
+        stands at the end of them all."""
         begin = self.arm.leaves()
         for lay in lays:
             leg = self._laid(*lay(begin), speed, begin)
             begin = leg.goal.at, leg.goal.turn, leg.q
+        return begin
+
+    def leans_over(
+        self, degrees: float, lays: Callable[[float], Sequence[Lay]], speed: float
+    ) -> float:
+        """By which `tilt` the hand leans so far on ways that `lays` names for one: over the finger
+        that is lower already, if either is and the arm can go them so, and else over the one for
+        which its joints turn less. Raises what the kinematics say where it can over neither."""
+        _, turn, q = self.arm.leaves()
+        now, lean = tilt(turn), math.radians(degrees)
+        lower, ends = math.copysign(1.0, now), dict[float, float]()
+        refused: v._No | None = None
+        for side in (lower, -lower) if abs(now) < lean + LEANS_RAD else (lower,):
+            try:
+                _, _, end = self.goes_by(lays(side * lean), speed)
+            except v._No as no:
+                refused = refused or no
+                continue
+            ends[side * lean] = 0.0 if q is None or end is None else float(np.linalg.norm(end - q))
+            if abs(now) >= STILL_LEANS_RAD:
+                break
+        if ends:
+            return min(ends, key=ends.__getitem__)
+        assert refused is not None
+        raise refused
 
     async def way(
         self,
@@ -566,14 +612,18 @@ class Body:
         return self.felt
 
     async def lift(
-        self, metres: float, *, speed: float, turn: np.ndarray | None = None, clear: float = 0.0
+        self,
+        metres: float,
+        *,
+        speed: float,
+        turn: np.ndarray | None = None,
+        clear: float | None = None,
     ) -> bool:
-        """Go straight up with what the hand holds, until the arm bears it and knows its weight, and
-        turn it on the way to `turn`, if that is given, as `turning` does. Whether it got there."""
-        start, begun, _ = begin = self.arm.leaves()
-        at, memory = start + np.array([0.0, 0.0, metres]), v._memory(self.ctx)
-        lay = turning(at, begun if turn is None else turn, speed=speed, clear=clear)
-        leg = await asyncio.to_thread(self._laid, *lay(begin), speed)
+        """Go straight up with what the hand holds, until the arm bears it and knows its weight.
+        Where it is to turn to `turn` meanwhile, it does so from `clear` metres on, as `turning`
+        does, or first of all, as `rolling` does. Whether it got there."""
+        start, memory = self.arm.leaves()[0], v._memory(self.ctx)
+        leg = await asyncio.to_thread(self._up, metres, speed, turn, clear)
         if turn is not None:
             memory.angles = v.angles_of(turn, memory.angles)
         self._forget()
@@ -593,6 +643,19 @@ class Body:
         if not there:
             await self.let_off()
         return there
+
+    def _up(
+        self, metres: float, speed: float, turn: np.ndarray | None, clear: float | None
+    ) -> v._Leg:
+        """The way of `lift`. Where the arm cannot lean first, it leans on the way up."""
+        start, begun, _ = begin = self.arm.leaves()
+        at = start + np.array([0.0, 0.0, metres])
+        if turn is not None and clear is None:
+            with suppress(v._No):
+                lay = rolling(at, turn, speed=speed, half_m=self.arm.gap_mm / 2000)
+                return self._laid(*lay(begin), speed)
+        lay = turning(at, begun if turn is None else turn, speed=speed, clear=clear or 0.0)
+        return self._laid(*lay(begin), speed)
 
     def bears(self) -> str | None:
         """What hangs in the hand, by the weight the arm bears, in the words of an answer: from
@@ -645,6 +708,60 @@ def turning(at: np.ndarray, turn: np.ndarray, *, speed: float, clear: float = 0.
         return where, metres, whole * v.TURN_RAD_S
 
     return lay
+
+
+def rolling(at: np.ndarray, turn: np.ndarray, *, speed: float, half_m: float) -> Lay:
+    """The straight way up to a point on which the hand first leans where it is, and rises meanwhile
+    by no more than its lower finger goes down, `half_m` from the middle between the pads. So what
+    it holds rolls over one of its own lower edges, and what it stands on bears it until the hand
+    leans."""
+
+    def lay(begin: Begin) -> tuple[Where, float, float]:
+        start, begun, _ = begin
+        metres, angle = float(np.linalg.norm(at - start)), v.angle_between(begun, turn)
+        turns = 1.5 * angle / v.TURN_RAD_S
+
+        def rise(done: float) -> float:
+            return min(metres, (half_m + FINGER_M) * math.sin(angle * done))
+
+        whole = turns + (metres - rise(1.0)) / speed
+
+        def where(share: float) -> tuple[np.ndarray, np.ndarray]:
+            now = share * whole
+            done = min(now / turns, 1.0) if turns else 1.0
+            done *= done * (3.0 - 2.0 * done)
+            along = min(metres, rise(done) + max(now - turns, 0.0) * speed)
+            return start + along * _one(at - start), slerp(begun, turn, done)
+
+        return where, metres, whole * v.TURN_RAD_S
+
+    return lay
+
+
+def tilt(turn: np.ndarray) -> float:
+    """How far off level the line is on which the pads close, radians: over 0 where the finger on
+    its near side is the lower one."""
+    return math.asin(float(np.clip(matrix(turn)[2, 1], -1.0, 1.0)))
+
+
+def leaning(turn: np.ndarray, to: float) -> np.ndarray:
+    """The hand turned the shortest way to such a `tilt`, or as it is, if it leans that far."""
+    level, now = np.cross(matrix(turn)[:, 1], v._Z), tilt(turn)
+    if not to or math.copysign(1.0, to) * now >= abs(to) or not level.any():
+        return turn
+    return multiply(turned(level, to - now), turn)
+
+
+def lower_side(turn: np.ndarray) -> str:
+    """Which way the hand leans: where its lower finger is, seen from the tool point."""
+    return ways_of(-math.copysign(1.0, tilt(turn)) * matrix(turn)[:2, 1])
+
+
+def ways_of(push: np.ndarray) -> str:
+    """The way or the two that the most of it goes, in words."""
+    most = float(np.abs(push).max())
+    ways = [way[int(n < 0)] for n, way in zip(push, v._WAYS, strict=False) if abs(n) > most / 2]
+    return " and ".join(ways)
 
 
 def _stride(a: tuple[np.ndarray, np.ndarray], b: tuple[np.ndarray, np.ndarray]) -> Any:

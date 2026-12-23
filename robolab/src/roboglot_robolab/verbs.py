@@ -678,6 +678,10 @@ class _Memory:
     missed: tuple[tuple[np.ndarray, np.ndarray], ...] = ()
     """Where the hand closed for a `take` that brought nothing up, the tool point and its turn,
     but for places from where one has brought something up since."""
+    level: tuple[np.ndarray, Angles, np.ndarray] | None = None
+    """How a hand that leans for what is heavy is to be turned where it lets go of that, which name
+    that turn goes by, and how the hand leans now. `take` and `carry` lean it, `set_down` levels
+    it."""
 
 
 _MEMORIES: WeakKeyDictionary[asyncio.Lock, _Memory] = WeakKeyDictionary()
@@ -1936,7 +1940,7 @@ async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
     and the palm comes no nearer to it."""
     if arm.closed is not opened and (arm.closed or arm.gap_mm > OPEN_MM):
         return arm
-    _memory(ctx).weight = None
+    _memory(ctx).weight = _memory(ctx).level = None
     _touched(ctx)
     half_a_step = _step_s(ctx) / 2  # so that no bound turns on a rounding
     first, still, hand = arm, 0, None if opened else _Drawn(arm)
