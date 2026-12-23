@@ -194,7 +194,8 @@ def carries(*things: Any, wide: float = 0.05, **memory: Any) -> Any:
     q = kinematics.inverse(tool, kinematics.START_RAD)
     assert isinstance(q, kinematics.Solved)
     state = State(0.0, 0, np.array(tool), q.q, closure)
-    seen = {"shown": Seen(state, scene(*things, eyes=SIDES)), **memory}
+    itself = ((tuple(place), r) for *place, r in space.body_of(q.q, tool, closure, None).tolist())
+    seen = {"shown": Seen(state, scene(*things, *itself, eyes=SIDES)), **memory}
     arm = verbs.Arm(0.0, at, g.DOWN, at, g.DOWN, closure, bool(wide), q.q)
     return SimpleNamespace(ctx=verbs._Memory(**seen), arm=arm)
 
@@ -232,3 +233,18 @@ def test_after_a_grip_and_nothing_else_the_look_before_it_still_says_what_stands
     assert " higher than the lower side of what you hold " in over.in_the_way(after, across(0.36))
     after.ctx.grip = None  # it touched something else too, and nobody knows what stands where
     assert over.in_the_way(after, across(0.36)) == ""
+
+
+def test_what_the_hand_hides_of_a_thing_it_holds_does_not_stand_in_its_own_way(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    long: Box = (0.5, 0.25, 0.3), (0.36, 0.03, 0.03), 0.0
+    hand = carries(long, wide=0.03)
+    assert over.in_the_way(hand, across(0.4)) == ""
+    turned = verbs.rotation_of(90.0, 90.0, 0.0)
+    way = [*across(0.4)[:2], (np.array([0.5, -0.25, 0.4]), turned)]
+    assert over.in_the_way(hand, way) == "", "not where it turns there either"
+    beside: Box = (0.63, 0.0, 0.2), (0.05, 0.05, 0.4), 0.0  # where only its end comes by
+    assert " is 0.40 m high, " in over.in_the_way(carries(long, beside, wide=0.03), across(0.32))
+    assert over.in_the_way(carries(beside, wide=0.0), across(0.32)) == "", "the hand alone does not"
