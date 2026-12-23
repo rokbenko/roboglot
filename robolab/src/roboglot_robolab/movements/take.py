@@ -28,6 +28,11 @@ before or after, says that the thing does not come along. On our practice engine
 to 0.9 kg, left 0 to 1 N down on it. What stayed where it was had read as a weight of up to 1.8 kg
 on the lift, and pushed up with 4 to 13 N: blocks of 1.5 to 4 kg, a fixed rim, a bar whose far end
 was caught."""
+TURNED = 0.5
+"""Less than this share of the gap at the closing is left where what the pads hold by its wall has
+turned until that lies along them. It was so in 5 of 11 such grips that did not hang free, in our
+practice flights and on our practice engine, and in none of 23 others, which kept two thirds and
+more."""
 AGAIN_M, AGAIN_DEG = 0.03, 20.0
 """What counts as the same grip. In our practice flights the next `take` after one that failed went
 that near to it in 26 of 70 cases and brought something up in 4 of them, and the others in 17 of
@@ -96,14 +101,17 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     await body.close()
     closed = body.arm
     onto = "on" if closed.holds else "to"
-    body.done.append(f"closed {onto} {closed.gap_mm:.0f} mm at {v._numbers(at)}")
+    wide = "something thin" if closed.thin else f"{closed.gap_mm:.0f} mm"
+    body.done.append(f"closed {onto} {wide} at {v._numbers(at)}")
     there = await body.lift(p.lift_cm / 100 + NOD_M, speed=LIFT_M_S)
     up = f"{100 * float(body.arm.at[2] - closed.at[2]):.0f} cm"
     grips.append(closed)
     if (why := _empty(body)) is not None:
         raise Short(f"{why}, {up} further up, took {body.took:.1f} s.")
     if not there:
-        raise Short(f"It does not come along: the hand got no further than {up} up. {_stays(body)}")
+        raise Short(
+            f"It does not come along: the hand got no further than {up} up. {_stays(body, closed)}"
+        )
     pushed = (await body.still())[2]
     ends = await body.line(body.arm.leaves()[0] - [0.0, 0.0, NOD_M], speed=NOD_M_S)
     pushed = max(pushed, (await body.still())[2] if ends == THERE else body.felt[2])
@@ -113,7 +121,7 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
         raise Short(f"It slipped out of the hand after the lift, took {body.took:.1f} s.")
     if ends != THERE or pushed > STAYS_N:
         up = f"up to {pushed:.0f} N push up on the hand after the lift and 1 cm down again"
-        raise Short(f"It does not hang free: {up}. {_stays(body)}")
+        raise Short(f"It does not hang free: {up}. {_stays(body, closed)}")
     weighs = body.bears() or ("weighs under 200 g" if body.joint else None)
     took = f"took {body.took:.1f} s"
     said = [*body.done, f"lifted {p.lift_cm:g} cm", v._slipped(closed, body.arm), weighs, took]
@@ -128,15 +136,25 @@ def _empty(body: Body) -> str | None:
         return None
     if arm.holds:
         return f"Nothing of 200 g or more hangs in the hand: {apart}, as wide as open"
-    return f"Nothing hangs in the hand, or it is light and under 3 mm thin: {apart}"
+    return f"Nothing hangs in the hand, or it is light and thin: {apart}"
 
 
-def _stays(body: Body) -> str:
+def _stays(body: Body, closed: v.Arm) -> str:
+    """What may hold it down, and what to do about it."""
+    was, now, took = closed.gap_mm, body.arm.gap_mm, f"Took {body.took:.1f} s."
+    if now < TURNED * was:
+        return (
+            "It seems to have turned until its wall lies along the pads, "
+            f"{was:.0f} mm apart as they closed and {now:.0f} mm now, and its other side is still "
+            "down. It lies elsewhere once they open: open where it is, measure it anew, and take "
+            f"it by its wall with the hand leaning as that wall leans. {took}"
+        )
     return (
         "The fingers slide on something that stays where it is, or what they hold is too heavy, "
-        "stands on something, is caught or rubs on its neighbours. If it has tipped, its heavier "
-        "side is the one still down, and it lies elsewhere now: measure it again, and grip nearer "
-        f"to that side. Took {body.took:.1f} s."
+        "stands on something, is caught or rubs on its neighbours. If it has tipped, the side "
+        "still down is the heavier one, and it lies elsewhere once they open: open where it is, "
+        "measure it anew, and grip it nearer to that side, or something hollow by its wall. "
+        f"{took}"
     )
 
 

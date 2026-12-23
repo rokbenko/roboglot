@@ -186,6 +186,17 @@ class Trailing(Arm):
         return super().step(np.append(there, row[7]))
 
 
+class Turned(Trailing):
+    """One whose wrist turns by itself while its fingers are shut, as RoboLab's own does with
+    something thin in them. Its drives are springs of 400 N m a radian."""
+
+    own = np.array([0.0, 0.0, 0.0, 0.0, 33.0, 5.0, -12.0])
+
+    def step(self, row: np.ndarray) -> np.ndarray:
+        off = self.own / 400 if row[7] > 0.5 else np.zeros(7)
+        return super().step(np.append(row[:7] + off, row[7]))
+
+
 class Tabletop(Arm):
     """The arm of the small world the mock runs, begun at these joints. Its drives trail."""
 
@@ -476,6 +487,7 @@ async def test_connecting_is_a_hello_and_one_reading_and_moves_nothing() -> None
             "q_sent": None,
             "lead_s": kinematics.LEAD_S,
             "load_n": 0.0,
+            "pinches": None,
             "time_limit_s": 60.0,
             "seconds_left": 60.0,
             "step_s": STEP_S,
@@ -1047,6 +1059,39 @@ async def test_the_drives_are_sent_above_the_line_by_what_a_weight_bends_them() 
         assert (await arm.send_intent(Intent(kind="gripper", params=off_again))).accepted
         assert far.acts[-1][:, :7] == pytest.approx(bent_up(end, [12.5, 5, 0, 0]))
         assert (await read(arm))["load_n"] == 0.0
+
+
+async def test_the_wrist_is_sent_against_what_turns_it_by_itself() -> None:
+    """From when it is known, and the line stays the line. It is gone with the step that opens the
+    hand, and so is what the wrist told of something thin."""
+    far = Far()
+    far.arm = Turned()
+    async with flown(far) as (far, arm):
+        assert (await arm.look()).pinches is False
+        assert (await read(arm))["pinches"] is None
+        for _ in range(4):
+            await arm.send_intent(jaws(opened=False, steps=1))
+        assert np.concatenate(far.acts)[:, :7] == pytest.approx(np.tile(START_Q, (4, 1)))
+        extras = await read(arm)
+        assert extras["pinches"] is True and (await arm.look()).pinches is True
+        assert np.abs(np.subtract(extras["q"], START_Q)).max() > 0.05
+        for _ in range(20):
+            await arm.send_intent(pose(HOME, steps=1, closed=True, joints=START_Q[None]))
+        extras = await read(arm)
+        assert extras["q"] == pytest.approx(START_Q.tolist(), abs=1e-3)
+        assert extras["q_sent"] == pytest.approx(START_Q.tolist())
+        assert far.acts[-1][0, :7] == pytest.approx(START_Q - Turned.own / 400, abs=1e-3)
+        await arm.send_intent(jaws(opened=True, steps=2))
+        assert far.acts[-1][:, :7] == pytest.approx(np.tile(START_Q, (2, 1)))
+        assert (await read(arm))["pinches"] is None
+
+
+async def test_nobody_is_told_of_something_thin_where_the_simulator_solves_for_itself() -> None:
+    async with flown(Far(space="abs_ik")) as (_, arm):
+        await arm.look()
+        for _ in range(6):
+            await arm.send_intent(jaws(opened=False, steps=1))
+        assert (await read(arm))["pinches"] is False
 
 
 async def test_nothing_is_held_up_from_the_step_that_opens_the_hand() -> None:

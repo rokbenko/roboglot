@@ -32,6 +32,11 @@ after."""
 EASES, EASES_STEP = 0.7, 0.1
 """How much of what rubs it is sent ahead by, too: else it stays as far behind as that bends it. So
 much of it comes on in a step: all at once, it would push tips that stick until they spring."""
+RUBBER, JAMS, ADDS = 0.8, 0.5, 0.5
+"""On some ways, and on most that lead away from the robot, the arm gives way aslant: every
+millimetre that it is sent on presses tips that stick on the harder, until they spring off. Rubber
+rubs by about the first of these. Where that makes the second of the push that it comes from, it
+goes only so fast that the lag of the drives adds no more than the third of what was named."""
 GONE_STEPS, GONE = 4, 0.2
 """The touch is lost where less than this share of the push is left for so many steps running."""
 RUBS, STANDS_N = 1.5, 10.0
@@ -55,7 +60,7 @@ CARD = (
     "fingers until they touch, 5 cm at most, then across to x, y, z as deep as the surface is, "
     "pressing with newtons, 5 if left out, and back by back_cm, 3 if left out. speed: 0.02 to 0.2, "
     "0.08 if left out. It ends where the touch is lost, as at an edge, or something holds it up, "
-    "and says where. Surest with the hand straight down: aslant, tips may stick."
+    "and says where. Draw it towards the robot or sideways: pushed away, tips stick."
 )
 
 
@@ -74,6 +79,15 @@ class _Along:
         gone = t * t / (2 * GATHERS_S) if t < GATHERS_S else t - GATHERS_S / 2
         gone = self.goes - left * left / (2 * SLOWS_S) if left < SLOWS_S else gone
         return self.at + gone / self.goes * self.across, self.turn
+
+
+def _fast(gives: np.ndarray, into: np.ndarray, along: np.ndarray, p: Params) -> float:
+    """How fast it goes along: as named, or slower where tips that stick would be pressed on."""
+    jams = -RUBBER * float(along @ gives @ into) / float(into @ gives @ into)
+    adds = float(np.linalg.solve(gives, along) @ into) * kinematics.LAG_S  # newtons for each m/s
+    if jams < JAMS or adds * p.speed <= ADDS * p.newtons:
+        return p.speed
+    return max(v.SPEED_MIN_M_S, ADDS * p.newtons / adds)
 
 
 async def run(body: Body, p: Params) -> str:
@@ -104,13 +118,15 @@ async def run(body: Body, p: Params) -> str:
     body.done.append(f"touched at {v._numbers(met)}")
 
     at, now, _ = body.arm.leaves()
-    way, along = _Along(at, now, across, p.speed), across / far
+    along = across / far
+    speed = _fast(body._gives, into, along, p)
+    way = _Along(at, now, across, speed)
     share = 1.0 - math.exp(-body.step_s / kinematics.LAG_S)
     pushes, sank = list[float](), deque[float](maxlen=SANK_STEPS)
-    last, gone, held, eased = at, 0, 0.0, 0.0
+    last, gone, held, eased, deep = at, 0, 0.0, 0.0, 0.0
 
     def follows(body: Body) -> bool:
-        nonlocal last, gone, held, eased
+        nonlocal last, gone, held, eased, deep
         hard, rubs = (-float(body.felt @ one) for one in (into, along))
         goes = len(pushes) * body.step_s > STANDS_S
         gone = gone + 1 if goes and hard < GONE * p.newtons else 0
@@ -123,13 +139,19 @@ async def run(body: Body, p: Params) -> str:
         if goes:
             eased += EASES_STEP * (EASES * max(0.0, rubs) - eased)
         body.leans(into, p.newtons, at, FOLLOWS_M_S, eased * along)
-        body.aside = body.aside + AHEAD * float(np.mean(sank)) / share * into
+        here = float((body.arm.at - at) @ into)
+        if gone:  # the tips may have sprung off it: back to where it was, and on from there
+            body.aside = max(here, deep) * into
+        else:
+            deep = here
+            body.aside = body.aside + AHEAD * float(np.mean(sank)) / share * into
         return gone == GONE_STEPS
 
-    metres, most_n = way.seconds * p.speed, 6 * p.newtons + 60.0
-    end = await body.way(way.pose, metres, 0.0, speed=p.speed, until=follows, most_n=most_n)
+    metres, most_n = way.seconds * speed, 6 * p.newtons + 60.0
+    end = await body.way(way.pose, metres, 0.0, speed=speed, until=follows, most_n=most_n)
     went = float((last - at) @ along)
-    body.done.append(f"went {100 * went:z.1f} cm along in touch")
+    slowly = ", slowly, as tips stick that way" if speed < p.speed else ""
+    body.done.append(f"went {100 * went:z.1f} cm along in touch{slowly}")
     if on := pushes[round(STANDS_S / body.step_s) : len(pushes) - gone]:
         hard = f"{np.median(on):z.0f} N, {max(0.0, min(on)):.0f} to {max(on):.0f}"
         body.done.append(f"pressed with {hard}")
@@ -145,7 +167,10 @@ async def run(body: Body, p: Params) -> str:
             f"the tips stick. If they do, go the other way along, or turn the hand."
         )
     if gone == GONE_STEPS:
-        raise Short(f"The touch was lost at {v._numbers(last)}: it ends there, or falls away.")
+        hops = ", or the tips sprang off: go the other way along" if slowly else ""
+        raise Short(
+            f"The touch was lost at {v._numbers(last)}: it ends there, or falls away{hops}."
+        )
     if went < far - NEAR_M:
         raise Short(f"The arm got no further than {v._numbers(here)}.")
     return f"{v._capital(', '.join(body.done))}."
