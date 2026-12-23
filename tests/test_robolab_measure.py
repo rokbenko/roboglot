@@ -359,6 +359,45 @@ def test_a_long_thing_is_gripped_in_the_middle_of_its_area_which_is_nearer_to_it
     assert plain.grips[0].at == pytest.approx([0.5, 0.0], abs=0.002)
 
 
+def test_sides_that_lean_in_come_after_upright_ones_and_are_told_with_where_they_stand() -> None:
+    body = (0.5, 0.0, 0.05), (0.07, 0.07, 0.1), 0.0
+    gable = (0.5, 0.0, 0.1), (0.0495, 0.07, 0.0495), 90.0, 45.0  # a square bar on its edge
+    thing = under(scene(body, gable, eyes=(SHOULDER, ABOVE)), (0.5, 0.01, 0.125))
+    assert (thing.length, thing.width, thing.top) == pytest.approx((0.07, 0.07, 0.135), abs=0.003)
+    upright, steep = thing.grips
+    assert (upright.size, steep.size) == pytest.approx((0.07, 0.06), abs=0.003)
+    assert abs(round(math.degrees(upright.yaw))) == 90 and upright.leans is None
+    lean = steep.leans
+    assert lean is not None and lean.upright is not None
+    assert math.degrees(lean.by) == pytest.approx(45, abs=3)
+    assert (lean.upright, lean.size) == pytest.approx((0.1, 0.07), abs=0.004)
+    said = measure.words(thing)
+    assert re.search(
+        r"Its sides lean in there by 4\d degrees, so the pads may slide off upwards: upright from "
+        r"z 0\.(09|10)\d down, (6[7-9]|7[0-3]) mm apart\.",
+        said,
+    )
+    assert said.count("lean in") == 1
+
+
+@pytest.mark.parametrize("neck", [0.012, 0.024])
+def test_a_shoulder_is_no_side_that_leans(neck: float) -> None:
+    body = (0.5, 0.0, 0.05), (0.07, 0.06, 0.1), 0.0
+    cap = (0.5, 0.0, 0.1 + neck / 2), (0.03, 0.03, neck), 0.0
+    thing = under(scene(body, cap, eyes=(SHOULDER, ABOVE)), (0.5, 0.0, 0.1 + neck))
+    assert thing.grips and all(grip.leans is None for grip in thing.grips)
+
+
+def test_a_ball_that_is_gripped_far_over_its_middle_is_told_to_lean_in_and_a_small_one_not() -> (
+    None
+):
+    large = under(scene(((0.5, 0.0, 0.035), 0.035), eyes=(SHOULDER, ABOVE)), (0.5, 0.0, 0.07))
+    lean = large.grips[0].leans
+    assert lean is not None and lean.upright == pytest.approx(0.044, abs=0.005)
+    small = under(scene(((0.5, 0.0, 0.024), 0.024), eyes=(SHOULDER, ABOVE)), (0.5, 0.0, 0.048))
+    assert small.grips and all(grip.leans is None for grip in small.grips)
+
+
 def test_a_long_thing_that_leans_is_gripped_at_the_height_it_has_there() -> None:
     lean = (0.5, 0.0, 0.05), (0.2, 0.03, 0.02), 0.0, 20.0
     thing = under(scene(lean, eyes=(SHOULDER, ABOVE)), (0.5, 0.0, 0.0606))
