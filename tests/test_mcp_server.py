@@ -1464,6 +1464,34 @@ async def test_robot_observe_encodes_its_pictures_off_the_event_loop(
     assert sent == kept, "the pictures are the bytes they always were"
 
 
+@pytest.mark.parametrize("body", [MockTransport, TwoCameraMock])
+async def test_a_body_that_asks_for_it_has_its_pictures_sent_as_jpeg(
+    body: type[MockTransport],
+) -> None:
+    """A renderer's picture is a PNG of over a megabyte, and a session keeps every one of them, so
+    a body whose pictures are large may ask for JPEG. Every other body's stay PNG."""
+    import base64
+    import io
+
+    from PIL import ImageChops, ImageStat
+
+    class Heavy(body):  # type: ignore[valid-type,misc]
+        picture_format = "jpeg"
+
+    for asked, mime, shape in ((Heavy, "image/jpeg", "JPEG"), (body, "image/png", "PNG")):
+        async with connected(asked()) as (client, session, _transport):
+            frame = await client.call_tool("robot_observe", {})
+            sent = [c for c in frame.content if c.type == "image"]
+            kept = [f.image.convert("RGB") for f in session.last_frames]
+        assert sent and len(sent) == len(kept)
+        assert {c.mime_type for c in sent} == {mime}
+        for content, image in zip(sent, kept, strict=True):
+            shown = Image.open(io.BytesIO(base64.b64decode(content.data)))
+            assert shown.format == shape and shown.size == image.size
+            off = ImageStat.Stat(ImageChops.difference(shown.convert("RGB"), image))
+            assert max(off.mean) < 1.5
+
+
 class PrimaryDiedMock(MockTransport):
     """A two-camera body whose primary lens has stopped answering. `camera_keys` still names
     both, because a stalled camera is still a camera the arm was opened with, and only the

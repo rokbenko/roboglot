@@ -14,10 +14,10 @@ A link that resolves on the day can still rot: a published page never changes, a
 points at `main` loses each link whose file is moved or removed there. So every link into this
 repository goes to the tag of the version being built, and the images with them.
 
-Each adapter's README is its own package's PyPI page, and so is roboglot-caap's, and each names
-its files on `main`. So each of those packages carries a copy of the hook, and the tests after the
-core's hold every copy to the root's and every such page to the tag, as hatchling builds it from
-the tree and from the sdist.
+Each adapter's README is its own package's PyPI page, and so are roboglot-caap's and
+roboglot-robolab's, and each names its files on `main`. So each of those packages carries a copy of
+the hook, and the tests after the core's hold every copy to the root's and every such page to the
+tag, as hatchling builds it from the tree and from the sdist.
 """
 
 from __future__ import annotations
@@ -40,9 +40,13 @@ VERSION = roboglot.__version__
 BLOB = f"https://github.com/rokbenko/roboglot/blob/v{VERSION}/"
 """Where a relative link has to go, spelled here rather than taken from the hook."""
 
-PACKAGES = [*sorted(path.parent for path in REPO.glob("adapters/*/pyproject.toml")), REPO / "caap"]
-"""Each adapter's folder and roboglot-caap's: a package of its own beside the core, whose README
-is its PyPI page."""
+PACKAGES = [
+    *sorted(path.parent for path in REPO.glob("adapters/*/pyproject.toml")),
+    REPO / "caap",
+    REPO / "robolab",
+]
+"""Each adapter's folder, roboglot-caap's and roboglot-robolab's: a package of its own beside the
+core, whose README is its PyPI page."""
 
 OURS = re.compile(
     r"https://(?:github\.com/rokbenko/roboglot/(?:blob|raw|tree)"

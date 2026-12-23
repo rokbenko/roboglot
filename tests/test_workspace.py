@@ -1,11 +1,11 @@
-"""Ten packages are released together, so nothing about them may drift apart.
+"""Eleven packages are released together, so nothing about them may drift apart.
 
-Roboglot is one repository and ten distributions now: the core, one per robot, and
-roboglot-caap, which is no robot. That buys an install with no robot in it, and it costs a set of
-facts that have to agree and that no single file owns. A version in ten places, a catalogue in
-the core that names eight adapters none of which it imports, an entry point in each of those
-eight and in nothing else, and a dependency window in both directions. Every one of those is a
-thing somebody can half-update.
+Roboglot is one repository and eleven distributions now: the core, one per robot, roboglot-caap,
+which is no robot, and roboglot-robolab, whose robot is a benchmark's. That buys an install with no
+robot in it, and it costs a set of facts that have to agree and that no single file owns. A version
+in eleven places, a catalogue in the core that names eight adapters none of which it imports, an
+entry point in each of those eight, in roboglot-robolab and in nothing else, and a dependency window
+in both directions. Every one of those is a thing somebody can half-update.
 """
 
 from __future__ import annotations
@@ -30,25 +30,30 @@ from roboglot.adapters.base import LEROBOT_PYTHONS, no_lerobot_here
 from roboglot.adapters.catalogue import ADAPTERS, BY_NAME, ENTRY_POINT_GROUP
 from roboglot.adapters.factory import adapter_names, info, is_installed
 from roboglot_lerobot import upstream_api
+from tests.adapter_layout import UNPUBLISHED
 from tests.support import load_script
 
 REPO = Path(__file__).resolve().parents[1]
 ADAPTER_MEMBERS = sorted(p for p in (REPO / "adapters").glob("*/pyproject.toml"))
-"""Each adapter's `pyproject.toml`: a package that is a robot, found by its entry point."""
+"""The `pyproject.toml` of each robot Roboglot publishes, found by its entry point."""
 NAMES = [p.parent.name for p in ADAPTER_MEMBERS]
 CAAP = REPO / "caap" / "pyproject.toml"
 """roboglot-caap's: a package of its own and no robot, which the core imports only inside the
 commands of `roboglot caap`."""
-MEMBERS = [*ADAPTER_MEMBERS, CAAP]
-"""Every package but the core: the adapters and roboglot-caap, each a workspace member."""
-MEMBER_IDS = [*NAMES, "caap"]
+ROBOLAB = REPO / "robolab" / "pyproject.toml"
+"""roboglot-robolab's: the simulated arm of a benchmark, found by its entry point as an adapter is
+and none of the robots Roboglot publishes (`tests.adapter_layout.UNPUBLISHED`)."""
+MEMBERS = [*ADAPTER_MEMBERS, CAAP, ROBOLAB]
+"""Every package but the core: the adapters, roboglot-caap and roboglot-robolab, each a workspace
+member."""
+MEMBER_IDS = [*NAMES, "caap", "robolab"]
 
 
 def _page(member: Path) -> str:
     """The page a package's `Documentation` address names: a robot's own under docs/adapters/,
-    and roboglot-caap's guide."""
-    if member == CAAP:
-        return "docs/guides/caap/README.md"
+    and the guides of roboglot-caap and roboglot-robolab."""
+    if member in (CAAP, ROBOLAB):
+        return f"docs/guides/{member.parent.name}/README.md"
     return f"docs/adapters/{member.parent.name}/README.md"
 
 
@@ -65,7 +70,8 @@ WINDOW = re.compile(
     r"(?P<dist>roboglot(?:-[a-z-]+)?)(?:\[[a-z]+\])?"
     r">=(?P<floor>\d+\.\d+(?:\.\d+)?),<(?P<ceiling>\d+\.\d+)"
 )
-"""A window one of the ten packages pins another with, as `scripts/set_version.py` writes it."""
+"""A window one of the eleven packages pins another with, as `scripts/set_version.py` writes
+it."""
 
 
 def _release(text: str) -> tuple[int, ...]:
@@ -94,10 +100,10 @@ def _window_breach(requirement: str, version: str) -> str | None:
 def test_every_package_directory_is_a_workspace_member() -> None:
     """`uv` resolves a member from the globs in the root, so a package that is not matched by
     one installs from PyPI instead of from the checkout, and a contributor's change to it is
-    silently not the one under test. The members are every adapter's folder and roboglot-caap's,
-    and the root answers each of them from the workspace."""
+    silently not the one under test. The members are every adapter's folder, roboglot-caap's and
+    roboglot-robolab's, and the root answers each of them from the workspace."""
     root = _toml(REPO / "pyproject.toml")
-    assert root["tool"]["uv"]["workspace"]["members"] == ["adapters/*", "caap"]
+    assert root["tool"]["uv"]["workspace"]["members"] == ["adapters/*", "caap", "robolab"]
     sources = root["tool"]["uv"]["sources"]
     for member in MEMBERS:
         dist = _toml(member)["project"]["name"]
@@ -106,13 +112,14 @@ def test_every_package_directory_is_a_workspace_member() -> None:
         f"roboglot-{name.replace('_', '-')}" for name in NAMES
     ]
     assert _toml(CAAP)["project"]["name"] == "roboglot-caap"
+    assert _toml(ROBOLAB)["project"]["name"] == "roboglot-robolab"
 
 
 @pytest.mark.parametrize("member", MEMBERS, ids=MEMBER_IDS)
 def test_a_package_carries_the_same_version_as_the_core(member: Path) -> None:
     """Each package carries its own `__version__`, because a package's sdist holds only its
     own source and cannot read the core's. They ship together, so they must not differ.
-    `scripts/set_version.py` writes all ten at once for exactly this reason."""
+    `scripts/set_version.py` writes all eleven at once for exactly this reason."""
     src = next((member.parent / "src").glob("roboglot_*/__init__.py"))
     found = re.search(r'^__version__ = "([^"]+)"$', src.read_text(encoding="utf-8"), re.M)
     assert found, f"{src} has no __version__"
@@ -141,7 +148,7 @@ def test_a_package_is_described_on_pypi_the_way_the_core_is(member: Path) -> Non
 
 
 def test_the_core_s_addresses_are_the_repository_s_and_its_licence_is_an_expression() -> None:
-    """What the test above holds the nine to. PEP 639 retires the `License ::` classifiers beside
+    """What the test above holds the ten to. PEP 639 retires the `License ::` classifiers beside
     a licence expression, and an installer reads one or the other, never both."""
     project = _toml(REPO / "pyproject.toml")["project"]
     repository = "https://github.com/rokbenko/roboglot"
@@ -163,8 +170,9 @@ def test_a_package_ships_the_licence_the_notice_and_its_types(member: Path) -> N
     """Apache-2.0 asks whoever hands the code on to hand on the licence and the NOTICE with it,
     and an adapter's files held neither. A build reads only its own project's folder, so each has
     a copy, and the copies are the root's byte for byte: change the root's and copy it over.
-    roboglot-caap's sdist names each file from its folder's root, with a slash in front.
-    `py.typed` is what makes a type checker read an installed package's annotations."""
+    roboglot-caap's sdist and roboglot-robolab's name each file from their folder's root, with a
+    slash in front. `py.typed` is what makes a type checker read an installed package's
+    annotations."""
     root = _toml(REPO / "pyproject.toml")["project"]
     assert root["license-files"] == ["LICENSE", "NOTICE"]
     taken = _toml(member)["tool"]["hatch"]["build"]["targets"]["sdist"]["include"]
@@ -233,6 +241,32 @@ def test_roboglot_caap_is_no_adapter_and_the_core_names_it_only_inside_its_comma
         if re.search(r"\broboglot_caap\b", line) and not any(number in f for f in functions)
     ]
     assert not outside, f"cli.py names roboglot_caap outside a function at lines {outside}"
+
+
+def test_roboglot_robolab_is_found_as_an_adapter_is_and_is_none_of_the_robots_published() -> None:
+    """roboglot-robolab is the simulated arm of a benchmark (ADR-0085). It declares the entry point
+    an adapter is found by, so where it is installed `list-adapters` shows it and `--robot
+    robolab:mock` names it, and nothing that lists or counts Roboglot's robots does: it has no
+    catalogue row, `roboglot[robots]` leaves it out, and it comes with an extra of its own. No
+    module of the core names it, so what the core knows of it is what it knows of any adapter it
+    does not publish. And no simulator comes with it, as a requirement or as an extra: RoboLab, its
+    Isaac Sim and its torch are installed on their own, in their own Python."""
+    project = _toml(ROBOLAB)["project"]
+    assert project["entry-points"] == {ENTRY_POINT_GROUP: {"robolab": "roboglot_robolab"}}
+    assert set(UNPUBLISHED) == {"robolab"} and not set(UNPUBLISHED) & set(BY_NAME)
+    extras = _toml(REPO / "pyproject.toml")["project"]["optional-dependencies"]
+    assert "roboglot-robolab" not in {_dist(d) for d in extras["robots"]}
+    assert [_dist(d) for d in extras["robolab"]] == ["roboglot-robolab"]
+    assert "optional-dependencies" not in project, project["optional-dependencies"]
+    asked = {_dist(d) for d in project["dependencies"]}
+    simulators = {"robolab", "isaacsim", "isaaclab", "mujoco", "torch"}
+    assert "roboglot" in asked and not asked & simulators, asked & simulators
+    naming = [
+        path.relative_to(REPO).as_posix()
+        for path in sorted((REPO / "roboglot").rglob("*.py"))
+        if re.search(r"\broboglot_robolab\b", path.read_text(encoding="utf-8"))
+    ]
+    assert not naming, f"the core names roboglot_robolab: {naming}"
 
 
 def test_the_command_line_loads_roboglot_caap_only_when_a_caap_command_runs() -> None:
@@ -314,10 +348,10 @@ def test_the_dev_group_installs_every_package_from_the_workspace_and_is_never_pu
     `roboglot[dev]` was offered to every user with ten adapters and no window on any of them. It
     is the `dev` dependency group now, which no wheel carries and a bare `uv sync` installs, and
     it names each adapter bare: no window, so the workspace answers it at the checkout's own
-    version, and no `[sdk]`, so no robot SDK comes with it. roboglot-caap is named bare too: it
-    has no extra, and the workspace answers it as it answers the adapters. An extra named `dev`
-    again would be published again, and a group uv no longer installs by default would leave a
-    bare `uv sync` without the suite's tools."""
+    version, and no `[sdk]`, so no robot SDK comes with it. roboglot-caap and roboglot-robolab are
+    named bare too: neither has an extra, and the workspace answers both as it answers the
+    adapters. An extra named `dev` again would be published again, and a group uv no longer
+    installs by default would leave a bare `uv sync` without the suite's tools."""
     root = _toml(REPO / "pyproject.toml")
     assert "dev" not in root["project"]["optional-dependencies"]
     dev = root["dependency-groups"]["dev"]
@@ -327,19 +361,21 @@ def test_the_dev_group_installs_every_package_from_the_workspace_and_is_never_pu
         if _dist(requirement) in adapters:
             assert requirement == _dist(requirement), f"the dev group pins {requirement}"
             assert root["tool"]["uv"]["sources"][requirement] == {"workspace": True}
-    assert "roboglot-caap" in dev, "the dev group leaves roboglot-caap out, or pins it"
-    assert root["tool"]["uv"]["sources"]["roboglot-caap"] == {"workspace": True}
+    for beside in ("roboglot-caap", "roboglot-robolab"):
+        assert beside in dev, f"the dev group leaves {beside} out, or pins it"
+        assert root["tool"]["uv"]["sources"][beside] == {"workspace": True}
     defaults = root["tool"]["uv"].get("default-groups", ["dev"])  # uv's own default is ["dev"]
     assert defaults == "all" or "dev" in defaults, "a bare uv sync no longer installs dev"
 
 
 def _windows(root: Path) -> list[str]:
-    """Every window in the ten `pyproject.toml` files under `root`, as written."""
+    """Every window in the eleven `pyproject.toml` files under `root`, as written."""
     found = []
     for path in [
         root / "pyproject.toml",
         *sorted(root.glob("adapters/*/pyproject.toml")),
         root / "caap" / "pyproject.toml",
+        root / "robolab" / "pyproject.toml",
     ]:
         found += re.findall(r'"(roboglot[^"]*>=[^"]*)"', path.read_text(encoding="utf-8"))
     return found
@@ -348,8 +384,8 @@ def _windows(root: Path) -> list[str]:
 def test_set_version_starts_every_window_at_the_release_for_a_patch_and_for_a_minor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`scripts/set_version.py`, run on a copy of the ten packages for the next patch and
-    then the next minor, writes every window this suite holds the ten to: a patch raises each
+    """`scripts/set_version.py`, run on a copy of the eleven packages for the next patch and
+    then the next minor, writes every window this suite holds the eleven to: a patch raises each
     floor to itself, `>=X.Y.Z,<X.Y+1`, and a minor moves the whole window, `>=X.Y.0,<X.Y+1`. It
     has to read the windows written before 0.16.1, from the minor alone, as well as the ones it
     writes, or the release after would leave every window where it was."""
@@ -378,7 +414,10 @@ def test_set_version_starts_every_window_at_the_release_for_a_patch_and_for_a_mi
 def test_the_catalogue_and_the_installed_adapter_agree_about_the_robot() -> None:
     """The catalogue describes a robot without importing it, which is the only way to list one
     that is not installed. Nothing checks that description against the adapter itself, so this
-    does: a backend added to one and not the other is a `--robot` that parses and cannot run."""
+    does: a backend added to one and not the other is a `--robot` that parses and cannot run. What
+    a checkout installs is what the catalogue publishes, but for `UNPUBLISHED`, each named there
+    with its reason: `info` reads such a one from its own module, so it has no row to disagree
+    with."""
     for name in adapter_names():
         if not is_installed(name):
             continue
@@ -386,6 +425,9 @@ def test_the_catalogue_and_the_installed_adapter_agree_about_the_robot() -> None
         where = f"roboglot_{name}" if info(name).kind == "adapter" else f"roboglot.adapters.{name}"
         module = importlib.import_module(where)
         assert tuple(module.BACKENDS) == info(name).backends, name
+        if name in UNPUBLISHED:
+            assert name not in BY_NAME, f"Roboglot publishes {name}: take it out of UNPUBLISHED"
+            continue
         assert name in BY_NAME, f"{name} is installed but Roboglot does not publish it"
 
 
@@ -475,7 +517,9 @@ def test_ci_serves_the_policies_on_the_lerobot_their_refs_read() -> None:
 
 def test_every_published_adapter_is_installed_for_the_suite() -> None:
     """The dev group carries all eight without their SDKs, so the suite drives every body
-    against a mock. One missing would not fail loudly; its tests would quietly skip."""
+    against a mock. One missing would not fail loudly; its tests would quietly skip. It carries
+    `UNPUBLISHED` beside them, whose tests would skip the same way."""
     installed = {ep.name for ep in importlib.metadata.entry_points(group=ENTRY_POINT_GROUP)}
     published = {row.name for row in ADAPTERS}  # the described row is in the core, no package
     assert published <= installed, published - installed
+    assert set(UNPUBLISHED) <= installed, set(UNPUBLISHED) - installed

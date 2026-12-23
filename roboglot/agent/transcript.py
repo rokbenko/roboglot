@@ -95,6 +95,14 @@ def png_bytes(img: Image.Image) -> bytes:
     return buf.getvalue()
 
 
+def jpeg_bytes(img: Image.Image) -> bytes:
+    """The picture as a JPEG as near to it as the format gets: quality 95 with the colour at full
+    size, off by about one step of 255 on average."""
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, format="JPEG", quality=95, subsampling=0)
+    return buf.getvalue()
+
+
 class SavedFrame(NamedTuple):
     """One camera's picture for a step as it went into `frames/`: the file, and the PNG bytes
     written to it.

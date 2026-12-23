@@ -1,0 +1,31 @@
+# The one contract every episode is flown under, whatever it asks for: which tools the pilot has,
+# and three budgets that stop a session that has gone wrong and never one that goes well.
+#
+# What ends an episode is the simulator, by its own verdict or its own clock. RoboLab's longest
+# limit for one of its 120 tasks is 300 simulated seconds, and 60 minutes here are twelve times
+# that, on the same clock: the arm's, which stands still while the pilot thinks. 1000 calls are the
+# most a task file may allow, three for every second of the longest episode.
+#
+# The instruction is not here. It is the session's first message, and `report_state` repeats it.
+---
+glot: 1
+name: tabletop
+description: Do what the first message says, with one arm at a table.
+author: rok
+robots: robolab:mock
+requires: [observe, move_tool, gripper]
+verbs:
+  allow: [observe, locate, zoom, report_state, move_tool, move_tool_path, gripper, wait, feel, stop]
+  confirm: []
+budgets:
+  max_steps: 1000
+  max_minutes: 60
+  max_llm_calls: 2000
+success:
+  - Every part of what the first message asks for holds in a fresh picture.
+learned_verbs: []
+---
+
+# Task
+
+Do what the first message of this session says, with the arm in front of you.

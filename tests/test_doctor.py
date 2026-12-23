@@ -35,6 +35,7 @@ from roboglot.registry import Registry, RobotEntry
 from roboglot.transport.base import CameraFrame
 from roboglot_lerobot import LeRobotAdapter
 from roboglot_lerobot.mock import REST, LeRobotMock
+from tests.adapter_layout import published_alone
 from tests.fake_jetson_hostd import CannedReply, FakeHostd, dead_address, default_board
 from tests.jetson_fixtures import (
     COMPATIBLE,
@@ -171,9 +172,10 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(doctor, "_host_client", _NoBoard)
 
 
-def test_collect_answers_in_data_with_no_styling_in_it() -> None:
+def test_collect_answers_in_data_with_no_styling_in_it(monkeypatch: pytest.MonkeyPatch) -> None:
     """The collector must not know what green means. It did: every cell used to be a markup
     string, which is why there was nothing underneath for --json to print."""
+    published_alone(monkeypatch)
     report = doctor.collect()
     blob = json.dumps(report.to_dict())
     for tag in ("[green]", "[red]", "[yellow]", "[dim]", "[/"):

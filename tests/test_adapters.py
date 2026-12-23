@@ -16,6 +16,7 @@ from roboglot.transport.base import Intent, Posture, RobotState
 from roboglot.transport.mock import MockTransport
 from roboglot.verbs.registry import default_registry, registry_from_manifest
 from roboglot_microduck import MicroduckAdapter
+from tests.adapter_layout import UNPUBLISHED
 
 GLOT = parse_glot_text(
     "---\nglot: 0\nname: t\ndescription: d\nverbs:\n  allow: [walk, kick, quack, get_frame]\n"
@@ -428,6 +429,7 @@ async def test_factory_describes_and_makes_adapters() -> None:
         "toddlerbot",
         "rosarm",
         "described",
+        *UNPUBLISHED,  # installed in a checkout, and after every robot Roboglot publishes
     ]
     assert rows[0]["installed"] and rows[0]["backends"] == ["mock", "jsonrpc"]
     assert rows[1]["extra"] == "roboglot[lerobot]" and "real" in rows[1]["backends"]

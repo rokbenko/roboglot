@@ -1,0 +1,351 @@
+# RoboLab-120 in Roboglot
+
+[RoboLab-120](https://github.com/NVLabs/RoboLab) is NVIDIA's benchmark of 120 tasks that a simulated
+arm does at a table, in Isaac Sim. `roboglot-robolab` makes that arm a Roboglot robot, `robolab`, so
+that Claude Code can fly it: one tool call at a time, through Roboglot's MCP server, with no program
+and no learned policy in between. The package also holds the runner that flies the benchmark's
+episodes.
+
+> [!NOTE]
+> Nothing here has run on RoboLab's simulator, and there is no score. What this page says of RoboLab
+> was read in its source at `364f1b88`, version 0.3.3, and every speed and tolerance in the package
+> waits for a first run there.
+
+## What it is, and what it is not
+
+- **A benchmark's robot, and none of the robots Roboglot publishes.** It is found by its entry
+  point, as a third party's adapter is, wherever the package is installed, and `roboglot[robots]`
+  leaves it out.
+- **No simulator.** RoboLab is installed apart, in a Python of its own, and no command of
+  `roboglot` starts it. Why this brings back none of the simulators Roboglot removed is in
+  [ADR-0085](../../adr/0085-a-benchmarks-simulated-arm-joins-outside-the-catalogue.md).
+- **Not CaaP.** [CaaP in Roboglot](../caap/README.md) runs a program somebody wrote, with no LLM in
+  the loop. Here the LLM is the whole loop.
+
+## The chain
+
+One episode is one session of Claude Code, which has Roboglot's MCP tools and no others:
+
+```text
+Claude Code                          one session an episode
+  | MCP over stdio                   Roboglot's ten robot_* tools
+roboglot serve-mcp                   the executor: allow-list, budgets, brake, record
+  | roboglot_robolab.transport       Python 3.12 or newer
+  | TCP on the loopback
+farend/server.py                     inside the simulator's process, Python 3.11
+  |
+RoboLab                              15 control steps a second, while a move plays
+```
+
+- **Time passes only while a move plays.** The simulator stands still while the LLM thinks, and the
+  seconds a pilot has left are the simulator's.
+- **What crosses the wire** is the instruction, the pictures with their depth, where each camera
+  stands and what lens it has, the arm's own reading and the time left.
+- **The simulator's ground truth and the task's name never cross it.** No verdict, score or progress
+  is sent. RoboLab ends an episode the moment its success check passes, so whether it is over or
+  still running is visible to the pilot, as it is to every policy on RoboLab. The prompt tells it
+  what that means: while the episode runs, something is not yet as it was meant.
+- **The wire has no password,** so both of its ends keep to one computer: the far end listens on the
+  loopback and nowhere else, and Roboglot connects to nothing but that
+  ([SECURITY.md](../../../SECURITY.md#robolabs-far-end)).
+
+## What the pilot can do
+
+The pilot calls the arm's verbs through the MCP server's `robot_run_verb`, or
+[several in one call](../mcp.md#several-verbs-in-one-call) through `robot_run_verbs`, and `observe`
+through `robot_observe`, which brings the pictures:
+
+| Verb | What it does | Moves the arm |
+|---|---|---|
+| `observe` | a picture from every camera, or a sentence where nothing has moved since the last, and the simulated seconds left | no |
+| `locate` | turns pixels of a camera into points in the robot's frame, from that camera's depth | no |
+| `zoom` | sets a close-up that the next `observe` brings, that one alone | no |
+| `report_state` | where the gripper's tip is and how it is turned, and what the gripper reads | no |
+| `move_tool` | one move of the tip, in a straight line, to a pose the pilot chose | yes |
+| `move_tool_path` | up to six such poses in turn, opening or closing the gripper on arrival | yes |
+| `gripper` | opens or closes it, and reads it once it has settled | yes |
+| `wait` | lets the scene settle for a time the pilot gives | no, but time passes |
+| `feel` | goes straight towards a point and stops at the first touch, and says where that was and how hard | yes |
+| `stop` | ends the move under way, and the arm stands still | no |
+
+Each does one thing the pilot asked for, or refuses it and says why. A move that is refused is
+answered with one that goes. None tries again, corrects an aim or picks a grasp. A move that is
+blocked ends there, and the arm holds where it stands. A path ends there too, and at a waypoint
+where a grip closes on nothing or what the hand held is gone. One move may go on a curve: back to
+the pose the arm started in, where no straight line leads there.
+
+### The movements
+
+`feel` is the first of a library of small general movements, `roboglot_robolab/movements/`. The
+verbs above it in the table take the tip to a place. A movement is a small policy: it runs its own
+loop at the control rate, fifteen times a second, and goes by what it feels. The joints are springs,
+so how far the tip is from where it is due by now says how hard something pushes on it.
+
+A job is then a chain of movements that the LLM puts together, and no program is written for a job.
+What is asked of each of them:
+
+- **The LLM decides and the movement carries out.** Where, which way, how far and how hard come from
+  the call, or are a default that the verb's own text names. A movement picks no target, changes no
+  number it was given and never tries again. It may stop early, and then says where and why.
+- **It is general.** Nothing in it is about one job, one thing or one scene.
+- **It chains.** It starts from wherever the arm is, ends at rest, and its answer has what the next
+  call needs.
+- **It has earned its place.** It does what the plain verbs cannot, or beats the best chain of them
+  by count, over the same scenes.
+
+Nothing in the prompt, the verbs or the task file was written for one of RoboLab's tasks. But counts
+over what other entries published of the same 120 tasks have shaped the prompt's advice on gripping
+and some defaults of the verbs ([What cannot be claimed](protocol.md#what-cannot-be-claimed)).
+
+## What runs where
+
+| Part | Where | What it needs |
+|---|---|---|
+| RoboLab, with `bridge/robolab/` and `farend/` in its process | an environment of RoboLab's own: Python 3.11, Isaac Sim 5.0 and Isaac Lab 2.2.0 | Linux and an NVIDIA RTX card. RoboLab recommends 48 GB of its memory or more |
+| `roboglot serve-mcp` and the runner | Roboglot's environment, on the same computer | Python 3.12 or newer and `roboglot[robolab]` |
+| The pilot | Claude Code, on the same computer | signed in |
+| `robolab:mock` | Roboglot's environment alone, on Linux, macOS or Windows | no card and no simulator |
+
+## Try it with no simulator
+
+`robolab:mock` is the same verbs, the same wire and the same far end, over a small tabletop of the
+package's own that it starts as a child process. It shows that the connection and the verbs work,
+on any computer.
+
+> [!IMPORTANT]
+> The mock's tasks are its own and none of them is RoboLab's, and it has no physics engine. No
+> score on it means anything for RoboLab-120.
+
+`uv sync` in a checkout installs the package beside the others, and `uv run --no-sync` runs a
+command of that checkout. `list-verbs` prints each verb as the pilot reads it, and
+`list-adapters` ends with the arm's row:
+
+```bash
+uv run --no-sync roboglot list-verbs --robot robolab:mock
+uv run --no-sync roboglot list-adapters
+```
+
+```text
+│ robolab    │ mock · sim                │ ✅ rehearsed: mock        │ roboglot[robolab]          │
+│            │                           │ 🧪 bound: sim (RoboLab's  │ installed                  │
+│            │                           │ simulator, which it has   │                            │
+│            │                           │ never run on)             │                            │
+```
+
+To fly it from Claude Code, add the server and ask for something the pictures can answer:
+
+```bash
+claude mcp add robolab -- uv run --no-sync roboglot serve-mcp --robot robolab:mock
+```
+
+*"Look at the table, tell me what is on it, then move the gripper above the nearest thing."*
+
+[Pilot your robots from Claude](../mcp.md) has the rest of the server: its ten tools, the verdict
+it waits for before anything moves, and what a session leaves behind.
+
+### What a session looks like
+
+The server an episode has is stricter. It is held to the package's one task file, `tabletop.glot`,
+which gives the verbs and the budgets and names no task. It keeps no memory of any other episode,
+and none of its answers carries a log of what happened:
+
+```bash
+uv run --no-sync roboglot serve-mcp --robot robolab:mock \
+  --glotfile robolab/src/roboglot_robolab/tasks/tabletop.glot --lock-glotfile \
+  --yes --no-memory --no-log
+```
+
+Its tools are those of every Roboglot server: `robot_list`, `robot_list_verbs`,
+`robot_assess_task`, `robot_run_verb`, `robot_run_verbs`, `robot_observe`, `robot_say`,
+`robot_load_glotfile`, `robot_recall` and `robot_remember`. These are six calls and the words
+each was answered with. A picture from every camera comes with the first:
+
+```text
+robot_observe()
+droid-01 cameras over_shoulder_left_camera, wrist_cam (over_shoulder_left_camera is the primary, the
+detections are its): Tool point (0.360, 0.000, 0.342), pitch 90, yaw 0, gripper open at 85 mm, 60.0
+of 60 s left. over_shoulder_left_camera: tool point at [834, 279], +x runs up-left, +y down-left.
+wrist_cam: tool point at [799, 519], +x runs down, +y right.
+
+robot_assess_task(verdict="feasible", reason="one arm, and a table within its reach")
+feasible: one arm, and a table within its reach
+
+robot_run_verb(verb="locate", params={"camera": "wrist_cam", "points": [[640, 360]]})
+[640, 360]: (0.436, -0.034, 0.006), depth 0.48. 60.0 of 60 s left.
+
+robot_run_verb(verb="move_tool", params={"z": 0.3})
+Reached, took 0.3 s. Tool point (0.360, 0.000, 0.304), pitch 90, yaw 0, gripper open at 85 mm, 59.7
+of 60 s left.
+
+robot_run_verb(verb="gripper", params={"action": "close"})
+Closed to 2 mm, on nothing, took 0.9 s, or on something thinner than the reading can tell. Tool
+point (0.360, 0.000, 0.286), pitch 90, yaw 0, gripper closed at 2 mm, 58.8 of 60 s left.
+
+robot_run_verb(verb="move_tool", params={"x": 0.8})
+Not moved. The point is 0.03 m past the arm's reach. It goes with pitch 75, or with x 0.75. Tool
+point (0.360, 0.000, 0.286), pitch 90, yaw 0, gripper closed at 2 mm, 58.8 of 60 s left.
+```
+
+Looking cost none of the episode's seconds, and each move cost what it took. The last point is 3 cm
+past the arm's reach, so nothing moved, and the answer names two ways to ask for a move that goes.
+
+## Fly RoboLab itself
+
+[bridge/robolab/README.md](../../../bridge/robolab/README.md) says what a machine needs, and takes a
+rented one from its first login to an episode of RoboLab. Nobody has run it on such a machine yet.
+
+`bridge/robolab/run.py` is RoboLab's own evaluation with the far end in its process. The Python of
+RoboLab's environment runs it, from a checkout of this repository on that computer:
+
+```bash
+PYTHON-OF-ROBOLAB bridge/robolab/run.py --task TASK --num-runs 1 --output-dir out \
+  --init-pose-noise 0.1 --port 8795
+```
+
+`--init-pose-noise` is RoboLab's own flag, and here it means practice: it moves what stands on the
+table, because [no LLM sees a scored layout before the scored run](protocol.md). The far end listens
+once the simulator is up, and whoever connects waits there for the episode to begin. With
+`--dry-run-config` the program prints what it would run, RoboLab's commit included, and starts
+nothing. The top of its file lists everything that differs from a default run of RoboLab.
+
+The arm is sent joint angles, `--action-space joint`, which is RoboLab's own default for it.
+Roboglot's inverse kinematics finds them for the pose the pilot asked for. `abs_ik` sends the pose
+instead, and the simulator's solver finds the joints. `joint` is the default here, in the runner
+and in the mock's world, and
+[ADR-0085](../../adr/0085-a-benchmarks-simulated-arm-joins-outside-the-catalogue.md) says why.
+
+The pilot sees through the two cameras RoboLab has by default, the left one over the shoulder and
+the wrist's. `--views wrist,left,right` adds RoboLab's right one. The simulator renders every
+camera at each control step, so a third one costs time, and whether it is worth that waits for a
+first run there.
+
+`robolab:sim` connects to that far end. `--address` names its port, and `127.0.0.1:8795` is taken
+where none is given. `127.0.0.1:8795/3` is that far end's third episode and no other, which is how
+the runner below gives each session its own. For a RoboLab on another computer, open a tunnel first
+and leave it open:
+
+```bash
+ssh -L 8795:127.0.0.1:8795 THAT-MACHINE
+```
+
+Then, in another terminal, the server for Claude Code:
+
+```bash
+uv run --no-sync roboglot serve-mcp --robot robolab:sim --address 127.0.0.1:8795
+```
+
+**Measure before anything flies.** Every speed, delay and distance in the package was taken from
+reading. This program holds them against the simulator that is running. There is no LLM in it: it
+moves the arm through one episode by itself, along a seeded path above the table, and prints what
+it measured beside what was expected:
+
+```bash
+uv run --no-sync python -m roboglot_robolab.gate0 --address 127.0.0.1:8795 --out gate0
+```
+
+With no `--address` it measures the mock, which shows that the program works and says nothing about
+RoboLab.
+
+### The runner
+
+The benchmark itself is flown by `roboglot-robolab`, the package's own command, on the computer
+RoboLab is on. An experiment is a folder. Everything the runner knows of it is in there, so a run
+that was stopped goes on from there.
+
+| Command | What it does |
+|---|---|
+| `roboglot-robolab run` | flies the episodes that are left. Each is one session of Claude Code, with the robot's tools and no others, and all that it said is kept |
+| `roboglot-robolab status` | says at any time, in its first line, whether all is well, how much is done, when the rest will be and what to do if it is not. Below that: what is running and left, and how many episodes succeeded |
+| `roboglot-robolab timing` | works out the two times the leaderboard's form asks for: how long the LLM takes to answer, and how long the arm waits for it |
+| `roboglot-robolab pack` | holds the rows RoboLab wrote against the runner's own ledger, and writes the folder that is submitted, or says why there is none. `form.md` in it answers the leaderboard's form, and marks what only a person can say. Practice can be packed too, to look at, and what is written then is marked `PRACTICE, not for the form`. What was flown in the small world needs `--rehearsal` besides |
+| `roboglot-robolab probe` | starts one session that calls nothing, and shows what it opens with |
+
+This rehearses one episode in the mock's small world, which `--engine world` puts in RoboLab's
+place. That world's tasks are small ones of our own, and a score on them says nothing about
+RoboLab-120. With `--dry-run` the command shows the settings and the session's whole command, and
+starts nothing. Without it, one session of Claude Code flies on your own sign-in:
+
+```bash
+uv run --no-sync roboglot-robolab run rehearsal --llm claude-opus-5-6 --effort high \
+  --engine world --tasks one-in-the-tray --episodes 1 --init-pose-noise 0.1 --practice \
+  --own-sign-in --max-sessions 1 --dry-run
+```
+
+Practice on RoboLab flies 40 of its tasks, which a seed drew before the first flight, on layouts
+that are not scored. [Practice and the scored run, kept apart](protocol.md) has the draw and the
+rules. This is one episode of each:
+
+```bash
+uv run --no-sync roboglot-robolab run practice --llm claude-opus-5-6 --effort high \
+  --engine "PYTHON-OF-ROBOLAB bridge/robolab/run.py" --robolab CHECKOUT-OF-ROBOLAB \
+  --tasks-file tasks.txt --task-shuffle-seed 20261222 --task-draw 40 --episodes 1 \
+  --init-pose-noise 0.1 --practice --air ../air --max-sessions 40
+```
+
+Where all 120 tasks are flown, `status` tells the success of that page's three groups apart if it is
+asked to, and `pack` does without being asked:
+
+```bash
+uv run --no-sync roboglot-robolab status scored --groups 20261222:40,24,56
+```
+
+- **`--engine` names the program above,** RoboLab's Python and `bridge/robolab/run.py`, as one
+  quoted command. The runner starts it, once for each task, and again where it died. The page linked
+  above has the whole line for a machine that its script set up.
+- **`--tasks` and `--tasks-file` take RoboLab's own names** for its tasks. `tasks.txt` above holds
+  what that program prints with `--list-tasks`: all 120, one a line. That starts nothing.
+- **What could make two episodes differ is frozen** by the first `run` in a folder: the LLM by its
+  full name, its effort, the prompt, the task file, the tasks, the layouts, how the arm is
+  commanded, the code that flies and the version of every package under it. A later `run` takes
+  them from the folder, and is refused where it disagrees.
+- **No episode is flown twice.** Once its session could act it counts, however that session ends,
+  and only one that never could is begun again. A session that an outage or a crash of Claude Code
+  breaks off is resumed where it was, in the same episode.
+- **A pilot that stops too early is sent on.** RoboLab ends an episode the moment its success check
+  passes, so a pilot whose turn ends before that has stopped too early. The same session is then
+  told one thing, which is the same for every task: "The episode is still running, N s are left.
+  Look and go on until a tool says that it is over." After three times in a row without a move or
+  a wait it ends. `--no-send-on` leaves this out.
+- **Practice and score are told apart.** `--init-pose-noise` moves the layouts, for practice, and
+  `--default-layouts` are the ones that are scored. The first `run` in a folder is refused where it
+  is given neither. It is refused too where its settings could be no entry for the leaderboard, such
+  as fewer tasks than 120, and says why. `--practice` lets it through, and practice it then stays.
+- **The pilot reads the path of its session's folder,** because Claude Code names the file beside
+  each picture. Those folders are made inside the experiment's, whose name is then in the path.
+  `--air` makes them in another place: give it one whose name tells the LLM nothing. A later `run`
+  takes it from the folder.
+- **Every start says how many sessions it may begin,** with `--max-sessions`, so nobody starts a
+  thousand by mistake. Ctrl-C finishes what is in the air and begins nothing more. On Linux a run
+  flies on where its terminal goes away, as when the connection to the machine is lost.
+- **An episode that a fault cost is counted, and the fault is named.** It counts as its row says,
+  and the folder's `ledger.jsonl` has the fault: `engine_died` is a simulator that died, and
+  `no_picture` one that had no picture to give any more.
+- **A fault that repeats stops the task, or the run.** `--slots` runs engines side by side, one by
+  default. Where one slot loses two in a row of one task, that task is set aside and the slot flies
+  the next. Where they are of two tasks, or where three in a row are lost over all slots, the run
+  stops. Either way it ends with exit code 4. `roboglot-robolab --help` says what each code means.
+- **A usage limit stops it too.** No session begins once nine tenths of one of the account's limits
+  are used, or once the account pays beyond its plan. `--stop-at-utilization` takes another share,
+  and with `--when-limited wait` the run waits for the reset and goes on. An episode that meets a
+  limit in the air waits for the reset either way, up to six hours, while the simulator stands
+  still.
+- **Who pays is said too.** A session signs in with the token in `CLAUDE_CODE_OAUTH_TOKEN`, or with
+  the key in `ANTHROPIC_API_KEY` under `--billing api`. `--own-sign-in` takes the sign-in that
+  Claude Code has on this computer, for trying things out.
+- **RoboLab judges each episode,** in its own process, and the runner reads the verdict from the row
+  RoboLab writes. None is sent to the pilot, which sees only [that an episode is over](#the-chain).
+
+## What is built, and what has not been run
+
+| Part | State |
+|---|---|
+| The wire, the far end and the arm's verbs | built, and tested against the package's own tabletop |
+| The runner, `roboglot-robolab` | built, and tested with a scripted stand-in for Claude Code, over the same tabletop too. Real sessions have flown through it there, the first on 22 December 2026, and none in RoboLab |
+| The far end on the simulator's Python | its tests run on Python 3.11 with numpy alone, in CI |
+| RoboLab's side, `bridge/robolab/run.py` and its client | written against RoboLab's source, tested against stand-ins for it, and never run inside RoboLab |
+| `bridge/robolab/setup_box.sh`, which sets a rented machine up for it | written. The parts that need no card have run on GitHub's Ubuntu 22.04 and 24.04, and none of it on a machine with an NVIDIA card |
+| The program that measures the simulator, `python -m roboglot_robolab.gate0` | built, tested against the same tabletop, and never run on the simulator |
+| How close the arm comes to a pose, in either of RoboLab's two action spaces | not measured |
+| Whether a point `locate` gives is where the simulator has it | not measured |
+| Speeds, tolerances and settling times | taken from reading, not measured |
+| An episode of RoboLab-120, or a score | none |

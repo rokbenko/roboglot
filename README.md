@@ -974,18 +974,19 @@ uv pip install "roboglot[microduck-camera]"              # the duck plus its Web
 uv pip install "roboglot[lerobot-vla]"                   # the arm's policy server: LeRobot, torch and transformers, Python 3.12 or 3.13
 uv tool install "roboglot[onboard]"                      # on a robot's own computer: roboglot onboard, Robot Passport, with --python 3.12 on JetPack 6
 uv pip install "roboglot[anthropic]"                     # the brain: or openai, gemini, grok, mistral, deepseek, cohere, qwen, kimi, glm, meta, openrouter, all
-git clone https://github.com/rokbenko/roboglot && cd roboglot && uv sync   # contributors: the core, all eight adapters and roboglot-caap, editable
+git clone https://github.com/rokbenko/roboglot && cd roboglot && uv sync   # contributors: every package here, all eight adapters among them, editable
 ```
 
 **The arm needs Python 3.12 or 3.13,** because those are what LeRobot has a build for. `roboglot[lerobot]` installs on every Python Roboglot runs on, 3.12 to 3.15, and on the others it leaves you with `lerobot:mock`. The install output does not say so and `roboglot doctor` does. What works on which Python: [docs/faq.md](docs/faq.md#which-python-do-i-need).
 
 <details>
-<summary>The other extras: the policy server, YOLO, LAN, onboard, Code as a Policy</summary>
+<summary>The other extras: the policy server, YOLO, LAN, onboard, Code as a Policy, RoboLab</summary>
 
 - `roboglot[lerobot-vla]` belongs wherever the policy runs rather than in the process that drives the arm ([Learned policies and VLAs](#learned-policies-and-vlas)).
 - `roboglot[yolo]` is the other detector, and `roboglot[lan]` is LAN discovery.
 - `roboglot[onboard]` goes on a robot's own computer ([what it brings](#putting-a-passport-on-a-robot)), and on a laptop for the `sim` board and its demo. It is not part of `roboglot[all]`.
 - `roboglot[caap]` is `roboglot-caap`, Code as a Policy: Python programs that drive the SO-101 arm through Roboglot's real backend, with the skills, planner and sandbox of the project it came from, and a dry run before the arm, coming over from that project a part at a time. Its commands so far are `roboglot caap cell`, an arm's cell, and `roboglot caap check`, which plays a program on the cell before the arm ([docs/guides/caap/README.md](docs/guides/caap/README.md)).
+- `roboglot[robolab]` is `roboglot-robolab`: the simulated arm of NVIDIA's RoboLab-120, a benchmark, as a robot Claude Code flies through Roboglot's MCP server. It is none of the eight robots and brings no simulator, and nothing of it has run on RoboLab's simulator yet ([docs/guides/robolab/README.md](docs/guides/robolab/README.md)).
 
 </details>
 
@@ -1000,7 +1001,7 @@ On 2026-12-03 the built wheel alone, in a new Python 3.12 environment, came to 1
 
 </details>
 
-**What a version promises.** The ten packages always ship together, with one version. A requirement that allows one minor takes every fix to it and nothing new.
+**What a version promises.** The eleven packages always ship together, with one version. A requirement that allows one minor takes every fix to it and nothing new.
 
 <details>
 <summary>While Roboglot is 0.x: what a patch and a minor may change</summary>
@@ -2523,7 +2524,7 @@ Some of what is next waits for hardware, and the rest is code.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) describes the first two, and design decisions live in [docs/adr/](docs/adr/).
 
-**The tests need no network and no keys:** `uv sync && uv run pytest`. `uv sync` installs the core, all eight adapters and roboglot-caap as editable workspace members, and not one robot SDK.
+**The tests need no network and no keys:** `uv sync && uv run pytest`. `uv sync` installs every package in this repository, all eight adapters among them, as an editable workspace member, and not one robot SDK.
 
 <details>
 <summary>Before a push: what CI's <code>lint</code>, <code>types</code> and <code>test</code> jobs run, in that order</summary>

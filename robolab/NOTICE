@@ -1,0 +1,159 @@
+Roboglot
+Copyright 2026 Rok Benko and the Roboglot contributors
+
+Licensed under the Apache License, Version 2.0.
+
+Roboglot is an independent community project. It is not affiliated with or
+endorsed by Pollen Robotics or Hugging Face. "Microduck" is used nominatively
+to describe compatibility.
+
+This project builds on, interoperates with, and is grateful to:
+
+  * Microduck (pollen-robotics/microduck) — the robot's onboard daemon stack
+    (robotd, mediad, padd, tofd, configd, updaterd, btd) and its JSON-RPC
+    contract (duck-ipc-proto). Apache-2.0.
+    https://github.com/pollen-robotics/microduck
+
+  * microduck_rl (pollen-robotics/microduck_rl): where Pollen Robotics
+    trains the Microduck's walking policy. Code Apache-2.0. Roboglot cites
+    the velocity ranges its walking task trains with, as facts, and neither
+    imports nor vendors any of it.
+    https://github.com/pollen-robotics/microduck_rl
+
+  * Model Context Protocol Python SDK (modelcontextprotocol/python-sdk). MIT.
+    https://github.com/modelcontextprotocol/python-sdk
+
+  * DrEureka (Ma et al.) — the "LLM-written rewards" idea behind the
+    learned-verbs roadmap. https://eureka-research.github.io/dr-eureka/
+
+  * LeRobot (huggingface/lerobot) — the robot and policy interfaces the
+    lerobot adapter targets. Apache-2.0. Optional extras roboglot[lerobot] and,
+    for the policy server (roboglot policy serve), roboglot[lerobot-vla], which
+    also pulls transformers (huggingface/transformers, Apache-2.0).
+    https://github.com/huggingface/lerobot
+
+  * Learned policies for the SO-101 arm (ACT, SmolVLA, pi05) - roboglot policy
+    serve loads a LeRobot checkpoint that you name, at the revision you name,
+    into your own Hugging Face cache. NO policy weights are included in this
+    project, and each checkpoint is under its own licence: SmolVLA's base is
+    Apache-2.0, lerobot/pi05_base is tagged gemma on its card while LeRobot's
+    documentation says Apache 2.0, and its tokenizer
+    (google/paligemma-3b-pt-224) is gated behind a licence of its own. FLUX 3
+    Action (black-forest-labs), which Roboglot does not serve, is under the FLUX
+    Kommunity License, which grants robot control, a Robotics Use in its
+    words, for non-commercial purposes; its carve-out for Qualifying Users
+    covers commercial use of the model's Outputs, on conditions, and does not
+    say it reaches a Robotics Use. docs/guides/policies.md links where each licence
+    was read.
+    https://huggingface.co/lerobot
+    https://huggingface.co/black-forest-labs/flux-3-action-so101
+
+  * SO-ARM100 (TheRobotStudio/SO-ARM100): the repository of the SO-101
+    arm's designers, whose URDFs the lerobot adapter reads some of its arms'
+    datasheet figures from, cited as facts. Apache-2.0. Nothing vendored and
+    nothing fetched.
+    https://github.com/TheRobotStudio/SO-ARM100
+
+  * MuJoCo Menagerie (google-deepmind/mujoco_menagerie): its description of
+    the SO-101, robotstudio_so101/so101.xml at commit 79a68d4, which Menagerie
+    derived from SO-ARM100's so101_new_calib.xml. Apache-2.0. roboglot-caap's
+    kinematic chain, roboglot_caap/so101/chain.py, holds numbers read off it,
+    cited as facts with their source named. Nothing vendored and nothing
+    fetched: neither the description nor its meshes are in this repository
+    or in any package built from it. Its description of the Robotiq 2F-85,
+    robotiq_2f85/ at commit c78175e, is BSD-2-Clause, Copyright (c) 2013,
+    ROS-Industrial. roboglot_robolab/verbs.py says how wide that open hand
+    is, measured on its meshes, and nothing of it is vendored or fetched
+    either.
+    https://github.com/google-deepmind/mujoco_menagerie
+
+  * roslibpy (gramaziokohler/roslibpy, MIT) and rosbridge_suite
+    (RobotWebTools/rosbridge_suite, BSD-3-Clause) — the client library and
+    the protocol the rosbridge adapter speaks. Optional extra
+    roboglot[rosbridge]. Message definitions come from ros2/common_interfaces
+    (Apache-2.0).
+    https://github.com/gramaziokohler/roslibpy
+
+  * python-zeroconf (LGPL-2.1) and paho-mqtt (EPL-2.0 / EDL-1.0) — LAN
+    discovery and the MQTT team bus. Optional extra roboglot[lan], imported
+    lazily and never on the default path.
+    https://github.com/python-zeroconf/python-zeroconf
+
+  * Open Duck Mini (apirrone/Open_Duck_Mini) — the open source 3D printed
+    biped the open_duck adapter targets, and the source of its walk policy.
+    Apache-2.0. Nothing vendored: no ONNX policy, no CAD, no meshes and no
+    sounds are distributed with Roboglot. You fetch them onto your own robot.
+    https://github.com/apirrone/Open_Duck_Mini
+
+  * Open Duck Mini Runtime (apirrone/Open_Duck_Mini_Runtime) — the on-robot
+    runtime that Roboglot's bridge daemon imports. It carries NO LICENSE FILE,
+    so all rights are reserved by its authors: Roboglot vendors none of it,
+    depends on none of it, and never redistributes it. You install it on your
+    own robot from upstream. Method and constant names are cited as facts.
+    https://github.com/apirrone/Open_Duck_Mini_Runtime
+
+  * XLeRobot (Vector-Wangel/XLeRobot) - the open source dual-arm mobile
+    manipulator the xlerobot adapter targets. Apache-2.0. Roboglot speaks its
+    ZeroMQ host protocol and imports none of it: upstream publishes no
+    package to an index. Nothing vendored, no kinematics copied, no CAD and
+    no meshes distributed. Names, ports and wire keys are cited as facts.
+    https://github.com/Vector-Wangel/XLeRobot
+
+  * AlohaMini (liyiteng/AlohaMini) and its driver fork
+    (liyiteng/lerobot_alohamini) - the bimanual robot on a lift the alohamini
+    adapter targets. Apache-2.0; the fork's driver files additionally carry
+    HuggingFace copyright headers, as a fork of huggingface/lerobot.
+    Roboglot speaks its ZeroMQ host protocol and imports none of it: the fork
+    is unpublished and calls itself `lerobot`. The host wrapper Roboglot ships
+    in bridge/alohamini/ wraps upstream's own host at runtime on your robot
+    and vendors no upstream code. URDF and BOM are referenced, never
+    distributed.
+    https://github.com/liyiteng/AlohaMini
+
+  * ToddlerBot (hshi74/toddlerbot) - the open source humanoid the toddlerbot
+    adapter targets. Its code is MIT. **Its design files, including
+    everything under descriptions/ (STL and MJCF), are CC BY-NC-SA 4.0 and
+    therefore non-commercial: Roboglot distributes none of it.** No keyframes,
+    no checkpoints, no meshes and no calibration are included. The daemon
+    Roboglot ships in bridge/toddlerbot/ runs on your robot inside upstream's
+    own environment, imports upstream there, and vendors nothing. Method,
+    file and config names are cited as facts.
+    https://github.com/hshi74/toddlerbot
+
+  * RoboLab (NVLabs/RoboLab): NVIDIA's benchmark in simulation, whose arm
+    roboglot-robolab flies. Apache-2.0, Copyright (c) 2026 NVIDIA
+    CORPORATION & AFFILIATES. bridge/robolab/ runs inside RoboLab's own
+    process, calls its functions there and vendors none of its code, its
+    tasks or its assets. Its action spaces, limits and cameras are cited as
+    facts. Two tests, which no package carries, hold some of it:
+    tests/test_robolab_kinematics.py has ten steps of the one episode
+    recorded under its examples/, as numbers, and the stand-ins in
+    tests/test_robolab_bridge.py follow its evaluation loop and the base
+    class of its clients, some lines word for word.
+    https://github.com/NVLabs/RoboLab
+
+  * franka_description (frankarobotics/franka_description): Franka's own
+    description of its arms. Apache-2.0, Copyright 2023 Franka Robotics
+    GmbH. roboglot-robolab's kinematic chain,
+    roboglot_robolab/farend/kinematics.py, holds numbers read off it at
+    commit 7aeeddc4: the joints' places, their limits and their speeds,
+    cited as facts with their source named. Nothing vendored and nothing
+    fetched: no file of it is in this repository or in any package built
+    from it.
+    https://github.com/frankarobotics/franka_description
+
+  * silos-0 (tabtabtabai/silos-0): an entry on RoboLab's leaderboard.
+    Apache-2.0. roboglot-robolab uses its numbers and ideas, read at commit
+    e0f332ae, and none of its code. The same chain takes from it where the
+    gripper sits on the arm. roboglot_robolab/verbs.py takes from it the
+    twelve points of one locate, the six waypoints of one path, each with
+    the gripper opened or closed on arrival, and the 5 mm within which a
+    move has arrived, and sets its speeds beside silos-0's. Nothing
+    vendored and nothing fetched.
+    https://github.com/tabtabtabai/silos-0
+
+No logos, meshes, CAD, ONNX policies, keyframes, checkpoints, sounds,
+videos, or other brand assets from any of these projects are distributed
+with Roboglot. Where an upstream's design files are non-commercially
+licensed, as ToddlerBot's and microduck_rl's are, Roboglot includes none of
+them at all.

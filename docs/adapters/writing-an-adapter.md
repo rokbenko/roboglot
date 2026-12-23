@@ -166,7 +166,7 @@ roboglot = { workspace = true }
 | `[project.optional-dependencies] sdk` | the library the real backend imports, and only that backend. A machine without it still gets `lerobot:mock`, still validates a `.glot` against the arm and still prints it in `list-adapters`. `roboglot[lerobot]` in the core pins `roboglot-lerobot[sdk]`, so the extra a reader types buys both halves |
 | the environment marker | LeRobot runs on Python 3.12 and 3.13 and pulls torch. The marker is what keeps the lock solvable on 3.14 and newer, where this package still installs and the mock still runs |
 | `[project.entry-points."roboglot.adapters"]` | `lerobot = "roboglot_lerobot"` is the robot's name mapped to the module carrying `describe`, `make`, `implementations` and `conditions` |
-| `[tool.hatch.version] path` | the version lives in `src/roboglot_lerobot/__init__.py` as `__version__`, because an adapter's sdist holds only its own source and cannot read the core's. `scripts/set_version.py X.Y.Z` writes all ten at once, the core's among them |
+| `[tool.hatch.version] path` | the version lives in `src/roboglot_lerobot/__init__.py` as `__version__`, because an adapter's sdist holds only its own source and cannot read the core's. `scripts/set_version.py X.Y.Z` writes all eleven at once, the core's among them |
 | `[tool.hatch.metadata.hooks.custom]` | **in this repository only.** The `README.md` is the package's PyPI page, which never changes once published, so `hatch_build.py`, a copy of the root's, moves its links to files in this repository from `main` to the release's tag at build time. It reads a relative link from `folder`, where the README sits. `dynamic` leaves `readme` to it, and the sdist takes the copy, since hatchling builds no wheel from an sdist that left it out. `tests/test_pypi_readme.py` holds every copy to the root's, byte for byte, and each built page to the tag. An adapter published from somewhere else writes `readme = "README.md"` and its links in full |
 | `[tool.uv.sources] roboglot = { workspace = true }` | **in this repository only.** It points the dependency at the checkout instead of PyPI, which is what makes `uv sync` install the core and all eight editable. An adapter published from somewhere else deletes this block and depends on the released core |
 
@@ -265,7 +265,9 @@ has neither.
 * **`get_frames()`** returns a `CameraFrame` per camera with exactly one marked `primary=True`,
   and only a body that reads several needs it. Callers ask through `frames_of(transport)`, which
   falls back to `get_frame()` wrapped as a single frame, so one camera and four are read the
-  same way.
+  same way. Over MCP a picture goes out as a PNG, unless the adapter has
+  `picture_format = "jpeg"`, for pictures that are large and looked at often. One that wraps a
+  transport passes it on.
 * **`go_to_rest()`** drives the body to the pose it was built with. It answers a `RestResult`
   rather than raising, because every caller is a teardown or the first moment of a run, and a
   teardown that raised would cost the body its disconnect.

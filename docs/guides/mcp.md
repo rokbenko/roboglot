@@ -61,9 +61,8 @@ For another body, swap the extra for the one you own, `roboglot[lerobot]` or
 `roboglot[rosbridge]` or any of the eight, and name that robot after `--robot`.
 
 > **If you are working on Roboglot itself**, this repo ships its own `.mcp.json`. Run `uv sync`
-> once first, which installs the core, all eight adapters and `roboglot-caap` as editable
-> workspace members. Every robot is then in that environment, which is why the file carries no
-> `--from`.
+> once first, which installs every package in the repository as an editable workspace member.
+> Every robot is then in that environment, which is why the file carries no `--from`.
 >
 > It says `uv run --no-sync` rather than `uvx` on purpose. It serves the code in your working
 > tree instead of the last release, and `--no-sync` keeps the launch from re-syncing the
@@ -132,7 +131,7 @@ else the first declared.
 | `robot_assess_task(robot?, verdict, reason, limits_consulted?, estimates?, needs?)` | Your verdict on whether that body can do the task, judged against the datasheet in its `robot_list` row: `feasible`, `infeasible` or `uncertain`. Moves nothing and costs no step. See [the verdict](#the-verdict). |
 | `robot_run_verb(robot?, verb, params?)` | Run any verb through that robot's executor (`search_scan`, `go_to` or its alias `walk_to`, `kick`, `gaze`, `express`, …). Refusals come back as `ok: false`, and a verb the manifest does not list is a refusal too. The result carries a `log` list of [what happened behind it](#what-the-log-shows). |
 | `robot_run_verbs(robot?, steps)` | Run up to 12 verbs in one call, in order, each through the executor as a `robot_run_verb` of its own, ending at the first that does not do what it was asked. See [several verbs in one call](#several-verbs-in-one-call). |
-| `robot_observe(robot?)` | The `observe` verb through the executor, which counts against the budget. Returns the camera frame as a PNG image, a one-line detection summary, and the log. See [several cameras](#several-cameras). |
+| `robot_observe(robot?)` | The `observe` verb through the executor, which counts against the budget. Returns the camera frame as a PNG image, or as a JPEG where the robot's adapter asks for that, a one-line detection summary, and the log. See [several cameras](#several-cameras). |
 | `robot_say(robot?, text)` | The `say` verb, with a `log` like `robot_run_verb`. No robot here has text to speech, so it degrades: one of seven tones on a Microduck and one of the duck's own sounds on an Open Duck. A robot without a `sound` intent refuses with `ok: false`. |
 | `robot_load_glotfile(robot?, path)` | Adopt a `.glot` contract on one robot. `path` is a task file, whose name ends in `.glot`, `.task` or `.brief`, or a bundled task's name, as `roboglot run` takes one. The body is returned as instructions. Team tasks are refused. See [loading a task file](#loading-a-task-file). |
 | `robot_recall(robot?)` | What that robot remembers from earlier sessions and runs: the notes a pilot saved and how its recent runs ended ([guides/memory.md](memory.md)). On a body that says where it is it adds `places`, every place it knows read against where it stands, and each note saved where it knew says how far that was from them. Costs no step. The server's instructions ask the LLM to call it early. |

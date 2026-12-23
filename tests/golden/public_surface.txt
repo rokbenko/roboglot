@@ -570,6 +570,7 @@ variable  ROBOGLOT_ANTHROPIC_CACHE
 variable  ROBOGLOT_ANTHROPIC_FALLBACKS
 variable  ROBOGLOT_BASE_URL
 variable  ROBOGLOT_CACHE_DIR
+variable  ROBOGLOT_COMMIT
 variable  ROBOGLOT_DECISION_FRAMES
 variable  ROBOGLOT_DECISION_KEY
 variable  ROBOGLOT_DECISION_LLM
@@ -638,6 +639,7 @@ extra     roboglot[open_duck]
 extra     roboglot[openai]
 extra     roboglot[openrouter]
 extra     roboglot[qwen]
+extra     roboglot[robolab]
 extra     roboglot[robots]
 extra     roboglot[rosarm]
 extra     roboglot[rosbridge]
@@ -653,3 +655,4 @@ package   roboglot-rosbridge
 package   roboglot-toddlerbot
 package   roboglot-xlerobot
 package   roboglot-caap
+package   roboglot-robolab

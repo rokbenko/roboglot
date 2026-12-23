@@ -68,6 +68,7 @@ from roboglot.agent.transcript import Transcript
 from roboglot.glotfile.parser import glot_from_goal
 from roboglot.registry import RegistryError, check_name
 from roboglot.verdict import missing_needs, solo_hint
+from tests.adapter_layout import published_alone
 
 FRANKA = f"{DESCRIBED}:franka-research-3"
 
@@ -299,9 +300,12 @@ def test_list_adapters_carries_the_tier_of_every_backend_and_the_kind_of_every_r
     assert rows["microduck"]["status"].startswith(f"{MARK['rehearsed']} rehearsed:")
 
 
-def test_a_described_body_is_never_among_the_bodies_a_task_can_be_handed_to() -> None:
+def test_a_described_body_is_never_among_the_bodies_a_task_can_be_handed_to(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """`bodies_that_could` names bodies to hand a task to, and Roboglot drives no part of a
     described one, so they are a list of their own, each named by the spec that reaches it."""
+    published_alone(monkeypatch)
     assert [name for name, _m in installed_manifests()] == list(ADAPTER_NAMES)
     assert [name for name, _m in described_manifests()] == [
         f"{DESCRIBED}:{body}" for body in DESCRIBED_BODIES
@@ -312,7 +316,10 @@ def test_a_described_body_is_never_among_the_bodies_a_task_can_be_handed_to() ->
     assert [name for name, _m in described_that_could({"manipulator": "gripper"})] == [FRANKA]
 
 
-def test_the_hint_names_a_described_body_apart_and_says_nothing_drives_it() -> None:
+def test_the_hint_names_a_described_body_apart_and_says_nothing_drives_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    published_alone(monkeypatch)
     hint = solo_hint({"manipulator": "gripper"}, None)
     assert hint.startswith("By their datasheets, lerobot, xlerobot and alohamini could")
     assert hint.endswith(
@@ -520,9 +527,12 @@ def test_the_registry_refuses_the_row_and_its_bodies_as_robot_names() -> None:
     assert check_name("b2") == "b2"
 
 
-def test_doctor_counts_the_described_bodies_apart_from_the_adapters() -> None:
+def test_doctor_counts_the_described_bodies_apart_from_the_adapters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from roboglot import doctor
 
+    published_alone(monkeypatch)
     report = doctor.collect()
     kinds = {row["name"]: row["kind"] for row in report.adapters}
     assert kinds[DESCRIBED] == "described" and set(kinds.values()) == {"adapter", "described"}

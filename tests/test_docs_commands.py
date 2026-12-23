@@ -32,6 +32,7 @@ PAGES = [
     *(REPO / name for name in ("README.md", "CONTRIBUTING.md", "RELEASING.md", "SECURITY.md")),
     *sorted(REPO.glob("adapters/*/README.md")),
     REPO / "caap" / "README.md",
+    REPO / "robolab" / "README.md",
     *sorted(REPO.glob("bridge/*/README.md")),
 ]
 """What describes Roboglot as it is now. The ADRs, the design notes and the changelog spell the

@@ -100,6 +100,7 @@ from roboglot_microduck import MicroduckAdapter
 from roboglot_open_duck import OpenDuckAdapter
 from roboglot_open_duck.mock import OpenDuckMock
 from tests import sdk_errors as sdk
+from tests.adapter_layout import published_alone
 from tests.support import HANG_S
 
 # the verdict comes first on every run now: the scripted pilot answers it as a rule, and the
@@ -1856,8 +1857,9 @@ async def test_a_feasible_its_own_sheet_refuses_brings_the_line_back(
 
 
 async def test_an_infeasible_verdict_ends_the_run_before_anything_moves(
-    hello_glot: GlotFile, tmp_path: Path
+    hello_glot: GlotFile, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    published_alone(monkeypatch)
     transport = MockTransport()
     result = await run_glot(
         RunConfig(
