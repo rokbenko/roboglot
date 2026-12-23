@@ -411,6 +411,19 @@ def test_a_long_thing_is_gripped_where_it_should_balance_which_is_nearer_to_its_
     assert plain.grips[0].at == pytest.approx([0.5, 0.0], abs=0.002)
 
 
+@pytest.mark.parametrize(("wide", "told"), [(0.036, 0.0), (0.05, 0.03)])
+def test_where_a_long_thing_should_balance_is_told_only_far_from_its_middle(
+    wide: float, told: float
+) -> None:
+    shaft = (0.5, 0.0, 0.01), (0.2, 0.02, 0.02), 0.0
+    head = (0.58, 0.0, 0.01), (0.04, wide, 0.02), 0.0
+    thing = under(scene(shaft, head, eyes=(SHOULDER, ABOVE)), (0.45, 0.0, 0.02))
+    # by its width it balances 18 mm beside its middle, which says nothing, and 30 mm
+    assert thing.balance == pytest.approx(told, abs=0.004)
+    assert thing.grips[0].at == pytest.approx([0.5 + told, 0.0], abs=0.004)
+    assert ("it should balance at" in measure.words(thing)) == bool(told)
+
+
 def test_where_something_begins_at_the_end_of_a_long_thing_no_balance_is_told() -> None:
     shaft = (0.5, 0.0, 0.01), (0.2, 0.02, 0.02), 0.0
     wide = (0.42, 0.0, 0.01), (0.04, 0.06, 0.02), 0.0
