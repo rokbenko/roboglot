@@ -15,7 +15,7 @@ author: rok
 robots: robolab:mock
 requires: [observe, move_tool, gripper]
 verbs:
-  allow: [observe, locate, zoom, report_state, move_tool, move_tool_path, gripper, wait, feel, swing, push, stop]
+  allow: [observe, locate, zoom, report_state, move_tool, move_tool_path, gripper, wait, feel, set_down, swing, push, stop]
   confirm: []
 budgets:
   max_steps: 1000

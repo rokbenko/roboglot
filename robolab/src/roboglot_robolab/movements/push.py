@@ -43,10 +43,10 @@ class Params(v._Params):
 
 CARD = (
     "Push something along: go straight towards x, y, z with the hand as it is until it touches, "
-    "and from there by_cm further, or if that is left out to the point. What you leave out of the "
-    "point stays. speed: 0.02 to 0.2, 0.06 if left out. Gives up at a push of most_n, 30 if left "
-    "out. The answer has where it touched, how far it went from there and how hard it pushed. "
-    "Whether the thing came along or slipped aside only a look tells."
+    "and from there by_cm further, or if left out, to the point. What you leave out of the point "
+    "stays. Push low on a tall thing and through its middle, or it tips or turns. speed: 0.02 to "
+    "0.2, 0.06 if left out. Gives up at most_n, 30 if left out. It says where it touched, how far "
+    "it went from there and how hard it pushed. Whether the thing came along, look."
 )
 
 

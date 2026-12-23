@@ -21,7 +21,15 @@ from pydantic import Field
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import conjugate, matrix, multiply, turned
-from roboglot_robolab.movements.body import BLOCKED, LOST, THERE, Body, Short, movement
+from roboglot_robolab.movements.body import (
+    BLOCKED,
+    LOST,
+    THERE,
+    Body,
+    Short,
+    Where,
+    movement,
+)
 
 GIVES_M_N = 0.001
 """About how far the arm gives way to a newton."""
@@ -58,7 +66,7 @@ CARD = (
     "Go round a line, the hand turning with it: lay down or pour what you hold, open a lid. Or "
     "tip up what you push at a side, low down: turn_hand false, then the hand keeps its angles and "
     "its tips go round, and press_n 5, the push towards the line. x, y, z: a point on the line. "
-    "yaw: which way it runs, level; left out, it is upright. degrees: looking along yaw, over 0 is "
+    "yaw: which way it runs, level; left out, straight up. degrees: looking along yaw, over 0 is "
     "clockwise, what is above goes to the right. Gives up at most_n. Look after it."
 )
 
@@ -107,13 +115,18 @@ class _Round:
         return math.degrees(got + math.tau * round((self.whole / 2 - got) / math.tau))
 
 
+def _part(way: _Round, share: float) -> Where:
+    """The first part of a way, as a way of its own."""
+    return lambda s: way.pose(share * s)
+
+
 def _reaches(body: Body, way: _Round) -> float:
     """How many of the degrees the arm can go from where it is."""
     low, high = 0.0, 1.0
     for _ in range(6):
         half = (low + high) / 2
         try:
-            body._laid(lambda s, to=half: way.pose(to * s), half * way.seconds, 0.0, 1.0)
+            body._laid(_part(way, half), half * way.seconds, 0.0, 1.0)
             low = half
         except v._No:
             high = half
