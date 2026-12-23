@@ -295,12 +295,14 @@ class Body:
         metres, turns = float(np.linalg.norm(at - start)), v.angle_between(begun, end)
         self._laid(lambda s: (start + s * (at - start), slerp(begun, end, s)), metres, turns, 0.1)
 
-    def goes_by(self, lays: Sequence[Lay], speed: float) -> None:
-        """The same for ways of any kind, each from where the one before it ends."""
+    def goes_by(self, lays: Sequence[Lay], speed: float) -> Begin:
+        """The same for ways of any kind, each from where the one before it ends, and how the arm
+        stands at the end of them all."""
         begin = self.arm.leaves()
         for lay in lays:
             leg = self._laid(*lay(begin), speed, begin)
             begin = leg.goal.at, leg.goal.turn, leg.q
+        return begin
 
     async def way(
         self,

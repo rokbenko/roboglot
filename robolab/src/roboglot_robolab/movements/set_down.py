@@ -22,6 +22,7 @@ from roboglot_robolab.movements.body import (
     BEARS_KG,
     LOST,
     THERE,
+    TOUCH_N,
     Body,
     Short,
     movement,
@@ -66,8 +67,9 @@ async def run(body: Body, p: Params) -> str:
     return await put(body, p)
 
 
-async def put(body: Body, p: Params, lays: Lays | None = None) -> str:
-    """Down until something stops it, and let go of it there, or once `lays` has laid it down."""
+async def put(body: Body, p: Params, lays: Lays | None = None, *, newtons: float = TOUCH_N) -> str:
+    """Down until something stops it, and let go of it there, or once `lays` has laid it down.
+    `newtons`: from how much push on that is, on the slow part of the way."""
     if body.arm.closed and not body.arm.holds:
         raise Short("Not moved: the hand is closed on nothing.")
     start, turn, _ = body.arm.leaves()
@@ -80,7 +82,7 @@ async def put(body: Body, p: Params, lays: Lays | None = None) -> str:
         end = await body.line(near, speed=NEAR_M_S, until=touch(near - start))
     if end == THERE:
         here, _, _ = body.arm.leaves()
-        end = await body.seek(np.array([*here[:2], lowest]), speed=DOWN_M_S)
+        end = await body.seek(np.array([*here[:2], lowest]), speed=DOWN_M_S, newtons=newtons)
     went = max(0.0, 100 * float(start[2] - body.arm.at[2]))
     if end == LOST:
         raise Short(f"What the hand held is gone, {went:z.0f} cm further down.")
