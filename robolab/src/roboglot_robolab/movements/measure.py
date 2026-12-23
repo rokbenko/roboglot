@@ -1479,10 +1479,10 @@ class Params(v._Params):
 
 CARD = (
     "How large the thing under one pixel of the last look is, from depth alone: length and width "
-    "from above, which way its length runs, middle, top, what it stands on, and how a hand from "
-    "above grips its top 3 cm and has room there. Takes no time. A thing ends at a step or crease, "
-    "so two that touch flush are one here, one with a deep crease two. It says what is hidden: "
-    "looks from other sides add up until something is touched. camera as in locate."
+    "from above, the yaw of its length, middle, top, what it stands on, and how a hand from above, "
+    "or along a wall that leans, grips it and has room there. Takes no time. A thing ends at a "
+    "step or crease, so two that touch flush are one here, one with a deep crease two. It says "
+    "what is hidden: looks from other sides add up until a touch. camera as in locate."
 )
 
 
