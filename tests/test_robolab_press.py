@@ -351,9 +351,10 @@ def test_what_is_drawn_out_of_a_hand_that_gives_is_said_to_be_gone() -> None:
     assert re.match(r"What the hand held is gone after \d\.\d s: drawn out, or it slid\. ", said)
 
 
-def test_a_hand_that_is_shut_on_nothing_has_nothing_to_give() -> None:
+@pytest.mark.parametrize("hand", ["open", "close"])
+def test_a_hand_with_nothing_in_it_has_nothing_to_give(hand: str) -> None:
     fly = Pilot(SolvedArm("joint"))
-    fly.ok("gripper", action="close")
+    fly.ok("gripper", action=hand)
     sent = len(fly.arm.sent)
-    assert fly.no("give").startswith("Not moved: the hand is closed on nothing.")
+    assert fly.no("give").startswith("Not moved: nothing is in the hand to give.")
     assert len(fly.arm.sent) == sent

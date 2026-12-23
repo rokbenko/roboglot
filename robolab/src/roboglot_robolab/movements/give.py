@@ -59,8 +59,8 @@ class _Takes:
 
 
 async def run(body: Body, p: Params) -> str:
-    if body.arm.closed and not body.arm.holds:
-        raise Short("Not moved: the hand is closed on nothing.")
+    if not body.arm.holds:
+        raise Short("Not moved: nothing is in the hand to give. `take` it first.")
     pushes = await body.still()
     at, turn, _ = body.arm.leaves()
     # The drives bear a weight that is known. What pushes then is somebody who has it already.
