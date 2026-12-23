@@ -191,10 +191,10 @@ executor: it meets every gate, costs a step of the budget and has its own lines 
 reordered or changed. What comes after is not tried, because it was planned for a body that is
 where the plan has it. `steps` in the answer holds the `verb`, `ok` and `summary` of each step
 that ran, and the answer's own `summary` says how far the chain came. For the chain above, with no
-unicorn in sight:
+unicorn in sight, that is the line below, and why `go_to` failed is in its own `summary`:
 
 ```
-1 of 4 done; 2, go_to, did not do what was asked: lost the unicorn; try search_scan; 3 to 4 were not tried
+1 of 4 done; 2, go_to, did not do what was asked; 3 to 4 were not tried
 ```
 
 An LLM that sends the same four as calls of their own, all in one turn, has the kick played too.
@@ -203,8 +203,8 @@ An LLM that sends the same four as calls of their own, all in one turn, has the 
   not allow, or a wrong param refuses the whole chain. The refusal names the step, and nothing
   moves.
 * **`observe` can only be the last step, and it is taken wherever the chain ended.** It moves
-  nothing, and after a step that failed it shows the LLM what it has to plan from. Its pictures come
-  with the answer, after the report on the steps, as `robot_observe` gives them.
+  nothing, and after a step that failed it shows the LLM what it has to plan from. Its pictures and
+  what it says of them come after the report on the steps, as `robot_observe` gives them.
 * **`stop` cannot be a step,** since it would wait for the steps before it. Send it with
   `robot_run_verb`. Sent while a chain runs, it ends the chain: no later step moves the body.
 * **A step's `data` is not in the answer.** Send a verb whose `data` you need with
