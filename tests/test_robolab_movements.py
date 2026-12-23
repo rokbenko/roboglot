@@ -1016,7 +1016,7 @@ def test_what_goes_straight_is_followed_though_its_way_was_named_askew(
     thing = fly.arm.wall = Leads(at, way, newtons)
     said = fly.ok("pull", **towards(at, askew(way, named)), by_cm=12)
     found = re.match(
-        r"Went (\d+\.\d) cm straight on, by yaw (-?\d+), with (\d+) N, up to (\d+), took ", said
+        r"The hand went (\d+\.\d) cm straight on, by yaw (-?\d+), with (\d+) N, up to (\d+), ", said
     )
     assert found is not None, said
     assert thing.gone == pytest.approx(0.12, abs=0.006)
@@ -1039,7 +1039,8 @@ def test_what_turns_on_a_hinge_takes_the_hand_round_it_and_back(
     thing = fly.arm.wall = Leads(at, way, 4, (hinge, np.array(axis, dtype=float)))
     said = fly.ok("pull", **towards(at, askew(way, named, axis)), degrees=50)
     found = re.match(
-        r"Went \d+\.\d cm round \(.*\), (\d+) cm off, (-?\d+) degrees about (.*), with ", said
+        r"The hand went \d+\.\d cm round \(.*\), (\d+) cm off, (-?\d+) degrees about (.*), with ",
+        said,
     )
     assert found is not None, said
     went = math.degrees(thing.gone / radius)
@@ -1072,7 +1073,7 @@ def test_with_neither_a_way_nor_degrees_it_goes_as_far_as_the_point() -> None:
     fly = gripped()
     thing = fly.arm.wall = Leads(fly.arm.point.copy(), np.array([0, 1.0, 0]), 5)
     said = fly.ok("pull", y=0.17)
-    assert said.startswith("Went 7") or said.startswith("Went 6.9"), said
+    assert said.startswith(("The hand went 7", "The hand went 6.9")), said
     assert thing.gone == pytest.approx(0.07, abs=0.006)
 
 
@@ -1099,7 +1100,7 @@ def test_an_arm_whose_joints_nobody_knows_pulls_as_well_and_ends_where_it_stays_
     fly.ok("gripper", action="close")
     way = np.array([0, 1.0, 0])
     fly.arm.wall = Leads(fly.arm.point.copy(), way, 0, ends=0.06)
-    assert fly.ok("pull", y=0.4, by_cm=3).startswith("Went ")
+    assert fly.ok("pull", y=0.4, by_cm=3).startswith("The hand went ")
     said = fly.no("pull", y=0.4)
     assert re.match(r"Stopped, it goes no further: \d\.\d cm straight on, by yaw 90, ", said), said
     assert fly.no("pull", y=0.4).startswith("It does not give: ")
@@ -1109,9 +1110,11 @@ def test_a_pull_ends_where_what_was_held_is_gone_or_the_arm_can_go_no_further() 
     fly = holding(0.5, Loses)
     fly.ok("move_tool", z=0.15)
     said = fly.no("pull", z=0.4)
-    assert re.match(r"What the hand held is gone\. Until then it went \d+\.\d cm straight up", said)
+    gone = r"What the hand held is gone\. Until then the hand went \d+\.\d cm straight up, "
+    assert re.match(gone, said), said
     fly = gripped(x=0.6)
     fly.arm.wall = Leads(fly.arm.point.copy(), np.array([1.0, 0, 0]), 5)
     said = fly.no("pull", x=0.7, by_cm=50)
-    assert re.match(r"Stopped, the arm goes no further: .*\. It went \d\d\.\d cm straight on", said)
+    far = r"Stopped, the arm goes no further: .*\. The hand went \d\d\.\d cm straight on, "
+    assert re.match(far, said), said
     assert fly.no("pull").startswith("Not moved: the tool point is there already.")
