@@ -2097,6 +2097,7 @@ MOVES: list[tuple[str, dict[str, Any]]] = [
     ("carry", {"y": 0.4, "z": 0.35}),
     ("set_down", {}),
     ("lay_down", {"z": 0.02}),
+    ("stand_up", {"x": 0.45, "y": 0.15, "z": 0.25}),
     ("give", {}),
     ("swing", {"x": 0.45, "y": 0.1, "z": 0.3, "degrees": 60}),
     ("push", {"y": 0.4}),
@@ -2109,9 +2110,9 @@ MOVES: list[tuple[str, dict[str, Any]]] = [
 
 
 def arm_for(verb: str, limit: float = 60.0) -> FakeArm:
-    """The arm, and in its hand what `give` has to have there."""
+    """The arm, and in its hand what `give` and `stand_up` have to have there."""
     arm = FakeArm(limit=limit, hand=True)
-    if verb == "give":
+    if verb in ("give", "stand_up"):
         arm.thing_mm, arm.closed = 40.0, True
         arm.closure = arm.held
     return arm
