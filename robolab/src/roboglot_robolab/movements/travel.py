@@ -12,7 +12,7 @@ import asyncio
 import contextlib
 import math
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import pairwise, product
 from typing import Any
 
@@ -56,8 +56,9 @@ SPARE_M, ROUGH_M = 0.003, 0.006
 and by the cells, which are only right to so much."""
 ARM_SPARE_M = 0.005
 """And the arm behind the hand, whose spheres are larger than it is."""
-TRIES = 5
-"""How many ways are laid out at the most for an arm that cannot go them."""
+TRIES = 2, 3
+"""How many ways are laid out at the most for an arm that cannot go them, with the hand turned as
+asked, and with the two pads changed over."""
 PITCHES, YAWS = (0, 30, 60, 90), range(-135, 181, 45)
 NAMED, SOUGHT = 2, 3
 """Where a pose is refused, so many other turns of the hand at the same place are named at the most,
@@ -485,30 +486,36 @@ def _goal(body: Body, p: Params) -> v._Goal:
 
 
 def planned(body: Body, goal: v._Goal, looks: list[Any], p: Params) -> _Plan:
-    """The way, laid out and tried on the arm by reckoning, or `Short` with why there is none."""
+    """The way, laid out and tried on the arm by reckoning, or `Short` with why there is none, and
+    what goes instead: the same grip with the two pads changed over, or else another turn."""
     at, turn, q = body.arm.leaves()
-    ahead = pad_forward(body.arm.closure)
-    mount, near = (
-        base_for_point(goal.at, goal.turn, ahead),
-        kinematics.START_RAD if q is None else q,
-    )
-    lens = s.lens_of(looks[0])
-    now = s.body_of(q, base_for_point(at, turn, ahead), body.arm.closure, lens)
+    lens, mount = s.lens_of(looks[0]), base_for_point(at, turn, pad_forward(body.arm.closure))
+    now = s.body_of(q, mount, body.arm.closure, lens)
     # a camera on the hand touches nothing in the robot's own file
     hand, room = s.Hand.of(body.arm.closure), s.Space.seen(looks, now)
+    yaw, pitch, roll = goal.angles
+    half = v._half_turned(goal)
+    angles = half.get("yaw", yaw), pitch, half.get("roll", roll)
+    goals = [goal, replace(goal, turn=v.rotation_of(*angles), angles=angles)]
     try:
-        if isinstance(no := kinematics.inverse(mount, near), kinematics.Unreachable):
-            raise Short(f"Not moved: {v._No(no.why).wrong}.")
-        return _found(body, goal, room, hand, p)
-    except Short as why:
-        raise Short(f"{why}{_others(body, goal, room, hand, p)}") from None
+        return _found(body, goal, room, hand, p, TRIES[0])
+    except Short as short:
+        why = str(short)
+    try:
+        _found(body, goals[1], room, hand, p, TRIES[1])
+    except Short:
+        raise Short(f"{why}{_others(body, goals, room, hand, p)}") from None
+    same = f"With {v._named(half)}, the same grip with the pads changed over, there is a way."
+    raise Short(f"{why} {same}")
 
 
-def _found(
-    body: Body, goal: v._Goal, room: s.Space, hand: s.Hand, p: Params, tries: int = TRIES
-) -> _Plan:
-    """The way to a pose that the arm can hold."""
-    at, turn, _ = body.arm.leaves()
+def _found(body: Body, goal: v._Goal, room: s.Space, hand: s.Hand, p: Params, tries: int) -> _Plan:
+    """The way to a pose that the hand has room at and the arm can hold."""
+    at, turn, q = body.arm.leaves()
+    mount = base_for_point(goal.at, goal.turn, pad_forward(body.arm.closure))
+    no = kinematics.inverse(mount, kinematics.START_RAD if q is None else q)
+    if isinstance(no, kinematics.Unreachable):
+        raise Short(f"Not moved: {v._No(no.why).wrong}.")
     _taken(hand, room, goal)
     search = Search(room, hand, _End(at, turn), _End(goal.at, goal.turn), p.clear_cm / 100)
     why = None
@@ -566,14 +573,16 @@ def _arm_goes(body: Body, plan: _Plan, speed: float) -> tuple[np.ndarray, str] |
     return place, f"the arm behind the hand would meet what stands at {point}"
 
 
-def _others(body: Body, goal: v._Goal, room: s.Space, hand: s.Hand, p: Params) -> str:
+def _others(body: Body, tried: list[v._Goal], room: s.Space, hand: s.Hand, p: Params) -> str:
     """Up to two other turns of the hand at the place that was asked for at which all of it and the
     arm have room and to which there is a way, the nearest to the one asked for first."""
+    goal = tried[0]
     ahead, roll = pad_forward(body.arm.closure), goal.angles[2]
     near = kinematics.START_RAD if (q := body.arm.leaves()[2]) is None else q
     angles = [(float(yaw), float(pitch), roll) for pitch in PITCHES for yaw in YAWS]
     goals = [v._Goal(goal.at, v.rotation_of(*a), a, goal.speed) for a in angles]
-    goals = [one for one in goals if v.angle_between(one.turn, goal.turn) > FINE_RAD]
+    for had in tried:
+        goals = [one for one in goals if v.angle_between(one.turn, had.turn) > FINE_RAD]
     goals.sort(key=lambda one: v.angle_between(one.turn, goal.turn))
     turns = np.array([matrix(one.turn) for one in goals])
     held = kinematics._which_hold(turns, goal.at - ahead * turns[:, :, 0])

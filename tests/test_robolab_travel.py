@@ -233,6 +233,20 @@ def test_a_turn_the_arm_cannot_hold_there_is_refused_with_two_that_go() -> None:
         at(pilot(), **begin).ok("travel", **{**asked, **turned})
 
 
+def test_where_the_wrist_runs_out_of_turn_it_names_the_same_grip_with_the_pads_changed_over() -> (
+    None
+):
+    fly = at(pilot(), x=0.53, y=0.25, z=0.08, yaw=58.0)
+    asked = {"x": 0.615, "y": -0.025, "z": 0.16, "yaw": -15.0, "pitch": 5.0}
+    sent = len(fly.arm.sent)
+    said = fly.no("travel", **asked)
+    assert "the wrist runs out of turn" in said and len(fly.arm.sent) == sent
+    same = " With roll 180, the same grip with the pads changed over, there is a way."
+    assert same in said and "At that place" not in said, said
+    fly.ok("travel", **asked, roll=180.0)
+    assert verbs.angle_between(fly.arm.tool[3:], verbs.rotation_of(-15.0, 5.0, 180.0)) < 0.1
+
+
 def test_a_pose_from_above_under_a_roof_is_refused_with_one_from_the_side() -> None:
     roof: Box = (0.7, 0.0, 0.33), (0.28, 0.5, 0.02), 0.0
     fly = at(
