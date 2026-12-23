@@ -370,8 +370,9 @@ def test_a_thin_thing_on_a_wide_round_one_is_not_told_from_it_and_the_answer_say
     thing = under(scene(dome, thin), (0.5, 0.0, 0.0515))
     assert min(thing.length, thing.width) > 0.3 and not thing.grips
     assert (
-        "From above it is too wide for the open hand, 85 mm. If the pixel is on something under 3 "
-        "mm thin that lies on it, depth may not part the two" in measure.words(thing)
+        "From above it is too wide for the open hand, 85 mm: to hold it by a rim, a wall or a "
+        "handle, point at that. If the pixel is on something under 3 mm thin that lies on it, "
+        "depth may not part the two" in measure.words(thing)
     )
     alone = under(scene(dome, thick), (0.5, 0.0, 0.056))
     assert (alone.length, alone.width) == pytest.approx((0.04, 0.02), abs=0.01)

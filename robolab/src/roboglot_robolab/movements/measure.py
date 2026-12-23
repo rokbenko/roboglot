@@ -1773,9 +1773,10 @@ def words(thing: Thing) -> str:
         lines.append("One side of it is seen, or it is too thin for the hand to feel it.")
     elif not thing.grips and (thing.part is None or len(thing.part.holds) < 2):
         lines.append(
-            f"From above it is too wide for the open hand, {mm(OPEN_M)} mm. If the pixel is on "
-            f"something under {math.ceil(1000 * STEP_M)} mm thin that lies on it, depth may not "
-            "part the two: locate that one's ends and sides."
+            f"From above it is too wide for the open hand, {mm(OPEN_M)} mm: to hold it by a rim, "
+            "a wall or a handle, point at that. If the pixel is on something under "
+            f"{math.ceil(1000 * STEP_M)} mm thin that lies on it, depth may not part the two: "
+            "locate that one's ends and sides."
         )
     if thing.part is not None:
         named = bool(thing.grips or thing.along)
