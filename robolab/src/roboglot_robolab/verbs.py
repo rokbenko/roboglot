@@ -432,7 +432,8 @@ def angles_of(rotation: np.ndarray, like: Angles | None = None) -> Angles:
 
     Every turn has two names: (yaw, pitch, roll) and, with the hand turned round and upside down,
     (yaw + 180, 180 - pitch, roll + 180). It gets the one nearer to `like`, the angles the pilot
-    gave last, who thinks in those and may change one of them alone. Without any it gets the one
+    gave last, who thinks in those and may change one of them alone, and where both are as near,
+    as after a lean to a finger's side, the one with the pitch under 90. Without any it gets the one
     whose roll is within 90 degrees of level, so that fingers that lean back past straight down
     read as a pitch over 90. Straight up and down, yaw and roll turn the hand about one line, and
     all of it that `like` does not call roll is called yaw."""
@@ -452,7 +453,7 @@ def angles_of(rotation: np.ndarray, like: Angles | None = None) -> Angles:
         return one
     if like is None:
         return one if abs(one[2]) <= 90 + 1e-6 else other
-    return min(one, other, key=lambda name: _far_from(name, like))
+    return min(one, other, key=lambda name: _far_from(name, like) + (name[1] > 90.0))
 
 
 def _far_from(name: Angles, like: Angles) -> float:

@@ -13,7 +13,7 @@ from itertools import takewhile
 from typing import Any
 
 from .experiment import Experiment, groups_of
-from .figures import in_words, many, mean, named, percentile, wilson
+from .figures import cut_short, in_words, many, mean, named, percentile, wilson
 from .ledger import CLOSED, ENDED, FLYING, HOW, Flight, fold, read, stamp
 from .pack import not_for_the_form
 from .runner import WRONG
@@ -223,7 +223,7 @@ def _chains(flown: list[Flight]) -> dict[str, int]:
     return {
         "sent": len(sent),
         "verbs": sum(chain["steps"] for chain in sent),
-        "cut_short": sum(not chain["done"] for chain in sent),
+        "cut_short": cut_short(sent),
     }
 
 

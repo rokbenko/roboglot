@@ -19,7 +19,7 @@ from typing import Any
 
 from .experiment import Experiment, Refusal, allowed_by, apart
 from .far import read_log
-from .figures import many, mean, named, percentile, sign_test
+from .figures import cut_short, many, mean, named, percentile, sign_test
 from .ledger import CLOSED, Flight, Key, fold, read
 from .timing import waits_of
 
@@ -171,7 +171,7 @@ def _came_to(flight: Flight, sim_s: float, limit_s: float | None) -> dict[str, A
         "by_verb": verbs,
         "chains": len(chains),
         "chained": sum(chain["steps"] for chain in chains),
-        "cut_short": sum(not chain["done"] for chain in chains),
+        "cut_short": cut_short(chains),
         "tokens_in": sum(tokens[name] for name in ("input", "cache_read", "cache_write"))
         if tokens
         else None,

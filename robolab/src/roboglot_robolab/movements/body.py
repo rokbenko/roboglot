@@ -17,6 +17,7 @@ from collections import deque
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from functools import wraps
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
@@ -58,6 +59,11 @@ ahead."""
 EDGE_STEPS, EDGE_N = 3, 40.0
 """While the arm gathers speed and loses it, its own weight reads as a push, in free air too: in the
 first steps of a way and from its last on, by as many newtons as this for each metre a second."""
+OFF_M, OFF_M_S = 0.03, 0.1
+"""How far and how fast at the most something is lifted before the arm knows its weight: it comes
+off what it stands on, which pushes too. Of what weighed over 600 g in those recordings 12 of 14
+stayed in the hand where its first 5 cm went slower than 0.12 m/s, and 51 of 95 where they went
+faster. Under 250 g it made no difference."""
 
 
 class Short(Exception):
@@ -66,6 +72,10 @@ class Short(Exception):
 
 Where = Callable[[float], tuple[np.ndarray, np.ndarray]]
 """The tool point and the hand's turn at a share of a way, from 0 to 1."""
+Begin = tuple[np.ndarray, np.ndarray, Any]
+"""Where a way begins: the tool point, the hand's turn and the joints there."""
+Lay = Callable[[Begin], tuple[Where, float, float]]
+"""A way by where it begins, and how long it is, metres and radians."""
 
 
 @dataclass(frozen=True)
@@ -98,7 +108,7 @@ class Body:
     newton, so this is how a movement presses to a side while it goes: it sets it anew in `until`,
     by what it feels. Back to nothing before the next way begins, or that starts with a jump."""
     even: int = 0
-    """For how many steps running a way has gone on by as much as in the step before."""
+    """For how many steps running a way has gone on, and round, by as much as in the one before."""
     _off: tuple[np.ndarray, np.ndarray] = field(default_factory=lambda: (np.zeros(3), np.zeros(3)))
     """How far the tool point was off where it was due, one step ago and now."""
     _moved: np.ndarray = field(default_factory=lambda: np.zeros(3))
@@ -230,13 +240,12 @@ class Body:
         metres, turns = float(np.linalg.norm(at - start)), v.angle_between(begun, end)
         self._laid(lambda s: (start + s * (at - start), slerp(begun, end, s)), metres, turns, 0.1)
 
-    async def goes_by(self, points: Sequence[np.ndarray]) -> None:
-        """The same for straight lines from one of these points to the next, turned as it is."""
-        start, turn, q = self.arm.leaves()
-        angles, holds = v.angles_of(turn), self.arm.holds
-        goals = [v._Goal(at, turn, angles, v.SPEED_M_S, holds=holds) for at in points]
-        way, closure = (start, turn, q), self.arm.closure
-        await asyncio.to_thread(v._laid, way, goals, closure, self.step_s, self.joint)
+    def goes_by(self, lays: Sequence[Lay], speed: float) -> None:
+        """The same for ways of any kind, each from where the one before it ends."""
+        begin = self.arm.leaves()
+        for lay in lays:
+            leg = self._laid(*lay(begin), speed, begin)
+            begin = leg.goal.at, leg.goal.turn, leg.q
 
     async def way(
         self,
@@ -299,9 +308,17 @@ class Body:
         memory.angles = v.angles_of(self.arm.turn, memory.angles)
         return LOST if held and not self.arm.holds else TOUCHED
 
-    def _laid(self, where: Where, metres: float, radians: float, speed: float) -> v._Leg:
-        """A way as one row for every control step, with the joints, or `_No`."""
-        at, turn, q = self.arm.leaves()
+    def _laid(
+        self,
+        where: Where,
+        metres: float,
+        radians: float,
+        speed: float,
+        begin: Begin | None = None,
+    ) -> v._Leg:
+        """A way as one row for every control step, with the joints, or `_No`. It begins where the
+        arm is, or at `begin`."""
+        at, turn, q = self.arm.leaves() if begin is None else begin
         end_at, end_turn = where(1.0)
         goal = v._Goal(end_at, end_turn, v.angles_of(end_turn), speed, holds=self.arm.holds)
         times, why = 1.0, ""
@@ -344,8 +361,8 @@ class Body:
         due = None if sends is None else np.array(self.arm.q)
         self._off, self._moved = (np.zeros(3), np.zeros(3)), np.zeros(3)
         still, i, by = 0, 0, math.inf if leg.parts else -math.inf
-        points = [leg.from_at, *(() if leg.curve is None else leg.curve[0])]
-        strides = [0.0, *np.linalg.norm(np.diff(points, axis=0), axis=1)]
+        poses = [(leg.from_at, leg.from_turn), *zip(*(leg.curve or ((), ())), strict=True)]
+        strides = [(0.0, 0.0), *(_stride(*pair) for pair in pairwise(poses))]
         self.even = 0
         while still < v.STILL_STEPS and self.arm.t < by:
             on_the_way = i < len(leg.parts)
@@ -360,7 +377,7 @@ class Body:
                 due = v._driven(due, sends[row : row + 1] + beside, self.step_s)
                 there = point_ahead(kinematics.forward(due), pad_forward(self.arm.closure))
                 self._off = (self._off[0], self.arm.at - there)
-            evenly = on_the_way and math.isclose(strides[i], strides[i + 1], rel_tol=0.01)
+            evenly = on_the_way and np.allclose(strides[i], strides[i + 1], rtol=0.01, atol=1e-6)
             self.even = self.even + 1 if evenly else 0
             if held and not self.arm.holds:
                 return await self._end(LOST)
@@ -446,18 +463,21 @@ class Body:
                 break
         return np.asarray(np.linalg.solve(self._gives, rest)) if self.joint else np.zeros(3)
 
-    async def lift(self, metres: float, *, speed: float) -> bool:
-        """Go straight up with what the hand holds, until the arm bears it and knows its weight.
-        Whether it got there."""
-        start, turn, _ = self.arm.leaves()
-        up = np.array([0.0, 0.0, metres])
-        leg = await asyncio.to_thread(
-            self._laid, lambda share: (start + share * up, turn), metres, 0.0, speed
-        )
+    async def lift(
+        self, metres: float, *, speed: float, turn: np.ndarray | None = None, clear: float = 0.0
+    ) -> bool:
+        """Go straight up with what the hand holds, until the arm bears it and knows its weight, and
+        turn it on the way to `turn`, if that is given, as `turning` does. Whether it got there."""
+        start, begun, _ = begin = self.arm.leaves()
+        at, memory = start + np.array([0.0, 0.0, metres]), v._memory(self.ctx)
+        lay = turning(at, begun if turn is None else turn, speed=speed, clear=clear)
+        leg = await asyncio.to_thread(self._laid, *lay(begin), speed)
+        if turn is not None:
+            memory.angles = v.angles_of(turn, memory.angles)
         try:
             self.arm, there = await v._go(self.ctx, self.arm, leg)
         except v._Lost as lost:
-            v._memory(self.ctx).weight = None
+            memory.weight = None
             await self.let_off()
             rose = 100 * float(lost.firm.at[2] - start[2])
             raise Short(
@@ -485,6 +505,45 @@ class Body:
     def _goal_here(self) -> v._Goal:
         at, turn, _ = self.arm.leaves()
         return v._Goal(at, turn, v.angles_of(turn), v.SPEED_MIN_M_S)
+
+
+def straight(at: np.ndarray, turn: np.ndarray) -> Lay:
+    """The straight way to a point on which the hand turns evenly, if at all."""
+
+    def lay(begin: Begin) -> tuple[Where, float, float]:
+        start, begun, _ = begin
+        far, askew = float(np.linalg.norm(at - start)), v.angle_between(begun, turn)
+        return lambda s: (start + s * (at - start), slerp(begun, turn, s)), far, askew
+
+    return lay
+
+
+def turning(at: np.ndarray, turn: np.ndarray, *, speed: float, clear: float = 0.0) -> Lay:
+    """The straight way to a point on which the hand turns as fast as it may, and not evenly over
+    the whole of it: from `clear` metres on, and up to there it goes at `OFF_M_S` at the most."""
+
+    def lay(begin: Begin) -> tuple[Where, float, float]:
+        start, begun, _ = begin
+        metres, slow = float(np.linalg.norm(at - start)), min(speed, OFF_M_S)
+        off = min(clear, metres)
+        first, turns = off / slow, 1.5 * v.angle_between(begun, turn) / v.TURN_RAD_S
+        whole = first + max((metres - off) / speed, turns)
+
+        def where(share: float) -> tuple[np.ndarray, np.ndarray]:
+            now = share * whole
+            along = now * slow if now < first else min(metres, off + (now - first) * speed)
+            done = min(max(now - first, 0.0) / turns, 1.0) if turns else 1.0
+            done *= done * (3.0 - 2.0 * done)
+            return start + along * _one(at - start), slerp(begun, turn, done)
+
+        return where, metres, whole * v.TURN_RAD_S
+
+    return lay
+
+
+def _stride(a: tuple[np.ndarray, np.ndarray], b: tuple[np.ndarray, np.ndarray]) -> Any:
+    """How far it is from one point and turn to the next, metres and radians."""
+    return float(np.linalg.norm(b[0] - a[0])), v.angle_between(a[1], b[1])
 
 
 def _solved(columns: np.ndarray, way: np.ndarray) -> np.ndarray:
