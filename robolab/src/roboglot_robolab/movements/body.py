@@ -68,6 +68,19 @@ Where = Callable[[float], tuple[np.ndarray, np.ndarray]]
 """The tool point and the hand's turn at a share of a way, from 0 to 1."""
 
 
+@dataclass(frozen=True)
+class Place:
+    """Where one step of a way goes that is found as it is gone (`Body.led`)."""
+
+    at: np.ndarray
+    turn: np.ndarray
+    goes: np.ndarray
+    """How fast the way goes on there, metres a second. An arm is sent ahead by what it trails at
+    that speed. What it only gives way by is not part of it."""
+    spins: np.ndarray
+    """And how fast it turns, radians a second."""
+
+
 @dataclass
 class Body:
     """The arm of one session while one movement has it."""
@@ -131,6 +144,10 @@ class Body:
         if not self.joint:
             return np.zeros(3)
         return np.asarray(np.linalg.solve(self._gives, self._rest))
+
+    def yields(self, push: np.ndarray) -> np.ndarray:
+        """How far the tool point gives way to a push, metres."""
+        return np.asarray(self._gives @ push) if self.joint else np.zeros(3)
 
     def against(self, way: np.ndarray) -> float:
         """How hard something pushes on the hand against this way, newtons, if the hand may slip to
@@ -241,6 +258,47 @@ class Body:
             memory.angles = v.angles_of(turn, memory.angles)
         return end
 
+    async def led(self, onto: Callable[[Body], Place | None]) -> str:
+        """Go a way that is only found as it is gone. Before every step `onto` says where the tool
+        point and the hand's turn go in it, a step from where they were sent last, and how fast that
+        is by the way itself, or None where the way ends. Raises what the kinematics say where the
+        arm cannot go on, and it stands there. One that feels nothing, in `abs_ik`, is blocked where
+        it stays behind."""
+        held, (_, _, q) = self.arm.holds, self.arm.leaves()
+        row = due = q
+        self._off, self._moved = (np.zeros(3), np.zeros(3)), np.zeros(3)
+        while (place := onto(self)) is not None:
+            last, ahead = self.arm, pad_forward(self.arm.closure)
+            mount = base_for_point(place.at, place.turn, ahead)
+            joints = speeds = None
+            if self.joint:
+                found = kinematics.follow(mount[None], row)
+                if isinstance(found, kinematics.Unreachable):
+                    await self._end(BLOCKED)
+                    raise v._No(found.why)
+                joints, row = found, found[0]
+                goes = place.goes + np.cross(place.spins, mount[:3] - place.at)
+                speeds = _solved(kinematics.jacobian(row), np.append(goes, place.spins))[None]
+                speeds /= max(1.0, float(np.abs(speeds / kinematics.SPEED_RAD_S).max()))
+            intent = v._pose_intent(mount, last.closed, 1, joints, speeds, v._dropped(last))
+            self.arm = await v._played(self.ctx, intent)
+            self._moved = self.arm.at - last.at
+            if joints is not None and speeds is not None:
+                sent = np.clip(joints + last.lead_s * speeds, *kinematics.LIMITS_RAD.T)
+                due = v._driven(due, sent, self.step_s)
+                there = point_ahead(kinematics.forward(due), pad_forward(self.arm.closure))
+                self._off = (self._off[1], self.arm.at - there)
+            if held and not self.arm.holds:
+                return await self._end(LOST)
+            trails = place.at - kinematics.LAG_S * place.goes
+            if not self.joint and float(np.linalg.norm(self.arm.at - trails)) > v.STALL_M:
+                return await self._end(BLOCKED)
+        await self._end(TOUCHED)
+        await self.still()
+        memory = v._memory(self.ctx)
+        memory.angles = v.angles_of(self.arm.turn, memory.angles)
+        return LOST if held and not self.arm.holds else TOUCHED
+
     def _laid(self, where: Where, metres: float, radians: float, speed: float) -> v._Leg:
         """A way as one row for every control step, with the joints, or `_No`."""
         at, turn, q = self.arm.leaves()
@@ -332,9 +390,7 @@ class Body:
         """What the joints of a row take on for the tool point to go `aside`, turned as it is."""
         if leg.joints is None or not self.aside.any():
             return np.zeros(7)
-        columns = kinematics.jacobian(leg.joints[row])
-        way = np.append(self.aside, np.zeros(3))
-        return np.asarray(columns.T @ np.linalg.solve(columns @ columns.T + 1e-6 * np.eye(6), way))
+        return _solved(kinematics.jacobian(leg.joints[row]), np.append(self.aside, np.zeros(3)))
 
     async def _step(self, leg: v._Leg, row: int, beside: np.ndarray) -> v.Arm:
         """One control step of a way, or the last of it once more."""
@@ -429,6 +485,11 @@ class Body:
     def _goal_here(self) -> v._Goal:
         at, turn, _ = self.arm.leaves()
         return v._Goal(at, turn, v.angles_of(turn), v.SPEED_MIN_M_S)
+
+
+def _solved(columns: np.ndarray, way: np.ndarray) -> np.ndarray:
+    """How far each joint turns for the hand to go so far and to turn so much."""
+    return np.asarray(columns.T @ np.linalg.solve(columns @ columns.T + 1e-6 * np.eye(6), way))
 
 
 def _one(way: np.ndarray) -> np.ndarray:
