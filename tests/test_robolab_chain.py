@@ -36,12 +36,12 @@ from PIL import Image
 import roboglot_robolab
 from roboglot.mcp_server import build_server
 from roboglot_robolab import RoboLabAdapter, gate0
+from roboglot_robolab.evalrun.experiment import allowed_by
 from roboglot_robolab.mock import WORLD, FakeWorld
 from roboglot_robolab.transport import RoboLabTransport
-from roboglot_robolab.verbs import robolab_verbs
 
 CONTRACT = Path(roboglot_robolab.__file__).parent / "tasks" / "tabletop.glot"
-TOOLS = [*robolab_verbs(), "stop"]
+TOOLS = allowed_by(CONTRACT)
 SHOULDER, WRIST = "over_shoulder_left_camera", "wrist_cam"
 OVER = "the episode is over"
 

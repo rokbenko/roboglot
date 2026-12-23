@@ -161,10 +161,12 @@ class Body:
         moved or a lift, until it goes or stands again.
 
         By what each joint's spring gives way to, and not by how far the tool point is off: that
-        turns with the hand as the arm gives way, and read 30 N where 38 pushed."""
+        turns with the hand as the arm gives way, and read 30 N where 38 pushed. And by those joints
+        alone that tell it (`verbs.TELLS`)."""
         if not self.joint:
             return np.zeros(3)
-        moves, turns = self._moves, kinematics.STIFFNESS_NM * self._rest[3:]
+        tell = self.arm.tells
+        moves, turns = self._moves[:, :tell], kinematics.STIFFNESS_NM * self._rest[3 : 3 + tell]
         return np.asarray(np.linalg.solve(moves @ moves.T, moves @ turns))
 
     def yields(self, push: np.ndarray) -> np.ndarray:
@@ -177,10 +179,11 @@ class Body:
         hard as this says (`felt` is right there), but this is the quieter of the two and tells a
         touch best. Below 0 the hand is pulled along. 0 where nobody knows what the joints were
         told, which is so in `abs_ik`."""
-        along = _one(way)
+        along, tell = _one(way), self.arm.tells
         if not self.joint or not along.any():
             return 0.0
-        return -float(self._rest[:3] @ along) / float(along @ self._gives @ along)
+        goes = along @ self._moves[:, :tell]
+        return -kinematics.STIFFNESS_NM * float(goes @ self._rest[3 : 3 + tell] / (goes @ goes))
 
     def speed(self, way: np.ndarray) -> float:
         """How fast the tool point went along this way in the last step, metres a second."""

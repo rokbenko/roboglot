@@ -741,10 +741,10 @@ def test_the_default_prompt_has_every_tool_it_speaks_of(recipe: pilot.Recipe) ->
     on a command line, which Windows keeps short."""
     from roboglot_robolab.verbs import robolab_verbs
 
-    said = cli.default_prompt()
-    assert said.startswith(cli.PROMPT.read_text("utf-8").rstrip() + "\n\n# Tools\n\n")
+    said, message = cli.default_prompt(), cli.PROMPT.read_text("utf-8").rstrip()
+    assert said.startswith(message + "\n\n# Tools\n\n")
     below = said.rpartition("\n# Tools\n\n")[2]
-    names = list(robolab_verbs())
+    names = [name for name in robolab_verbs() if f"`{name}`" in message]
     assert len(names) > 5
     assert [name for name in names if f"\n{name} {{" not in f"\n{below}"] == []
     whole = dataclasses.replace(recipe, prompt=said)

@@ -197,12 +197,12 @@ def beside(edge: float, wide: float, high: float) -> Box:
     [
         (0.05, 0.02, 0.04, "and both fingers have room"),
         (0.025, 0.02, 0.04, "but a finger would come down on what stands 2[456] mm to its right"),
-        (0.01, 0.008, 0.05, "but they would close on what stands (9|10|11) mm to its right"),
+        (0.014, 0.004, 0.05, "but they would close on what stands 1[345] mm to its right"),
         (
             0.01,
             0.06,
             0.05,
-            "but a finger would come down on what stands (19|20|21) mm to its right",
+            "but a finger would come down on what stands (9|10|11) mm to its right",
         ),
         # the hand is wider from 2 cm over its pads on, and its tips end 2 cm over the table
         (0.045, 0.03, 0.05, "and both fingers have room"),
@@ -222,6 +222,54 @@ def test_the_answer_says_what_a_finger_of_the_open_hand_would_come_down_on(
     start = r"With the hand at yaw 0 the pads close on 4\d mm at \(0\.50\d, -?0\.00\d\), "
     assert re.search(start + said + up_to, words), words
     assert grip.free == (0 if "both" in said else 2)
+
+
+def test_what_begins_right_beside_a_thing_and_goes_between_the_pads_is_gripped_with_it() -> None:
+    body, cap = (
+        ((0.5, 0.0, 0.03), (0.05, 0.05, 0.06), 0.0),
+        ((0.5, 0.0, 0.07), (0.036, 0.036, 0.02), 0),
+    )
+    thing = under(scene(body, cap, eyes=(SHOULDER, ABOVE)), (0.5, 0.0, 0.08))
+    assert thing.width == pytest.approx(0.036, abs=0.002), "the crease parts it from what is below"
+    first = thing.grips[0]
+    assert first.size == pytest.approx(0.05, abs=0.002) and first.free == 0
+    assert first.at == pytest.approx([0.5, 0.0], abs=0.002)
+    assert [one is not None and one.top for one in first.also] == pytest.approx(
+        [0.06] * 2, abs=0.001
+    )
+    assert re.search(
+        r"at yaw -?\d+ the pads close on (49|50|51) mm at \(0\.50\d, -?0\.00\d\), with what stands "
+        r"\d mm to its left, up to z 0\.060 and \d mm to its right, up to z 0\.060, and both "
+        r"fingers have room\.",
+        measure.words(thing),
+    )
+
+
+def test_a_grip_on_a_thing_alone_comes_before_one_on_what_is_beside_it_too() -> None:
+    block, slip = (
+        ((0.5, 0.0, 0.03), (0.05, 0.05, 0.06), 0.0),
+        ((0.5, -0.034, 0.02), (0.05, 0.01, 0.04), 0),
+    )
+    alone, both = under(scene(block, slip, eyes=(ABOVE,)), (0.5, 0.0, 0.06)).grips
+    assert (round(math.degrees(alone.yaw)) % 180, round(math.degrees(both.yaw)) % 180) == (90, 0)
+    assert not any(alone.also) and alone.size == pytest.approx(0.05, abs=0.002)
+    assert both.also[0] is None and both.also[1] is not None and both.free == 0
+    # 4 mm beside it, 10 mm wide: the hand stands over the middle of the two
+    assert both.size == pytest.approx(0.064, abs=0.002)
+    assert both.at[1] == pytest.approx(-0.007, abs=0.002)
+    # so it does where a finger over the middle of the first alone would come down on the second
+    wider = (0.5, -0.04, 0.02), (0.05, 0.022, 0.04), 0.0
+    _, both = (thing := under(scene(block, wider, eyes=(ABOVE,)), (0.5, 0.0, 0.06))).grips
+    assert both.size == pytest.approx(0.076, abs=0.002) and both.free == 0
+    assert re.search(
+        r"on 7\d mm at \(0\.500, -0\.01\d\), with what stands \d mm to its right, up to z 0\.040, "
+        r"and both fingers have room\.",
+        measure.words(thing),
+    )
+    # and where the two together do not go between the pads there is no such grip
+    wide = (0.5, -0.047, 0.02), (0.04, 0.036, 0.04), 0.0
+    _, shut = under(scene(block, wide, eyes=(ABOVE,)), (0.5, 0.0, 0.06)).grips
+    assert shut.free == 2 and not any(shut.also)
 
 
 def test_a_finger_that_goes_where_no_camera_sees_is_told_too() -> None:
@@ -256,7 +304,7 @@ def test_the_hand_itself_is_not_in_its_own_way() -> None:
     for arm, free in ((None, 2), (own, 0)):
         thing = measure.grow(cameras, "eye0", column, row, arm)
         assert isinstance(thing, measure.Thing)
-        assert thing.grips[0].free == free
+        assert thing.grips[-1].free == free, "over where it balances, which comes last"
 
 
 def straight_down(yaw: float) -> Own:
@@ -359,15 +407,15 @@ def test_a_long_thing_is_gripped_in_the_middle_of_its_area_which_is_nearer_to_it
     assert plain.grips[0].at == pytest.approx([0.5, 0.0], abs=0.002)
 
 
-def test_where_a_finger_has_no_room_the_nearest_place_along_a_long_thing_is_named_as_well() -> None:
+def test_where_a_finger_has_no_room_the_nearest_place_along_a_long_thing_is_named_first() -> None:
     bar = (0.5, 0.0, 0.015), (0.24, 0.03, 0.03), 0.0
     post = (0.49, 0.055, 0.04), (0.02, 0.03, 0.08), 0.0
     thing = under(scene(bar, post, eyes=(SHOULDER, ABOVE)), (0.45, 0.0, 0.03))
-    first, second = thing.grips
-    assert first.at == pytest.approx([0.5, 0.0], abs=0.003) and first.free == 2
+    beside, balanced = thing.grips
+    assert balanced.at == pytest.approx([0.5, 0.0], abs=0.003) and balanced.free == 2
     # the post ends at 0.5, and half the hand's 38 mm have to go beside it: the nearer side
-    assert second.at[0] == pytest.approx(0.5 + second.aside, abs=0.003) and second.free == 0
-    assert 0.019 <= second.aside < 0.026 and second.size == pytest.approx(0.03, abs=0.003)
+    assert beside.at[0] == pytest.approx(0.5 + beside.aside, abs=0.003) and beside.free == 0
+    assert 0.019 <= beside.aside < 0.026 and beside.size == pytest.approx(0.03, abs=0.003)
     assert re.search(
         r"mm at \(0\.5\d\d, -?0\.00\d\), and both fingers have room, \d\d mm beside where it "
         r"balances\.",
@@ -375,8 +423,8 @@ def test_where_a_finger_has_no_room_the_nearest_place_along_a_long_thing_is_name
     )
     # where there is no such place, or where there is room, one place is enough
     wall = (0.5, 0.055, 0.04), (0.24, 0.03, 0.08), 0.0
-    for beside, free in (((wall,), 2), ((), 0)):
-        (only,) = under(scene(bar, *beside, eyes=(SHOULDER, ABOVE)), (0.45, 0.0, 0.03)).grips
+    for more, free in (((wall,), 2), ((), 0)):
+        (only,) = under(scene(bar, *more, eyes=(SHOULDER, ABOVE)), (0.45, 0.0, 0.03)).grips
         assert only.free == free and not only.aside
 
 

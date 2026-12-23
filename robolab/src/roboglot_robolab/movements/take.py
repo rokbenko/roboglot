@@ -12,10 +12,13 @@ thing no worse than the others that did.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 from pydantic import Field
 
 from roboglot_robolab import verbs as v
+from roboglot_robolab.farend.geometry import matrix
 from roboglot_robolab.movements.body import LOST, THERE, Body, Short, movement
 
 LIFT_M_S = 0.1
@@ -25,6 +28,10 @@ before or after, says that the thing does not come along. On our practice engine
 to 0.9 kg, left 0 to 1 N down on it. What stayed where it was had read as a weight of up to 1.8 kg
 on the lift, and pushed up with 4 to 13 N: blocks of 1.5 to 4 kg, a fixed rim, a bar whose far end
 was caught."""
+AGAIN_M, AGAIN_DEG = 0.03, 20.0
+"""What counts as the same grip. In our practice flights the next `take` after one that failed went
+that near to it in 26 of 70 cases and brought something up in 4 of them, and the others in 17 of
+44."""
 
 
 class Params(v._Params):
@@ -45,6 +52,38 @@ CARD = (
 
 
 async def run(body: Body, p: Params) -> str:
+    grips: list[v.Arm] = []
+    try:
+        said = await _takes(body, p, grips)
+    except Short as short:
+        raise Short(f"{short}{_again(body, *grips)}") from None
+    memory, at = v._memory(body.ctx), grips[0].at
+    memory.missed = tuple(one for one in memory.missed if np.linalg.norm(one[0] - at) > AGAIN_M)
+    return said
+
+
+def _again(body: Body, grip: v.Arm | None = None) -> str:
+    """That grips like this one have brought nothing up here before, if one has."""
+    if grip is None:
+        return ""
+    memory, shuts = v._memory(body.ctx), matrix(grip.turn)[:, 1]
+    alike = 1
+    for at, turn in memory.missed:
+        near = float(np.linalg.norm(at - grip.at)) <= AGAIN_M
+        turned = abs(float(matrix(turn)[:, 1] @ shuts)) < math.cos(math.radians(AGAIN_DEG))
+        alike += near and not turned
+    memory.missed += ((grip.at, grip.turn),)
+    if alike == 1:
+        return ""
+    return (
+        f" That makes {alike} grips here, within {100 * AGAIN_M:.0f} cm and turned alike, that "
+        "brought nothing up, and one more seldom does: measure anew what is there now, and take "
+        "another part or side of it."
+    )
+
+
+async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
+    """The movement. What the arm was as the hand had closed goes into `grips`."""
     if body.arm.closed:
         raise Short("Not moved: the hand is closed. Open it first, where nothing is in its way.")
     start, _, _ = body.arm.leaves()
@@ -60,6 +99,7 @@ async def run(body: Body, p: Params) -> str:
     body.done.append(f"closed {onto} {closed.gap_mm:.0f} mm at {v._numbers(at)}")
     there = await body.lift(p.lift_cm / 100 + NOD_M, speed=LIFT_M_S)
     up = f"{100 * float(body.arm.at[2] - closed.at[2]):.0f} cm"
+    grips.append(closed)
     if (why := _empty(body)) is not None:
         raise Short(f"{why}, {up} further up, took {body.took:.1f} s.")
     if not there:
@@ -94,8 +134,9 @@ def _empty(body: Body) -> str | None:
 def _stays(body: Body) -> str:
     return (
         "The fingers slide on something that stays where it is, or what they hold is too heavy, "
-        "stands on something, is caught or rubs on its neighbours. A few cm further up what comes "
-        f"along hangs free, and from what stays the fingers run off. Took {body.took:.1f} s."
+        "stands on something, is caught or rubs on its neighbours. If it has tipped, its heavier "
+        "side is the one still down, and it lies elsewhere now: measure it again, and grip nearer "
+        f"to that side. Took {body.took:.1f} s."
     )
 
 

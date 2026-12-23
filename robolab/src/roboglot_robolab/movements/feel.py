@@ -42,12 +42,12 @@ async def run(body: Body, p: Params) -> str:
     end = await body.seek(to, speed=p.speed, newtons=p.newtons)
     went = 100 * float(np.linalg.norm(body.arm.at - start))
     if end == LOST:
-        raise Short(f"What the hand held is gone, after {went:.0f} cm.")
+        raise Short(f"What the hand held is gone, after {went:z.0f} cm.")
     if end == THERE:
-        raise Short(f"Touched nothing on {went:.0f} cm, took {body.took:.1f} s.")
+        raise Short(f"Touched nothing on {went:z.0f} cm, took {body.took:.1f} s.")
     way = (to - start) / float(np.linalg.norm(to - start))
-    hard = f"with {-float(body.felt @ way):.0f} N, " if end != BLOCKED else ""
-    how = f"after {went:.1f} cm, {hard}took {body.took:.1f} s"
+    hard = f"with {-float(body.felt @ way):z.0f} N, " if end != BLOCKED else ""
+    how = f"after {went:z.1f} cm, {hard}took {body.took:.1f} s"
     return f"{'Stopped' if end == BLOCKED else 'Touched'} at {v._numbers(body.arm.at)} {how}."
 
 
