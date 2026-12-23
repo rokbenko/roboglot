@@ -256,3 +256,59 @@ def test_going_round_ends_where_what_was_held_is_gone() -> None:
     fly.ok("move_tool", z=0.15)
     said = fly.no("swing", x=0.4, y=-0.1, z=0.15, yaw=90, degrees=-60)
     assert re.match(r"What the hand held is gone, -\d+ degrees round, took ", said), said
+
+
+# ── set_down ─────────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(("kilos", "above"), [(0.2, 0.07), (1.0, 0.07), (0.5, 0.0)])
+def test_what_is_held_is_let_go_where_it_stands_by_a_still_hand(kilos: float, above: float) -> None:
+    fly = holding(kilos)
+    foot = fly.arm.point[2]
+    if above:
+        fly.ok("move_tool", z=float(foot) + above)
+    seen: list[tuple[bool, float, float]] = []
+
+    async def beside() -> None:
+        arm = fly.arm
+        ahead = float(np.linalg.norm(arm.commanded[:3] - arm.tool[:3]))
+        seen.append((arm.closed, float(arm.point[2]), ahead))
+
+    fly.arm.beside = beside
+    said = fly.ok("set_down")
+    down = re.match(r"It stood with the tool point at \(.*\), (\d\.\d) cm down, ", said)
+    assert down and abs(float(down[1]) - 100 * above) < 0.5
+    assert ", opened to 85 mm, drew back 8 cm, took " in said
+    assert said.count("Nothing of 100 g or more hangs on the hand.") == 1
+    let_go = next(i for i, (closed, *_) in enumerate(seen) if not closed)
+    heights = [height for _, height, _ in seen[let_go - 2 : let_go + 1]]
+    assert max(heights) - min(heights) < 0.001, "it still moved as it opened"
+    assert abs(heights[-1] - foot) < 0.004 and seen[let_go - 1][2] < 0.004, "it still pressed"
+
+
+def test_what_touches_nothing_is_not_let_go() -> None:
+    fly = holding(0.5)
+    fly.ok("move_tool", z=0.25)
+    said = fly.no("set_down", down_cm=6)
+    assert said.startswith("Not let go: it touched nothing on 6 cm down. Tool point (")
+    assert "gripper closed at 36 mm" in said
+
+
+def test_an_open_hand_says_what_still_hangs_on_it() -> None:
+    fly = Pilot(SolvedArm("joint", hung=0.4, wall=floor(0.1)))
+    fly.ok("move_tool", x=0.5, y=0.1, z=0.14)
+    said = fly.no("set_down", turn=60)
+    assert (
+        "turned 60 degrees, drew back " in said and "about 0.4 kg still hangs on the hand" in said
+    )
+
+
+def test_a_hand_that_cannot_turn_so_far_does_not_let_go() -> None:
+    fly = holding(0.5)
+    fly.ok("move_tool", z=0.12, yaw=180)
+    said = fly.no("set_down", turn=-90)
+    assert said.startswith("Stopped, since from here the arm cannot go on: ")
+    assert "the wrist runs out of turn" in said
+    assert "Before that: it stood with the tool point at (" in said
+    assert "gripper closed at 36 mm" in said
+    assert "turned 90 degrees, drew back 8 cm" in fly.ok("set_down", turn=90)

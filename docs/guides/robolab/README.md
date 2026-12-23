@@ -65,6 +65,7 @@ The pilot calls the arm's verbs through the MCP server's `robot_run_verb`, and `
 | `gripper` | opens or closes it, and reads it once it has settled | yes |
 | `wait` | lets the scene settle for a time the pilot gives | no, but time passes |
 | `feel` | goes straight towards a point and stops at the first touch, and says where that was and how hard | yes |
+| `set_down` | goes straight down until what the hand holds stands on something, stands still, opens and draws back, turning on the way out if asked to, and says whether something still hangs on the hand | yes |
 | `swing` | goes round a line in space, the hand turning with it or not, and presses towards the line as hard as the pilot says: to tip something up, lay it down, pour or open a lid | yes |
 | `stop` | ends the move under way, and the arm stands still | no |
 

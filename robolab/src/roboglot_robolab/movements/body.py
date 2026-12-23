@@ -154,6 +154,14 @@ class Body:
         turns = v.angle_between(begun, end)
         return await self.way(where, way, turns, speed=speed, until=until, most_n=most_n)
 
+    def goes(self, at: np.ndarray, turn: np.ndarray | None = None) -> None:
+        """Raises what the kinematics say where the arm cannot go straight there from here. Nothing
+        moves."""
+        start, begun, _ = self.arm.leaves()
+        end = begun if turn is None else turn
+        metres, turns = float(np.linalg.norm(at - start)), v.angle_between(begun, end)
+        self._laid(lambda s: (start + s * (at - start), slerp(begun, end, s)), metres, turns, 0.1)
+
     async def way(
         self,
         where: Where,
@@ -299,17 +307,27 @@ class Body:
     async def open(self) -> None:
         self.arm = await v._grip(self.ctx, self.arm, opened=True)
 
-    @property
-    def hangs_kg(self) -> float:
-        """What hangs on a hand that grips nothing, by how it stood at the end of the last way, or
-        0: something of 100 g and more, which takes the hand down and hardly to a side."""
-        if not self.joint:
-            return 0.0
-        newtons = self.against(np.array([0.0, 0.0, 1.0]))
-        left = self._rest - newtons * self.arm.bend
-        if newtons <= v.LOAD_NEAR_N or float(np.linalg.norm(left)) > v.ARRIVED_M:
-            return 0.0
-        return newtons / v.G_M_S2
+    async def still(self) -> None:
+        """Stand where the arm is until it moves no more, for a second at the most."""
+        goal = self._goal_here()
+        for _ in range(round(1.0 / self.step_s)):
+            last = self.arm
+            intent = v._held(last, goal, v._dropped(last))
+            self.arm = await v._played(self.ctx, intent)
+            if float(np.linalg.norm(self.arm.at - last.at)) < STILL_M:
+                return
+
+    async def bears_kg(self) -> float:
+        """What hangs on a hand that grips nothing, by how the arm stands at the end of its way, or
+        0: something of 100 g and more. What the arm knew of a weight before is forgotten."""
+        memory = v._memory(self.ctx)
+        memory.weight = None
+        self.arm = await v._hung(self.ctx, self.arm, self._goal_here())
+        return 0.0 if memory.weight is None else round(memory.weight[1] / v.G_M_S2, 1)
+
+    def _goal_here(self) -> v._Goal:
+        at, turn, _ = self.arm.leaves()
+        return v._Goal(at, turn, v.angles_of(turn), v.SPEED_MIN_M_S)
 
 
 def _one(way: np.ndarray) -> np.ndarray:
@@ -321,13 +339,14 @@ def touch(way: np.ndarray, newtons: float = TOUCH_N) -> Callable[[Body], bool]:
     middle one of the three steps before. So what pushes all the time, which is a weight or the arm
     itself, is no touch, and one odd step before does not hide one. Neither is what an arm trails by
     while it gathers speed."""
-    before, was = deque([0.0] * 3, maxlen=3), 0.0
+    before: deque[float] = deque(maxlen=3)
+    was = 0.0
 
     def rule(body: Body) -> bool:
         nonlocal was
         against, speed = body.against(way), body.speed(way)
         gathers, was = speed > 1.1 * was + 0.005, speed
-        push = against - sorted(before)[1]
+        push = against - sorted(before)[len(before) // 2] if len(before) > 1 else 0.0
         before.append(against)
         return push > newtons and not gathers
 

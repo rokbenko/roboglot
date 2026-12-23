@@ -54,9 +54,9 @@ class Params(v._Params):
 CARD = (
     "Go round a line, the hand turning with it: tip up what you push at a side, lay down or pour "
     "what you hold, open a lid. x, y, z: a point on the line. yaw: which way it runs, level; left "
-    "out, it is upright. degrees: looking along yaw, over 0 is clockwise, what is above goes to "
-    "the right. turn_hand false: the hand keeps its angles, its tips go round. press_n: how hard "
-    "it presses towards the line. Gives up at most_n. What it felt is no proof: look."
+    "out, straight up. degrees: looking along yaw, over 0 is clockwise, what is above goes to the "
+    "right. turn_hand false: the hand keeps its angles, its tips go round. press_n: how hard it "
+    "presses towards the line. Gives up at most_n. What it felt is no proof: look."
 )
 
 
