@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
 
 NAMED = 5
 """How many of something a line names before it counts the rest. `--json` names all of them."""
@@ -47,6 +48,12 @@ def percentile(values: Sequence[float], share: float) -> float:
 
 def mean(values: Sequence[float]) -> float:
     return math.fsum(values) / len(values) if values else 0.0
+
+
+def cut_short(chains: Iterable[Mapping[str, Any]]) -> int:
+    """How many chains of verbs a step ended that was not done, by a session's account of them. One
+    that the end of the episode ended is none of these: it mostly did what it was for."""
+    return sum(not (chain["done"] or chain.get("over")) for chain in chains)
 
 
 def many(count: int, what: str) -> str:
