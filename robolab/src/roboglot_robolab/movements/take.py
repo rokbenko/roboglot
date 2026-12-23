@@ -32,13 +32,13 @@ class Params(v._Params):
     y: float | None = None
     z: float | None = None
     lift_cm: float = Field(3.0, ge=3.0, le=20.0)
-    speed: float = Field(0.06, ge=v.SPEED_MIN_M_S, le=0.2)
+    speed: float = Field(0.1, ge=v.SPEED_MIN_M_S, le=0.2)
 
 
 CARD = (
     "Take what is between the fingers once the tool point is at x, y, z: straight in with the open "
     "hand as it is turned, to there or until something stops it, close, and lift_cm straight up, 3 "
-    "to 20, 3 if left out. speed in: 0.02 to 0.2, 0.06 if left out. Done only if something hangs "
+    "to 20, 3 if left out. speed in: 0.02 to 0.2, 0.1 if left out. Done only if something hangs "
     "free in the hand then: it says how wide and heavy, and how far before the point it was "
     "stopped. Look whether it is the right one, and whether a long one drags an end."
 )

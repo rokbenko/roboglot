@@ -71,9 +71,9 @@ through `robot_observe`, which brings the pictures:
 | `feel` | goes straight towards a point and stops at the first touch, and says where that was and how hard | yes |
 | `take` | goes straight in with the open hand, to its point or until something stops it, closes, lifts a little, and says how wide and heavy what hangs in the hand is. It has failed where nothing hangs free after the lift | yes |
 | `carry` | takes what the hand holds straight up to a height and then level to a place, turning it on the way across if asked to, and stops at the first touch: it says where that was, how hard, and which way it was pushed. If asked to, the hand leans over one finger on the way, so that something heavy does not slide out | yes |
-| `set_down` | goes straight down until what the hand holds stands on something, stands still, opens and draws back, turning on the way out if asked to, and says whether something still hangs on the hand | yes |
+| `set_down` | goes straight down until what the hand holds stands on something, quickly to 3 cm over a height that is given and slowly from there, stands still, opens and draws back, turning on the way out if asked to, and says whether something still hangs on the hand | yes |
 | `swing` | goes round a line in space, the hand turning with it or not, and presses towards the line as hard as the pilot says: to tip something up, lay it down, pour or open a lid | yes |
-| `push` | goes straight on until it touches something and pushes it from there by a distance the pilot names, however heavy it is, and says how hard that was | yes |
+| `push` | goes straight on until it touches something and pushes it from there by a distance the pilot names, however heavy it is, and says how hard that was. It has failed where it touched nothing, and where nothing pushed back any more: there it ends | yes |
 | `press` | goes straight and slowly until it touches something, presses on it with the newtons and for the seconds the pilot names, and draws back: for a button or a switch, or to find out whether something is firm. It says how hard it really pressed and by how much that gave way | yes |
 | `pull` | pulls or pushes what the hand holds and lets it lead: straight on, or round a hinge that nobody named, as far as the pilot says. It says what way that was, so that `swing` can come back on it | yes |
 | `stop` | ends the move under way, and the arm stands still | no |
@@ -95,8 +95,9 @@ A job is then a chain of movements that the LLM puts together, and no program is
 What is asked of each of them:
 
 - **The LLM decides and the movement carries out.** Where, which way, how far and how hard come from
-  the call, or are a default that the verb's own text names. A movement picks no target, changes no
-  number it was given and never tries again. It may stop early, and then says where and why.
+  the call, or are a default that stands in the call as the LLM reads it. A movement picks no
+  target, changes no number it was given and never tries again. It may go slower than it was asked
+  to. It may stop early, and then says where and why.
 - **It is general.** Nothing in it is about one job, one thing or one scene.
 - **It chains.** It starts from wherever the arm is, ends at rest, and its answer has what the next
   call needs.

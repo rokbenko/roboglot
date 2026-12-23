@@ -23,6 +23,7 @@ from typing import Any, ClassVar
 
 import numpy as np
 import pytest
+from pydantic import BaseModel
 
 pytest.importorskip("roboglot_robolab")
 
@@ -2483,3 +2484,17 @@ def test_the_cards_say_the_numbers_the_tools_work_by_and_stay_short() -> None:
     assert len(text) < 5300 + sum(len(one.card) + 150 for one in MOVEMENTS)
     schemas = json.dumps([verb.tool_schema()["input_schema"] for verb in tools.values()])
     assert not re.search(r'anyOf|"title"|null', schemas), schemas
+
+
+def test_the_call_has_what_counts_for_a_value_that_is_left_out() -> None:
+    """A movement ended at its own bound, and the pilot, who had given none, was never told how
+    much that is."""
+
+    class Params(BaseModel):
+        x: float
+        z: float | None = None
+        speed: float = 0.06
+        most_n: float = 25.0
+        turn_hand: bool = True
+
+    assert verbs._call("tap", Params) == "tap {x, z, speed=0.06, most_n=25, turn_hand=true}"
