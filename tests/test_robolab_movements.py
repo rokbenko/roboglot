@@ -1065,6 +1065,31 @@ def test_a_push_at_nothing_says_so() -> None:
 # ── carry ────────────────────────────────────────────────────────────────────────────────────
 
 
+def test_it_does_not_set_out_where_the_looks_show_something_on_its_way(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`over.in_the_way` has it from the pictures. It is asked about all of the way, up and then
+    across, with the hand as it is to be turned there."""
+    asked: list[Any] = []
+
+    def shows(_: Any, way: Any) -> str:
+        asked.append(way)
+        return "what stands at (0.55, 0.10) is 0.30 m high."
+
+    monkeypatch.setattr("roboglot_robolab.movements.carry.in_the_way", shows)
+    fly = holding(0.3)
+    stood = fly.arm.point.copy()
+    said = fly.no("carry", x=0.6, y=0.2, z=0.25, yaw=30)
+    assert said.startswith("Not moved: what stands at (0.55, 0.10) is 0.30 m high.")
+    assert fly.arm.point == pytest.approx(stood, abs=1e-6)
+    [(here, up, across)] = asked
+    assert here[0] == pytest.approx(stood, abs=0.003)
+    assert up[0] == pytest.approx([*stood[:2], 0.25], abs=0.003)
+    assert across[0] == pytest.approx([0.6, 0.2, 0.25])
+    turned = verbs.angle_between(here[1], across[1])
+    assert math.degrees(turned) == pytest.approx(30, abs=1)
+
+
 @pytest.mark.parametrize("kilos", [0.3, 1.5])
 @pytest.mark.parametrize("speed", [0.1, 0.4])
 def test_what_is_held_goes_up_and_then_across_and_touches_nothing(

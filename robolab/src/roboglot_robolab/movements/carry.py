@@ -5,6 +5,9 @@ way, most of them because what was carried met something. Between the first push
 and the loss lay three steps and more in 124 of 149 cases, so an arm that stops at that push mostly
 still holds what it carried. A plain move goes on to its end and says so afterwards.
 
+What the pictures have shown on its way is no reason to find out by a touch: `over.in_the_way` looks
+at that before it sets out, with what hangs from the hand, and says from which height on it goes.
+
 What is heavy slides out of the pads while the hand moves. It all but stops where the hand leans
 over one finger, which then lies partly under it (`SLIDE_LEAN` in `verbs.py` has the count). How far
 to lean is the caller's to say, and the arm's reach decides over which of the two fingers. It leans
@@ -50,6 +53,7 @@ from roboglot_robolab.movements.body import (
     turning,
     ways_of,
 )
+from roboglot_robolab.movements.over import in_the_way
 
 SPEED_M_S = 0.2
 EVEN_STEPS = 3
@@ -217,6 +221,10 @@ async def run(body: Body, p: Params) -> str:
     except v._No as no:
         instead = await asyncio.to_thread(_instead, body, p)
         raise Short(f"Not moved: {no.wrong}. {instead}") from None
+    at, turn, _ = body.arm.leaves()
+    way = [(at, turn), *((part.at, part.turn) for part in parts)]
+    if met := await asyncio.to_thread(in_the_way, body, way):
+        raise Short(f"Not moved: {met}")
     first, last = (lower_side(part.turn) for part in parts)
     leans = f"leaning {p.lean:g} degrees {first}{'' if last == first else f' and then {last}'}"
     held = body.arm.holds
