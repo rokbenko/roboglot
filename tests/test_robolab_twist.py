@@ -24,8 +24,8 @@ STOP_NM = 0.3
 class Turns(SolvedArm):
     """What the hand has closed on turns with it, against a joint's spring of 400 N m a radian: with
     so many newton metres, and with more from a stop on, so many degrees from where it was. Besides,
-    the arm may make a moment of its own: one that swings as the hand turns, as a weight beside the
-    line does, and one that jumps up and down from step to step."""
+    the arm may make a moment of its own as the hand turns: one that swings, as a weight beside the
+    line makes, and one that goes up and down so fast that it jumps from step to step."""
 
     def __init__(
         self,
@@ -38,7 +38,7 @@ class Turns(SolvedArm):
     ) -> None:
         super().__init__("joint", thing_mm=thing_mm)
         self.rubs, self.stop, self.turned = rubs, stop, 0.0
-        self.swings, self.jumps, self.steps = swings, jumps, 0
+        self.swings, self.jumps = swings, jumps
 
     def _step(self, target: np.ndarray) -> None:
         was = float(self.q[6])
@@ -47,8 +47,7 @@ class Turns(SolvedArm):
         if self.grips and abs(goes) > 1e-4:
             self.turned += math.degrees(goes)  # clockwise as one looks along the fingers
             hard = self.rubs + STOP_NM * (abs(self.turned) > self.stop)
-            self.steps += 1
-            own = self.swings * math.sin(self.q[6]) + self.jumps * [1, -1, -1, 1, 1][self.steps % 5]
+            own = self.swings * math.sin(self.q[6]) + self.jumps * math.sin(40 * self.q[6])
             share = 1.0 - (1.0 - 1.0 / (120 * self.lag)) ** 8
             self.q[6] += share * (own - math.copysign(hard, goes)) / kinematics.STIFFNESS_NM
             self.tool = kinematics.forward(self.q)
@@ -95,12 +94,23 @@ def test_what_drifts_as_the_hand_turns_is_no_stop(swings: float, degrees: int) -
     assert fly.arm.turned == pytest.approx(degrees, abs=5)
 
 
-@pytest.mark.parametrize("stop", [40, 100, 150])
+@pytest.mark.parametrize("stop", [40, 100, 130])
 def test_a_stop_is_told_while_something_drifts(stop: int) -> None:
     fly = over_it(stop=stop, swings=0.5)
     said = fly.no("twist", degrees=170)
     found = re.match(r"Stopped, it got harder by 0\.\d\d N m: the hand turned (\d+) degrees", said)
     assert found and abs(int(found[1]) - stop) <= 15, said
+
+
+def test_a_stop_where_it_grips_anew_is_told_only_if_it_felt_alike_all_round() -> None:
+    fly = over_it(stop=150)
+    assert re.match(
+        r"Stopped, it got .* degrees clockwise in 2 grips", fly.no("twist", degrees=200)
+    )
+    fly = over_it(stop=150, swings=0.5)
+    assert fly.ok("twist", degrees=200).startswith("The hand turned 200 degrees"), (
+        "as the card says"
+    )
 
 
 def test_an_arm_that_jumps_hides_a_stop_and_the_answer_says_so() -> None:
