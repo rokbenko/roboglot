@@ -29,6 +29,7 @@ from roboglot_robolab.farend.geometry import (
     base_for_point,
     pad_forward,
     point_ahead,
+    segment,
     slerp,
 )
 
@@ -326,34 +327,40 @@ class Body:
     async def led(self, onto: Callable[[Body], Place | None]) -> str:
         """Go a way that is only found as it is gone. Before every step `onto` says where the tool
         point and the hand's turn go in it, a step from where they were sent last, and how fast that
-        is by the way itself, or None where the way ends. Raises what the kinematics say where the
-        arm cannot go on, and it stands there. One that feels nothing, in `abs_ik`, is blocked where
-        it stays behind."""
+        is by the way itself, or None where the way ends. Where a joint would have to turn too fast
+        for that, the way goes on slower: one step of it takes two or more. Raises what the
+        kinematics say where the arm cannot go on, and it stands there. One that feels nothing, in
+        `abs_ik`, is blocked where it stays behind."""
         held, (_, _, q) = self.arm.holds, self.arm.leaves()
         row = due = q
         self._forget()
         while (place := onto(self)) is not None:
-            last, ahead = self.arm, pad_forward(self.arm.closure)
-            mount = base_for_point(place.at, place.turn, ahead)
-            joints = speeds = None
-            if self.joint:
-                found = kinematics.follow(mount[None], row)
-                if isinstance(found, kinematics.Unreachable):
-                    await self._end(BLOCKED)
-                    raise v._No(found.why)
-                joints, row = found, found[0]
-                goes = place.goes + np.cross(place.spins, mount[:3] - place.at)
-                speeds = _solved(kinematics.jacobian(row), np.append(goes, place.spins))[None]
-                speeds /= max(1.0, float(np.abs(speeds / kinematics.SPEED_RAD_S).max()))
-            intent = v._pose_intent(mount, last.closed, 1, joints, speeds, v._dropped(last))
-            self.arm = await v._played(self.ctx, intent)
-            self._moved = self.arm.at - last.at
-            if joints is not None and speeds is not None:
-                sent = np.clip(joints + last.lead_s * speeds, *kinematics.LIMITS_RAD.T)
-                due = v._driven(due, sent, self.step_s)
-                self._off = (self._off[1], self._behind(due))
-            if held and not self.arm.holds:
-                return await self._end(LOST)
+            mounts = base_for_point(place.at, place.turn, pad_forward(self.arm.closure))[None]
+            found = kinematics.follow(mounts, row) if self.joint else None
+            if isinstance(found, kinematics.Unreachable) and found.slower is not None:
+                steps = math.ceil(found.slower)
+                mounts = segment(kinematics.forward(row), mounts[0], steps)
+                found = kinematics.follow(mounts, row)
+            if isinstance(found, kinematics.Unreachable):
+                await self._end(BLOCKED)
+                raise v._No(found.why)
+            for i, mount in enumerate(mounts):
+                last, joints, speeds = self.arm, None, None
+                if found is not None:
+                    joints, row = found[i : i + 1], found[i]
+                    goes = place.goes + np.cross(place.spins, mount[:3] - place.at)
+                    goes = np.append(goes, place.spins) / len(mounts)
+                    speeds = _solved(kinematics.jacobian(row), goes)[None]
+                    speeds /= max(1.0, float(np.abs(speeds / kinematics.SPEED_RAD_S).max()))
+                intent = v._pose_intent(mount, last.closed, 1, joints, speeds, v._dropped(last))
+                self.arm = await v._played(self.ctx, intent)
+                self._moved = self.arm.at - last.at
+                if joints is not None and speeds is not None:
+                    sent = np.clip(joints + last.lead_s * speeds, *kinematics.LIMITS_RAD.T)
+                    due = v._driven(due, sent, self.step_s)
+                    self._off = (self._off[1], self._behind(due))
+                if held and not self.arm.holds:
+                    return await self._end(LOST)
             trails = place.at - kinematics.LAG_S * place.goes
             if not self.joint and float(np.linalg.norm(self.arm.at - trails)) > v.STALL_M:
                 return await self._end(BLOCKED)

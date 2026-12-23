@@ -1373,6 +1373,22 @@ def test_after_a_good_part_of_a_turn_it_says_what_now_stands_in_the_way(
         assert len(stands[1].split()) <= 25
 
 
+@pytest.mark.parametrize(("pitch", "z"), [(45, 0.241), (50, 0.221)])
+def test_a_way_goes_on_slower_where_a_joint_would_have_to_turn_too_fast(
+    pitch: float, z: float
+) -> None:
+    """Straight ahead of its base and gripped aslant the arm is folded so that joints 1, 3 and 5
+    swing far for the hand to turn a little. The way ended there, 5 cm on."""
+    fly = gripped(x=0.576, y=-0.005, z=z, pitch=pitch, yaw=0)
+    at = fly.arm.point.copy()
+    hinge = at + np.array([0.037, -0.265, 0.0])
+    radius, line = float(np.linalg.norm(at - hinge)), np.array([0, 0, 1.0])
+    thing = fly.arm.wall = Leads(at, np.cross(line, at - hinge) / radius, 3, (hinge, line))
+    said = fly.ok("pull", x=0.476, degrees=90)
+    assert math.degrees(thing.gone / radius) == pytest.approx(90, abs=4), said
+    assert "about a line straight up, with " in said
+
+
 def test_a_hand_that_keeps_its_angles_goes_the_same_way_round() -> None:
     fly = gripped(x=0.55)
     at, turn = fly.arm.point.copy(), fly.arm.tool[3:].copy()
