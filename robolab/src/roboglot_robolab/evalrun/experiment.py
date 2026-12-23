@@ -207,19 +207,34 @@ def _write_whole(path: Path, text: str) -> None:
     os.replace(temporary, path)
 
 
-def differences(there: Mapping[str, Any], asked: Mapping[str, Any], under: str = "") -> list[str]:
-    """What is not the same in two sets of settings, a line each, by name."""
-    found: list[str] = []
-    asked = json.loads(_canonical(asked)) if not under else asked
-    for name in sorted({*there, *asked}):
-        old, new = there.get(name), asked.get(name)
-        if old == new:
-            continue
+def apart(
+    one: Mapping[str, Any], other: Mapping[str, Any], under: str = ""
+) -> Iterator[tuple[str, Any, Any]]:
+    """What is not the same in two sets of settings: its name, and what it is in each."""
+    for name in sorted({*one, *other}):
+        old, new = one.get(name), other.get(name)
         if isinstance(old, dict) and isinstance(new, dict):
-            found += differences(old, new, f"{under}{name}.")
-        else:
-            found.append(f"{under}{name}: it has {_short(old)}, and this start has {_short(new)}")
-    return found
+            yield from apart(old, new, f"{under}{name}.")
+        elif old != new:
+            yield f"{under}{name}", old, new
+
+
+def differences(there: Mapping[str, Any], asked: Mapping[str, Any]) -> list[str]:
+    """What a start asks for that its folder does not have, a line each, by name."""
+    return [
+        f"{name}: it has {_short(old)}, and this start has {_short(new)}"
+        for name, old, new in apart(there, json.loads(_canonical(asked)))
+    ]
+
+
+def allowed_by(glotfile: Path) -> list[str]:
+    """The verbs that a task contract lets the pilot run."""
+    from roboglot.glotfile.parser import GlotParseError, load_glot
+
+    try:
+        return list(load_glot(glotfile).frontmatter.verbs.allow)
+    except GlotParseError as e:
+        raise Refusal(f"the task contract {glotfile} is none: {e}") from e
 
 
 def _short(value: Any) -> str:
@@ -417,6 +432,8 @@ __all__ = [
     "Code",
     "Experiment",
     "Refusal",
+    "allowed_by",
+    "apart",
     "commit_of",
     "differences",
     "draw",

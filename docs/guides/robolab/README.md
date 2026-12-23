@@ -266,6 +266,7 @@ that was stopped goes on from there.
 | `roboglot-robolab run` | flies the episodes that are left. Each is one session of Claude Code, with the robot's tools and no others, and all that it said is kept |
 | `roboglot-robolab status` | says at any time, in its first line, whether all is well, how much is done, when the rest will be and what to do if it is not. Below that: what is running and left, and how many episodes succeeded |
 | `roboglot-robolab timing` | works out the two times the leaderboard's form asks for: how long the LLM takes to answer, and how long the arm waits for it |
+| `roboglot-robolab compare` | holds two rounds of the same tasks against each other, episode by episode. It says what was not the same between them, which of them won what, and what each episode took. A difference is called real only where the number of tasks carries it |
 | `roboglot-robolab pack` | holds the rows RoboLab wrote against the runner's own ledger, and writes the folder that is submitted, or says why there is none. `form.md` in it answers the leaderboard's form, and marks what only a person can say. Practice can be packed too, to look at, and what is written then is marked `PRACTICE, not for the form`. What was flown in the small world needs `--rehearsal` besides |
 | `roboglot-robolab probe` | starts one session that calls nothing, and shows what it opens with |
 
