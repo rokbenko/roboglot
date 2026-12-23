@@ -37,8 +37,9 @@ GONE_STEPS, GONE_N, FREE_STEPS = 3, 0.5, 8
 pushes by this much for so many steps running, it fell over, went ahead or was left behind, and to
 go on would push it about where it lies. That counts from what the hand read in free air, in the
 last so many steps before it touched: in what others recorded of RoboLab's own arm a shut hand read
-between 1.6 N too little and 1 too much there in 98 steps of 100. While the arm gathers speed it
-reads up to 5 N of its own, so what it touches sooner than that counts from nothing."""
+between 1.6 N too little and 1 too much there in 98 steps of 100. What it touches sooner than that
+counts from nothing: while the arm gathers speed a light touch is not told yet, so what it reads by
+then may be the thing."""
 ALONG = 0.7
 """From how much of the way on that lies along the line on which the fingers close the hand meets a
 thing with its knuckles, which stand out to both sides and sit 6 cm and more above the tips."""
