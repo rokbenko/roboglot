@@ -66,8 +66,8 @@ CARD = (
     "Pull or push what you hold and let it lead: a drawer goes straight, a door or a lid round its "
     "hinge, wherever that is. It starts towards x, y, z (what you leave out stays) and follows the "
     "way the thing goes: by_cm of it, or degrees round its hinge, or as far as the point is. The "
-    "hand turns with it if you give degrees, or as turn_hand says. Gives up at most_n, 30 if left "
-    "out. It says how far it went, on what way, and how hard."
+    "hand turns with it if you give degrees, or as turn_hand says. Gives up at most_n. It says "
+    "how far the hand went, on what way and how hard: look whether it slid."
 )
 
 
@@ -178,7 +178,7 @@ async def run(body: Body, p: Params) -> str:
     took = f"took {body.took:.1f} s"
     said = f"{went} {_named(way, p.degrees is not None)}, {hard}, {took}"
     if end == LOST:
-        raise Short(f"What the hand held is gone. Until then it went {said}.")
+        raise Short(f"What the hand held is gone. Until then the hand went {said}.")
     if (ended or end == BLOCKED) and way.gone < SHUT_M:
         raise Short(f"It does not give: {felt[-1]:.0f} N and only {went}, {took}.")
     if end == BLOCKED:
@@ -186,8 +186,8 @@ async def run(body: Body, p: Params) -> str:
     if ended:
         raise Short(f"Stopped at most_n, it gives no further: {said}.")
     if why:
-        raise Short(f"Stopped, the arm goes no further: {why}. It went {said}.")
-    return f"Went {said}."
+        raise Short(f"Stopped, the arm goes no further: {why}. The hand went {said}.")
+    return f"The hand went {said}."
 
 
 def _named(way: _Way, hinged: bool) -> str:
