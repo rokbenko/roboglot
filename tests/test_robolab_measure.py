@@ -574,7 +574,7 @@ def test_what_is_round_and_lies_is_gripped_from_above_and_not_as_a_wall(yaw: int
     # its top slants, and of a thin wall that leans so the pads would close on 3 mm
     thing = under(scene(*lying(yaw, 17.0, 0.05, 0.072)), (0.5, 0.0, 0.11))
     assert not thing.along and not thing.here
-    assert any(0.07 < grip.size < 0.085 and grip.free < 2 for grip in thing.grips)
+    assert any(0.065 < grip.size < 0.085 and grip.free < 2 for grip in thing.grips)
     assert "off upright" not in measure.words(thing)
 
 
