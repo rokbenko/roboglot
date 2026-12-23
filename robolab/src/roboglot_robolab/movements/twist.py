@@ -9,6 +9,7 @@ turn, which is the same grip for two fingers, and goes on.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass, field
 
 import numpy as np
 from pydantic import Field
@@ -25,12 +26,18 @@ GIVES, GIVES_M = 1 / 3, 0.01
 """How much of what it feels it lets go of in a step, and how far it goes aside for that at the
 most: pads that slide round a thing that has stopped hold nothing sideways either, and a hand that
 only gives way walks off it."""
-EVEN_STEPS, LATELY, HARD_STEPS = 1, 8, 2
+EVEN_STEPS, LATELY, HARD_STEPS = 1, 4, 2
 """Its own trailing reads as up to 2 N m while the wrist gathers speed, and as 0.4 once it turns
-evenly, the same to 0.02 from one step to the next. So after so many steps of that it goes by how
-much harder it gets than in the middle one of so many steps before, and gives up where that has been
-too much so often running. A cap of 3 cm that stops got harder by 0.11 on our practice engine, wider
-ones by 0.2 to 0.35: then the pads slipped round them."""
+evenly, the same to 0.02 from one step to the next. So after so many steps of that it holds each
+against the straight line through so many before it, and gives up where it was too far over that so
+often running. A cap of 3 cm that stops got harder by 0.11 on our practice engine, wider ones by 0.2
+to 0.35: then the pads slipped round them."""
+RESTLESS = 4.0
+"""In others' recordings of RoboLab's own arm the wrist feels up to 0.1 N m more in every step as
+the hand turns, or jumps by 0.5 where the fingers are shut on something thin, with nothing in the
+way. The line follows the one, and for the other a step has to be over it by so many times what the
+steps so far were off it in the middle. That told a stop in 1 of 100 of those runs, and in 4 where
+the hand held something thin. Held against the middle one of 8 steps it was 26 and 49."""
 SPARE_RAD = 0.35
 """How far from its limit the wrist ends a turn. It is sent ahead of its way by what it trails, and
 nothing is sent past a limit, so nearer to it the wrist slows down, and that reads as a stop."""
@@ -47,12 +54,55 @@ class Params(v._Params):
 
 
 CARD = (
-    "Close on a knob, a tap or a cap and turn it round the line on which the fingers point: by so "
+    "Close on a knob, a tap or a cap and turn it round the line the fingers point along: by so "
     "many degrees, 3 turns at most, clockwise as you look along them, which shuts a cap, below 0 "
     "the other way. Where the wrist runs out it lets go, draws back 4 cm, turns back and grips "
-    "again. Ends where it gets harder by most_nm, 0.08 if left out, as at a stop, but misses one "
-    "in the first 20 degrees. Says how far the hand turned: look whether the thing did."
+    "again. Ends at a stop, where it gets harder by most_nm, 0.08 if left out, more on a restless "
+    "arm. Misses one in the first 30 degrees. Says how far the hand turned, not the thing."
 )
+
+
+@dataclass
+class _Felt:
+    """What each step of a turn felt, newton metres against it, and what that says of a stop."""
+
+    most_nm: float
+    before: list[float] = field(default_factory=list)
+    """All of the grips before this one."""
+    steps: list[tuple[int, float]] = field(default_factory=list)
+    """This grip's, each with its number."""
+    off: list[float] = field(default_factory=list)
+    """How far each was off what the ones before it had led to expect."""
+    bounds: list[float] = field(default_factory=list)
+    """By how much more each would have had to be over that to be told as a stop."""
+    rose: float = 0.0
+    """The most that one was over it, but for a stop."""
+
+    def anew(self) -> None:
+        """The hand has gripped again, turned otherwise, so the line begins anew."""
+        self.before += [felt for _, felt in self.steps]
+        self.steps = []
+
+    def over(self, step: int, felt: float) -> float:
+        """By how much this one is too hard, or 0 where it is not, or where nothing tells yet."""
+        if len(self.steps) >= 2:
+            at, lately = np.transpose(self.steps[-LATELY:])
+            due = float(np.polyval(np.polyfit(at, lately, min(1, len(at) - 2)), step))
+        elif len(self.before) >= LATELY and np.ptp(self.before) <= self.most_nm:
+            due = float(np.median(self.before))  # it has felt alike all round
+        else:
+            self.off += [abs(felt - last) for _, last in self.steps]
+            self.steps.append((step, felt))
+            return 0.0
+        usual = float(np.median(self.off)) if len(self.off) > 2 else max(self.off, default=0.0)
+        bound = max(self.most_nm, RESTLESS * usual)
+        self.bounds.append(bound)
+        if felt - due > bound:
+            return felt - due
+        self.off.append(abs(felt - due))
+        self.steps.append((step, felt))
+        self.rose = max(self.rose, felt - due)
+        return 0.0
 
 
 def _wrings(body: Body, fingers: np.ndarray) -> float:
@@ -74,34 +124,27 @@ def _room(body: Body, fingers: np.ndarray, way: float) -> float:
     return float(high - q[6] if goes > 0 else q[6] - low) - SPARE_RAD
 
 
-async def _turns(
-    body: Body, by: float, way: float, most_nm: float, before: list[tuple[float, float]]
-) -> tuple[float, float, str]:
+async def _turns(body: Body, by: float, way: float, felt: _Felt) -> tuple[float, float, str]:
     """Turn by so much: how far the hand had turned when it got too hard or at the end, by how much
-    harder it got if that was too much, else 0, and how it ended. `before` has what each step felt
-    and by how much more that was than lately, from one grip to the next."""
+    harder it got if that was too much, else 0, and how it ended."""
     at, turn, _ = body.arm.leaves()
     fingers = matrix(turn)[:, 0]
     aside: np.ndarray = np.zeros(3)
     told, gone, speed = 0.0, 0.0, 0.0
-    waits, even, began, last = 0, 0, body.arm, body.arm
+    waits, even, step, began, last = 0, 0, 0, body.arm, body.arm
     over: list[tuple[float, float]] = []
 
     def onto(body: Body) -> Place | None:
-        nonlocal aside, told, gone, speed, waits, even, last
+        nonlocal aside, told, gone, speed, waits, even, step, last
         if body.arm is not began:
-            step = multiply(body.arm.turn, last.turn * [1, -1, -1, -1])
-            was, gone = gone, gone + 2 * float(np.copysign(1.0, step[0]) * step[1:] @ fingers) * way
-            last = body.arm
-            hard = -way * _wrings(body, fingers)
+            by_now = multiply(body.arm.turn, last.turn * [1, -1, -1, -1])
+            turns = 2 * float(np.copysign(1.0, by_now[0]) * by_now[1:] @ fingers) * way
+            was, gone, step, last = gone, gone + turns, step + 1, body.arm
             if even >= EVEN_STEPS and not waits:
-                lately = [felt for felt, _ in before[-LATELY:]] or [hard]
-                more = hard - float(np.median(lately))
-                if more > most_nm:
+                if more := felt.over(step, -way * _wrings(body, fingers)):
                     over.append((was, more))
                 else:
                     over.clear()
-                    before.append((hard, more))
         if len(over) >= HARD_STEPS or gone >= by - 0.01 or waits > 8:
             return None
         even = even + 1 if speed == TURNS_S else 0
@@ -144,21 +187,21 @@ async def run(body: Body, p: Params) -> str:
         await body.close()
         if not body.arm.holds:
             raise Short("Not turned: the hand closed on nothing.")
-    done, grips, stops, end = 0.0, 1, 0.0, ""
-    before: list[tuple[float, float]] = []
+    done, grips, stops, end, felt = 0.0, 1, 0.0, "", _Felt(p.most_nm)
     while asked - done > REST_RAD and not stops and end != LOST:
         fingers = matrix(body.arm.leaves()[1])[:, 0]
         room = _room(body, fingers, way)
         if room < min(asked - done, LEAST_RAD):
             body.done.append(f"the hand turned {math.degrees(done):.0f} degrees in {grips} grips")
             await _anew(body, way)
+            felt.anew()
             body.done.pop()
             grips += 1
             if not body.arm.holds:
                 so_far = _said(done, way)
                 raise Short(f"What it turned is gone from between the fingers after {so_far}.")
             continue
-        gone, stops, end = await _turns(body, min(asked - done, room), way, p.most_nm, before)
+        gone, stops, end = await _turns(body, min(asked - done, room), way, felt)
         done += gone
         if end != LOST and not stops and gone < REST_RAD / 2:
             raise Short(f"Stopped, the hand turns no further: {_said(done, way)}.")
@@ -167,10 +210,12 @@ async def run(body: Body, p: Params) -> str:
         raise Short(f"What the hand held is gone. Until then it turned {said}.")
     if stops:
         raise Short(f"Stopped, it got harder by {stops:.2f} N m: the hand turned {said}.")
-    if not before:
+    if not felt.bounds:
         return f"The hand turned {said}: too short a way to feel a stop on."
-    rose = max(more for _, more in before)
-    return f"The hand turned {said}, and it got harder by {rose:.2f} N m at the most."
+    rests = f"The hand turned {said}, and it got harder by {felt.rose:.2f} N m at the most."
+    if (least := float(np.median(felt.bounds))) <= p.most_nm:
+        return rests
+    return f"{rests} The arm is restless: no stop under {least:.2f} N m could be told."
 
 
 def _said(radians: float, way: float) -> str:
