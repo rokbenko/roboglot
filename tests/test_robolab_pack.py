@@ -904,7 +904,9 @@ def test_the_tools_are_told_with_what_they_do_by_themselves(scored: SimpleNamesp
     assert f"it has the arm's {count} verbs. " in said
     for name in (*ROBOT_TOOLS, *verbs.robolab_verbs(), "stop"):
         assert f"`{name}`" in said
-    assert "`observe`, `locate`, `zoom` and `report_state` look, and cost no simulated time" in said
+    looks = [f"`{name}`" for name, verb in verbs.robolab_verbs().items() if verb.read_only]
+    assert looks[:4] == ["`observe`", "`locate`", "`zoom`", "`report_state`"]
+    assert f"{pack._listed(looks)} look, and cost no simulated time" in said
     said = told_of(scored.told, "What the tools do by themselves.")
     for words in (
         "Nothing moves before the LLM has given a verdict on the task.",

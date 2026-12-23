@@ -10,7 +10,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from roboglot.verbs.registry import VerbContext, VerbResult
-from roboglot_robolab.movements import feel
+from roboglot_robolab.movements import feel, measure
 
 
 @dataclass(frozen=True)
@@ -19,6 +19,11 @@ class Movement:
     card: str
     run: Callable[[VerbContext, Any], Awaitable[VerbResult]]
     params: type[BaseModel]
+    looks: bool = False
+    """Whether it only looks: it moves nothing and costs no simulated time."""
 
 
-MOVEMENTS = (Movement("feel", feel.CARD, feel.feel, feel.Params),)
+MOVEMENTS = (
+    Movement("measure", measure.CARD, measure.measure, measure.Params, looks=True),
+    Movement("feel", feel.CARD, feel.feel, feel.Params),
+)

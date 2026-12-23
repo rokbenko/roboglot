@@ -1954,6 +1954,7 @@ def test_the_end_of_the_episode_ends_a_tool_and_nothing_is_sent_after_it(
         ("locate", {"camera": "top", "points": [[1, 1]]}),
         ("zoom", {"camera": "top", "u": 1, "v": 1}),
         ("report_state", {}),
+        ("measure", {"camera": "top", "u": 1, "v": 1}),
     ]
     for name, given in looks + MOVES:
         assert EPISODE_OVER in fly.no(name, **given), name
@@ -2339,7 +2340,9 @@ def test_a_dry_run_shows_the_pictures_and_moves_nothing() -> None:
 def test_the_tools_are_the_contracts_and_each_says_whether_it_moves() -> None:
     tools = verbs.robolab_verbs()
     looks = ["observe", "locate", "zoom", "report_state"]
-    moves = ["move_tool", "move_tool_path", "gripper", "wait", *(one.name for one in MOVEMENTS)]
+    looks += [one.name for one in MOVEMENTS if one.looks]
+    moves = ["move_tool", "move_tool_path", "gripper", "wait"]
+    moves += [one.name for one in MOVEMENTS if not one.looks]
     assert list(tools) == [*looks, *moves]
     assert [name for name, verb in tools.items() if verb.read_only] == looks
     assert {name for name, verb in tools.items() if verb.core} == {"observe", "report_state"}
