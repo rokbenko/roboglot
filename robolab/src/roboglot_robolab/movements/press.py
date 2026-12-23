@@ -44,6 +44,12 @@ ASLANT, ASLANT_N = 0.5, 3.0
 from so many newtons. A lid stood still under 20 N once, with its knob between the open fingers: 13
 to 17 N pushed the hand back from it. In free air a shut hand of RoboLab's own arm read under 2.3 N
 to its sides in 99 steps of 100, by its first four joints, in what others recorded."""
+SLID = " (by the hand: what it holds may have slid up, and the tips pressed)"
+"""What a hand holds it holds by rubbing. In our own engine something light that stood out by 1.4 mm
+under the tips slid up by that in half a second of 10 N, and from then on the tips stood on the
+board; under 5 N it slid by 0.3 mm in a second. That was with a hand that stands. As one goes along
+(`wipe`) it slides on until the tips stand on the surface: in 6 of 6 tries with 3 and 5 N, and then
+the thing had pressed on 0 to 25 % of the way."""
 
 
 class Params(v._Params):
@@ -57,10 +63,10 @@ class Params(v._Params):
 
 CARD = (
     "Press on something: straight and slowly towards x, y, z (what you leave out stays) until it "
-    "touches, push that way with newtons, 10 if left out, hold that for seconds, 1 if left out, "
-    "and go back by back_cm, 3 if left out. Shut the gripper first: what is small goes between "
-    "open fingers. It goes no deeper than the point: name one 1 to 3 cm behind the surface. It "
-    "says how hard it pressed and by how much that gave way. Whether that did it, look."
+    "touches, push on with newtons (10 if left out), hold that for seconds (1), and go back by "
+    "back_cm (3). Shut the gripper first, empty: what is small goes between open fingers, what is "
+    "held slides up. It goes no deeper than the point: name one 1 to 3 cm behind the surface. It "
+    "says how hard it pressed and how far that gave way. Whether that did it, look."
 )
 
 
@@ -109,11 +115,12 @@ async def run(body: Body, p: Params) -> str:
         raise Short(f"{ends} {went}.")
 
     at, now, _ = body.arm.leaves()  # turned as the touch left it: turning back would press too
-    near = max(OFF_N, OFF * p.newtons)
+    near, slid = max(OFF_N, OFF * p.newtons), SLID if body.arm.holds else ""
     pushes, felt = list[float](), list[np.ndarray]()
+    deep, last = False, at  # as it was pressed: what is soft pushes the hand back as that ends
 
     def holds(body: Body) -> bool:
-        nonlocal met
+        nonlocal met, deep, last
         push = -float(body.felt @ way)
         if push < RISES_N / 2 and body.presses.any() and not pushes:
             met = body.arm.at  # that was no touch yet
@@ -121,12 +128,13 @@ async def run(body: Body, p: Params) -> str:
             pushes.append(push)
             felt.append(body.felt)
         body.leans(way, p.newtons, at, speed)
-        return deep_enough(body) or len(pushes) > p.seconds / body.step_s
+        deep, last = deep_enough(body), body.arm.at
+        return deep or len(pushes) > p.seconds / body.step_s
 
     seconds = (far - float((at - start) @ way)) / speed + COMES_S + p.seconds
     most_n = 3 * p.newtons + 30.0
     end = await body.way(lambda _: (at, now), seconds, 0.0, speed=1.0, until=holds, most_n=most_n)
-    gave = 1000 * float((body.arm.at - met) @ way)
+    gave = 1000 * float((last - met) @ way)
     touched = f"touched at {v._numbers(met)} after {100 * float((met - start) @ way):z.1f} cm"
     if end == LOST:
         raise Short(f"What the hand held is gone: {touched}.")
@@ -134,10 +142,11 @@ async def run(body: Body, p: Params) -> str:
     as_told = len(pushes) > p.seconds / body.step_s and abs(middle - p.newtons) <= near
     if as_told:
         hard = f"{middle:z.0f} N, {min(pushes):.0f} to {max(pushes):.0f}, for {p.seconds:g} s"
-        said = f"{touched}, pressed with {hard}, and that gave way by {max(0.0, gave):z.0f} mm"
+        gave = max(0.0, gave)
+        said = f"{touched}, pressed with {hard}{slid}, and that gave way by {gave:z.0f} mm"
     else:
-        why = "it gave way as far as the point" if deep_enough(body) else "the push did not stay"
-        said = f"not pressed as told: {touched}, {why}, by {gave:z.0f} mm at {middle:z.0f} N"
+        why = "it gave way as far as the point" if deep else "the push did not stay"
+        said = f"not pressed as told: {touched}, {why}, by {gave:z.0f} mm at {middle:z.0f} N{slid}"
     said += _aslant(np.median(felt, axis=0) if felt else body.felt, way, body.arm.closed)
     back = min(p.back_cm / 100, float((at - start) @ way))
     if back > v.ARRIVED_M and await body.line(at - back * way, turn, speed=BACK_M_S) != THERE:
