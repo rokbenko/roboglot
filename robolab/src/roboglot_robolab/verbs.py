@@ -281,6 +281,10 @@ last in a step stand. The swing is 13.6 mm in all (`geometry.PAD_FORWARD_M`), an
 3.6 mm with the seven that a close on nothing took in the episode RoboLab publishes, made with Isaac
 Sim 5.0. In others' recordings, made with 6.0, a close took three steps, the first of 12 mm. To
 begin with 4 mm instead of 2 closed no sooner in 5 of 5 grips on MuJoCo, and lifted more."""
+PADS_HELD_M = 0.001
+"""A hand that is held back by more than this while its fingers stand gives way to that (`_Drawn`).
+Over a table on our practice engine, with fingers as weak as in others' recordings, it was 4 mm
+where the tips stuck on the table, 59 to 61 mm apart, and under 1 mm in free air."""
 PUSHED_M = 0.005
 """A hand that moved further than this while its fingers closed was pushed: what an arm that has
 arrived may still have to go is less. On MuJoCo fingers that closed with the tool point 2 cm above
@@ -677,6 +681,10 @@ class _Memory:
     missed: tuple[tuple[np.ndarray, np.ndarray], ...] = ()
     """Where the hand closed for a `take` that brought nothing up, the tool point and its turn,
     but for places from where one has brought something up since."""
+    level: tuple[np.ndarray, Angles, np.ndarray] | None = None
+    """How a hand that leans for what is heavy is to be turned where it lets go of that, which name
+    that turn goes by, and how the hand leans now. `take` and `carry` lean it, `set_down` levels
+    it."""
 
 
 _MEMORIES: WeakKeyDictionary[asyncio.Lock, _Memory] = WeakKeyDictionary()
@@ -1871,7 +1879,11 @@ class _Drawn:
 
     Fingers that run ahead of the arm are waited for until they stand. The hand is then drawn back
     a little, and further for as long as that lets them go on, as it does where their tips stand on
-    a table. Where it does not they stand on a thing, and that is not to be lifted."""
+    a table. Where it does not they stand on a thing, and that is not to be lifted.
+
+    What holds the hand back meanwhile, against the springs of the arm, is a table too: under the
+    tips, which then stick, or under the thing that the pads press on it. The hand gives way by as
+    much as it is held back and no more, which lifts nothing."""
 
     def __init__(self, arm: Arm) -> None:
         self.at, self.turn, self.q = arm.leaves()
@@ -1881,9 +1893,12 @@ class _Drawn:
         self.rise: float | None = None
         """How much of that came with the last step."""
         self.stands = False
+        self.gives = False
+        """Whether that was for something that held it back, so that the fingers may go on yet."""
 
-    def _rises(self, went: float) -> float:
-        """By how much more to draw it back, after a step in which the pads went this far."""
+    def _rises(self, went: float, held: float) -> float:
+        """By how much more to draw it back, after a step in which the pads went this far and
+        something held it so far back from where it was sent."""
         ahead = self.pads - self.began - self.back
         if self.rise is None:
             return PADS_TRY_M
@@ -1891,15 +1906,21 @@ class _Drawn:
             return 0.0
         if self.rise or self.stands:
             self.stands = went < max(self.rise / 2, PADS_STILL_M)
-        if self.stands:  # what was tried is taken back
-            return min(ahead, 0.0) or -min(max(self.rise, 0.0), PADS_TRY_M)
+        gave, self.gives = self.gives, self.stands and min(ahead, held) > PADS_HELD_M
+        if self.gives:
+            return min(ahead, held)
+        if self.stands:  # what was tried is taken back, but not what it gave way to
+            return min(ahead, 0.0) or (0.0 if gave else -min(max(self.rise, 0.0), PADS_TRY_M))
         return min(ahead + went, max(PADS_TRY_M, 2 * self.rise))
 
     def next(self, arm: Arm, step: float) -> Intent | None:
         """What to send for the next step, or None where the arm cannot draw the hand back."""
         went = pad_forward(arm.closure) - self.pads
         self.pads += went
-        self.rise = self._rises(went)
+        out = matrix(self.turn)[:, 0]
+        sent = self.at + (self.pads - self.began - self.back) * out
+        # In `abs_ik` the arm may stand beside where it was sent with nothing in its way.
+        self.rise = self._rises(went, 0.0 if arm.load_n is None else float((sent - arm.at) @ out))
         mount = base_for_point(self.at, self.turn, self.began + self.back + self.rise)
         if arm.load_n is None:  # in `abs_ik`, where the joints are the simulator's to find
             self.back += self.rise
@@ -1923,7 +1944,7 @@ async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
     and the palm comes no nearer to it."""
     if arm.closed is not opened and (arm.closed or arm.gap_mm > OPEN_MM):
         return arm
-    _memory(ctx).weight = None
+    _memory(ctx).weight = _memory(ctx).level = None
     _touched(ctx, None if opened else (arm.at, arm.turn))
     half_a_step = _step_s(ctx) / 2  # so that no bound turns on a rounding
     first, still, hand = arm, 0, None if opened else _Drawn(arm)
@@ -1933,6 +1954,8 @@ async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
         told = told or Intent(kind="gripper", params={"open": opened, "steps": 1})
         arm = await _played(ctx, told)
         still = still + 1 if abs(arm.closure - before.closure) < GRIP_STILL else 0
+        if hand is not None and hand.gives:
+            still = 0
         went = float(np.linalg.norm(arm.at - before.at))
         if arm.thin and (not before.thin or went >= GRIP_STANDS_M):
             still = 0

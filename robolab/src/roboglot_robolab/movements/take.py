@@ -3,6 +3,9 @@
 Fingers that have stopped say little. Some stop on nothing until the arm moves, and some slide up on
 a thing that stays where it is, and the arm feels a weight as they do. So after the grip it lifts,
 weighs, and goes a centimetre down again: what hangs goes along, and what does not pushes up.
+What is heavy slides out all the while (`SLIDES` in `verbs.py`), and all but stops once the hand
+leans, as `carry` has it lean. So it can lean the hand first, where the thing still stands, and lift
+it then (`rolling`).
 
 Something in the way in is told, and is no reason not to close, unless it was far before the point
 (`EARLY_M`). Of 4,393 closings on a thing that others recorded of RoboLab's own hand 301 came after
@@ -23,10 +26,24 @@ from pydantic import Field
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import matrix
-from roboglot_robolab.movements.body import LOST, THERE, Body, Short, movement
+from roboglot_robolab.movements.body import (
+    LOST,
+    THERE,
+    Body,
+    Lay,
+    Short,
+    leaning,
+    lower_side,
+    movement,
+    rolling,
+    straight,
+)
 from roboglot_robolab.movements.over import stands
 
 LIFT_M_S = 0.1
+LIFT_CM, LEANS_CM = 3.0, 5.0
+"""How far up it goes where nobody says, straight and leaning. Of the latter up to 2.6 cm go to the
+lower finger, which goes down as the hand leans."""
 NOD_M, NOD_M_S, STAYS_N = 0.01, 0.05, 3.0
 """How far down it goes again after the lift, how fast, and what push up on the standing hand,
 before or after, says that the thing does not come along. On our practice engine what hung, of 0.05
@@ -53,16 +70,17 @@ class Params(v._Params):
     x: float | None = None
     y: float | None = None
     z: float | None = None
-    lift_cm: float = Field(3.0, ge=3.0, le=20.0)
+    lift_cm: float | None = Field(None, ge=3.0, le=20.0)
     speed: float = Field(0.1, ge=v.SPEED_MIN_M_S, le=0.2)
+    lean: float = Field(0.0, ge=0.0, le=45.0)
 
 
 CARD = (
     "Take what is between the fingers with the tool point at x, y, z: straight in with the open "
     "hand as it is turned, to there or until something stops it, close if under 5 cm short, and "
-    "lift_cm straight up, 3 to 20, 3 if left out. speed: 0.02 to 0.2, 0.1 if left out. Done only "
-    "if something hangs free in the hand: it says how wide and heavy, and how far short it was. "
-    "Look what it is. Not for a handle, which is fixed: the lift draws the hand off."
+    "lift_cm up, 3 to 20, 3 if left out. lean: 30 for over 0.5 kg, which else slides out: the hand "
+    "leans, then lifts, by 5 cm. Done only if something hangs free in the hand: it says how wide "
+    "and heavy. Look what it is. Not for a fixed handle: the lift draws the hand off."
 )
 
 
@@ -102,8 +120,11 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     if body.arm.closed:
         raise Short("Not moved: the hand is closed. Open it first, where nothing is in its way.")
     (start, turn, _), memory = body.arm.leaves(), v._memory(body.ctx)
+    named = memory.angles or v.angles_of(turn)
     looks = () if memory.touched else (memory.shown, *memory.looks)  # a touch on the way ends them
     to = np.array([a if b is None else b for a, b in zip(start, (p.x, p.y, p.z), strict=True)])
+    lift_cm = p.lift_cm or (LEANS_CM if p.lean else LIFT_CM)
+    leant = await asyncio.to_thread(_leant, body, p, to, lift_cm) if p.lean else None
     far = float(np.linalg.norm(to - start)) > v.ARRIVED_M
     if far and await body.line(to, speed=p.speed) != THERE:
         body.done.append(await _stopped(body, start, to, turn, looks))
@@ -113,7 +134,10 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     onto = "on" if closed.holds else "to"
     wide = "something thin" if closed.thin else f"{closed.gap_mm:.0f} mm"
     body.done.append(f"closed {onto} {wide} at {v._numbers(at)}")
-    there = await body.lift(p.lift_cm / 100 + NOD_M, speed=LIFT_M_S)
+    memory.level = None
+    there = await body.lift(lift_cm / 100 + NOD_M, speed=LIFT_M_S, turn=leant)
+    if leant is not None:
+        memory.level = turn, named, leant
     up = f"{100 * float(body.arm.at[2] - closed.at[2]):.0f} cm"
     grips.append(closed)
     if (why := _empty(body)) is not None:
@@ -134,8 +158,24 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
         raise Short(f"It does not hang free: {up}. {_stays(body, closed)}")
     weighs = body.bears() or ("weighs under 200 g" if body.joint else None)
     took = f"took {body.took:.1f} s"
-    said = [*body.done, f"lifted {p.lift_cm:g} cm", v._slipped(closed, body.arm), weighs, took]
+    leans = f"leaning {p.lean:g} degrees {lower_side(leant)}" if leant is not None else None
+    said = [*body.done, f"lifted {lift_cm:g} cm", leans, v._slipped(closed, body.arm), weighs, took]
     return v._capital(", ".join(filter(None, said))) + "."
+
+
+def _leant(body: Body, p: Params, to: np.ndarray, lift_cm: float) -> np.ndarray:
+    """The hand as it leans at the top. Raises `Short` where the arm cannot, before it moves."""
+    turn, over = body.arm.leaves()[1], to + np.array([0.0, 0.0, lift_cm / 100 + NOD_M])
+    half_m = body.arm.gap_mm / 2000  # of the open hand, which rises the most
+
+    def lays(tilt: float) -> list[Lay]:
+        up = rolling(over, leaning(turn, tilt), speed=LIFT_M_S, half_m=half_m)
+        return [straight(to, turn), up]
+
+    try:
+        return leaning(turn, body.leans_over(p.lean, lays, p.speed))
+    except v._No as no:
+        raise Short(f"Not moved: {no.wrong}. Lean it less, or not at all.") from None
 
 
 async def _stopped(
@@ -157,8 +197,9 @@ async def _stopped(
     what = f"By the looks so far {met}." if met else "Look what stands there."
     raise Short(
         f"Not closed: something stopped the open hand {100 * early:.1f} cm before the point, at "
-        f"{v._numbers(at)}{hard}. {what} If that is the thing itself, do not go so far in, else "
-        f"come from another side. Took {body.took:.1f} s."
+        f"{v._numbers(at)}{hard}. {what} If the palm stands on the thing itself, do not go so far "
+        "in; if a finger does, take another part of it, as `measure` names it: a step aside seldom "
+        f"frees it. Took {body.took:.1f} s."
     )
 
 
