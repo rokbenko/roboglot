@@ -427,6 +427,14 @@ def test_where_something_begins_at_the_end_of_a_long_thing_no_balance_is_told() 
     other = (0.52, 0.04, 0.03), (0.06, 0.06, 0.06), 0.0
     beside = under(scene(shaft, wide, other, eyes=(SHOULDER, ABOVE)), point)
     assert beside.meets is not None and beside.balance < -0.015
+    # and of a grip that is beside that point, since the sides widen there, that is not said either
+    handle = (0.5, 0.0, 0.01), (0.16, 0.012, 0.02), 0.0
+    wedge = (0.6, 0.0, 0.01), (0.05, 0.05, 0.02), 45.0
+    block = (0.66, 0.0, 0.03), (0.06, 0.08, 0.06), 0.0
+    tool = under(scene(handle, wedge, block, eyes=(SHOULDER, ABOVE)), (0.47, 0.0, 0.02))
+    assert tool.meets is not None and tool.meets[0] == pytest.approx(0.63, abs=0.01)
+    assert tool.grips[0].at[0] == pytest.approx(0.56, abs=0.006)
+    assert "balance" not in measure.words(tool)
 
 
 def test_a_long_thing_is_gripped_beside_where_it_balances_if_its_sides_widen_there(

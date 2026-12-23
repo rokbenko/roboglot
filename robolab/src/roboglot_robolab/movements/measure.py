@@ -831,6 +831,8 @@ def _measured(
         out.both = (long[1] - long[0], wide[1] - wide[0], top, low)
         if abs(float((out.meets[:2] - out.middle) @ ahead)) > AT_END * out.length / 2:
             out.balance = 0.0  # what begins there may be more of it
+            for grip in out.grips:
+                grip.aside = 0.0
     return out
 
 
