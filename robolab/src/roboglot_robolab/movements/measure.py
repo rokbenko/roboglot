@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import math
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any
 
@@ -23,7 +23,7 @@ import numpy as np
 
 from roboglot.verbs.registry import VerbContext, VerbResult
 from roboglot_robolab import verbs as v
-from roboglot_robolab.farend.geometry import point_at
+from roboglot_robolab.farend.geometry import from_matrix, point_at
 from roboglot_robolab.farend.wirecodec import Camera
 from roboglot_robolab.movements.own import Own
 
@@ -49,11 +49,29 @@ in its way, and how high over the thing that is looked for."""
 NARROWER_M, WIDER_M = 0.008, 0.005
 """By how much the upper part is narrower than the whole to be worth a word, and by how much it is
 wider than what the pads close on, lower down."""
+PAD_HALF_M, LEANS_M = 0.008, 0.0028
+"""Half the height of a pad, and by how much more than this a thing gets wider over that height,
+above the pads' middle and below it, where its sides lean in: 10 degrees off upright on average.
+Pads that close on such sides are pushed off upwards."""
+FARTHER_M, STRIDE_M, THICKER_M = 0.06, 0.005, 0.008
+"""How far along a long thing a place is looked for where both fingers have room, in what steps, and
+by how much the hand over its pads is thicker than they are on each side. Held 6 cm beside where it
+balances, one thing turned by 53 degrees between the pads."""
+WIDE_M = v.HAND_BEHIND_CM / 100 + 0.003
+"""From so far behind the point between the pads on the open hand is as wide as it gets."""
+ASIDE_M, SPARE_M, WITHIN_M = 0.008, 0.002, 0.01
+"""How much a finger may lack beside a thing for the open hand to be moved off the thing's middle,
+away from what is there, by how much more it is moved, and how far a thing stays inside the open
+pads. The first pad that touches draws the hand or the thing to the middle, which holds as well up
+to about so far."""
 LONG_M, LONG, BALANCE_M = 0.1, 1.7, 0.015
 """A thing this long, and by so much longer than wide, is gripped in the middle of its area where
 that is farther than this from the middle of its box: it balances nearer to there."""
 SLANT_M = 0.005
 """Over the width of the pads a side that they close on goes no farther this way or that."""
+ROOT_M, OUT_M = 0.03, 0.015
+"""How near to where a part hangs on something the surface is looked at that it hangs on, and how
+far it has to stick out of that to go between the pads of a hand that points at it."""
 ON_M = 0.015
 """What meets a thing no farther under its top than this and goes up from there stands on it."""
 NEXT_M = 0.01
@@ -305,9 +323,10 @@ def _outside(points: np.ndarray, of: np.ndarray) -> float:
     return float((points[:, :2] @ ways > far).any(axis=1).mean())
 
 
-def _whole(part: Part, number: int) -> set[int]:
+def _whole(part: Part, number: int) -> tuple[set[int], set[int]]:
     """A patch with the walls that rise all round it, if it is the floor of a hollow, and with what
-    is held up by it alone and sticks out from its side, as a handle does."""
+    is held up by it alone and sticks out from its side, as a handle does. If it is such a part
+    itself, with what holds it up, and which of these patches are the part."""
     out, floor = {number}, part.at[part.label == number]
     middle, walls, round_it = np.median(floor, axis=0), set(), []
     for other, where in part.around(out).items():
@@ -320,11 +339,14 @@ def _whole(part: Part, number: int) -> set[int]:
     if walls and len(np.unique(np.concatenate(round_it) // (math.pi / 6))) >= 7:
         out |= walls
     out |= _scraps(part, out)
-    met = part.around(out)
+    met, small = part.around(out), set[int]()
     if GROUND not in met:  # something else may hold it up itself
-        out |= next(({other} for other in met if _hangs(part, out, {other})), set())
+        for other in met:
+            if _hangs(part, out, {other}):
+                small, out = out, out | {other}
+                break
     out |= {n for n in part.around(out) if n >= 0 and _hangs(part, {n}, out)}
-    return out | _scraps(part, out)
+    return out | _scraps(part, out), small
 
 
 def _scraps(part: Part, some: set[int]) -> set[int]:
@@ -382,28 +404,78 @@ class Beside:
 
 
 @dataclass
+class Lean:
+    """Sides that lean in where the pads close on them."""
+
+    by: float
+    """How far off upright each is, on average, radians."""
+    upright: float | None
+    """The height from which on down they stand upright, if they do."""
+    size: float
+    """How far apart they are there."""
+
+
+@dataclass
 class Grip:
     """The open hand over a thing, straight down, and what it closes on."""
 
     yaw: float
     """The hand's, radians: the pads close across it."""
     size: float
-    at: np.ndarray
+    middle: np.ndarray
     """How wide the upper part of the thing is between the pads, and the middle of that."""
+    at: np.ndarray
+    """Where the hand's own middle goes: there too, or as far off as a finger needs for its room."""
     top: float
     """How high it goes there."""
+    z: float
+    """How high the point between the pads is when they close."""
     left: Beside | None = None
     right: Beside | None = None
+    leans: Lean | None = None
+    aside: float = 0.0
+    """How far it is along a long thing from where that balances, for the fingers to have room."""
 
     @property
     def place(self) -> tuple[float, np.ndarray, float]:
-        return self.size, self.at, self.yaw
+        return self.size, self.middle, self.yaw
 
     @property
     def free(self) -> int:
         """0 where both fingers have room, 1 where nobody sees it, 2 where one has not."""
         met = [one for one in (self.left, self.right) if one is not None]
         return 2 if any(one.top is not None for one in met) else min(1, len(met))
+
+
+@dataclass
+class Hold:
+    """How a hand takes a part by itself."""
+
+    grip: Grip
+    at: np.ndarray
+    """The point between the pads."""
+    angles: v.Angles
+    """The hand's yaw, pitch and roll."""
+    sides: tuple[str, str]
+    """What the grip's left and right are for the pilot."""
+
+
+@dataclass
+class Piece:
+    """The part that the pixel is on, where that hangs on something."""
+
+    length: float
+    width: float
+    yaw: float
+    """How long and wide it is from above, and which way its length runs, radians."""
+    top: float
+    low: float
+    off: float
+    """How far it sticks out of what holds it."""
+    holds: list[Hold]
+    """From above, and from in front of what holds it where that is upright."""
+    alone: bool = False
+    """Whether it is all of the thing, and what holds it is not counted in."""
 
 
 @dataclass
@@ -422,10 +494,10 @@ class Thing:
     """The height of the level surface that it stands on."""
     round_: bool = False
     grips: list[Grip] = field(default_factory=list)
-    """Those from above that go: first the one whose fingers have room, then the narrower."""
-    upper: tuple[float, float, float] | None = None
+    """Those from above that go, the better one first (`_worse`)."""
+    upper: tuple[float, float, float | None] | None = None
     """How long and wide the upper part is where that is less than the whole, and the height from
-    which down it is wider."""
+    which down it is wider than what the pads close on first, if it is."""
     on: float | None = None
     """How high something goes that stands on it."""
     of_that: bool = False
@@ -441,6 +513,7 @@ class Thing:
     """Whether it goes on outside a picture."""
     crease: bool = False
     """Whether the pixel was in a crease, and this is what is on the nearer side of it."""
+    part: Piece | None = None
     meets: np.ndarray | None = None
     both: tuple[float, float, float, float] | None = None
     """Where something else begins right beside it, and both's length, width, top and lowest."""
@@ -464,7 +537,7 @@ def grow(
         lower = [h for h in heights if h < point[2] - LEVEL_M]
         if (taken := _taken(parts, first, (int(r), int(c)), lower)) is None:
             return "in a crease between surfaces too small to tell apart"
-        ours, crease = taken
+        ours, small, crease = taken
         masks = {name: first.mask(ours)}
         for other in parts:
             if other != name:
@@ -478,14 +551,28 @@ def grow(
             return f"a level surface at z {height} that goes on for {100 * span:.0f} cm and more"
     out = _measured(cameras, parts, masks, heights, own, point)
     out.crease = crease
+    out.grips = [_named(grip, own) for grip in out.grips]
+    if small or out.stands is None:
+        mask = first.mask(small or ours)
+        its = {n: mask if n == name else _same(first, mask, p) for n, p in parts.items()}
+        seen = [p.edged(its[n] & ~p.creased) for n, p in parts.items()]  # less where it hangs on
+        ground = out.stands
+        if ground is None:  # it hangs in the air: over the level surface that is seen under it
+            ground = max((h for h in heights if h < out.low), default=-math.inf)
+        out.part = _piece(cameras, own, first, small or ours, np.concatenate(seen), ground)
+        if out.part is not None:
+            out.part.alone = not small
+            if len(out.part.holds) > 1 and (out.here or out.part.alone):  # among these is that grip
+                out.grips, out.here = [], False
     return out
 
 
 def _taken(
     parts: dict[str, Part], first: Part, at: tuple[int, int], lower: list[float]
-) -> tuple[set[int], bool] | None:
-    """Cut the pictures into patches, and take those that are the thing at a pixel of the first. And
-    whether that pixel is in a crease, where the thing is the one on its nearer side."""
+) -> tuple[set[int], set[int], bool] | None:
+    """Cut the pictures into patches, and take those that are the thing at a pixel of the first, and
+    of these the part that the pixel is on, where that hangs on the rest. And whether the pixel is
+    in a crease, where the thing is the one on its nearer side."""
     for over in CREASES_M:
         out = None
         for _ in range(3):
@@ -493,13 +580,13 @@ def _taken(
                 part.split(lower, over)
             if (number := int(first.label[at])) < 0:
                 break
-            ours = _whole(first, number)
+            ours, small = _whole(first, number)
             ground = [h for h in lower if not first.holds(ours, h)]
             if len(ground) == len(lower):
-                out = ours, bool(first.creased[at])
+                out = ours, small, bool(first.creased[at])
                 break
             lower = ground
-        if out is not None and not out[1]:
+        if out is not None and not out[2]:
             break
     return out
 
@@ -696,12 +783,21 @@ def _gripped(
         cells = np.unique(np.rint(points[:, :2] / 0.004), axis=0) * 0.004
         off = float(cells.mean(axis=0) @ a - out.middle @ a)
         off = off if abs(off) > BALANCE_M else 0.0
-        middle, more = out.middle + off * a, (out.sides[3].added, out.sides[2].added)
-        there = points[np.abs((points[:, :2] - middle) @ a) <= PAD_M]
-        low, high = _along(there, np.array([-a[1], a[0]])) if len(there) else (0.0, math.inf)
-        grip = _grip(there, out.yaw, middle, beside, ground, more)
-        if grip is not None and high - low <= OPEN_M:  # down to its lowest it goes between the pads
+        more = out.sides[3].added, out.sides[2].added
+
+        def across(on: float) -> Grip | None:
+            """The grip there, if down to its lowest it goes between the pads."""
+            middle = out.middle + on * a
+            there = points[np.abs((points[:, :2] - middle) @ a) <= PAD_M]
+            low, high = _along(there, np.array([-a[1], a[0]])) if len(there) else (0.0, math.inf)
+            if high - low > OPEN_M:
+                return None
+            return _grip(there, there, out.yaw, middle, beside, ground, more)
+
+        if grip := across(off):
             out.grips, out.balance = [grip], off
+            if grip.free > 1 and (other := _farther(across, off, out.length / 2 - PAD_M)):
+                out.grips.append(other)
             return
     upper = points[points[:, 2] >= float(points[:, 2].max()) - UPPER_M]
     yaw, uneven = _box(upper)
@@ -719,33 +815,88 @@ def _gripped(
         side = [one.added for one in out.sides]  # what is counted in beyond an edge that is seen
     for by in (0, 90, 45, 135) if round_ else (0, 90):
         more = {0: (side[3], side[2]), 90: (side[0], side[1])}.get(by, (0.0, 0.0))
-        if grip := _grip(upper, yaw + math.radians(by), middle, beside, ground, more):
+        if grip := _grip(upper, whole, yaw + math.radians(by), middle, beside, ground, more):
             out.grips.append(grip)
-    out.grips = sorted(out.grips, key=lambda one: (one.free, round(one.size, 2)))[:2]
+    out.grips = sorted(out.grips, key=_worse)[:2]
     if less:  # and from which height down it is wider than what the pads close on
         size, at, turn = (wide, middle, yaw) if not out.grips else out.grips[0].place
         off_ = (whole[:, :2] - at) @ np.array([-math.sin(turn), math.cos(turn)])
         lower = whole[np.abs(off_) - size / 2 > WIDER_M, 2]
-        out.upper = long, wide, float(lower.max(initial=whole[:, 2].min()))
+        out.upper = long, wide, float(lower.max()) if len(lower) else None
+
+
+def _farther(across: Callable[[float], Grip | None], on: float, most: float) -> Grip | None:
+    """The grip at the nearest place along a long thing where both fingers have room, so far on that
+    the hand over them has some too."""
+    for far in np.arange(STRIDE_M, FARTHER_M - THICKER_M, STRIDE_M):
+        for way in (1, -1):
+            near, there = (on + way * float(far + by) for by in (0.0, THICKER_M))
+            if max(abs(near), abs(there)) > most or (first := across(near)) is None or first.free:
+                continue
+            if (grip := across(there)) is not None and not grip.free:
+                return replace(grip, aside=float(far) + THICKER_M)
+    return None
+
+
+def _worse(grip: Grip) -> tuple[bool, bool, int, float]:
+    """What puts one grip behind another: a finger that has no room, sides that the pads slide off,
+    a finger whose room nobody sees, and then its width."""
+    return grip.free > 1, grip.leans is not None, grip.free, round(grip.size, 2)
 
 
 def _grip(
     points: np.ndarray,
+    whole: np.ndarray,
     yaw: float,
     middle: np.ndarray,
     beside: Callable[..., Beside | None],
     ground: float,
-    more: tuple[float, float],
+    more: tuple[float, float] = (0.0, 0.0),
+    hangs: bool = False,
 ) -> Grip | None:
     """The hand with a yaw over a place, closed on what is between the pads there, if that fits:
-    `more` is what is counted in to the right and to the left."""
+    `more` is what is counted in to the right and to the left. Of what hangs in the air the pads
+    take the middle where it is lower than they go."""
     a, left = np.array([math.cos(yaw), math.sin(yaw)]), np.array([-math.sin(yaw), math.cos(yaw)])
     strip = points[np.abs((points[:, :2] - middle) @ a) <= PAD_M]
     if not len(strip):
         return None
     top = float(strip[:, 2].max())
     low, high = _along(strip[strip[:, 2] >= top - UPPER_M], left)
-    return _closed(yaw, a * float(middle @ a), (low - more[0], high + more[1]), top, beside, ground)
+    under = whole[np.abs((whole[:, :2] - middle) @ a) <= PAD_M]
+    deep = min(GRIP_M, (top - float(under[:, 2].min())) / 2) if hangs else GRIP_M
+    ends = low - more[0], high + more[1]
+    grip = _closed(yaw, a * float(middle @ a), ends, top, beside, ground, deep)
+    if grip is not None:
+        grip.leans = _leaning(under, left, top)
+    return grip
+
+
+def _leaning(strip: np.ndarray, left: np.ndarray, top: float) -> Lean | None:
+    """Whether the sides of what is between the pads lean in where these close 2 cm under its top:
+    whether it gets wider all the way down there, and not by one step."""
+    t, deep = strip[:, :2] @ left, top - strip[:, 2]
+    order = np.argsort(deep)
+    t, deep = t[order], deep[order]
+    wide = np.maximum.accumulate(t) - np.minimum.accumulate(t)
+
+    def more(at: float) -> tuple[float, float, float]:
+        """How wide it is down to there, and by how much more over half a pad to there and on."""
+        up, here, down = (
+            float(wide[max(0, int(np.searchsorted(deep, x, side="right")) - 1)])
+            for x in (at - PAD_HALF_M, at, at + PAD_HALF_M)
+        )
+        return here, here - up, down - here
+
+    _, above, below = more(GRIP_M)
+    if min(above, below) <= LEANS_M:
+        return None
+    by = math.atan2((above + below) / 2, 2 * PAD_HALF_M)
+    for at in np.arange(GRIP_M, float(deep[-1]) + PAD_HALF_M, 0.002):
+        size, above, below = more(float(at))
+        if below <= LEANS_M:
+            return Lean(by, top - float(at), size + below)
+    return Lean(by, None, 0.0)
 
 
 def _closed(
@@ -755,16 +906,52 @@ def _closed(
     top: float,
     beside: Callable[..., Beside | None],
     ground: float,
+    deep: float = GRIP_M,
 ) -> Grip | None:
-    """The hand closed on what goes from one to the other end to the left of a place, if it goes
-    between the pads and is more than one side of something."""
+    """The hand closed on what goes from one to the other end to the left of a place, so deep under
+    its top, if it goes between the pads and is more than one side of something."""
     left, size = np.array([-math.sin(yaw), math.cos(yaw)]), ends[1] - ends[0]
     if not THIN_M <= size <= OPEN_M:
         return None
-    level = max(top - GRIP_M - v.TIP_M, ground) + OVER_M, top
-    one = beside(at + left * ends[1], left, size / 2, level)
-    other = beside(at + left * ends[0], -left, size / 2, level)
-    return Grip(yaw, size, at + left * sum(ends) / 2, top, one, other)
+    z = max(top - deep, ground + v.TIP_M)
+    level = z - v.TIP_M + OVER_M, z + WIDE_M
+
+    def closed(to: float) -> Grip:
+        """The hand so far to the left of the middle."""
+        one = beside(at + left * ends[1], left, size / 2 - to, level)
+        other = beside(at + left * ends[0], -left, size / 2 + to, level)
+        middle = at + left * sum(ends) / 2
+        return Grip(yaw, size, middle, middle + left * to, top, z, one, other)
+
+    grip = closed(0.0)
+    met = [one is not None and one.top is not None for one in (grip.left, grip.right)]
+    if sum(met) == 1:  # one finger has no room: away from what is there, if that is enough
+        there, way = (grip.left, -1) if met[0] else (grip.right, 1)
+        assert there is not None and there.top is not None
+        across = v.HAND_ACROSS_CM if there.top > level[1] else v.TIPS_ACROSS_CM
+        lacks = across / 200 - size / 2 - there.off
+        to = lacks + SPARE_M
+        if lacks <= ASIDE_M and to <= OPEN_M / 2 - size / 2 - WITHIN_M:
+            other = closed(way * to)
+            return other if other.free < grip.free else grip
+    return grip
+
+
+def _turn(way: np.ndarray, shuts: np.ndarray) -> np.ndarray:
+    """How a hand is turned that points one way and whose pads shut along another, 3 by 3."""
+    return np.column_stack((way, shuts, np.cross(way, shuts)))
+
+
+def _named(grip: Grip, own: Own | None) -> Grip:
+    """The same grip from above by that one of its two equal yaws to which the hand has less to turn
+    from how it is turned now. Where nobody knows that, by the one over -90 and up to 90 degrees."""
+    yaw = math.radians(90 - (90 - math.degrees(grip.yaw)) % 180)
+    down, left = np.array([0.0, 0.0, -1.0]), np.array([-math.sin(yaw), math.cos(yaw), 0.0])
+    if own is not None and not own.nearer(_turn(down, left), _turn(down, -left)):
+        yaw = math.radians(v._wrapped(yaw + math.pi))
+    if math.cos(yaw - grip.yaw) < 0:
+        return replace(grip, yaw=yaw, left=grip.right, right=grip.left)
+    return replace(grip, yaw=yaw)
 
 
 def _narrow(
@@ -802,6 +989,101 @@ def _narrow(
         _, yaw, top = min(fit)
         turns = yaw + np.radians(np.arange(-8.0, 8.1, 2.0))
     return _closed(yaw, spot[:2], across(yaw, top - UPPER_M)[:2], top, beside, ground)
+
+
+def _piece(
+    cameras: Mapping[str, Camera],
+    own: Own | None,
+    seen: Part,
+    small: set[int],
+    points: np.ndarray,
+    ground: float,
+) -> Piece | None:
+    """What hangs on something: its points, and the patches that it is in the picture `seen`."""
+    size = 1.2 * float(np.ptp(points, axis=0).max())
+    met = {
+        n: where
+        for n, where in seen.around(small).items()
+        if n >= 0 and float(np.ptp(seen.at[seen.label == n], axis=0).max()) > size
+    }
+    if not met:
+        return None
+    where = np.concatenate(list(met.values()))
+    into = where.mean(axis=0) - points.mean(axis=0)
+    # the way into the surface that it hangs on, by what is seen of that round the place
+    r, c = (x + 1 for x in np.nonzero(seen.mask(met)[1:-1, 1:-1]))
+    off = seen.at[r, c][:, None] - where[:: len(where) // 40 + 1]
+    near = (off * off).sum(axis=-1).min(axis=1) < ROOT_M**2
+    r, c = r[near], c[near]
+    ways = np.cross(
+        seen.at[r, c + 1] - seen.at[r, c - 1], seen.at[r + 1, c] - seen.at[r - 1, c]
+    ).astype(float)
+    with np.errstate(invalid="ignore"):
+        ways *= np.sign(ways @ into)[:, None] / np.linalg.norm(ways, axis=1, keepdims=True)
+        facing = ways @ into > 0.7 * np.linalg.norm(into)
+    if facing.sum() < 8:
+        return None
+    way = np.median(ways[facing], axis=0)
+    way /= np.linalg.norm(way)
+    face = float(np.median(seen.at[r, c][facing] @ -way))
+    yaw, _ = _box(points)
+    a = np.array([math.cos(yaw), math.sin(yaw)])
+    (a0, a1), (b0, b1) = _along(points, a), _along(points, np.array([-a[1], a[0]]))
+    high, low = float(points[:, 2].max()), float(points[:, 2].min())
+    out = Piece(a1 - a0, b1 - b0, yaw, high, low, float((points @ -way).max()) - face, [])
+    down = np.array([0.0, 0.0, -1.0])
+    ways_in = [(down, max(ground, face) if way[2] < -0.8 else ground)]
+    if abs(way[2]) <= 0.5 and out.off >= OUT_M:
+        ways_in.append((way, face))
+    for one, behind in ways_in:
+        if hold := _held(one, cameras, own, points, behind, seen.pitch):
+            out.holds.append(hold)
+    out.holds.sort(key=lambda one: one.grip.free)
+    return out
+
+
+def _held(
+    way: np.ndarray,
+    cameras: Mapping[str, Camera],
+    own: Own | None,
+    points: np.ndarray,
+    ground: float,
+    pitch: float,
+) -> Hold | None:
+    """How a hand that points some way takes some points, in front of something that is so far back
+    against that way. All of it is turned so that the hand comes from above."""
+    turn, now = np.eye(4), own
+    if abs(way[2]) < 0.9:
+        left = np.array([-way[1], way[0], 0.0]) / math.hypot(way[0], way[1])
+        turn[:3, :3] = np.stack((np.cross(left, -way), left, -way))
+        cameras = {n: replace(eye, pose=turn @ eye.pose) for n, eye in cameras.items()}
+        own = None if own is None else own.turned(turn)
+    its = points @ turn[:3, :3].T
+    upper = its[its[:, 2] >= float(its[:, 2].max()) - UPPER_M]
+    yaw, _ = _box(upper)
+    a = np.array([math.cos(yaw), math.sin(yaw)])
+    b = np.array([-a[1], a[0]])
+    middle = a * sum(_along(upper, a)) / 2 + b * sum(_along(upper, b)) / 2
+    beside = partial(_beside, cameras, own, pitch)
+    turns = [yaw + math.radians(by) for by in (0, 90)]
+    found = [_grip(upper, its, one, middle, beside, ground, hangs=True) for one in turns]
+    if not (goes := [one for one in found if one is not None]):
+        return None
+    grip = min(goes, key=lambda one: (one.free > 1, one.size))
+    at = turn[:3, :3].T @ [*grip.at, max(grip.z, ground + v.TIP_M + 0.002)]
+    shuts = turn[:3, :3].T @ [-math.sin(grip.yaw), math.cos(grip.yaw), 0.0]
+    one, other = _turn(way, shuts), _turn(way, -shuts)
+    hands = [v.angles_of(from_matrix(hand), (0.0, 0.0, 0.0)) for hand in (one, other)]
+    if now is None:
+        hands.sort(key=lambda hand: abs(hand[0]) + abs(hand[2]))
+    elif not now.nearer(one, other):  # the hand has less to turn to the other
+        hands.reverse()
+    angles = hands[0]
+    facing = math.radians(angles[0])
+    sideways = float(shuts @ [-math.sin(facing), math.cos(facing), 0.0])
+    names = ("above", "below") if abs(shuts[2]) > 0.7 else ("to the left of", "to the right of")
+    swaps = (shuts[2] if abs(shuts[2]) > 0.7 else sideways) < 0
+    return Hold(grip, at, angles, names[::-1] if swaps else names)
 
 
 def _beside(
@@ -902,11 +1184,8 @@ async def measure(ctx: VerbContext, p: Params) -> VerbResult:
 
 def _grip_words(grip: Grip, size: str, spot: str, m: Callable[[float], str]) -> str:
     """One grip from above, and whether the fingers of the open hand have room for it."""
-    yaw = round(90 - (90 - math.degrees(grip.yaw)) % 180)
-    sides = [("left", grip.left), ("right", grip.right)]
-    if round(abs(math.degrees(grip.yaw) - yaw) % 360) == 180:
-        sides = [("left", grip.right), ("right", grip.left)]
-    said = f"With the hand at yaw {yaw} the pads close on {size} mm at {spot}"
+    yaw, sides = round(math.degrees(grip.yaw)), [("left", grip.left), ("right", grip.right)]
+    said = f"With the hand at yaw {yaw} the pads close on {size} mm at {spot}{_off(grip)}"
 
     def where(between: bool) -> list[str]:
         return [
@@ -923,7 +1202,48 @@ def _grip_words(grip: Grip, size: str, spot: str, m: Callable[[float], str]) -> 
         but.append(f"they would close on what stands {' and '.join(between)}, as well")
     if unseen := [name for name, one in sides if one is not None and one.top is None]:
         but.append(f"no camera sees whether the finger to its {' and '.join(unseen)} has room")
-    return f"{said}, but {', and '.join(but)}." if but else f"{said}, and both fingers have room."
+    if but:
+        return f"{said}, but {', and '.join(but)}."
+    aside = f", {1000 * grip.aside:.0f} mm beside where it balances" if grip.aside else ""
+    return f"{said}, and both fingers have room{aside}."
+
+
+def _off(grip: Grip) -> str:
+    """How far the hand is off the thing's middle, if it is."""
+    off = 1000 * float(np.linalg.norm(grip.at - grip.middle))
+    return f", {off:.0f} mm off its middle, away from what stands beside it" if off >= 0.5 else ""
+
+
+def _piece_words(part: Piece, down: bool, mm: Callable[[float], str]) -> list[str]:
+    """What the pixel is on by itself, with how the hand takes it, from above only if `down`."""
+    yaw = round(90 - (90 - math.degrees(part.yaw)) % 180)
+    said = (
+        f"The pixel is on a part that sticks out of it by {mm(part.off)} mm: {mm(part.length)} by "
+        f"{mm(part.width)} mm from above, its length along yaw {yaw}, z {part.low:.3f} to "
+        f"{part.top:.3f}. On that alone:"
+    )
+    if part.alone:
+        said = f"It hangs on something upright and sticks out of that by {mm(part.off)} mm."
+    out = [said]
+    for hold in part.holds:
+        yaw, pitch, roll = (round(x) + 0 for x in hold.angles)
+        if pitch == 90 and not down:
+            continue
+        unseen, met = [], []
+        for one, name in zip((hold.grip.left, hold.grip.right), hold.sides, strict=True):
+            if one is not None and one.top is None:
+                unseen.append(name)
+            elif one is not None:
+                met.append(f"{mm(one.off)} mm {name}")
+        but = [f"a finger would run into what is {' and '.join(met)} it"] if met else []
+        if unseen:
+            but.append(f"no camera sees whether the finger {' and '.join(unseen)} it has room")
+        room = f"but {', and '.join(but)}" if but else "and both fingers have room"
+        out.append(
+            f"With the hand at pitch {pitch}, yaw {yaw}, roll {roll} the pads close on "
+            f"{mm(hold.grip.size)} mm at {v._numbers(hold.at)}{_off(hold.grip)}, {room}."
+        )
+    return out if len(out) > 1 else []
 
 
 def words(thing: Thing) -> str:
@@ -961,7 +1281,8 @@ def words(thing: Thing) -> str:
         )
     if thing.upper is not None:
         (long, wide, z), of = thing.upper, "of that " if thing.of_that else ""
-        lines.append(f"The top 3 cm {of}are {mm(long)} by {mm(wide)} mm, wider from z {m(z)} down.")
+        wider = "" if z is None else f", wider from z {m(z)} down"
+        lines.append(f"The top 3 cm {of}are {mm(long)} by {mm(wide)} mm{wider}.")
     if thing.balance:
         towards = yaw if (thing.balance > 0) != back else turned(180)
         lines.append(
@@ -977,14 +1298,25 @@ def words(thing: Thing) -> str:
     for grip in thing.grips:
         high = f", top z {m(grip.top)} there" if abs(grip.top - said) > SEEN_M else ""
         lines.append(_grip_words(grip, mm(grip.size), spot(grip.at) + high, m))
+        if (lean := grip.leans) is not None:
+            on = "lower down too"
+            if lean.upright is not None:
+                on = f"upright from z {m(lean.upright)} down, {mm(lean.size)} mm apart"
+            lines.append(
+                f"Its sides lean in there by {math.degrees(lean.by):.0f} degrees, so the pads may "
+                f"slide off upwards: {on}."
+            )
     if not thing.grips and thing.width < THIN_M:
         lines.append("One side of it is seen, or it is too thin for the hand to feel it.")
-    elif not thing.grips:
+    elif not thing.grips and (thing.part is None or len(thing.part.holds) < 2):
         lines.append(
             f"From above it is too wide for the open hand, {mm(OPEN_M)} mm. If the pixel is on "
             f"something under {math.ceil(1000 * STEP_M)} mm thin that lies on it, depth may not "
             "part the two: locate that one's ends and sides."
         )
+    if thing.part is not None:
+        down = not thing.grips or not (thing.here or thing.part.alone)
+        lines += _piece_words(thing.part, down, mm)
     ends = (f"end towards yaw {yaw}", f"end towards yaw {turned(180)}")
     names = (*(ends[::-1] if back else ends), *(("right", "left") if back else ("left", "right")))
     unseen = [

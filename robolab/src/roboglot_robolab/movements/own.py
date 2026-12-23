@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -38,6 +38,15 @@ class Own:
         holds = v.NOTHING_MM < 1000 * pad_gap(closure) <= v.OPEN_MM
         mount = pose_matrix(as_pose(state.tool))
         return cls(link_points(state.q), mount, pad_forward(closure), holds)
+
+    def turned(self, by: np.ndarray) -> Own:
+        """The same arm in a frame that is turned by a 4 by 4 matrix."""
+        return replace(self, links=self.links @ by[:3, :3].T, mount=by @ self.mount)
+
+    def nearer(self, one: np.ndarray, other: np.ndarray) -> bool:
+        """Whether the hand gets to one turn, a matrix, by no more of a turn than to another."""
+        now = self.mount[:3, :3]
+        return float((now * one).sum()) >= float((now * other).sum()) - 1e-9
 
     def has(self, points: np.ndarray) -> np.ndarray:
         """Which points are the arm's, the hand's, or of what that holds."""
