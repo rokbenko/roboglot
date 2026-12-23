@@ -90,6 +90,21 @@ def test_an_arm_whose_joints_nobody_knows_stops_where_it_goes_no_further() -> No
     assert said.startswith("Stopped at (0.500, 0.100, 0.100) after 15.0 cm, took ")
 
 
+@pytest.mark.parametrize(("speed", "lag"), [(0.1, 0.2), (0.5, 0.2), (0.5, 0.155)])
+def test_such_an_arm_goes_as_fast_as_it_is_told_and_still_stops_at_what_stands_there(
+    speed: float, lag: float
+) -> None:
+    """The faster it goes the more it trails where it is sent, and that is not what holds it up. By
+    how much is reckoned, and RoboLab's own drives trailed by the shorter one in recordings."""
+    fly = Pilot(SolvedArm("abs_ik", lag=lag))
+    fly.ok("move_tool", x=0.5, y=-0.25, z=0.25)
+    assert "50 cm across" in fly.ok("carry", y=0.25, speed=speed)
+    fly.arm.wall = beside(0.0)
+    said = fly.no("carry", y=-0.25, speed=speed)
+    assert said.startswith("The arm got no further, 25 cm across, at (0.500, "), said
+    assert fly.arm.point == pytest.approx([0.5, 0.0, 0.25], abs=0.002)
+
+
 @pytest.mark.parametrize(
     ("kilos", "inertia", "lag"),
     [(0.0, 0.0, 0.2), (0.0, 1.0, 0.2), (1.5, 1.0, 0.2), (1.5, 1.0, 0.155)],
@@ -1424,14 +1439,17 @@ def test_what_is_shut_fast_or_at_its_stop_ends_it(newtons: float, ends: float, s
     assert fly.arm.point == pytest.approx(stood, abs=0.004), "it had gone on pulling"
 
 
-def test_an_arm_whose_joints_nobody_knows_pulls_as_well_and_ends_where_it_stays_behind() -> None:
+@pytest.mark.parametrize("speed", [0.08, 0.2])
+def test_an_arm_whose_joints_nobody_knows_pulls_as_well_and_ends_where_it_stays_behind(
+    speed: float,
+) -> None:
     fly = Pilot(SolvedArm("abs_ik", thing_mm=20))
     fly.ok("move_tool", x=0.5, y=0.1, z=0.2)
     fly.ok("gripper", action="close")
     way = np.array([0, 1.0, 0])
     fly.arm.wall = Leads(fly.arm.point.copy(), way, 0, ends=0.06)
-    assert fly.ok("pull", y=0.4, by_cm=3).startswith("The hand went ")
-    said = fly.no("pull", y=0.4)
+    assert fly.ok("pull", y=0.4, by_cm=3, speed=speed).startswith("The hand went ")
+    said = fly.no("pull", y=0.4, speed=speed)
     assert re.match(r"Stopped, it goes no further: \d\.\d cm straight on, by yaw 90, ", said), said
     assert fly.no("pull", y=0.4).startswith("It does not give: ")
 

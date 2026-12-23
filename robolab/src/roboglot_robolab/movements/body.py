@@ -332,7 +332,7 @@ class Body:
         kinematics say where the arm cannot go on, and it stands there. One that feels nothing, in
         `abs_ik`, is blocked where it stays behind."""
         held, (_, _, q) = self.arm.holds, self.arm.leaves()
-        row = due = q
+        row, due, comes = q, q, self.arm.at
         self._forget()
         while (place := onto(self)) is not None:
             mounts = base_for_point(place.at, place.turn, pad_forward(self.arm.closure))[None]
@@ -361,8 +361,9 @@ class Body:
                     self._off = (self._off[1], self._behind(due))
                 if held and not self.arm.holds:
                     return await self._end(LOST)
-            trails = place.at - kinematics.LAG_S * place.goes
-            if not self.joint and float(np.linalg.norm(self.arm.at - trails)) > v.STALL_M:
+            comes = self._comes(comes, place.at)
+            late = self._late(comes, place.at)
+            if not self.joint and float(np.linalg.norm(late)) > v.STALL_M:
                 return await self._end(BLOCKED)
         await self._end(TOUCHED)
         await self.still()
@@ -424,7 +425,7 @@ class Body:
         self, leg: v._Leg, until: Callable[[Body], bool] | None, most_n: float | None
     ) -> str:
         held, goal, sends = self.arm.holds, leg.goal, leg.sends(self.arm.lead_s)
-        due = None if sends is None else np.array(self.arm.q)
+        due = np.array(self.arm.at if sends is None else self.arm.q)
         self._forget()
         self.aside, self.presses = np.zeros(3), np.zeros(3)
         still, i, by = 0, 0, math.inf if leg.parts else -math.inf
@@ -440,11 +441,13 @@ class Body:
             beside = self._beside(leg, row)
             last, self.arm = self.arm, await self._step(leg, row, beside)
             self._moved = self.arm.at - last.at
-            if due is not None and sends is not None:
+            if sends is not None:
                 due = v._driven(due, sends[row : row + 1] + beside, self.step_s)
                 self._off = (self._off[1], self._behind(due))
-            else:
-                self._off = (self._off[1], np.append(self.arm.at - self._due(leg, i), np.zeros(7)))
+            elif leg.curve is not None:
+                sent = leg.curve[0][row] + self.aside
+                due = self._comes(due, sent)
+                self._off = (self._off[1], np.append(self._late(due, sent), np.zeros(7)))
             evenly = on_the_way and np.allclose(strides[i], strides[i + 1], rtol=0.01, atol=1e-6)
             self.even = self.even + 1 if evenly else 0
             if self.even >= FREE_FROM:
@@ -506,13 +509,18 @@ class Body:
         there = point_ahead(kinematics.forward(due), pad_forward(arm.closure))
         return np.append(arm.at - there, np.subtract(arm.q, due))
 
-    def _due(self, leg: v._Leg, i: int) -> np.ndarray:
-        """Where the tool point is due by now, if nobody knows what the joints are told: where the
-        way was a lag ago."""
-        if leg.curve is None:
-            return self.arm.at
-        ago = i - round(kinematics.LAG_S / self.step_s)
-        return leg.from_at if ago < 0 else leg.curve[0][min(ago, len(leg.parts) - 1)]
+    def _comes(self, due: np.ndarray, sent: np.ndarray) -> np.ndarray:
+        """Where the tool point is due a step later if nobody knows what the joints are told: nearer
+        to where it is sent by the share of what is left that the drives make up in a step. So the
+        faster it goes the more it trails, by 8 cm at 0.5 m/s, and that is not held up."""
+        share = 1.0 - math.exp(-self.step_s / kinematics.LAG_S)
+        return np.asarray(due + share * (sent - due))
+
+    def _late(self, due: np.ndarray, sent: np.ndarray) -> np.ndarray:
+        """How far the tool point is behind where it is due then, or beside it. Ahead of it nothing
+        holds it up: by what others recorded RoboLab's own drives lag by less (`LEAD_S`)."""
+        off, way = self.arm.at - due, _one(sent - due)
+        return np.asarray(off - max(0.0, float(off @ way)) * way)
 
     def _too_hard(self, held: bool, most_n: float | None) -> bool:
         if most_n is None or not self.joint:
