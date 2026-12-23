@@ -108,12 +108,12 @@ async def _round(body: Body, start: np.ndarray, z: float) -> None:
     lies = body.arm.at
     if (down := float(met[2] - lies[2])) < OVER_M:
         return
-    body.done.append(f"laid down on {100 * down:.0f} cm more")
+    body.done.append(f"laid down on {100 * down:z.0f} cm more")
     back = np.array([*start[:2], lies[2] + OFF_M])
     if (aside := float(np.linalg.norm((start - lies)[:2]))) > OVER_M:
         end = await body.line(back, speed=BACK_M_S, until=touch((back - lies) * [1, 1, 0]))
         drawn = 100 * (aside - float(np.linalg.norm((start - body.arm.at)[:2])))
-        said = f"drawn back {drawn:.0f} of the {100 * aside:.0f} cm it had gone aside"
+        said = f"drawn back {drawn:.0f} of the {100 * aside:z.0f} cm it had gone aside"
         slid = ", where it slid out of the hand and lies" if end == LOST else ""
         body.done.append(said + slid)
         if end != LOST:

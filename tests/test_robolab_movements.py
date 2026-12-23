@@ -426,6 +426,28 @@ def test_a_hand_that_closed_on_nothing_says_so_after_the_lift() -> None:
     assert fly.no("take", z=0.04).startswith("Not moved: the hand is closed. Open it first")
 
 
+def test_a_grip_that_failed_here_before_is_told_as_such() -> None:
+    """In our practice flights one more such grip brought something up in 4 of 26 tries, and one
+    elsewhere or turned otherwise in 17 of 44."""
+
+    def takes(ok: bool = False, **to: float) -> str:
+        fly.ok("gripper", action="open")
+        fly.ok("move_tool", z=0.12, **to)
+        return (fly.ok if ok else fly.no)("take", z=0.04)
+
+    fly, again = above(thing_mm=0, kilos=0.4), "grips here, within 3 cm and turned alike"
+    assert again not in fly.no("take", z=0.04)
+    assert f"That makes 2 {again}, that brought nothing up" in takes(x=0.515)
+    assert f"That makes 3 {again}" in takes(x=0.5, yaw=10)
+    assert again not in takes(yaw=60)
+    assert again not in takes(x=0.58, yaw=0)
+    assert f"That makes 4 {again}" in takes(x=0.505, yaw=0)
+    fly.arm.thing_mm = 36
+    assert again not in takes(ok=True, x=0.5)
+    fly.arm.thing_mm = 0
+    assert again not in takes(x=0.5), "something came up there since, so what lies there is new"
+
+
 def test_what_slips_out_on_the_lift_was_not_taken() -> None:
     fly = Pilot(Loses("joint", kilos=0.5, thing_mm=36))
     fly.ok("move_tool", x=0.5, y=-0.1, z=0.17)

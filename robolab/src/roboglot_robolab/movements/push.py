@@ -121,12 +121,12 @@ async def run(body: Body, p: Params) -> str:
         ended = "Stopped at most_n: "
     if met is None:
         said = (
-            f"{ended}touched nothing on {100 * float((body.arm.at - start) @ way):.0f} cm, {took}."
+            f"{ended}touched nothing on {100 * float((body.arm.at - start) @ way):z.0f} cm, {took}."
         )
         if ended or body.joint:
             raise Short(_upper(said))
         return f"{_upper(said)} This arm does not feel what it pushes."
-    said = f"{ended}touched at {v._numbers(met)}, went {past(body.arm.at):.1f} cm on from there"
+    said = f"{ended}touched at {v._numbers(met)}, went {past(body.arm.at):z.1f} cm on from there"
     if pushes:
         said += f" with {round(np.median(pushes))} N, up to {round(max(pushes))}"
     said = f"{_upper(said)}, {took}."
@@ -138,7 +138,7 @@ async def run(body: Body, p: Params) -> str:
         why = "nothing pushes back any more, so it fell over, went ahead or was left behind"
         raise Short(f"Look: {why}. {said}")
     if p.by_cm is not None and (short := p.by_cm - past(body.arm.at)) > 100 * v.ARRIVED_M:
-        said += f" It ended at the point, {short:.0f} cm short of by_cm."
+        said += f" It ended at the point, {short:z.0f} cm short of by_cm."
     return said
 
 
