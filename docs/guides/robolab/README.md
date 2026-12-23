@@ -65,7 +65,7 @@ The pilot calls the arm's verbs through the MCP server's `robot_run_verb`, and `
 | `gripper` | opens or closes it, and reads it once it has settled | yes |
 | `wait` | lets the scene settle for a time the pilot gives | no, but time passes |
 | `feel` | goes straight towards a point and stops at the first touch, and says where that was and how hard | yes |
-| `swing` | takes the tip round a line in space, an edge, a hinge or a rim, with the hand turning along or not, and presses towards the line as hard as the pilot says | yes |
+| `swing` | goes round a line in space, the hand turning with it or not, and presses towards the line as hard as the pilot says: to tip something up, lay it down, pour or open a lid | yes |
 | `push` | goes straight on until it touches something and pushes it from there by a distance the pilot names, however heavy it is, and says how hard that was | yes |
 | `stop` | ends the move under way, and the arm stands still | no |
 
@@ -93,6 +93,8 @@ What is asked of each of them:
   call needs.
 - **It has earned its place.** It does what the plain verbs cannot, or beats the best chain of them
   by count, over the same scenes.
+
+[ADR-0086](../../adr/0086-system-0-grows-as-small-movements-that-the-llm-chains.md) has the reasons.
 
 Nothing in the prompt, the verbs or the task file was written for one of RoboLab's tasks. But counts
 over what other entries published of the same 120 tasks have shaped the prompt's advice on gripping

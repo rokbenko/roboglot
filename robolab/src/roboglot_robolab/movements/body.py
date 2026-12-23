@@ -42,6 +42,9 @@ in 100 read 2.6 N more than that, and 1 way of 5 cm in 150 read 5 N. What the ar
 1 N for each millimetre its drives are ahead, which is a fifth of a second of its way, and does so
 from the first step on: 6 N at 3 cm a second, 12 at 6, 40 at 20."""
 STILL_M = 0.0005
+EDGE_STEPS, EDGE_N = 3, 40.0
+"""While the arm gathers speed and loses it, its own weight reads as a push, in free air too: in the
+first steps of a way and from its last on, by as many newtons as this for each metre a second."""
 
 
 class Short(Exception):
@@ -112,9 +115,11 @@ class Body:
         return np.asarray(np.linalg.solve(self._gives, self._rest))
 
     def against(self, way: np.ndarray) -> float:
-        """How hard something pushes on the hand against this way, newtons, if it pushes along it.
-        Below 0 the hand is pulled along. 0 where nobody knows what the joints were told, which is
-        so in `abs_ik`."""
+        """How hard something pushes on the hand against this way, newtons, if the hand may slip to
+        a side as it gives way. What it stands on with rubbing tips pushes three to four times as
+        hard as this says (`felt` is right there), but this is the quieter of the two and tells a
+        touch best. Below 0 the hand is pulled along. 0 where nobody knows what the joints were
+        told, which is so in `abs_ik`."""
         if not self.joint:
             return 0.0
         along = _one(way)
@@ -231,7 +236,9 @@ class Body:
                 return LOST
             if until is not None and until(self):
                 return await self._end(TOUCHED)
-            if self._too_hard(held, most_n):
+            edge = i < EDGE_STEPS or i >= len(leg.parts) - 1
+            gathers = EDGE_N * leg.stride[0] / self.step_s if edge else 0.0
+            if self._too_hard(held, None if most_n is None else most_n + gathers):
                 return await self._end(BLOCKED)
             if on_the_way:
                 by = self.arm.t + v.SETTLE_S
@@ -273,10 +280,9 @@ class Body:
         return leg.from_at if ago < 0 else leg.curve[0][min(ago, len(leg.parts) - 1)]
 
     def _too_hard(self, held: bool, most_n: float | None) -> bool:
-        off = float(np.linalg.norm(self._off[1]))
         if most_n is None or not self.joint:
-            return off > v.STALL_M + v.SAG_M * held
-        return self.against(-self._rest) > most_n
+            return float(np.linalg.norm(self._off[1])) > v.STALL_M + v.SAG_M * held
+        return float(np.linalg.norm(self.felt)) > most_n
 
     async def _end(self, how: str) -> str:
         """The arm presses no more."""
