@@ -96,7 +96,8 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     await body.close()
     closed = body.arm
     onto = "on" if closed.holds else "to"
-    body.done.append(f"closed {onto} {closed.gap_mm:.0f} mm at {v._numbers(at)}")
+    wide = "something thin" if closed.thin else f"{closed.gap_mm:.0f} mm"
+    body.done.append(f"closed {onto} {wide} at {v._numbers(at)}")
     there = await body.lift(p.lift_cm / 100 + NOD_M, speed=LIFT_M_S)
     up = f"{100 * float(body.arm.at[2] - closed.at[2]):.0f} cm"
     grips.append(closed)
@@ -128,7 +129,7 @@ def _empty(body: Body) -> str | None:
         return None
     if arm.holds:
         return f"Nothing of 200 g or more hangs in the hand: {apart}, as wide as open"
-    return f"Nothing hangs in the hand, or it is light and under 3 mm thin: {apart}"
+    return f"Nothing hangs in the hand, or it is light and thin: {apart}"
 
 
 def _stays(body: Body) -> str:
