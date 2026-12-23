@@ -391,9 +391,9 @@ class Body:
         except v._Lost as lost:
             v._memory(self.ctx).weight = None
             await self.let_off()
-            up = 100 * float(lost.firm.at[2] - start[2])
+            rose = 100 * float(lost.firm.at[2] - start[2])
             raise Short(
-                f"Nothing hangs in the hand: its fingers ran shut {up:.0f} cm further up, took "
+                f"Nothing hangs in the hand: its fingers ran shut {rose:.0f} cm further up, took "
                 f"{self.took:.1f} s. It slipped out, or they had stopped on nothing."
             ) from None
         if not there:
