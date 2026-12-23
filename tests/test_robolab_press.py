@@ -247,6 +247,33 @@ def test_a_wipe_ends_at_what_stands_in_its_way_and_says_where_and_how_hard() -> 
     assert fly.arm.point[2] == pytest.approx(0.13, abs=0.012), "and it drew back"
 
 
+def test_a_wipe_goes_slowly_where_the_arm_would_press_tips_that_stick_on_the_harder() -> None:
+    """Away from the robot it gives way aslant, and towards it the other way."""
+    took = {}
+    for name, begins, ends in (("away", 0.45, 0.6), ("back", 0.6, 0.45)):
+        fly, thing = over(0.1)
+        fly.ok("move_tool", x=begins, y=0)
+        said = fly.ok("wipe", x=ends, newtons=8, speed=0.12)
+        assert ("cm along in touch, slowly, as tips stick that way" in said) == (name == "away")
+        assert np.median([push for push in thing.pushes if push]) == pytest.approx(8, abs=1.5)
+        took[name] = float(re.findall(r"took (\d+\.\d) s", said)[-1])
+    assert took["away"] > took["back"] + 2
+
+
+def test_tips_that_spring_off_what_they_wipe_come_back_to_it() -> None:
+    """By 4 mm at once: at 3 N it would sink by less than one in a step from where it stands."""
+    fly, thing = over(0.1)
+    hops = [0.004]
+
+    def wall(point: np.ndarray) -> np.ndarray:
+        point = thing(point)
+        return point + np.array([0, 0, hops.pop()]) if point[1] < 0 and hops else point
+
+    fly.arm.wall = wall
+    fly.ok("wipe", y=-0.1, newtons=3)
+    assert not hops
+
+
 def test_a_wipe_over_nothing_says_so_and_one_that_cannot_be_gone_moves_nothing() -> None:
     fly = Pilot(SolvedArm("joint"))
     sent = len(fly.arm.sent)
