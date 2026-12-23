@@ -69,6 +69,10 @@ to about so far."""
 LONG_M, LONG, BALANCE_M = 0.1, 1.7, 0.015
 """A thing this long, and by so much longer than wide, is gripped where it should balance, if that
 is farther than this from the middle of its box."""
+AT_END = 0.8
+"""Where something begins beside it from this part of the way from its middle to its end on, it may
+go on there, and where it balances is not told: at 6 such places the point was 91 mm off, once
+within 2 cm, and the middle of its box was nearer at 5."""
 SLICE_M, HEAVIER = 0.005, 1.5
 """Where it should balance goes by its width, slice by slice along its length: each is taken to
 weigh as its width to this power, between something flat, as thick everywhere, and something round,
@@ -816,6 +820,8 @@ def _measured(
         long, wide = _along(some, way), _along(some, np.array([-way[1], way[0]]))
         top, low = float(some[:, 2].max()), float(some[:, 2].min())
         out.both = (long[1] - long[0], wide[1] - wide[0], top, low)
+        if abs(float((out.meets[:2] - out.middle) @ ahead)) > AT_END * out.length / 2:
+            out.balance = 0.0  # what begins there may be more of it
     return out
 
 

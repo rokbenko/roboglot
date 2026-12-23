@@ -411,6 +411,24 @@ def test_a_long_thing_is_gripped_where_it_should_balance_which_is_nearer_to_its_
     assert plain.grips[0].at == pytest.approx([0.5, 0.0], abs=0.002)
 
 
+def test_where_something_begins_at_the_end_of_a_long_thing_no_balance_is_told() -> None:
+    shaft = (0.5, 0.0, 0.01), (0.2, 0.02, 0.02), 0.0
+    wide = (0.42, 0.0, 0.01), (0.04, 0.06, 0.02), 0.0
+    head = (0.625, 0.0, 0.03), (0.05, 0.1, 0.06), 0.0  # it meets the shaft in a crease
+    point = (0.5, 0.0, 0.02)
+    alone = under(scene(shaft, wide, eyes=(SHOULDER, ABOVE)), point)
+    assert alone.balance < -0.015 and "it should balance at" in measure.words(alone)
+    thing = under(scene(shaft, wide, head, eyes=(SHOULDER, ABOVE)), point)
+    assert thing.meets is not None and thing.meets[0] == pytest.approx(0.6, abs=0.01)
+    # with the head it balances beyond that end, and without it on the other side of the middle
+    assert thing.balance == 0.0 and "balance" not in measure.words(thing)
+    assert thing.grips and thing.grips[0].free == 0
+    # what begins beside it, and not at an end, does not count
+    other = (0.52, 0.04, 0.03), (0.06, 0.06, 0.06), 0.0
+    beside = under(scene(shaft, wide, other, eyes=(SHOULDER, ABOVE)), point)
+    assert beside.meets is not None and beside.balance < -0.015
+
+
 def test_where_a_finger_has_no_room_the_nearest_place_along_a_long_thing_is_named_first() -> None:
     bar = (0.5, 0.0, 0.015), (0.24, 0.03, 0.03), 0.0
     post = (0.49, 0.055, 0.04), (0.02, 0.03, 0.08), 0.0
