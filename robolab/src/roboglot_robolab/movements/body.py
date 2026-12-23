@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from functools import wraps
@@ -34,10 +35,12 @@ THERE, TOUCHED, BLOCKED, LOST = "there", "touched", "blocked", "lost"
 """How a way ends: at its end, where the movement's own rule stopped it, where the arm went no
 further, or where what the hand held was gone."""
 
-TOUCH_N = 4.0
-"""A touch: so many newtons more against the way than in free motion, in two steps running, or twice
-as many in one. In free motion it is under 2 N with a drive as RoboLab sets it. An arm that goes
-6 cm a second meets what it touches with 10 N and more, since its drives are 12 mm ahead of it."""
+TOUCH_N = 5.0
+"""A touch: so many newtons more against the way than in the three steps before. In what others
+recorded of RoboLab's own arm, going down with something in the hand at up to 6 cm a second, 1 step
+in 100 read 2.6 N more than that, and 1 way of 5 cm in 150 read 5 N. What the arm meets pushes with
+1 N for each millimetre its drives are ahead, which is a fifth of a second of its way, and does so
+from the first step on: 6 N at 3 cm a second, 12 at 6, 40 at 20."""
 STILL_M = 0.0005
 
 
@@ -308,21 +311,19 @@ def _one(way: np.ndarray) -> np.ndarray:
 
 
 def touch(way: np.ndarray, newtons: float = TOUCH_N) -> Callable[[Body], bool]:
-    """A rule for `until`: something stands against the way, by so many newtons more than in free
-    motion, in two steps running, or by twice as many in one. An arm that gathers speed trails by
-    its own weight, and one that trails less than its drives say is pulled along by them, the more
-    the faster it goes: neither is a touch."""
-    ease, over, was = 0.0, 0, 0.0
+    """A rule for `until`: something stands against the way by so many newtons more than in the
+    middle one of the three steps before. So what pushes all the time, which is a weight or the arm
+    itself, is no touch, and one odd step before does not hide one. Neither is what an arm trails by
+    while it gathers speed."""
+    before, was = deque([0.0] * 3, maxlen=3), 0.0
 
     def rule(body: Body) -> bool:
-        nonlocal ease, over, was
+        nonlocal was
         against, speed = body.against(way), body.speed(way)
         gathers, was = speed > 1.1 * was + 0.005, speed
-        push = 0.0 if gathers else against - ease * speed
-        over = over + 1 if push > newtons else 0
-        if speed > v.SPEED_MIN_M_S:
-            ease = min(ease, against / speed)
-        return over >= 2 or push > 2 * newtons
+        push = against - sorted(before)[1]
+        before.append(against)
+        return push > newtons and not gathers
 
     return rule
 
