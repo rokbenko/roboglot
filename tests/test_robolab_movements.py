@@ -341,6 +341,24 @@ def test_it_presses_as_hard_as_it_was_told_though_the_line_is_somewhat_beside(
     assert fly.arm.point == pytest.approx(stood, abs=0.003), "it had gone on pressing"
 
 
+def test_what_is_left_behind_on_the_way_round_is_told_from_where_on() -> None:
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.0, z=0.3)
+    there = rod(0.096)
+
+    def slides(point: np.ndarray) -> np.ndarray:
+        """There for the first 20 degrees, and again at the end, as the arm slows down."""
+        out = off_the_line(tips(fly.arm))
+        return point if 20 < np.degrees(np.arctan2(-out[1], out[2])) < 57 else there(point)
+
+    fly.arm.wall = slides
+    said = fly.ok("swing", **LINE, yaw=0, degrees=60, press_n=5)
+    found = re.search(
+        r"pressed with up to \d+ N, and under 2 N from (\d+) degrees on: what it pushed slid", said
+    )
+    assert found is not None and 15 < float(found[1]) < 25, said
+
+
 def test_it_gives_up_at_the_push_that_was_named_and_says_how_far_round() -> None:
     fly = Pilot(SolvedArm("joint"))
     fly.ok("move_tool", x=0.5, y=0.0, z=0.3)
