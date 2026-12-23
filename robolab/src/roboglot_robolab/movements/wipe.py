@@ -18,7 +18,14 @@ from roboglot_robolab import verbs as v
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import matrix
 from roboglot_robolab.movements.body import BLOCKED, LOST, THERE, Body, Short, movement
-from roboglot_robolab.movements.press import BACK_M_S, LIGHT_N, NEAR_M_S, rises
+from roboglot_robolab.movements.press import (
+    BACK_M_S,
+    FREE_STEPS,
+    LIGHT_N,
+    NEAR_M_S,
+    rises,
+    usual,
+)
 
 REACH_M = 0.05
 """How far along the fingers it looks for something to touch."""
@@ -38,7 +45,10 @@ millimetre that it is sent on presses tips that stick on the harder, until they 
 rubs by about the first of these. Where that makes the second of the push that it comes from, it
 goes only so fast that the lag of the drives adds no more than the third of what was named."""
 GONE_STEPS, GONE = 4, 0.2
-"""The touch is lost where less than this share of the push is left for so many steps running."""
+"""The touch is lost where less than this share of the push is left for so many steps running. That,
+and how hard it presses, counts from what the hand read before it touched. By its first four joints
+a shut hand of RoboLab's own arm read up to 2 N too much or too little along its fingers in free
+air, in what others recorded, and at 5 N a lost touch was not told in 5 of 44 calm stretches."""
 RUBS, STANDS_N = 1.5, 10.0
 """What rubs holds the tips back by up to about as much as they press, and a slope by a part of it
 more. It ends where they are held back by so many times the push and so many newtons more."""
@@ -99,7 +109,8 @@ async def run(body: Body, p: Params) -> str:
     if far < v.ARRIVED_M:
         raise Short("Not moved: name a point to the side of the fingers and not along them.")
     body.goes(start + across)
-    touches = rises(into)
+    free = deque[float](maxlen=FREE_STEPS)
+    touches = rises(into, free)
     met: np.ndarray | None = None
 
     def meets(body: Body) -> bool:
@@ -123,11 +134,11 @@ async def run(body: Body, p: Params) -> str:
     way = _Along(at, now, across, speed)
     share = 1.0 - math.exp(-body.step_s / kinematics.LAG_S)
     pushes, sank = list[float](), deque[float](maxlen=SANK_STEPS)
-    last, gone, held, eased, deep = at, 0, 0.0, 0.0, 0.0
+    last, gone, held, eased, deep, own = at, 0, 0.0, 0.0, 0.0, usual(free)
 
     def follows(body: Body) -> bool:
         nonlocal last, gone, held, eased, deep
-        hard, rubs = (-float(body.felt @ one) for one in (into, along))
+        hard, rubs = -float(body.felt @ into) - own, -float(body.felt @ along)
         goes = len(pushes) * body.step_s > STANDS_S
         gone = gone + 1 if goes and hard < GONE * p.newtons else 0
         last = last if gone else body.arm.at
@@ -138,7 +149,7 @@ async def run(body: Body, p: Params) -> str:
         sank.append(float(body._moved @ into))
         if goes:
             eased += EASES_STEP * (EASES * max(0.0, rubs) - eased)
-        body.leans(into, p.newtons, at, FOLLOWS_M_S, eased * along)
+        body.leans(into, p.newtons + own, at, FOLLOWS_M_S, eased * along)
         here = float((body.arm.at - at) @ into)
         if gone:  # the tips may have sprung off it: back to where it was, and on from there
             body.aside = max(here, deep) * into
