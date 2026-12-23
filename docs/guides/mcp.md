@@ -202,8 +202,9 @@ An LLM that sends the same four as calls of their own, all in one turn, has the 
 * **Every step is read before the first one runs.** A verb the robot lacks, one its contract does
   not allow, or a wrong param refuses the whole chain. The refusal names the step, and nothing
   moves.
-* **`observe` can only be the last step.** Its pictures come with the answer, after the report on the
-  steps, as `robot_observe` gives them.
+* **`observe` can only be the last step, and it is taken wherever the chain ended.** It moves
+  nothing, and after a step that failed it shows the LLM what it has to plan from. Its pictures come
+  with the answer, after the report on the steps, as `robot_observe` gives them.
 * **`stop` cannot be a step,** since it would wait for the steps before it. Send it with
   `robot_run_verb`. Sent while a chain runs, it ends the chain: no later step moves the body.
 * **A step's `data` is not in the answer.** Send a verb whose `data` you need with
