@@ -1,0 +1,150 @@
+"""Press on something: go until it is touched, push as hard as named, hold that, and draw back.
+
+A plain move cannot be told how hard. It is sent to a point behind the surface, and what it pushes
+with is what the arm's springs make of the millimetres between the two: about 1 N for each where the
+tips can slide aside, 3 to 8 where they rub and cannot. Then it has not arrived, and lets off.
+
+This one sends every joint ahead of where it stands by what its spring gives way to so many newtons
+(`Body.leans`). So it presses as hard on what is soft as on what is firm, and follows what gives
+way until that pushes back as hard.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from collections.abc import Callable
+
+import numpy as np
+from pydantic import Field
+
+from roboglot_robolab import verbs as v
+from roboglot_robolab.movements.body import (
+    BLOCKED,
+    LOST,
+    THERE,
+    Body,
+    Short,
+    movement,
+)
+
+NEAR_M_S, LIGHT_N, BACK_M_S = 0.02, 10.0, 0.2
+"""How fast it goes until it touches, and at the most after what gives way, slower by as much as it
+is to press with less than so many newtons, and how fast back. Tips that rub knock on what is firm
+with up to 8 N for each millimetre the drives are ahead, which is a fifth of a second of its way: at
+this speed with some 30."""
+RISES_N, RISES_STEPS, KNOCK_N, FREE_STEPS = 2.0, 3, 8.0, 15
+"""A touch is a push along the way that is so much harder for so many steps running, or by the third
+of these in one, than so many steps before. What a soft thing pushes back with grows by some tenths
+of a newton in a step, so the steps just before tell nothing."""
+OFF_N, OFF = 1.0, 0.2
+"""It presses as told where it is off by no more than so many newtons, or by this share of them."""
+COMES_S = 3.0
+"""How long the push may take to come to what was named, besides the way up to the point."""
+
+
+class Params(v._Params):
+    x: float | None = None
+    y: float | None = None
+    z: float | None = None
+    newtons: float = Field(10.0, ge=3.0, le=40.0)
+    seconds: float = Field(1.0, ge=0.0, le=10.0)
+    back_cm: float = Field(3.0, ge=0.0, le=20.0)
+
+
+CARD = (
+    "Press on something with the hand as it is: straight and slowly towards x, y, z until it "
+    "touches, push that way with newtons, 10 if left out, hold that for seconds, 1 if left out, "
+    "and go back by back_cm, 3 if left out. It goes no deeper than the point: name one 1 to 3 cm "
+    "behind the surface. What you leave out stays. It says where it touched, how hard it pressed "
+    "and by how much that gave way. Whether it did what you wanted, look."
+)
+
+
+def rises(way: np.ndarray) -> Callable[[Body], np.ndarray | None]:
+    """Asked after every step of an even way: where the tool point was as it began to press on
+    something, once it does. By all of the push along the way: what the tips rub on and cannot
+    slide aside from `against` hardly feels, or not at all."""
+    free, over = deque[float](maxlen=FREE_STEPS), list[np.ndarray]()
+
+    def rule(body: Body) -> np.ndarray | None:
+        push = -float(body.felt @ way)
+        before = sorted(list(free)[: FREE_STEPS // 3])
+        more = push - (before[len(before) // 2] if before else 0.0)
+        even = body.even >= RISES_STEPS  # until then the arm's own gathering of speed reads as one
+        if more > (RISES_N if even else KNOCK_N):
+            over.append(body.arm.at - body._moved)
+        else:
+            over.clear()
+            if even:
+                free.append(push)
+        return over[0] if over and (len(over) == RISES_STEPS or more > KNOCK_N) else None
+
+    return rule
+
+
+async def run(body: Body, p: Params) -> str:
+    start, turn, _ = body.arm.leaves()
+    to = np.array([a if b is None else b for a, b in zip(start, (p.x, p.y, p.z), strict=True)])
+    far = float(np.linalg.norm(to - start))
+    if far < v.ARRIVED_M:
+        raise Short("Not moved: the tool point is there already. Name a point behind the surface.")
+    way, speed = (to - start) / far, NEAR_M_S * min(1.0, p.newtons / LIGHT_N)
+    touches = rises(way)
+    met: np.ndarray | None = None
+
+    def deep_enough(body: Body) -> bool:
+        return float((body.arm.at - start) @ way) >= far
+
+    def meets(body: Body) -> bool:
+        nonlocal met
+        met = touches(body)
+        return met is not None or deep_enough(body)
+
+    end = await body.past(to, speed=speed, until=meets)
+    if met is None:
+        went = f"{100 * float((body.arm.at - start) @ way):.1f} cm, took {body.took:.1f} s"
+        if end == LOST:
+            raise Short(f"What the hand held is gone, after {went}.")
+        ends = "Stopped, it goes no further: after" if end == BLOCKED else "Touched nothing on"
+        raise Short(f"{ends} {went}.")
+
+    at, now, _ = body.arm.leaves()  # turned as the touch left it: turning back would press too
+    near = max(OFF_N, OFF * p.newtons)
+    pushes = list[float]()
+
+    def holds(body: Body) -> bool:
+        nonlocal met
+        push = -float(body.felt @ way)
+        if push < RISES_N / 2 and body.presses.any() and not pushes:
+            met = body.arm.at  # that was no touch yet
+        if pushes or abs(push - p.newtons) <= near:
+            pushes.append(push)
+        body.leans(way, p.newtons, at, speed)
+        return deep_enough(body) or len(pushes) > p.seconds / body.step_s
+
+    seconds = (far - float((at - start) @ way)) / speed + COMES_S + p.seconds
+    most_n = 3 * p.newtons + 30.0
+    end = await body.way(lambda _: (at, now), seconds, 0.0, speed=1.0, until=holds, most_n=most_n)
+    gave = 1000 * float((body.arm.at - met) @ way)
+    touched = f"touched at {v._numbers(met)} after {100 * float((met - start) @ way):.1f} cm"
+    if end == LOST:
+        raise Short(f"What the hand held is gone: {touched}.")
+    middle = float(np.median(pushes)) if pushes else -float(body.felt @ way)
+    as_told = len(pushes) > p.seconds / body.step_s and abs(middle - p.newtons) <= near
+    if as_told:
+        hard = f"{middle:.0f} N, {min(pushes):.0f} to {max(pushes):.0f}, for {p.seconds:g} s"
+        said = f"{touched}, pressed with {hard}, and that gave way by {max(0.0, gave):.0f} mm"
+    else:
+        why = "it gave way as far as the point" if deep_enough(body) else "the push did not stay"
+        said = f"not pressed as told: {touched}, {why}, by {gave:.0f} mm at {middle:.0f} N"
+    back = min(p.back_cm / 100, float((at - start) @ way))
+    if back > v.ARRIVED_M and await body.line(at - back * way, turn, speed=BACK_M_S) != THERE:
+        body.done.append(said)
+        raise Short("The hand got no further on its way back.")
+    said = f"{v._capital(said)}. Drew back {100 * back:.0f} cm, took {body.took:.1f} s."
+    if not as_told:
+        raise Short(said)
+    return said
+
+
+press = movement(run)

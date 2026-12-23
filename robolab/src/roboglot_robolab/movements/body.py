@@ -107,6 +107,9 @@ class Body:
     """How far beside its way the tool point is sent, metres. The arm gives way by about 1 mm to a
     newton, so this is how a movement presses to a side while it goes: it sets it anew in `until`,
     by what it feels. Every way begins with none, from where the arm stands by then."""
+    presses: np.ndarray = field(default_factory=lambda: np.zeros(3))
+    """How hard it presses besides, newtons along x, y and z: each joint is sent ahead of its place
+    by what its spring gives way to that (`leans`). Every way begins with none of this either."""
     even: int = 0
     """For how many steps running a way has gone on, and round, by as much as in the one before."""
     _off: tuple[np.ndarray, np.ndarray] = field(default_factory=lambda: (np.zeros(10),) * 2)
@@ -182,6 +185,19 @@ class Body:
     def speed(self, way: np.ndarray) -> float:
         """How fast the tool point went along this way in the last step, metres a second."""
         return float(self._moved @ _one(way)) / self.step_s
+
+    def leans(self, way: np.ndarray, newtons: float, start: np.ndarray, speed: float) -> None:
+        """Push along a way of length 1 with so many newtons in the next step, on what is firm and
+        on what gives way alike: it is sent from where the arm stands by now, so far along the way
+        from `start`, where its row is, and as far ahead as its springs give way to that. After what
+        falls away it goes at this speed at the most. To be called again after every step: nothing
+        adds up in it, so nothing winds up where a thing is soft or not there yet."""
+        gives, felt = self._gives @ way, self.felt
+        hard, most = -float(felt @ way), speed * kinematics.LAG_S / float(gives @ way)
+        # The arm gives way aslant: what pushes on it from a side presses it on or lifts it off.
+        aslant = float(gives @ (felt + hard * way)) / float(gives @ way)
+        self.aside = float((self.arm.at - start) @ way) * way
+        self.presses = min(newtons - aslant, max(0.0, hard) + most) * way
 
     # ── going ────────────────────────────────────────────────────────────────────────────────
 
@@ -370,7 +386,7 @@ class Body:
         held, goal, sends = self.arm.holds, leg.goal, leg.sends(self.arm.lead_s)
         due = None if sends is None else np.array(self.arm.q)
         self._forget()
-        self.aside = np.zeros(3)
+        self.aside, self.presses = np.zeros(3), np.zeros(3)
         still, i, by = 0, 0, math.inf if leg.parts else -math.inf
         poses = [(leg.from_at, leg.from_turn), *zip(*(leg.curve or ((), ())), strict=True)]
         strides = [(0.0, 0.0), *(_stride(*pair) for pair in pairwise(poses))]
@@ -417,10 +433,17 @@ class Body:
         return self.arm.there(goal.at + aside * _one(self.aside), goal.turn)
 
     def _beside(self, leg: v._Leg, row: int) -> np.ndarray:
-        """What the joints of a row take on for the tool point to go `aside`, turned as it is."""
-        if leg.joints is None or not self.aside.any():
+        """What the joints of a row take on for the tool point to go `aside`, turned as it is, and
+        to press."""
+        if leg.joints is None or not (self.aside.any() or self.presses.any()):
             return np.zeros(7)
-        return _solved(kinematics.jacobian(leg.joints[row]), np.append(self.aside, np.zeros(3)))
+        q, aside = leg.joints[row], np.append(self.aside, np.zeros(3))
+        moves = _solved(kinematics.jacobian(q), aside)
+        if not self.presses.any():
+            return moves
+        # That is over a millimetre off at 3 cm, so once more by how the hand moves halfway there.
+        moves = _solved(kinematics.jacobian(q + moves / 2), aside)
+        return np.asarray(moves + self._moves.T @ self.presses / kinematics.STIFFNESS_NM)
 
     async def _step(self, leg: v._Leg, row: int, beside: np.ndarray) -> v.Arm:
         """One control step of a way, or the last of it once more."""
@@ -429,6 +452,8 @@ class Body:
             joints = np.clip(joints + beside, *kinematics.LIMITS_RAD.T)
         mount, load = leg.mount(leg.parts[row][0]), v._dropped(self.arm)
         mount = np.append(mount[:3] + self.aside, mount[3:])
+        if joints is not None and self.presses.any():
+            mount = kinematics.forward(joints[0])
         intent = v._pose_intent(mount, self.arm.closed, 1, joints, speeds, load)
         return await v._played(self.ctx, intent)
 

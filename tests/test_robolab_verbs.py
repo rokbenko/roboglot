@@ -2012,6 +2012,7 @@ MOVES: list[tuple[str, dict[str, Any]]] = [
     ("set_down", {}),
     ("swing", {"x": 0.45, "y": 0.1, "z": 0.3, "degrees": 60}),
     ("push", {"y": 0.4}),
+    ("press", {"y": 0.4}),
     ("pull", {"y": 0.4}),
     ("look_at", {"x": 0.5, "y": 0.1, "z": 0.05, "yaw": 90, "pitch": 45}),
 ]
