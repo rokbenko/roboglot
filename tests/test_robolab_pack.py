@@ -658,8 +658,7 @@ def test_every_movement_is_told_by_its_own_card(scored: SimpleNamespace) -> None
     # which is what the form calls skills, and what they never do
     assert answers["lm_action_gen"] == "Skills"
     assert how.startswith(f"The LLM itself, by plain moves and by our library of {count} small ")
-    never = "None picks a target, changes a number that it was given or tries again"
-    assert never in new and never in how
+    assert pack.NEVER in new and pack.NEVER in how
     looks = pack._listed([f"`{one.name}`" for one in MOVEMENTS if one.looks])
     assert f"Nothing moves in {looks}: there the code only looks." in how
     assert answers["lm_tools"][-1].endswith(f"and sizes and places worked out from it, by {looks}")
