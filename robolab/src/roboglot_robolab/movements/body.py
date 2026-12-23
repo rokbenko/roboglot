@@ -110,9 +110,12 @@ class Body:
 
     @property
     def _rest(self) -> np.ndarray:
-        """How far off its place the arm would come to rest by what pushes on it now, metres. In
-        every step a drive makes up a share of what is left, so two readings say so."""
-        last, now = self._off
+        """How far off its place the arm would come to rest by what pushes on it now, metres."""
+        return self._rests(*self._off)
+
+    def _rests(self, last: np.ndarray, now: np.ndarray) -> np.ndarray:
+        """The same by how far off it was one step ago and is now: in every step a drive makes up a
+        share of what is left, so two readings say so."""
         return np.asarray(last + (now - last) / (1.0 - math.exp(-self.step_s / kinematics.LAG_S)))
 
     @property
@@ -371,17 +374,21 @@ class Body:
     async def open(self) -> None:
         self.arm = await v._grip(self.ctx, self.arm, opened=True)
 
-    async def still(self) -> None:
+    async def still(self) -> np.ndarray:
         """Stand where the arm is until it moves no more, nor do its fingers, for a second at the
-        most."""
-        goal = self._goal_here()
+        most. What pushes on the hand then, newtons, along x, y and z: on a hand that stands
+        nothing of it is what the arm trails by. Nothing where nobody knows what its joints are
+        told."""
+        goal, rest = self._goal_here(), np.zeros(3)
         for _ in range(round(1.0 / self.step_s)):
             last = self.arm
             intent = v._held(last, goal, v._dropped(last))
             self.arm = await v._played(self.ctx, intent)
+            rest = self._rests(last.at - goal.at, self.arm.at - goal.at)
             shuts = abs(self.arm.closure - last.closure) >= v.GRIP_STILL
             if not shuts and float(np.linalg.norm(self.arm.at - last.at)) < STILL_M:
-                return
+                break
+        return np.asarray(np.linalg.solve(self._gives, rest)) if self.joint else np.zeros(3)
 
     async def lift(self, metres: float, *, speed: float) -> bool:
         """Go straight up with what the hand holds, until the arm bears it and knows its weight.
