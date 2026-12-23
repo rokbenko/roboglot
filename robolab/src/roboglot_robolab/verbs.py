@@ -321,6 +321,10 @@ BESIDE_CM = 7
 the fingers pointing straight down: 67 mm in RoboLab's wrist camera, and 130 in the one that looks
 over the arm's left shoulder."""
 
+LOOKS = 6
+"""So many looks before the last are kept at the most (`_Memory.looks`), of 7 MB each for two
+cameras of 1280 by 720."""
+
 LOOK_TIMEOUT_S = 60.0
 """Wall time for a look: a simulator renders every camera for it."""
 READ_TIMEOUT_S = 20.0
@@ -627,6 +631,11 @@ class _Memory:
     """Whether every camera answered in it."""
     close_up: Window | None = None
     """The part of a picture that came enlarged with it, if one did."""
+    looks: tuple[Any, ...] = ()
+    """The looks before that one since which nothing was touched, the newest first, without their
+    colours: what stands somewhere in them still stands there."""
+    touched: bool = False
+    """Whether something was touched since the last look, or may have been."""
     weight: tuple[float, float] | None = None
     """When what hangs from the hand was weighed, by the simulated time, and how many newtons that
     are. None from when the hand closes until the arm has come to rest with it, and for a hand that
@@ -643,6 +652,13 @@ def _memory(ctx: VerbContext) -> _Memory:
         return _Memory()
     transport: Any = ctx.transport
     return _MEMORIES.setdefault(transport.move_lock, _Memory())
+
+
+def _touched(ctx: VerbContext) -> None:
+    """What stands where is, or may be, no longer as the looks so far show it: the hand closed or
+    opened, or the arm met something on its way."""
+    memory = _memory(ctx)
+    memory.looks, memory.touched = (), True
 
 
 def _line(ctx: VerbContext, state: RobotState) -> str:
@@ -1419,6 +1435,7 @@ async def _let_off(ctx: VerbContext) -> Arm:
     stopped short presses no more, and one that is still on its way does not run on. The drives hold
     up no weight that the hand has lost: the arm would rise by it."""
     transport: Any = ctx.transport
+    _touched(ctx)
     arm = Arm.of(await transport.get_state())
     transport.let_off(None if arm is None else _dropped(arm))
     return await _read(ctx)
@@ -1861,6 +1878,7 @@ async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
     if arm.closed is not opened and (arm.closed or arm.gap_mm > OPEN_MM):
         return arm
     _memory(ctx).weight = None
+    _touched(ctx)
     half_a_step = _step_s(ctx) / 2  # so that no bound turns on a rounding
     first, still, hand = arm, 0, None if opened else _Drawn(arm)
     while True:
@@ -2082,11 +2100,19 @@ async def observe(ctx: VerbContext, _: NoParams) -> VerbResult:
         words = _picture_words(seen, [frame.name for frame in frames], window)
         said = f"{_line(ctx, state)} {words}" + (f" {_capital(missing)}." if missing else "")
         result = _shown(ctx, frames, said)
-        memory.shown, memory.whole = seen, not missing
+        if before is not None and not still and not memory.touched:
+            memory.looks = (_bare(before), *memory.looks)[:LOOKS]
+        memory.shown, memory.whole, memory.touched = seen, not missing, False
         memory.close_up = window if closer else None
         if closer:  # it comes with one look
             transport.set_window(None)
         return result
+
+
+def _bare(seen: Any) -> Any:
+    """A look without its colours, which take up nearly half of it."""
+    none = np.empty((0, 0, 3), np.uint8)
+    return replace(seen, cameras={n: replace(c, rgb=none) for n, c in seen.cameras.items()})
 
 
 def _shown(ctx: VerbContext, frames: Sequence[CameraFrame], words: str) -> VerbResult:

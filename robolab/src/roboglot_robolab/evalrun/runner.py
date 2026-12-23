@@ -16,8 +16,10 @@ ended: it is resumed where it was, in the same episode.
 **A pilot that stops while its episode runs on is sent on.** Its turn has ended by itself, and
 RoboLab ends an episode the moment it counts, so it stopped too early. The same session is told so
 in one fixed message (`pilot.SEND_ON`) and goes on, with its robot's server and its seat as they
-were. It is not told so after a refusal, a limit, a lost connection or an error, nor once it has
-been told three times in a row and the robot has not moved since: then its word stands.
+were. It is not told so before its opening event has been held to what was asked for, since one that
+has no tools has not stopped but never could begin. Nor is it after a refusal, a limit, a lost
+connection or an error, nor once it has been told three times in a row and the robot has not moved
+since: then its word stands.
 
 **An episode whose engine died** (or whose machine did) has no row, and no hand writes one. RoboLab
 begins such a run again when it is started again, as it does for anyone. This runner then says `end`
@@ -1161,7 +1163,11 @@ class _Flying:
                 self.active_s = max(0.0, self.active_s - quiet_s)
                 self.waited_s += quiet_s
                 return Ending("outside", "the session fell silent")
-            if self.session.waits and (self.over or (self.heard and self.status.waiting)):
+            # A whole turn may come in while the far end is asked. It counts as ended once its
+            # opening has been checked, which is the next round's first thing. The opening came in
+            # before the end did, so the end is asked for first.
+            stopped = self.session.waits and self.record.init is checked
+            if stopped and (self.over or (self.heard and self.status.waiting)):
                 if self._goes_on(ending_of(self.record)):
                     self.session.say(self._told_on())
                 else:

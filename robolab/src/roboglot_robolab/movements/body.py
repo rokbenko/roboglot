@@ -186,18 +186,27 @@ class Body:
         """How fast the tool point went along this way in the last step, metres a second."""
         return float(self._moved @ _one(way)) / self.step_s
 
-    def leans(self, way: np.ndarray, newtons: float, start: np.ndarray, speed: float) -> None:
+    def leans(
+        self,
+        way: np.ndarray,
+        newtons: float,
+        start: np.ndarray,
+        speed: float,
+        besides: np.ndarray | None = None,
+    ) -> None:
         """Push along a way of length 1 with so many newtons in the next step, on what is firm and
         on what gives way alike: it is sent from where the arm stands by now, so far along the way
         from `start`, where its row is, and as far ahead as its springs give way to that. After what
-        falls away it goes at this speed at the most. To be called again after every step: nothing
-        adds up in it, so nothing winds up where a thing is soft or not there yet."""
+        falls away it goes at this speed at the most. `besides` is what it presses with to a side.
+        To be called again after every step: nothing adds up in it, so nothing winds up where a
+        thing is soft or not there yet."""
         gives, felt = self._gives @ way, self.felt
+        besides = np.zeros(3) if besides is None else besides
         hard, most = -float(felt @ way), speed * kinematics.LAG_S / float(gives @ way)
         # The arm gives way aslant: what pushes on it from a side presses it on or lifts it off.
-        aslant = float(gives @ (felt + hard * way)) / float(gives @ way)
+        aslant = float(gives @ (felt + hard * way + besides)) / float(gives @ way)
         self.aside = float((self.arm.at - start) @ way) * way
-        self.presses = (min(newtons, max(0.0, hard) + most) - aslant) * way
+        self.presses = (min(newtons, max(0.0, hard) + most) - aslant) * way + besides
 
     # ── going ────────────────────────────────────────────────────────────────────────────────
 
@@ -285,6 +294,8 @@ class Body:
         """The same along any way: `where` says where the tool point is and how the hand is turned
         at each share of it, `metres` and `radians` how long it is."""
         leg = await asyncio.to_thread(self._laid, where, metres, radians, speed)
+        if most_n is not None:  # it is to press on something, and may move that
+            v._touched(self.ctx)
         end = await self._go(leg, until, most_n)
         if radians > v.ARRIVED_RAD:  # by which name the hand's turn goes from here on
             memory = v._memory(self.ctx)

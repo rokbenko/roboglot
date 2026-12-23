@@ -421,6 +421,23 @@ def test_what_slips_out_on_the_lift_was_not_taken() -> None:
     assert "gripper closed at 2 mm" in said
 
 
+def test_what_slips_out_after_the_lift_was_not_taken(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The arm had weighed it by then, and the answer told that weight as hanging in the hand."""
+    fly, stands, stood = above(kilos=0.9, thing_mm=36, stands=True), Body.still, [0, 0]
+
+    async def still(body: Body) -> np.ndarray:
+        stood.pop()
+        if not stood:
+            fly.arm.kilos, fly.arm.thing_mm = 0.0, 0.0
+        return await stands(body)
+
+    monkeypatch.setattr(Body, "still", still)
+    said = fly.no("take", z=0.04)
+    assert said.startswith("It slipped out of the hand after the lift, took "), said
+    monkeypatch.undo()
+    assert "hangs" not in fly.ok("wait", seconds=1) and fly.arm.load_n == 0
+
+
 class Stays(SolvedArm):
     """Shut, its fingers slide up and down on something that stays where it is, and that takes some
     force each way: so many newtons as millimetres here."""
@@ -558,7 +575,7 @@ def test_what_something_stops_far_over_the_height_that_was_named_is_not_let_go()
     said = fly.no("set_down", z=foot - 0.07)
     assert said.startswith("Not let go: something stopped it from below with the tool point at (")
     assert re.search(
-        r"\), 1[45] cm down and still [78] cm over that z\. Go up and past that, ", said
+        r"\), 1[45] cm down and still [78] cm over that z\. Go up and past that; ", said
     )
     assert "gripper closed at 36 mm" in said
     assert float(np.linalg.norm(fly.arm.commanded[:3] - fly.arm.tool[:3])) < 0.004, "it presses"

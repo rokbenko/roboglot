@@ -167,3 +167,86 @@ def test_a_light_push_stays_as_hard_where_the_hand_is_pushed_from_a_side(
     body.leans(way, newtons, body.arm.at, 0.005)
     ahead = 0.005 * kinematics.LAG_S  # where nothing pushes yet, no faster than it may
     assert way @ gives @ body.presses == pytest.approx(min(newtons * way @ gives @ way, ahead))
+
+
+# ── wipe ─────────────────────────────────────────────────────────────────────────────────────
+
+WIPED = re.compile(
+    r"touched at \(.*?\)[,;] went (\d+\.\d) cm along in touch[,;] pressed with (\d+) N, (\d+) to "
+    r"(\d+)[,;] drew back 3 cm, took \d+\.\d s\. "
+)
+
+
+@pytest.mark.parametrize("speed", [0.05, 0.12])
+@pytest.mark.parametrize(
+    "top",
+    [
+        0.1,
+        lambda point: 0.1 + 0.12 * (0.1 - point[1]),
+        lambda point: 0.1 + 0.008 * math.sin((0.1 - point[1]) * 30),
+    ],
+    ids=["level", "rising", "wavy"],
+)
+def test_it_follows_a_surface_and_presses_as_it_was_told_all_the_way(
+    top: Any, speed: float
+) -> None:
+    fly, thing = over(top)
+    said = fly.ok("wipe", y=-0.1, newtons=8, speed=speed)
+    found = WIPED.search(said.replace("Touched", "touched"))
+    assert found is not None, said
+    went, middle, least, most = (float(number) for number in found.groups())
+    assert went == pytest.approx(20, abs=1) and middle == pytest.approx(8, abs=1.5)
+    assert least > 2 and most < 16
+    on = [push for push in thing.pushes if push]
+    assert np.median(on) == pytest.approx(8, abs=1.5), "by what it really felt"
+    first, last = (thing.pushes.index(on[0]), len(thing.pushes) - thing.pushes[::-1].index(on[-1]))
+    assert min(thing.pushes[first + 8 : last]) > 0, "it never came off it"
+    assert thing.pushes[-1] == 0 and fly.arm.point[1] == pytest.approx(-0.1, abs=0.012)
+
+
+def test_a_wipe_ends_where_the_surface_does_and_says_where_that_is() -> None:
+    fly, thing = over(lambda point: 0.1 if point[1] > 0.0 else -1.0)
+    said = fly.no("wipe", y=-0.1)
+    found = re.match(r"The touch was lost at (\(.*?\)): it ends there, or falls away\. ", said)
+    assert found is not None and WIPED.search(said) is not None, said
+    assert point_in(found[1])[1] == pytest.approx(0, abs=0.012)
+    assert -0.06 < fly.arm.point[1] < 0.0 and thing.pushes[-1] == 0
+
+
+def test_a_wipe_ends_at_what_stands_in_its_way_and_says_where_and_how_hard() -> None:
+    fly, thing = over(0.1)
+
+    def wall(point: np.ndarray) -> np.ndarray:
+        point = thing(point)
+        return point if point[2] > 0.115 else np.array([point[0], max(point[1], 0.0), point[2]])
+
+    fly.arm.wall = wall
+    said = fly.no("wipe", y=-0.1)
+    found = re.match(
+        r"Held up at (\(.*?\)) by (\d+) N: something stands in the way there, or the tips stick\. "
+        r"If they do, go the other way along, or turn the hand\. Before that: ",
+        said,
+    )
+    assert found is not None and WIPED.search(said) is not None, said
+    assert point_in(found[1])[1] == pytest.approx(0, abs=0.004) and 15 < float(found[2]) < 45
+    assert fly.arm.point[2] == pytest.approx(0.13, abs=0.012), "and it drew back"
+
+
+def test_a_wipe_over_nothing_says_so_and_one_that_cannot_be_gone_moves_nothing() -> None:
+    fly = Pilot(SolvedArm("joint"))
+    sent = len(fly.arm.sent)
+    said = fly.no("wipe", z=0.05)
+    assert said.startswith("Not moved: name a point to the side of the fingers and not along them.")
+    assert fly.no("wipe", x=1.4).startswith("Not moved: ")
+    assert len(fly.arm.sent) == sent
+    said = fly.no("wipe", y=0.1)
+    assert re.match(r"Touched nothing on [45]\.\d cm along the fingers, took \d", said), said
+
+
+def test_a_wipe_ends_where_what_was_held_is_gone() -> None:
+    fly = holding(0.5, Loses)
+    fly.ok("move_tool", z=0.17)
+    rising = lambda y: 0.155 + 0.3 * (y + 0.1)  # noqa: E731
+    fly.arm.wall = lambda point: np.array([*point[:2], max(point[2], rising(point[1]))])
+    said = fly.no("wipe", y=0.3)
+    assert re.match(r"What the hand held is gone, took .*? Before that: touched at ", said), said

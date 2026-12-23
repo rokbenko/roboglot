@@ -1618,9 +1618,9 @@ class SimSession:
         down = self.plan[:1] == ["down"]
         if down:
             self.plan.pop(0)
-        if self.opens is LATE:
+        if self.opens is LATE or self.opens is QUICK:
             assert self.sim.engine is not None
-            self.sim.engine.pilot, self.opening = True, LATE
+            self.sim.engine.pilot, self.opening = self.opens is LATE, self.opens
             return
         self.feed(self.events.init(**(DOWN if down else self.opens or {})))
 
@@ -1643,8 +1643,10 @@ class SimSession:
                 self.feed(self.events.thinking())
             return
         if self.opening is not None:
-            self.feed(self.events.init(**self.opening))
-            self.opening = None
+            opening, self.opening = self.opening, None
+            self.feed(self.events.init(**opening))
+            if opening is QUICK:
+                self.end("stop")
             return
         engine.pilot = not self.opens
         what = self.plan.pop(0) if self.plan else "stop"
@@ -2422,7 +2424,13 @@ LATE = dict(DOWN)
 on a computer with too much to do that took it more than three minutes (22 December 2026)."""
 
 
-@pytest.mark.parametrize("opens", [DOWN, LATE], ids=["never", "too late"])
+QUICK = dict(DOWN)
+"""The same of one whose pilot has no more to say than that it has no tools: its turn opens and ends
+while the runner still waits for the far end's word. On a slow machine that took it for a pilot that
+had stopped too early, and it was sent on (23 December 2026)."""
+
+
+@pytest.mark.parametrize("opens", [DOWN, LATE, QUICK], ids=["never", "too late", "in one look"])
 def test_a_server_that_did_not_come_up_is_started_again_with_a_new_session(
     sims: Callable[..., Sim], opens: dict[str, Any]
 ) -> None:
