@@ -3,9 +3,10 @@
 Down until it stands, still, open, out: each of the four is where plain moves go wrong. In 1,268
 releases that others recorded of RoboLab's own arm, 60 of 70 things that stood within 5 mm of their
 place and leaned under 5 degrees stayed as they were let go. Of those let go while the hand still
-moved it was 23 of 119, and of those pressed on as the hand opened 1 of 7. A thing as wide as the
-open hand stays between its fingers: turned by 45 degrees and more on what it stands on it came free
-in 21 of 30 such cases, and in the air in 18 of 385."""
+moved it was 23 of 119, and of those pressed on as the hand opened 1 of 7. A finger that stands in
+a thing or through it takes it along: with a turn of 45 degrees and more on the spot it came free in
+25 of 45 such cases, with less in 26 of 172. What is as wide as the open hand no turn is known to
+free, and on our practice engine it jams what has corners."""
 
 from __future__ import annotations
 
@@ -33,8 +34,8 @@ CARD = (
     "Set down what the hand holds: straight down until something stops it, at most down_cm, 10 if "
     "left out; then still, open, and back along the fingers by back_cm, 8 if left out. If it "
     "touches nothing it is not let go. What leans over 5 degrees mostly tips, so level its "
-    "underside first. turn: how far the hand turns about its fingers before it draws back, 45 to "
-    "90 to free what hangs on the open hand. It says what still hangs, not whether it stands."
+    "underside first. turn: only where a finger stands in the thing or through it, 45 to 90, by "
+    "which the open hand turns on the spot. It says what still hangs, not whether it stands."
 )
 
 

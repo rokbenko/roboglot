@@ -68,7 +68,7 @@ through `robot_observe`, which brings the pictures:
 | `wait` | lets the scene settle for a time the pilot gives | no, but time passes |
 | `look_at` | puts the hand where the camera on it looks at a point, from the side, the height and the distance the pilot names, and says where the point falls in the next picture and which way up that is | yes |
 | `feel` | goes straight towards a point and stops at the first touch, and says where that was and how hard | yes |
-| `take` | goes straight in with the open hand, closes and lifts a little, and says how wide and heavy what hangs in the hand is. It stops at the first touch on the way in, still open, and has failed where nothing hangs after the lift | yes |
+| `take` | goes straight in with the open hand, to its point or until something stops it, closes, lifts a little, and says how wide and heavy what hangs in the hand is. It has failed where nothing hangs free after the lift | yes |
 | `carry` | takes what the hand holds straight up to a height and then level to a place, and stops at the first touch on the way: it says where that was, how hard, and which way it was pushed | yes |
 | `set_down` | goes straight down until what the hand holds stands on something, stands still, opens and draws back, turning on the way out if asked to, and says whether something still hangs on the hand | yes |
 | `swing` | goes round a line in space, the hand turning with it or not, and presses towards the line as hard as the pilot says: to tip something up, lay it down, pour or open a lid | yes |

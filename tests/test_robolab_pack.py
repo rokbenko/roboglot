@@ -623,8 +623,7 @@ def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> 
         "a speed, which is 0.5 m/s, or 0.3 with something in the hand, where it gives none, and",
         "with how far short it stopped, and the arm holds there",
         'Of a path of several moves its tool says: "It ends at the first waypoint not reached, '
-        "and at one where a grip closes on nothing or what the hand held is gone, and says "
-        'which."',
+        'where a grip closes on nothing and where what the hand held is gone, and says which."',
         "until the fingers have stopped, 2 s at most",
         "It ends at the first that is refused or not done, and no move after that one is tried.",
     ):
