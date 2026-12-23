@@ -441,7 +441,6 @@ def _wave(price: np.ndarray, begins: dict[tuple[int, ...], float], ends: list[An
 
 @dataclass
 class _Plan:
-    goal: v._Goal
     search: Search
     way: Way
     corners: np.ndarray
@@ -487,8 +486,8 @@ def _goal(body: Body, p: Params) -> v._Goal:
 
 
 def planned(body: Body, goal: v._Goal, looks: list[Any], p: Params) -> _Plan:
-    """The way, laid out and tried on the arm by reckoning, or `Short` with why there is none. Where
-    none goes as asked, the same grip with the two pads changed over does as well."""
+    """The way, laid out and tried on the arm by reckoning, or `Short` with why there is none, and
+    what goes instead: the same grip with the two pads changed over, or else another turn."""
     at, turn, q = body.arm.leaves()
     lens, mount = s.lens_of(looks[0]), base_for_point(at, turn, pad_forward(body.arm.closure))
     now = s.body_of(q, mount, body.arm.closure, lens)
@@ -498,13 +497,16 @@ def planned(body: Body, goal: v._Goal, looks: list[Any], p: Params) -> _Plan:
     half = v._half_turned(goal)
     angles = half.get("yaw", yaw), pitch, half.get("roll", roll)
     goals = [goal, replace(goal, turn=v.rotation_of(*angles), angles=angles)]
-    whys = []
-    for one, tries in zip(goals, TRIES, strict=True):
-        try:
-            return _found(body, one, room, hand, p, tries)
-        except Short as why:
-            whys.append(why)
-    raise Short(f"{whys[0]}{_others(body, goals, room, hand, p)}")
+    try:
+        return _found(body, goal, room, hand, p, TRIES[0])
+    except Short as short:
+        why = str(short)
+    try:
+        _found(body, goals[1], room, hand, p, TRIES[1])
+    except Short:
+        raise Short(f"{why}{_others(body, goals, room, hand, p)}") from None
+    same = f"With {v._named(half)}, the same grip with the pads changed over, there is a way."
+    raise Short(f"{why} {same}")
 
 
 def _found(body: Body, goal: v._Goal, room: s.Space, hand: s.Hand, p: Params, tries: int) -> _Plan:
@@ -521,7 +523,7 @@ def _found(body: Body, goal: v._Goal, room: s.Space, hand: s.Hand, p: Params, tr
         if (corners := search.way()) is None:
             break
         way = search.rounded(corners)
-        plan = _Plan(goal, search, way, corners, _times(search, way, p.speed))
+        plan = _Plan(search, way, corners, _times(search, way, p.speed))
         if (bad := _arm_goes(body, plan, p.speed)) is None:
             return plan
         place, why = bad
@@ -672,10 +674,8 @@ async def run(body: Body, p: Params) -> str:
     meets = _Meets()
     end = await body.way(*plan.lay(p.speed), speed=p.speed, until=meets)
     if end == THERE:
-        v._memory(body.ctx).angles = plan.goal.angles  # its turn goes by the name asked for
-        turned = f" with {v._named(v._half_turned(goal))}, the same grip: as asked no way goes"
-        turned *= plan.goal is not goal
-        return f"Reached{turned}, took {body.took:.1f} s. {words(plan)}"
+        v._memory(body.ctx).angles = goal.angles  # its turn goes by the name that was asked for
+        return f"Reached, took {body.took:.1f} s. {words(plan)}"
     went = 100 * float(np.linalg.norm(body.arm.at - here))
     where = f"{went:.0f} cm from where it began, at {v._numbers(body.arm.at)}"
     if end == TOUCHED:
