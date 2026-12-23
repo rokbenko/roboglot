@@ -62,9 +62,10 @@ for some of what it read before is what the arm trails by, which is gone once it
 LOOKS, LAST, QUIET_N = 6, 3, 0.5
 """How many looks it has for that and how many of the last have to read it, and under how little,
 twice running, it needs no more. A hand that has just turned back from its lean still sways: with
-0.6 to 1.4 kg in it, it read 1.5 to 2.8 N at the first look in 6 of 25 free ends, and under 1 at the
-second. And at a wall the arm still comes on by then: at 5 of 18 it read under 1.5 N at the first
-look, and in another run at 2 at the second too, where 1.6 to 3.2 N stood in the end."""
+0.6 to 1.4 kg in it, it read over 1.5 N at the first look in 6 of 25 free ends, 3.7 at the most, and
+under that at the second. And at a wall the arm still comes on by then: at 5 of 18 it read under 1.5
+N at the first look, and in another run at 2 at the second too, where 1.6 to 3.2 N stood in the
+end."""
 LESS_DEG, LOWER_M = 5.0, 0.05
 """Where the arm has no way, one with less of a lean and one less high are looked for in such steps,
 only to say what would go."""
