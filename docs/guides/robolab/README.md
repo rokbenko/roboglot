@@ -61,7 +61,7 @@ through `robot_observe`, which brings the pictures:
 | `locate` | turns pixels of a camera into points in the robot's frame, from that camera's depth | no |
 | `zoom` | sets a close-up that the next `observe` brings, that one alone | no |
 | `report_state` | where the gripper's tip is and how it is turned, and what the gripper reads | no |
-| `measure` | says how large the thing under one pixel is, where its middle is and which way it lies, from depth alone, and what of it no camera sees. It names up to two ways for the hand to close on it, from above or level at a handle, each with whether both fingers have room | no |
+| `measure` | says how large the thing under one pixel is, where its middle is and which way it lies, from depth alone, and what of it no camera sees. Looks from several sides add up until something is touched. It names up to two ways for the hand to close on it, from above or level at a handle, each with whether both fingers have room | no |
 | `room` | says where a thing of a given size can be put down on the surface under one pixel, inside walls too: up to three places, how it lies there and how far each is free on its four sides, or what is missing | no |
 | `move_tool` | one move of the tip, in a straight line, to a pose the pilot chose | yes |
 | `move_tool_path` | up to six such poses in turn, opening or closing the gripper on arrival | yes |
