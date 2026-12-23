@@ -66,9 +66,11 @@ async def run(body: Body, p: Params) -> str:
         raise Short(f"It does not come along: the hand got no further than {up} up. {_stays(body)}")
     pushed = (await body.still())[2]
     ends = await body.line(body.arm.leaves()[0] - [0.0, 0.0, NOD_M], speed=NOD_M_S)
-    if ends == LOST:
-        raise Short(f"It slipped out of the hand after the lift, took {body.took:.1f} s.")
     pushed = max(pushed, (await body.still())[2] if ends == THERE else body.felt[2])
+    if ends == LOST or (closed.holds and not body.arm.holds):  # what is heavy slides on for a while
+        await body.let_off()
+        v._memory(body.ctx).weight = None
+        raise Short(f"It slipped out of the hand after the lift, took {body.took:.1f} s.")
     if ends != THERE or pushed > STAYS_N:
         up = f"up to {pushed:.0f} N push up on the hand after the lift and 1 cm down again"
         raise Short(f"It does not hang free: {up}. {_stays(body)}")
