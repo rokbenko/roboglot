@@ -197,7 +197,7 @@ class Part:
                 m = np.moveaxis(mask, axis, 0)[::way]
                 p = np.moveaxis(self.at, axis, 0)[::way]
                 last = m[1:-1] & m[:-2] & ~m[2:]
-                more = 0.4 * (p[1:-1] - p[:-2])[last] * np.float32((1, 1, 0))
+                more = 0.4 * (p[1:-1] - p[:-2])[last] * np.array((1, 1, 0), dtype=np.float32)
                 size = np.linalg.norm(more, axis=-1, keepdims=True)
                 out.append(p[1:-1][last] + more * np.minimum(1.0, self.pitch / (size + 1e-9)))
         return np.concatenate(out)

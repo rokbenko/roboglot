@@ -86,9 +86,9 @@ def test_the_arms_own_weight_and_what_it_carries_are_no_touch(
     fly = holding(kilos, **arm) if kilos else Pilot(SolvedArm("joint", **arm))
     fly.ok("move_tool", z=0.25)
     for x, y, z, speed in ((0.6, 0.2, 0.15, 0.2), (0.45, -0.2, 0.35, 0.1), (0.5, 0.1, 0.2, 0.05)):
-        said = fly.ok("feel", x=x, y=y, z=z, speed=speed)
+        said = fly.no("feel", x=x, y=y, z=z, speed=speed)
         assert said.startswith("Touched nothing on "), said
-        assert fly.arm.point == pytest.approx([x, y, z], abs=verbs.ARRIVED_M)
+        assert fly.arm.point == pytest.approx([x, y, z], abs=max(verbs.ARRIVED_M, speed / 15))
 
 
 @pytest.mark.parametrize("kilos", [0.3, 2.3])
@@ -96,6 +96,7 @@ def test_what_the_hand_holds_touches_for_it(kilos: float) -> None:
     fly = holding(kilos)
     stood = fly.arm.point.copy()
     fly.ok("move_tool", z=0.25)
+    fly.arm.wall = floor(float(stood[2]))
     said = fly.ok("feel", z=0.02)
     assert said.startswith("Touched at (") and "gripper closed at 36 mm" in said
     assert fly.arm.point[2] == pytest.approx(stood[2], abs=0.004)
@@ -309,6 +310,15 @@ def test_a_hand_that_closed_on_nothing_says_so_after_the_lift() -> None:
     assert fly.no("take", z=0.04).startswith("Not moved: the hand is closed. Open it first")
 
 
+def test_what_slips_out_on_the_lift_was_not_taken() -> None:
+    fly = Pilot(Loses("joint", kilos=0.5, thing_mm=36))
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.17)
+    said = fly.no("take", lift_cm=10)
+    assert re.match(r"Nothing hangs in the hand: its fingers ran shut [2-4] cm further up, ", said)
+    assert "It slipped out, or they had stopped on nothing. Before that: closed on 36 mm" in said
+    assert "gripper closed at 2 mm" in said
+
+
 def test_something_too_thin_to_read_is_known_by_its_weight() -> None:
     fly = above(thing_mm=0, hung=0.3)
     said = fly.ok("take", z=0.04)
@@ -334,10 +344,10 @@ def test_what_is_held_is_let_go_where_it_stands_by_a_still_hand(kilos: float, ab
 
     fly.arm.beside = beside
     said = fly.ok("set_down")
-    down = re.match(r"It stood with the tool point at \(.*\), (\d\.\d) cm down, ", said)
+    down = re.match(r"It was stopped from below with .* at \(.*\), (\d\.\d) cm down, ", said)
     assert down and abs(float(down[1]) - 100 * above) < 0.5
     assert ", opened to 85 mm, drew back 8 cm, took " in said
-    assert said.count("Nothing of 100 g or more hangs on the hand.") == 1
+    assert said.count("Nothing of 200 g or more hangs on the hand: look whether it stands.") == 1
     let_go = next(i for i, (closed, *_) in enumerate(seen) if not closed)
     heights = [height for _, height, _ in seen[let_go - 2 : let_go + 1]]
     assert max(heights) - min(heights) < 0.001, "it still moved as it opened"
@@ -367,7 +377,7 @@ def test_a_hand_that_cannot_turn_so_far_does_not_let_go() -> None:
     said = fly.no("set_down", turn=-90)
     assert said.startswith("Stopped, since from here the arm cannot go on: ")
     assert "the wrist runs out of turn" in said
-    assert "Before that: it stood with the tool point at (" in said
+    assert "Before that: it was stopped from below with the tool point at (" in said
     assert "gripper closed at 36 mm" in said
     assert "turned 90 degrees, drew back 8 cm" in fly.ok("set_down", turn=90)
 

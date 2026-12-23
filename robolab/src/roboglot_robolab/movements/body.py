@@ -43,6 +43,13 @@ something in it. What the arm meets pushes with 1 N for each millimetre its driv
 is a fifth of a second of its way, and does so from the first step on: 6 N at 3 cm a second, 12 at
 6, 40 at 20."""
 STILL_M = 0.0005
+BEARS_KG = 0.2
+"""What hangs on an open hand is told from here on. On our practice engine 9 of 10 things of 200 g
+were, and 5 of 12 of 100 to 150 g."""
+PAST_M = 0.02
+"""How far beyond its end a way is laid out that has to feel up to there (`Body.past`). Over the
+last fifth of a second its drives make up what they trail by, and they push only as far as they are
+ahead."""
 EDGE_STEPS, EDGE_N = 3, 40.0
 """While the arm gathers speed and loses it, its own weight reads as a push, in free air too: in the
 first steps of a way and from its last on, by as many newtons as this for each metre a second."""
@@ -155,6 +162,39 @@ class Body:
         turns = v.angle_between(begun, end)
         return await self.way(where, way, turns, speed=speed, until=until, most_n=most_n)
 
+    async def past(
+        self,
+        at: np.ndarray,
+        *,
+        speed: float,
+        until: Callable[[Body], bool],
+        most_n: float | None = None,
+        by: float = PAST_M,
+    ) -> str:
+        """Go straight to a point and on beyond it, at an even speed until `until` ends the way. One
+        that comes to rest at the point hardly pushes on its last centimetre, so what it meets there
+        is not felt. To the point and no further where the arm cannot go on."""
+        start, _, _ = self.arm.leaves()
+        beyond = at + by * _one(at - start)
+        try:
+            return await self.line(beyond, speed=speed, until=until, most_n=most_n)
+        except v._No:
+            return await self.line(at, speed=speed, until=until, most_n=most_n)
+
+    async def seek(self, at: np.ndarray, *, speed: float, newtons: float = TOUCH_N) -> str:
+        """Go straight towards a point until something is touched: `THERE` where nothing was."""
+        start, _, _ = self.arm.leaves()
+        way, met = at - start, False
+        rule = touch(way, newtons)
+
+        def until(body: Body) -> bool:
+            nonlocal met
+            met = rule(body)
+            return met or float((body.arm.at - at) @ way) >= 0.0
+
+        end = await self.past(at, speed=speed, until=until)
+        return THERE if end == TOUCHED and not met else end
+
     def goes(self, at: np.ndarray, turn: np.ndarray | None = None) -> None:
         """Raises what the kinematics say where the arm cannot go straight there from here. Nothing
         moves."""
@@ -244,7 +284,10 @@ class Body:
             if held and not self.arm.holds:
                 return LOST
             if until is not None and until(self):
-                return await self._end(TOUCHED)
+                await self._end(TOUCHED)
+                if held:  # a weight that slips off reads as a push before the fingers have shut
+                    await self.still()
+                return LOST if held and not self.arm.holds else TOUCHED
             edge = i < EDGE_STEPS or i >= len(leg.parts) - 1
             gathers = EDGE_N * leg.stride[0] / self.step_s if edge else 0.0
             if self._too_hard(held, None if most_n is None else most_n + gathers):
@@ -309,13 +352,15 @@ class Body:
         self.arm = await v._grip(self.ctx, self.arm, opened=True)
 
     async def still(self) -> None:
-        """Stand where the arm is until it moves no more, for a second at the most."""
+        """Stand where the arm is until it moves no more, nor do its fingers, for a second at the
+        most."""
         goal = self._goal_here()
         for _ in range(round(1.0 / self.step_s)):
             last = self.arm
             intent = v._held(last, goal, v._dropped(last))
             self.arm = await v._played(self.ctx, intent)
-            if float(np.linalg.norm(self.arm.at - last.at)) < STILL_M:
+            shuts = abs(self.arm.closure - last.closure) >= v.GRIP_STILL
+            if not shuts and float(np.linalg.norm(self.arm.at - last.at)) < STILL_M:
                 return
 
     async def lift(self, metres: float, *, speed: float) -> bool:
@@ -326,7 +371,16 @@ class Body:
         leg = await asyncio.to_thread(
             self._laid, lambda share: (start + share * up, turn), metres, 0.0, speed
         )
-        self.arm, there = await v._go(self.ctx, self.arm, leg)
+        try:
+            self.arm, there = await v._go(self.ctx, self.arm, leg)
+        except v._Lost as lost:
+            v._memory(self.ctx).weight = None
+            await self.let_off()
+            up = 100 * float(lost.firm.at[2] - start[2])
+            raise Short(
+                f"Nothing hangs in the hand: its fingers ran shut {up:.0f} cm further up, took "
+                f"{self.took:.1f} s. It slipped out, or they had stopped on nothing."
+            ) from None
         if not there:
             await self.let_off()
         return there
@@ -338,7 +392,8 @@ class Body:
 
     async def bears_kg(self) -> float:
         """What hangs on a hand that grips nothing, by how the arm stands at the end of its way, or
-        0: something of 100 g and more. What the arm knew of a weight before is forgotten."""
+        0: something of `BEARS_KG` and more. What the arm knew of a weight before is forgotten."""
+        await self.still()
         memory = v._memory(self.ctx)
         memory.weight = None
         self.arm = await v._hung(self.ctx, self.arm, self._goal_here())
