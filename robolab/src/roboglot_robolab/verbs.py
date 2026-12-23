@@ -1995,8 +1995,9 @@ def _size(camera: Camera, window: Window | None) -> tuple[int, int]:
 
 def _nobody_sees(ctx: VerbContext) -> bool:
     """Whether the pictures of this call would reach no one. Over MCP they go out with
-    `robot_observe` alone, which waits for them in `_OBSERVED` of its module; `robot_run_verb`
-    returns a verb's words. The pilot would then name pixels of the pictures it had before."""
+    `robot_observe`, or at the end of a chain (`robot_run_verbs`), and both wait for them in
+    `_OBSERVED` of their module; `robot_run_verb` returns a verb's words. The pilot would then name
+    pixels of the pictures it had before."""
     server = sys.modules.get(str(getattr(ctx.on_frames, "__module__", "")))
     waits = getattr(server, "_OBSERVED", None)
     return waits is not None and waits.get() is None

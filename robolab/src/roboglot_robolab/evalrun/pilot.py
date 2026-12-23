@@ -59,6 +59,8 @@ ROBOT_TOOLS = (
 )
 """What `roboglot serve-mcp` offers. A test holds this to `roboglot.mcp_server.TOOL_NAMES`, which
 is not imported here because it brings the whole of the server with it."""
+CHAIN_MAX = 12
+"""The most verbs that one `robot_run_verbs` takes, held to the server's own number likewise."""
 
 SERVER_START_MS = 180_000
 """How long the robot's server may take to come up. On a machine under load it took 71 seconds,
@@ -557,6 +559,7 @@ def too_long(recipe: Recipe) -> str | None:
 
 __all__ = [
     "BILLINGS",
+    "CHAIN_MAX",
     "COMPACT_WINDOW",
     "EFFORTS",
     "RESUME_PROMPT",

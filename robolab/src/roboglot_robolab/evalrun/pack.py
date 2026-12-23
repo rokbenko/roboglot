@@ -44,7 +44,7 @@ from .experiment import CHANGES, Code, Experiment, Refusal, groups_of, same_comm
 from .far import NOT_THE_PILOT, read_log
 from .figures import many, percentile, wilson
 from .ledger import CLOSED, HOW, ROW_LOST, Flight, LedgerError, fold, read
-from .pilot import BILLINGS, RESUME_PROMPT, ROBOT_TOOLS, SENT_IN_A_ROW
+from .pilot import BILLINGS, CHAIN_MAX, RESUME_PROMPT, ROBOT_TOOLS, SENT_IN_A_ROW
 from .rows import NAME, Row, RowError, rows
 from .stream import clean, is_ours
 
@@ -503,8 +503,8 @@ def results(ordered: list[Row]) -> dict[str, Any]:
 
 def _account(flight: Flight, row: Row) -> dict[str, Any]:
     """One episode as the pilot's side saw it. The account's usage limits are nobody's business
-    and stay out of it."""
-    told = {k: v for k, v in flight.told.items() if k not in ("limits", "limit_waits")}
+    and stay out of it, and what `timing` alone reads does too."""
+    told = {k: v for k, v in flight.told.items() if k not in ("limits", "limit_waits", "acted")}
     return {
         "env_name": row.env_name,
         "episode": row.episode,
@@ -888,9 +888,9 @@ def _policy(
             "nothing but a released LLM to the LLM's developer",
         ),
         "description": "A Claude LLM, used as Anthropic released and hosts it and run in Claude "
-        "Code, flies the arm itself one tool call at a time: it looks through "
-        f"{eyes if names else 'RGB-D cameras'}, turns pixels it picks into 3D points, and commands "
-        "straight end-effector moves and the gripper, with no learned robot policy.",
+        "Code, flies the arm itself by tool calls, one move or a chain of them in each: it looks "
+        f"through {eyes if names else 'RGB-D cameras'}, turns pixels it picks into 3D points, and "
+        "commands straight end-effector moves and the gripper, with no learned robot policy.",
         "policy_type": f"General Purpose {MODEL.title()} (LM)",
         "robot": "DROID, as RoboLab ships it and with no modification: a Franka Panda arm with a "
         "Robotiq 2F-85 gripper",
@@ -900,7 +900,7 @@ def _policy(
         "action_reference": "Absolute",
         "action_horizon": (
             f"Varies, since the LLM chooses every move: a median of {percentile(played, 0.5):g} "
-            f"actions a call, from {min(played)} to {max(played)}"
+            f"actions an answer, from {min(played)} to {max(played)}"
             if played
             else _fill(OPERATOR, "it is counted in the far end's logs, and they are not there")
         ),
@@ -989,6 +989,11 @@ def _whats_new(by_joints: bool) -> str:
         "Reach: the whole line is checked with inverse kinematics before anything moves. One the "
         "arm cannot follow is refused, and the refusal says what would go instead, where something "
         "was found that does, for the LLM to ask for or not.\n\n"
+        f"Chaining: up to {_word(CHAIN_MAX)} of these verbs go into one call, in the LLM's order "
+        "and with its numbers, each through every check that it meets alone. The chain ends at the "
+        "first that is refused or not done, so that nothing is played which was planned for an arm "
+        "that is elsewhere, and a look at its end is taken wherever it ended. The answer says what "
+        "became of each.\n\n"
         "Several of these ideas were in silos-0 before (Apache-2.0, "
         "github.com/tabtabtabai/silos-0): asking for points by their pixels, up to "
         f"{_word(verbs.MAX_POINTS)} at a time, a path of up to {waypoints} waypoints with the "
@@ -1099,8 +1104,10 @@ def _how_it_moves(by_joints: bool) -> str:
         f"{HOME} A move ends early where the arm stops making progress. It is reported as not "
         f"reached, with how far short it stopped, and the arm holds there.{_path_ends()} Opening "
         "and closing hold the arm where it is until the fingers have stopped, "
-        f"{verbs.GRIP_MAX_S:g} s at most. Nothing retries, and the next move starts from where the "
-        "arm measurably stands."
+        f"{verbs.GRIP_MAX_S:g} s at most. One call can also carry a chain of up to "
+        f"{_word(CHAIN_MAX)} of these, each with targets that the LLM chose before the first was "
+        "played. It ends at the first that is refused or not done, and no move after that one is "
+        "tried. Nothing retries, and the next move starts from where the arm measurably stands."
     )
 
 
@@ -1398,24 +1405,28 @@ def _boxes(
     return [{"box": box, "what_there_is": what} for box, what in zip(BOXES, there, strict=True)]
 
 
-def moves(log: Iterable[Mapping[str, Any]], episode: int) -> list[int]:
+def moves(
+    log: Iterable[Mapping[str, Any]], episode: int, acted: Iterable[tuple[float, float]] = ()
+) -> list[int]:
     """How many control steps each of an episode's moves played, by the far end's log.
 
     A move is what one decision brings about, told apart as `timing.decisions` does: a verb plays
-    it as several `act`s that follow each other at once, and so do two calls that the LLM made in
-    one answer. What was sent and never played is no move."""
+    it as several `act`s that follow each other at once, and all that one answer of the LLM's asked
+    for is one move, a chain as well as several calls. What was sent and never played is none."""
     found: list[int] = []
-    pictures = 0.0
+    acted = list(acted)
+    pictures = last = 0.0
     for row in log:
         if row.get("episode") != episode or row.get("who") in NOT_THE_PILOT:
             continue
         if row["kind"] == "observe":
             pictures += float(row["took_s"])
         elif row["kind"] == "act":
-            if not found or float(row["stood_s"]) - pictures >= timing.SAME_MOVE_S:
+            at_once = float(row["stood_s"]) - pictures < timing.SAME_MOVE_S
+            if not found or not (at_once or timing.one_answer(acted, last, float(row["wall"]))):
                 found.append(0)
             found[-1] += int(row["played"])
-            pictures = 0.0
+            pictures, last = 0.0, float(row["wall"])
     return [steps for steps in found if steps]
 
 
@@ -1430,7 +1441,7 @@ def _moves(
         path = experiment.root / folders[flight.task] / f"farend-{flight.start}.jsonl"
         if path != last[0]:
             last = path, read_log(path)
-        found += moves(last[1], flight.episode)
+        found += moves(last[1], flight.episode, timing.acted_of(flight))
     return found
 
 
@@ -1544,12 +1555,16 @@ def _its_tools() -> list[str]:
     return [
         f"Its tools. The LLM has the {_word(len(ROBOT_TOOLS))} tools of Roboglot's MCP server and "
         f"no other: {_listed([f'`{name}`' for name in ROBOT_TOOLS])}. Through `robot_run_verb` it "
-        f"has the arm's {_word(len(ours) + 1)} verbs. {_listed(look)} look, and cost no simulated "
+        f"has the arm's {_word(len(ours) + 1)} verbs, and through `robot_run_verbs` up to "
+        f"{_word(CHAIN_MAX)} of them in one call. {_listed(look)} look, and cost no simulated "
         f"time. {_listed(move)} play control steps. `stop` ends one that is running.",
         "What the tools do by themselves. Nothing moves before the LLM has given a verdict on the "
         "task. A call outside the task contract's limits, or a line that the arm cannot follow, is "
         "refused before the start, with the reason. No verb picks a target, corrects one or tries "
-        f"anything twice. {HOME} Between two calls the arm is told nothing. Once a session has "
+        "anything twice. A chain of verbs in one call plays them in the order the LLM wrote, ends "
+        "at the first that is refused or not done, and leaves out every move after it. A look at "
+        "its end is taken all the same. "
+        f"{HOME} Between two calls the arm is told nothing. Once a session has "
         "ended, the arm is held to what it was told last, up to RoboLab's own limit.",
     ]
 

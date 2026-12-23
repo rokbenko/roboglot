@@ -507,6 +507,55 @@ def test_what_a_session_came_to(tmp_path: Path) -> None:
     assert (record.totals()["largest_context"], record.totals()["compactions"]) == (0, 0)
 
 
+def test_a_step_of_a_chain_that_ran_is_a_call_of_its_verb(tmp_path: Path) -> None:
+    """And one that was asked for and not tried is none. The chain is one call of its tool, in one
+    answer, and all that the robot does from the last answer's end to its own is its."""
+    record = Record(tmp_path / "stream.jsonl")
+    events = Events("s", LLM)
+    at = iter(range(100, 200, 10))
+
+    def feed(event: dict[str, Any]) -> None:
+        record._understand({**event, "received": float(next(at))})
+
+    steps = [{"verb": verb, "params": {}} for verb in ("move", "grip", "move", "observe")]
+
+    def report(ran: dict[int, bool]) -> list[dict[str, Any]]:
+        each = [
+            {"step": n, "verb": steps[n - 1]["verb"], "ok": ok, "summary": "took 1.0 s"}
+            for n, ok in ran.items()
+        ]
+        said = {"ok": all(ran.values()), "summary": "as far as it came", "steps": each}
+        return [{"type": "text", "text": json.dumps(said, indent=2)}]
+
+    feed(events.init())  # at 100
+    alone = events.calls("robot_run_verb", {"verb": "move"})
+    feed(alone)
+    chain = events.calls("robot_run_verbs", {"steps": steps})
+    chain["message"]["id"] = alone["message"]["id"]  # a second call of the same answer
+    feed(chain)
+    feed(events.answered(alone, [{"type": "text", "text": "{}"}]))
+    # at 140: the second step ended it, the third was not tried, and the look at its end was taken
+    feed(events.answered(chain, report({1: True, 2: False, 4: True})))
+    whole = events.calls("robot_run_verbs", {"steps": steps[:3]})
+    feed(whole)
+    feed(events.answered(whole, report({1: True, 2: True, 3: True})))  # at 160
+    refused = events.calls("robot_run_verbs", {"steps": steps})
+    feed(refused)
+    feed(events.answered(refused, [{"type": "text", "text": "nothing that is a report"}]))
+    feed(events.calls("robot_run_verbs", {"steps": steps}))  # and one that was never answered
+    said = record.totals()
+    assert (said["turns"], said["tool_calls"]) == (4, {"robot_run_verb": 1, "robot_run_verbs": 4})
+    assert said["verbs"] == {"grip": 2, "move": 4, "observe": 1}
+    assert said["chains"] == [
+        {"steps": 3, "done": False},
+        {"steps": 3, "done": True},
+        {"steps": 0, "done": False},
+    ]
+    assert said["acted"] == [[100.0, 140.0], [140.0, 160.0], [160.0, 180.0]]
+    record.forget()
+    assert [record.totals()[name] for name in ("verbs", "chains", "acted")] == [{}, [], []]
+
+
 def test_a_context_that_was_cut_is_told_from_one_that_was_summed_up(tmp_path: Path) -> None:
     """No event says that Claude Code took the oldest pictures out of a request. The next answer has
     less to read, and that shows."""
@@ -694,6 +743,7 @@ def test_the_robots_tools_are_the_servers() -> None:
     from roboglot import mcp_server
 
     assert tuple(mcp_server.TOOL_NAMES) == pilot.ROBOT_TOOLS
+    assert mcp_server.CHAIN_MAX == pilot.CHAIN_MAX
 
 
 def test_the_sessions_command_line(recipe: pilot.Recipe, tmp_path: Path) -> None:
@@ -933,6 +983,25 @@ def test_a_first_decision_that_was_broken_off_is_not_timed_by_its_second_half() 
     found = timing.decisions(log, 1, [(40.0, 100.0)])
     assert (found.first, found.left_out) == (None, 1)
     assert found.later == pytest.approx([30.0])
+
+
+def test_what_one_answer_asked_for_was_decided_once() -> None:
+    """A loaded computer took over half a second to hand the next call or the next step on. With the
+    times of its answers that is told from an LLM that thought again."""
+    log = [
+        {"kind": "begin", "episode": 1, "wall": 0.0},
+        log_row("act", 20.0, 9.0, 2.0),
+        log_row("act", 22.9, 0.9, 1.0),  # the second step of a chain
+        log_row("observe", 24.5, 0.6, 0.5),
+        log_row("act", 25.9, 1.9, 1.0),  # and a call after it, in the same answer
+        log_row("act", 40.0, 13.1, 1.0),
+        log_row("act", 43.0, 2.0, 1.0),  # a limit was waited out in this one, whatever asked for it
+    ]
+    assert timing.decisions(log, 1).later == pytest.approx([0.9, 1.4, 13.1, 2.0])
+    acted = [(0.0, 27.0), (27.0, 44.0)]
+    assert timing.decisions(log, 1, acted=acted).later == pytest.approx([13.1])
+    found = timing.decisions(log, 1, [(41.5, 42.5)], acted)
+    assert (found.first, found.later, found.left_out) == (9.0, [pytest.approx(13.1)], 1)
 
 
 def test_a_wait_of_the_same_tick_as_a_move_is_in_the_next_decision() -> None:
@@ -3070,6 +3139,7 @@ def test_a_keeper_says_why_it_started_nothing(tmp_path: Path) -> None:
 
 MOVE = ["call", "robot_run_verb", {"verb": "move", "params": {"steps": 5}}]
 WIN = ["call", "robot_run_verb", {"verb": "grip", "params": {"steps": 2, "closed": True}}]
+CHAIN = ["call", "robot_run_verbs", {"steps": [MOVE[2], MOVE[2]]}]
 LOOK = ["call", "robot_observe", {}]
 
 
@@ -3163,7 +3233,7 @@ def test_a_small_experiment_from_its_first_start_to_its_submission(
 ) -> None:
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-of-somebody")
     monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
-    field.plan([LOOK, MOVE, ["stop"], WIN], [MOVE, LOOK, MOVE])
+    field.plan([LOOK, MOVE, ["stop"], WIN], [CHAIN, LOOK])
     assert cli.main([*field.first("--tasks", "A", "B", "--slots", "2")]) == DONE
     capsys.readouterr()
 
@@ -3212,6 +3282,9 @@ def test_a_small_experiment_from_its_first_start_to_its_submission(
     assert kept[-1]["type"] == "result"
     assert won.told["tool_calls"] == {"robot_observe": 1, "robot_run_verb": 2}
     assert won.told["pictures"] == 1
+    lost = next(f for f in flights if not f.success)
+    assert lost.told["tool_calls"] == {"robot_observe": 1, "robot_run_verbs": 1}
+    assert (lost.told["verbs"], lost.told["chains"]) == ({"move": 2}, [{"steps": 2, "done": True}])
     robot = json.loads((folder / "robot.json").read_text("utf-8"))["mcpServers"]["robot"]
     assert "--lock-glotfile" in robot["args"]
     assert robot["args"][robot["args"].index("--address") + 1].endswith(f"/{won.episode}")
@@ -3225,6 +3298,7 @@ def test_a_small_experiment_from_its_first_start_to_its_submission(
     assert "4 of 4 done, 0 in the air, 0 left" in said
     assert "2 of 4, 50.0%" in said
     assert "seven_day: 17.0% used" in said
+    assert "chains       2 calls of several verbs, 4 verbs run in them, and 0 ended early" in said
     assert cli.main(["timing", str(field.experiment), "--json"]) == DONE
     times = json.loads(capsys.readouterr().out)
     assert times["latency"]["episodes"] == 4

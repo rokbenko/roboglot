@@ -2,9 +2,9 @@
 
 [RoboLab-120](https://github.com/NVLabs/RoboLab) is NVIDIA's benchmark of 120 tasks that a simulated
 arm does at a table, in Isaac Sim. `roboglot-robolab` makes that arm a Roboglot robot, `robolab`, so
-that Claude Code can fly it: one tool call at a time, through Roboglot's MCP server, with no program
-and no learned policy in between. The package also holds the runner that flies the benchmark's
-episodes.
+that Claude Code can fly it by tool calls through Roboglot's MCP server, one move or a chain of them
+in each, with no program and no learned policy in between. The package also holds the runner that
+flies the benchmark's episodes.
 
 > [!NOTE]
 > Nothing here has run on RoboLab's simulator, and there is no score. What this page says of RoboLab
