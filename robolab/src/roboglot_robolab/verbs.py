@@ -667,6 +667,9 @@ class _Memory:
     colours: what stands somewhere in them still stands there."""
     touched: bool = False
     """Whether something was touched since the last look, or may have been."""
+    grip: tuple[np.ndarray, np.ndarray] | None = None
+    """Where the hand closed, the tool point and its turn, where that is all it has touched since
+    the last look: all but what it closed on still stands where that look showed it."""
     weight: tuple[float, float] | None = None
     """When what hangs from the hand was weighed, by the simulated time, and how many newtons that
     are. None from when the hand closes until the arm has come to rest with it, and for a hand that
@@ -688,10 +691,11 @@ def _memory(ctx: VerbContext) -> _Memory:
     return _MEMORIES.setdefault(transport.move_lock, _Memory())
 
 
-def _touched(ctx: VerbContext) -> None:
-    """What stands where is, or may be, no longer as the looks so far show it: the hand closed or
-    opened, or the arm met something on its way."""
+def _touched(ctx: VerbContext, grip: tuple[np.ndarray, np.ndarray] | None = None) -> None:
+    """What stands where is, or may be, no longer as the looks so far show it: the hand closed, at
+    `grip`, or opened, or the arm met something on its way."""
     memory = _memory(ctx)
+    memory.grip = None if memory.touched else grip
     memory.looks, memory.touched = (), True
 
 
@@ -1920,7 +1924,7 @@ async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
     if arm.closed is not opened and (arm.closed or arm.gap_mm > OPEN_MM):
         return arm
     _memory(ctx).weight = None
-    _touched(ctx)
+    _touched(ctx, None if opened else (arm.at, arm.turn))
     half_a_step = _step_s(ctx) / 2  # so that no bound turns on a rounding
     first, still, hand = arm, 0, None if opened else _Drawn(arm)
     while True:

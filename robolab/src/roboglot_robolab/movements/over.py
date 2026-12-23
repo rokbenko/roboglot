@@ -10,14 +10,23 @@ from __future__ import annotations
 import math
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, replace
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend import kinematics
-from roboglot_robolab.farend.geometry import base_for_point, matrix, pad_forward
+from roboglot_robolab.farend.geometry import (
+    angle_between,
+    as_pose,
+    base_for_point,
+    matrix,
+    pad_forward,
+    slerp,
+)
 from roboglot_robolab.movements import space as s
+from roboglot_robolab.movements.body import Body
 from roboglot_robolab.movements.own import Own
 
 IN_M, TIPS_IN_M, ARM_IN_M = 0.004, 0.006, 0.012
@@ -36,6 +45,14 @@ PAD_M, LOW_M, HOLD_M = 0.011, 0.003, 0.01
 lowest of a leaning hand stays, and how much of the thing it has to have between its tips there."""
 COLUMN_M = 0.03
 """Points no farther than this beside another are of the same thing, for how high that goes."""
+WAY_M, WAY_RAD = 0.01, math.radians(4.0)
+"""How far apart the poses are at which a way of the loaded hand is held against the map."""
+TRIED = 4
+"""So many of the points between the pads are tried for the thing they are of, the middle first."""
+MEETS_M, HIGHER_M, CLEAR_M = 0.005, 0.01, 0.03
+"""What hangs from the hand meets a thing where a point of the one comes so near to one of the
+other, and that goes so much higher than the lower side of the first. And so far over it the hand
+is told to go."""
 
 
 @dataclass(frozen=True)
@@ -175,6 +192,138 @@ def stands(looks: Sequence[Any], at: np.ndarray, turn: np.ndarray) -> str:
     looks = [seen for seen in looks if seen is not None and seen.state.readable]
     meets = _stands(Over(looks), grip) if looks else None
     return _words(grip, meets) if isinstance(meets, Meets) else ""
+
+
+Pose = tuple[np.ndarray, np.ndarray]
+"""Where the tool point is, and how the hand is turned."""
+
+
+def in_the_way(body: Body, way: Sequence[Pose]) -> str:
+    """What stands, by the looks so far, in the way of the hand and of what hangs from it, straight
+    from one of these poses to the next, the first of which is where it is: where, how high, and
+    from which height on the hand would go over it. Nothing where they show nothing there, nor
+    where more than this one grip was touched since: then nobody knows what stands where."""
+    memory, arm = v._memory(body.ctx), body.arm
+    looks = [one for one in (memory.shown, *memory.looks) if one is not None and one.state.readable]
+    if not looks or (memory.touched and memory.grip is None):
+        return ""
+    # where the hand had what it holds in each look, or came to take it
+    held = [memory.grip] if memory.touched and memory.grip else [_stood(look) for look in looks]
+    load = _Load(looks, arm, held if arm.holds else [])
+    if (met := load.meets(way)) is None:
+        return ""
+    what = "the lower side of what you hold" if len(load.radii) > load.hand else "the fingertips"
+    if met.leg == 0 and float(np.linalg.norm((way[1][0] - way[0][0])[:2])) < WAY_M:
+        return (
+            f"on the way up the hand, or what it holds, would meet what is at {v._numbers(met.at)}."
+        )
+    said = (
+        f"what stands at ({met.at[0]:.2f}, {met.at[1]:.2f}) is {met.top:.2f} m high, "
+        f"{100 * (met.top - met.low):.0f} cm higher than {what} on this way."
+    )
+    higher = 0.0
+    for _ in range(3):
+        higher += met.top - met.low + CLEAR_M
+        up = [way[0], *((at + higher * v._Z, turn) for at, turn in way[1:])]
+        if (met := load.meets(up)) is None:
+            mounts = np.array([base_for_point(*one, pad_forward(arm.closure)) for one in up[1:]])
+            turns = np.array([matrix(mount[3:]) for mount in mounts])
+            if not kinematics._which_hold(turns, mounts[:, :3]).all():
+                return f"{said} The arm does not get over it like that: go round it."
+            return (
+                f"{said} Go over it from z {math.ceil(100 * up[1][0][2]) / 100:.2f}, or round it."
+            )
+    return f"{said} Go round it."
+
+
+@dataclass(frozen=True)
+class _Met:
+    """What the loaded hand meets on a way: where, how high that goes, how low the lowest of the
+    load is there, and on which stretch of the way."""
+
+    at: np.ndarray
+    top: float
+    low: float
+    leg: int
+
+
+class _Load:
+    """The closed hand with what hangs from it, as points and spheres round the tool point, and all
+    that the looks show but that."""
+
+    def __init__(self, looks: Sequence[Any], arm: v.Arm, held: Sequence[Pose]) -> None:
+        at, turn, q = arm.leaves()
+        mount = base_for_point(at, turn, pad_forward(arm.closure))
+        now = s.body_of(q, mount, arm.closure, s.lens_of(looks[0]))
+        self.points, hand = s.Space.seen(looks, now).points, s.Hand.of(arm.closure)
+        self.at, self.radii, self.hand = hand.at, hand.radii, len(hand.radii)
+        self.needs = hand.radii - TIPS_IN_M
+        if held and len(hangs := _hangs(looks[0], self.points, *held[0], arm.gap_mm / 1000)):
+            for place, turned in (*held, (at, turn)):
+                own = place + hangs @ matrix(turned).T
+                own = np.column_stack((own, np.full(len(own), COLUMN_M)))
+                self.points = self.points[~s.near_any(self.points, own)]
+            self.at, none = np.vstack((hand.at, hangs)), np.zeros(len(hangs))
+            self.radii = np.append(hand.radii, none)
+            self.needs = np.append(self.needs, none + MEETS_M)
+        # what is as near as that already is not met on the way
+        here = np.column_stack((at + self.at @ matrix(turn).T, self.needs))
+        self.points = self.points[~s.near_any(self.points, here, WAY_M)]
+
+    def meets(self, way: Sequence[Pose]) -> _Met | None:
+        """What it meets first on the straight way by these poses."""
+        poses: list[tuple[int, np.ndarray, np.ndarray]] = []
+        for leg, ((a, begin), (b, end)) in enumerate(pairwise(way)):
+            far = float(np.linalg.norm(b - a))
+            many = 1 + math.ceil(max(far / WAY_M, angle_between(begin, end) / WAY_RAD))
+            for share in np.linspace(0.0, 1.0, many):
+                turned = matrix(slerp(begin, end, float(share)))
+                poses.append((leg, a + share * (b - a), turned))
+        if not len(self.points):
+            return None
+        for leg, at, turned in poses:
+            spheres = at + self.at @ turned.T
+            far_, which = s.nearest(self.points, spheres, 0.1)
+            bottoms = spheres[:, 2] - self.radii
+            for i in np.flatnonzero(far_ < self.needs):
+                point = self.points[which[i]]
+                beside = np.linalg.norm(self.points[:, :2] - point[:2], axis=1) < COLUMN_M
+                over = np.linalg.norm(spheres[:, :2] - point[:2], axis=1) < COLUMN_M
+                top = float(self.points[beside, 2].max())
+                if top > float(bottoms[over].min(initial=bottoms[i])) + HIGHER_M:
+                    return _Met(point, top, float(bottoms.min()), leg)
+        return None
+
+
+def _stood(look: Any) -> Pose:
+    """Where the tool point was in a look."""
+    pose, ahead = as_pose(look.state.tool), pad_forward(float(look.state.gripper))
+    return pose[:3] + ahead * matrix(pose[3:])[:, 0], pose[3:]
+
+
+def _hangs(
+    look: Any, points: np.ndarray, at: np.ndarray, turn: np.ndarray, gap: float
+) -> np.ndarray:
+    """The points of what is between the pads there, as a look shows it, from the tool point and as
+    the hand is turned; none where it does not show that."""
+    from roboglot_robolab.movements.measure import Thing, _pixels, grow  # which asks `whole_hand`
+
+    off = (points - at) @ matrix(turn)
+    between = (np.abs(off) < np.array([BACK_M, gap / 2 + PAD_M, PAD_M])).all(axis=1)
+    near = points[between][np.argsort(np.linalg.norm(off[between], axis=1))[:TRIED]]
+    cameras = {name: one for name, one in look.cameras.items() if v._placed(one)}
+    for point in near:
+        for name, camera in cameras.items():
+            column, row, deep = (float(one) for one in _pixels(camera, point))
+            high, wide = camera.depth.shape
+            if not (deep > 0 and 0 <= column <= wide - 1 and 0 <= row <= high - 1):
+                continue
+            if abs(float(camera.depth[round(row), round(column)]) - deep) > MEETS_M:
+                continue
+            thing = grow(cameras, name, round(column), round(row), Own.of(look))
+            if isinstance(thing, Thing) and len(thing.points):
+                return np.asarray((s._thinned(thing.points) - at) @ matrix(turn))
+    return np.empty((0, 3))
 
 
 def _stands(over: Over, grip: Grip) -> Meets | str | None:

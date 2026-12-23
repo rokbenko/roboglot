@@ -7,6 +7,7 @@ import math
 import re
 from collections.abc import Sequence
 from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -175,3 +176,59 @@ def test_a_hand_that_was_stopped_is_told_what_stands_there_by_the_looks_before()
     said = over.stands([look(LOW, tall), None], at, turn)
     assert re.match(r"the arm behind the hand would stand in what is 13 cm to its left, at ", said)
     assert over.stands([look(LOW)], at, turn) == "" == over.stands([], at, turn)
+
+
+SIDES = ((-0.3, 0.9, 0.9), (0.45, 0.0, 0.25)), ((1.2, -0.9, 0.9), (0.45, 0.0, 0.25))
+"""Two cameras that see all the space over the table, from two sides."""
+WALL: Box = (0.5, 0.0, 0.15), (0.3, 0.05, 0.3), 0.0
+HELD: Box = (0.5, 0.25, 0.26), (0.05, 0.05, 0.12), 0.0
+"""What the hand holds at z 0.30, 2 cm under its upper side, so that it reaches down 10 cm."""
+
+
+def carries(*things: Any, wide: float = 0.05, **memory: Any) -> Any:
+    """The hand straight down at (0.5, 0.25, 0.30), closed on what is so wide, and what the last
+    look showed; without a width it is open."""
+    closure = float(np.interp(-wide, -np.array(g.PAD_GAP_M), g.PAD_CLOSURE)) if wide else 0.0
+    at, ahead = np.array([0.5, 0.25, 0.3]), g.pad_forward(closure)
+    tool = g.base_for_point(at, g.DOWN, ahead)
+    q = kinematics.inverse(tool, kinematics.START_RAD)
+    assert isinstance(q, kinematics.Solved)
+    state = State(0.0, 0, np.array(tool), q.q, closure)
+    seen = {"shown": Seen(state, scene(*things, eyes=SIDES)), **memory}
+    arm = verbs.Arm(0.0, at, g.DOWN, at, g.DOWN, closure, bool(wide), q.q)
+    return SimpleNamespace(ctx=verbs._Memory(**seen), arm=arm)
+
+
+def across(z: float) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Up or down to a height and over the wall on it."""
+    return [(np.array(at), g.DOWN) for at in ((0.5, 0.25, 0.3), (0.5, 0.25, z), (0.5, -0.25, z))]
+
+
+def test_what_stands_in_the_way_of_what_hangs_from_the_hand_is_told_with_its_height(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    said = over.in_the_way(carries(HELD, WALL), across(0.36))
+    told = re.fullmatch(
+        r"what stands at \(0\.\d\d, 0\.0\d\) is 0\.30 m high, ([345]) cm higher than the lower "
+        r"side of what you hold on this way\. Go over it from z (0\.4\d), or round it\.",
+        said,
+    )
+    assert told is not None, said
+    assert over.in_the_way(carries(HELD, WALL), across(float(told[2]))) == ""
+    assert over.in_the_way(carries(HELD), across(0.36)) == "", "nothing stands there"
+    assert over.in_the_way(carries(WALL, wide=0.0), across(0.36)) == "", "the hand alone goes over"
+    said = over.in_the_way(carries(WALL, wide=0.0), across(0.25))
+    assert re.match(r"what .* is 0\.30 m high, \d+ cm higher than the fingertips on ", said), said
+
+
+def test_after_a_grip_and_nothing_else_the_look_before_it_still_says_what_stands_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    before = carries(HELD, WALL, wide=0.0).ctx.shown
+    grip = np.array([0.5, 0.25, 0.3]), g.DOWN
+    after = carries(HELD, WALL, shown=before, touched=True, grip=grip)
+    assert " higher than the lower side of what you hold " in over.in_the_way(after, across(0.36))
+    after.ctx.grip = None  # it touched something else too, and nobody knows what stands where
+    assert over.in_the_way(after, across(0.36)) == ""
