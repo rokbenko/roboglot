@@ -22,6 +22,7 @@ from roboglot_robolab.movements import (
     set_down,
     swing,
     take,
+    wipe,
 )
 
 
@@ -46,5 +47,6 @@ MOVEMENTS = (
     Movement("swing", swing.CARD, swing.swing, swing.Params),
     Movement("push", push.CARD, push.push, push.Params),
     Movement("press", press.CARD, press.press, press.Params),
+    Movement("wipe", wipe.CARD, wipe.wipe, wipe.Params),
     Movement("pull", pull.CARD, pull.pull, pull.Params),
 )

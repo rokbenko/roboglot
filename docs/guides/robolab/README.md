@@ -75,6 +75,7 @@ through `robot_observe`, which brings the pictures:
 | `swing` | goes round a line in space, the hand turning with it or not, and presses towards the line as hard as the pilot says: to tip something up, lay it down, pour or open a lid | yes |
 | `push` | goes straight on until it touches something and pushes it from there by a distance the pilot names, however heavy it is, and says how hard that was. It has failed where it touched nothing, and where nothing pushed back any more: there it ends | yes |
 | `press` | goes straight and slowly until it touches something, presses on it with the newtons and for the seconds the pilot names, and draws back: for a button or a switch, or to find out whether something is firm. It says how hard it really pressed and by how much that gave way | yes |
+| `wipe` | goes along the fingers until they touch, and then along that surface to a place, pressing on it as hard as the pilot says and following it up and down: to wipe, spread or draw, or to find an edge. It ends where the touch is lost or something stands in the way, and says where | yes |
 | `pull` | pulls or pushes what the hand holds and lets it lead: straight on, or round a hinge that nobody named, as far as the pilot says. It says what way that was, so that `swing` can come back on it | yes |
 | `stop` | ends the move under way, and the arm stands still | no |
 
