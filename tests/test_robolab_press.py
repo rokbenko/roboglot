@@ -37,7 +37,9 @@ FIRM = 50_000.0
 class Cushion:
     """Under the tool point, `top` metres high: it pushes back by `stiff` newtons for every metre it
     is pressed in, and is firm from `gives` metres on. In a step the arm gives way to that by a
-    share of what it would in the end, and a little to a side."""
+    share of what it would in the end, and a little to a side. Its push goes `out`, which is up."""
+
+    out = np.array([0.0, 0.0, 1.0])
 
     def __init__(self, arm: SolvedArm, top: Any, stiff: float = FIRM, gives: float = math.inf):
         self.arm, self.stiff, self.gives = arm, stiff, gives
@@ -45,15 +47,16 @@ class Cushion:
         self.pushes: list[float] = []
 
     def __call__(self, point: np.ndarray) -> np.ndarray:
-        deep = float(self.top(point) - point[2])
+        deep = float(self.top(point) - point[2]) * self.out[2]
         if deep <= 0:
             self.pushes.append(0.0)
             return point
         moves = self.arm.levers(np.array(self.arm.q))
-        eases = (1 - math.exp(-STEP / kinematics.LAG_S)) * moves @ moves[2] / 400
-        push = deep / (1 / self.stiff + eases[2])
+        eases = (1 - math.exp(-STEP / kinematics.LAG_S)) * moves @ (self.out @ moves) / 400
+        lets = self.out @ eases
+        push = deep / (1 / self.stiff + lets)
         if push / self.stiff > self.gives:
-            push = (deep - self.gives + self.stiff * self.gives / FIRM) / (1 / FIRM + eases[2])
+            push = (deep - self.gives + self.stiff * self.gives / FIRM) / (1 / FIRM + lets)
         self.pushes.append(push)
         return np.asarray(point + push * eases)
 
@@ -129,6 +132,27 @@ def test_what_gives_way_as_far_as_the_point_was_not_pressed_as_told() -> None:
     assert float(found[1]) == pytest.approx(20, abs=4) and 4 <= float(found[2]) <= 9
     assert max(thing.pushes) == pytest.approx(8, abs=1.5) and thing.pushes[-1] == 0
     assert fly.arm.point[2] == pytest.approx(0.126, abs=0.012)
+
+
+@pytest.mark.parametrize("hand", ["open", "close"])
+@pytest.mark.parametrize(
+    ("to", "side"), [({"z": 0.08}, "back"), ({"x": 0.6}, "up")], ids=["down", "forward"]
+)
+def test_a_press_that_comes_back_aslant_says_which_way_it_pushed_the_hand(
+    hand: str, to: dict[str, float], side: str
+) -> None:
+    """With a knob between the open fingers a lid stood still under what it told as 20 N."""
+    fly, thing = over(lambda point: 0.1 + (point[0] - 0.5))
+    fly.ok("gripper", action=hand)
+    thing.out = np.array([-1.0, 0.0, 1.0]) / math.sqrt(2)
+    said = fly.ok("press", newtons=10, **to)
+    found = re.search(
+        rf"\. Besides, something pushed {side} with (\d+) N: the hand is on an edge or a slope "
+        r"there(, or something stands between its open fingers)?\. Press where it is flat\. Drew ",
+        said,
+    )
+    assert found is not None and (found[2] is not None) == (hand == "open"), said
+    assert float(found[1]) == pytest.approx(10, abs=2)
 
 
 def test_a_press_goes_back_no_further_than_where_it_began() -> None:

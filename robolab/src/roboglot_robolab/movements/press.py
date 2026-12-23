@@ -26,6 +26,7 @@ from roboglot_robolab.movements.body import (
     Short,
     movement,
 )
+from roboglot_robolab.movements.carry import _met
 
 NEAR_M_S, LIGHT_N, BACK_M_S = 0.02, 10.0, 0.2
 """How fast it goes until it touches, and at the most after what gives way, slower by as much as it
@@ -40,6 +41,11 @@ OFF_N, OFF = 1.0, 0.2
 """It presses as told where it is off by no more than so many newtons, or by this share of them."""
 COMES_S = 3.0
 """How long the push may take to come to what was named, besides the way up to the point."""
+ASLANT, ASLANT_N = 0.5, 3.0
+"""What pushes the hand across its way is told from this share on of what pushes against it, and
+from so many newtons. A lid stood still under 20 N once, with its knob between the open fingers: 13
+to 17 N pushed the hand back from it. In free air a shut hand of RoboLab's own arm read under 2.3 N
+to its sides in 99 steps of 100, by its first four joints, in what others recorded."""
 
 
 class Params(v._Params):
@@ -52,11 +58,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "Press on something with the hand as it is: straight and slowly towards x, y, z until it "
+    "Press on something: straight and slowly towards x, y, z (what you leave out stays) until it "
     "touches, push that way with newtons, 10 if left out, hold that for seconds, 1 if left out, "
-    "and go back by back_cm, 3 if left out. It goes no deeper than the point: name one 1 to 3 cm "
-    "behind the surface. What you leave out stays. It says where it touched, how hard it pressed "
-    "and by how much that gave way. Whether it did what you wanted, look."
+    "and go back by back_cm, 3 if left out. Shut the gripper first: what is small goes between "
+    "open fingers. It goes no deeper than the point: name one 1 to 3 cm behind the surface. It "
+    "says how hard it pressed and by how much that gave way. Whether that did it, look."
 )
 
 
@@ -116,7 +122,7 @@ async def run(body: Body, p: Params) -> str:
 
     at, now, _ = body.arm.leaves()  # turned as the touch left it: turning back would press too
     near = max(OFF_N, OFF * p.newtons)
-    pushes = list[float]()
+    pushes, felt = list[float](), list[np.ndarray]()
 
     def holds(body: Body) -> bool:
         nonlocal met
@@ -125,6 +131,7 @@ async def run(body: Body, p: Params) -> str:
             met = body.arm.at  # that was no touch yet
         if pushes or abs(push - p.newtons) <= near:
             pushes.append(push)
+            felt.append(body.felt)
         body.leans(way, p.newtons, at, speed)
         return deep_enough(body) or len(pushes) > p.seconds / body.step_s
 
@@ -143,6 +150,7 @@ async def run(body: Body, p: Params) -> str:
     else:
         why = "it gave way as far as the point" if deep_enough(body) else "the push did not stay"
         said = f"not pressed as told: {touched}, {why}, by {gave:z.0f} mm at {middle:z.0f} N"
+    said += _aslant(np.median(felt, axis=0) if felt else body.felt, way, body.arm.closed)
     back = min(p.back_cm / 100, float((at - start) @ way))
     if back > v.ARRIVED_M and await body.line(at - back * way, turn, speed=BACK_M_S) != THERE:
         body.done.append(said)
@@ -151,6 +159,20 @@ async def run(body: Body, p: Params) -> str:
     if not as_told:
         raise Short(said)
     return said
+
+
+def _aslant(felt: np.ndarray, way: np.ndarray, closed: bool) -> str:
+    """What pushed the hand across its way, where that is a good part of all that pushed it."""
+    along = float(felt @ way)
+    side = felt - along * way
+    hard = float(np.linalg.norm(side))
+    if hard <= max(ASLANT_N, ASLANT * abs(along)):
+        return ""
+    between = "" if closed else ", or something stands between its open fingers"
+    return (
+        f". Besides, {_met(side, hard)}: the hand is on an edge or a slope there{between}. Press "
+        "where it is flat"
+    )
 
 
 press = movement(run)
