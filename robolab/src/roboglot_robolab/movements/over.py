@@ -204,8 +204,9 @@ def _otherwise(over: Over, grips: list[Grip]) -> str:
 
 
 def _lists(thing: Any) -> list[list[Any]]:
-    """The grips from above that `measure` found on a thing, and those of a part of it."""
-    return [thing.grips, thing.part.holds if thing.part is not None else []]
+    """The grips from above that `measure` found on a thing, the one that leans along its rim,
+    and those of a part of it."""
+    return [thing.grips, thing.along, thing.part.holds if thing.part is not None else []]
 
 
 def _grips(thing: Any) -> Iterator[tuple[list[Any], int, Grip]]:
@@ -214,7 +215,8 @@ def _grips(thing: Any) -> Iterator[tuple[list[Any], int, Grip]]:
     for grips in _lists(thing):
         for i, one in enumerate(grips):
             if hasattr(one, "angles") and one.grip.free < 2:
-                yield grips, i, Grip(np.asarray(one.at), one.angles, thing.part.top)
+                top = thing.top if grips is thing.along else thing.part.top
+                yield grips, i, Grip(np.asarray(one.at), one.angles, top)
             elif not hasattr(one, "angles") and one.free < 2:
                 at = np.array([*one.at, one.z])
                 yield grips, i, Grip(at, (math.degrees(one.yaw), 90.0, 0.0), thing.top)

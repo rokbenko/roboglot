@@ -585,8 +585,9 @@ class Thing:
     """Whether the grips, and the upper part, are that one's: it itself is too wide for the hand."""
     here: bool = False
     """Whether the grip is across what the pixel is on alone: a rim, a wall or a handle."""
-    along: Hold | None = None
-    """How a hand takes a rim or a wall that leans: from above too, but leaned along it."""
+    along: list[Hold] = field(default_factory=list)
+    """How a hand takes a rim or a wall that leans: from above too, but leaned along it. One
+    at the most."""
     slope: float | None = 0.0
     """And how far off upright that leans, radians, or None where it is not seen."""
     balance: float = 0.0
@@ -656,10 +657,11 @@ def grow(
     if out.grips and not out.of_that:
         low = out.low if out.stands is None else out.stands
         round_ = out.middle if out.here and out.round_ else None
-        slope, out.along = _leaned(out.grips[0], eyes, own, out.points, round_, low, first.pitch)
-        if out.here or out.along is not None:
+        slope, along = _leaned(out.grips[0], eyes, own, out.points, round_, low, first.pitch)
+        out.along = [] if along is None else [along]
+        if out.here or out.along:
             out.slope = slope
-        if out.along is not None or (out.here and math.degrees(slope or 0.0) > OFF_DEG):
+        if out.along or (out.here and math.degrees(slope or 0.0) > OFF_DEG):
             del out.grips[0]
     if small or out.stands is None:
         mask = first.mask(small or ours)
@@ -672,7 +674,7 @@ def grow(
         if out.part is not None:
             out.part.alone = not small
             if len(out.part.holds) > 1 and (out.here or out.part.alone):  # among these is that grip
-                out.grips, out.here, out.along = [], False, None
+                out.grips, out.here, out.along = [], False, []
     return out
 
 
@@ -1630,21 +1632,20 @@ def words(thing: Thing) -> str:
         )
     off = math.degrees(thing.slope or 0.0)
     leans, along = f"leans {off:.0f} degrees off upright", "the hand along it"
-    if thing.along is not None and (less := off - 90 + thing.along.angles[1]) > FLUSH_DEG:
+    if thing.along and (less := off - 90 + thing.along[0].angles[1]) > FLUSH_DEG:
         along = f"the hand, for its room, {less:.0f} degrees less, so the pads may slide off"
     if thing.here:
         rim, how = "but not where the pixel is, on a rim, a wall or a handle", ":"
         if thing.slope is None:
             how = ". Whether that leans is not seen, and the pads slide off what does:"
-        elif thing.along is not None:
+        elif thing.along:
             how = f". That {leans}, and {along}:"
         elif not thing.grips:
             how = f". That {leans}: the pads slide off it, and a hand has no room to lean along it."
         lines.append(f"From above it is too wide for the open hand, {mm(OPEN_M)} mm, {rim}{how}")
-    elif thing.along is not None:
+    elif thing.along:
         lines.append(f"Where the pads go it {leans}, and {along}:")
-    if thing.along is not None:
-        lines.append(_hold_words(thing.along, mm))
+    lines += [_hold_words(one, mm) for one in thing.along]
     said = thing.on if thing.of_that and thing.on is not None else thing.top
     for grip in thing.grips:
         high = f", top z {m(grip.top)} there" if abs(grip.top - said) > SEEN_M else ""
@@ -1657,7 +1658,7 @@ def words(thing: Thing) -> str:
                 f"Its sides lean in there by {math.degrees(lean.by):.0f} degrees, so the pads may "
                 f"slide off upwards: {on}."
             )
-    if (thing.here or thing.along is not None) and not thing.grips:
+    if (thing.here or thing.along) and not thing.grips:
         pass
     elif not thing.grips and thing.width < THIN_M:
         lines.append("One side of it is seen, or it is too thin for the hand to feel it.")
@@ -1668,7 +1669,7 @@ def words(thing: Thing) -> str:
             "part the two: locate that one's ends and sides."
         )
     if thing.part is not None:
-        named = bool(thing.grips) or thing.along is not None
+        named = bool(thing.grips or thing.along)
         down = not named or not (thing.here or thing.part.alone)
         lines += _piece_words(thing.part, down, mm)
     ends = (f"end towards yaw {yaw}", f"end towards yaw {turned(180)}")
