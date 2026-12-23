@@ -285,6 +285,8 @@ class Body:
         """The same along any way: `where` says where the tool point is and how the hand is turned
         at each share of it, `metres` and `radians` how long it is."""
         leg = await asyncio.to_thread(self._laid, where, metres, radians, speed)
+        if most_n is not None:  # it is to press on something, and may move that
+            v._touched(self.ctx)
         end = await self._go(leg, until, most_n)
         if radians > v.ARRIVED_RAD:  # by which name the hand's turn goes from here on
             memory = v._memory(self.ctx)
