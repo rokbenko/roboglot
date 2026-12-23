@@ -75,8 +75,8 @@ weigh as its width to this power, between something flat, as thick everywhere, a
 whose thickness grows with its width. How high its top is says less: a handle often lies raised."""
 WALL_DEG, TOP_DEG, WALL_M = 12.0, 45.0, 0.02
 """From so far off upright on a wall or a rim leans, and the hand has to lean along it: from so far
-on what is seen is no wall but a top, as that of a round thing that lies. No thicker than this is a
-wall."""
+on what is seen is no wall but a top, as that of a round thing that lies, or else the rim of what is
+round from above. No thicker than this is a wall."""
 FLUSH_DEG, OFF_DEG = 5.0, 15.0
 """The pads hold a wall that leans up to so far more than they do, and up to so far more they hold
 it now and then: one thing of 0.5 kg and 16 cm was held by its rim in 19 of 19 tries by a hand that
@@ -1238,8 +1238,10 @@ def _leaned(
     lean, left = math.atan(abs(found[0])), np.array([-math.sin(grip.yaw), math.cos(grip.yaw)])
     if lean < math.radians(WALL_DEG):
         return lean, None
-    # a hand from above closes on no more of a wall than its thickness and how far it leans out
-    if lean > math.radians(TOP_DEG) or grip.size > UPPER_M * abs(found[0]) + WALL_M + SPARE_M:
+    # a hand from above closes on no more of a wall than its thickness and how far it leans out;
+    # the rim of what is round is one however far it leans, as that of something flat does
+    wide = UPPER_M * abs(found[0]) + WALL_M + SPARE_M
+    if round_ is None and (lean > math.radians(TOP_DEG) or grip.size > wide):
         return None, None
     down, along = math.copysign(1.0, found[0]) * left, np.array([left[1], -left[0]])
     far, level = (
