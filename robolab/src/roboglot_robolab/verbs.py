@@ -256,11 +256,19 @@ TIPS_PAST, TIP_M = "1 to 2 cm", 0.019
 """How far the fingertips reach past the tool point. Robotiq gives 162.8 mm from flange to tip with
 the fingers closed, which is 19 mm past the pads' midpoint; silos-0 notes that in RoboLab its lowest
 close left the mount 0.151 m above the table, which leaves 7."""
-CLOSE_ABOVE_CM = 2.5
-"""How far above a table the open tool point belongs for a thing that lies low on it. On MuJoCo,
-with fingers as weak as the ones in RoboLab's recordings, blocks and cylinders 5 to 45 mm high and
-25 to 65 mm wide were all held from 2.5 cm. From 2 cm the tips stood on the table until the lift,
-and the pads had risen past what is low and narrow; from 3 cm what is low and wide was lost."""
+CLOSE_ABOVE_CM = 2.1
+"""How low over a table the tool point may be to close: the open tips just clear it. On MuJoCo, with
+fingers as weak and as fast as the ones in RoboLab's recordings, 16 of 16 boxes 10 to 28 mm high and
+15 to 60 mm wide were held from there, and 11 of 16 before the hand was drawn back (`_Drawn`): the
+tips stood on the table, and the fingers with them, wide open."""
+PADS_TRY_M, PADS_FAST_M, PADS_STILL_M = 0.002, 0.0045, 0.0003
+"""How the hand is drawn back while its fingers close (`_Drawn`): by the first of these to begin
+with and wherever the fingers stand, to try whether that lets them go on, and by nothing in the step
+after one in which the pads swung further forward than the second. Pads that move by less than the
+last in a step stand. The swing is 13.6 mm in all (`geometry.PAD_FORWARD_M`), and its first step is
+3.6 mm with the seven that a close on nothing took in the episode RoboLab publishes, made with Isaac
+Sim 5.0. In others' recordings, made with 6.0, a close took three steps, the first of 12 mm. To
+begin with 4 mm instead of 2 closed no sooner in 5 of 5 grips on MuJoCo, and lifted more."""
 PUSHED_M = 0.005
 """A hand that moved further than this while its fingers closed was pushed: what an arm that has
 arrived may still have to go is less. On MuJoCo fingers that closed with the tool point 2 cm above
@@ -1625,7 +1633,7 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
                     if empty and i < len(goals) - 1:
                         return await _failed(ctx, _missed(goals, i, arm, began, done))
                     said = f"{_gripped(arm)} at {i + 1}{_why_there(arm) if empty else ''}"
-                    done.append(", and ".join(filter(None, [said, _pushed(before, arm)])))
+                    done.append(", and ".join(filter(None, [said, _pushed(arm)])))
                 left = goals[i + 1 :]
                 if left and abs(arm.closure - legs[i + 1].closure) >= GRIP_STILL:
                     # the pads have moved along the fingers since the rest was laid out
@@ -1749,17 +1757,72 @@ def _slipped(before: Arm, after: Arm) -> str | None:
 # ── the gripper, and waiting ─────────────────────────────────────────────────────────────────
 
 
+class _Drawn:
+    """The hand drawn back along its fingers while they close, by as much as that swings the pads
+    forward, so that the tool point stays where it is and the tips go no lower than they stood.
+
+    Fingers that run ahead of the arm are waited for until they stand. The hand is then drawn back
+    a little, and further for as long as that lets them go on, as it does where their tips stand on
+    a table. Where it does not they stand on a thing, and that is not to be lifted."""
+
+    def __init__(self, arm: Arm) -> None:
+        self.at, self.turn, self.q = arm.leaves()
+        self.began = self.pads = pad_forward(arm.closure)
+        self.back = 0.0
+        """How far it is drawn back, metres."""
+        self.rise: float | None = None
+        """How much of that came with the last step."""
+        self.stands = False
+
+    def _rises(self, went: float) -> float:
+        """By how much more to draw it back, after a step in which the pads went this far."""
+        ahead = self.pads - self.began - self.back
+        if self.rise is None:
+            return PADS_TRY_M
+        if went > PADS_FAST_M:
+            return 0.0
+        if self.rise or self.stands:
+            self.stands = went < max(self.rise / 2, PADS_STILL_M)
+        if self.stands:  # what was tried is taken back
+            return min(ahead, 0.0) or -min(max(self.rise, 0.0), PADS_TRY_M)
+        return min(ahead + went, max(PADS_TRY_M, 2 * self.rise))
+
+    def next(self, arm: Arm, step: float) -> Intent | None:
+        """What to send for the next step, or None where the arm cannot draw the hand back."""
+        went = pad_forward(arm.closure) - self.pads
+        self.pads += went
+        self.rise = self._rises(went)
+        mount = base_for_point(self.at, self.turn, self.began + self.back + self.rise)
+        if arm.load_n is None:  # in `abs_ik`, where the joints are the simulator's to find
+            self.back += self.rise
+            return _pose_intent(mount, True, 1)
+        way = kinematics.follow(mount[None], self.q)
+        if isinstance(way, kinematics.Unreachable):
+            self.rise = 0.0
+            return None
+        self.back += self.rise
+        most_q = kinematics.SPEED_RAD_S
+        speeds, self.q = np.clip((way - self.q) / step, -most_q, most_q), way[-1]
+        return _pose_intent(mount, True, 1, way, speeds)
+
+
 async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
     """Tell the gripper, and hold until its reading has stopped changing. One that was told the
-    same before and has done it is not told again."""
+    same before and has done it is not told again.
+
+    The tool point stays where it is while the fingers close (`_Drawn`). While they open the hand
+    stays instead: the pads and the tips draw back from what was held and from what it stands on,
+    and the palm comes no nearer to it."""
     if arm.closed is not opened and (arm.closed or arm.gap_mm > OPEN_MM):
         return arm
     _memory(ctx).weight = None
     half_a_step = _step_s(ctx) / 2  # so that no bound turns on a rounding
-    first, still = arm, 0
+    first, still, hand = arm, 0, None if opened else _Drawn(arm)
     while True:
         before = arm
-        arm = await _played(ctx, Intent(kind="gripper", params={"open": opened, "steps": 1}))
+        told = None if hand is None else hand.next(arm, _step_s(ctx))
+        told = told or Intent(kind="gripper", params={"open": opened, "steps": 1})
+        arm = await _played(ctx, told)
         still = still + 1 if abs(arm.closure - before.closure) < GRIP_STILL else 0
         begun = abs(arm.closure - first.closure) >= GRIP_STILL
         held = arm.t - first.t + half_a_step
@@ -1800,14 +1863,11 @@ def _why_there(arm: Arm) -> str:
     )
 
 
-def _pushed(before: Arm, after: Arm) -> str | None:
-    """What moved the hand while its fingers closed, and was not the weight of what they hold.
-    The state line does not show it, since the pads go forward too, and what they hold then sits
-    elsewhere in them than was aimed for."""
-    mount = base_for_point(before.at, before.turn, pad_forward(before.closure))
-    stood = point_ahead(mount, pad_forward(after.closure))
-    way = after.at - stood
-    if not after.closed or np.linalg.norm(way) <= PUSHED_M or after.hangs(stood):
+def _pushed(arm: Arm) -> str | None:
+    """What keeps the hand from where it was sent to close, and is not the weight of what it holds.
+    That then sits elsewhere between the pads than was aimed for."""
+    way = arm.at - arm.sent_at
+    if not arm.closed or np.linalg.norm(way) <= PUSHED_M or arm.hangs(arm.sent_at):
         return None
     return f"something pushed the hand {_ways(way)} meanwhile"
 
@@ -1822,7 +1882,7 @@ async def gripper(ctx: VerbContext, p: GripperParams) -> VerbResult:
             return await _stopped(ctx, cut, f"Stopped: {cut.why}.")
         if arm is not before:
             said = f"{_capital(_gripped(arm))}, took {arm.t - before.t:.1f} s{_why_there(arm)}"
-            if (pushed := _pushed(before, arm)) is not None:
+            if (pushed := _pushed(arm)) is not None:
                 said += f". {_capital(pushed)}"
         elif arm.closed and arm.gap_mm > NOTHING_MM:
             said = "Nothing sent: it is closing already. Fingers that stick go on as the arm moves"
@@ -2195,9 +2255,9 @@ GRIPPER = (
     "the thing, an edge or the table, or on nothing, since they sometimes stick until the arm "
     "moves. A gap that is still there after a short lift proves that something that thick is "
     "between them, not what it is nor that it will hold. "
-    "Closing carries pads and tips up to 14 mm further the way the fingers point: from a tool "
-    f"point {CLOSE_ABOVE_CM:g} cm above a table they just touch it, from lower they press on it "
-    "and shift the hand."
+    "The hand draws back as they close, so that the tool point stays, within 1 cm, and the tips do "
+    "not press on a table. For a low thing of any width close with the point "
+    f"{CLOSE_ABOVE_CM:g} cm above the table."
 )
 WAIT = (
     f"Hold still while the scene goes on, up to {MAX_WAIT_S:g} seconds, for something to stop "

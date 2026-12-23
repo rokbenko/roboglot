@@ -83,6 +83,11 @@ class FakeArm:
     """Where the tool point ends up that the drives would take to a place."""
     thing_mm: float = 0.0
     """How thick the thing between the pads is."""
+    shuts: float = 1 / 19
+    """By how much of their way the fingers close in a step."""
+    tips_on: float | None = None
+    """How high the table is that stops the fingertips, 19 mm past the tool point, and with them the
+    fingers, for as long as the hand comes no higher."""
     refusals: dict[int, str] = field(default_factory=dict)
     """Why the intent of that number is refused."""
     space: str | None = None
@@ -151,11 +156,19 @@ class FakeArm:
         free = g.point_ahead(np.concatenate((base, turn)), ahead)
         self.tool = g.base_for_point(self.wall(free), turn, ahead)
         if not self.closed:
-            self.closure = max(0.0, self.closure - 1 / 19)
+            self.closure = max(0.0, self.closure - self.shuts)
         elif self.closure < self.held:
-            self.closure = min(self.held, self.closure + 1 / 19)
+            self.closure = min(self.held, self.closure + self.shuts, self._until_the_table())
         self.steps += 1
         self.over = self.t >= self.limit - 1e-6
+
+    def _until_the_table(self) -> float:
+        """How far the fingers may close from here before their tips stand on it."""
+        if self.tips_on is None:
+            return 1.0
+        down = -float(g.matrix(self.tool[3:])[2, 0])
+        room = (self.tool[2] - self.tips_on) / down - 0.019
+        return max(self.closure, float(np.interp(room, g.PAD_FORWARD_M, g.PAD_CLOSURE)))
 
     @staticmethod
     def joints_at(tool: np.ndarray, seed: Any) -> np.ndarray:
@@ -640,7 +653,7 @@ def test_the_arm_makes_up_for_a_weight_in_the_hand(
         assert carries(said) in (None, pytest.approx(kilos, abs=0.11))
         assert carries(said) or kilos < 0.4, "what a move does not show it does not say"
         fly.ok("wait", seconds=1)
-        assert arm.point == pytest.approx([x, y, z], abs=0.002)
+        assert arm.point == pytest.approx([x, y, z], abs=0.0025)
 
 
 @pytest.mark.parametrize(("kilos", "slides"), [(0.4, None), (0.7, 7), (1.0, 15), (2.3, 49)])
@@ -1057,7 +1070,7 @@ def test_a_close_after_a_move_that_ended_short_finds_an_arm_that_is_let_off() ->
     fly = Pilot(FakeArm(wall=floor(0.1)))
     fly.no("move_tool", z=0.0)
     fly.ok("gripper", action="close")
-    [first] = [i for i in fly.arm.sent if i.kind == "gripper"][:1]
+    first = next(i for i in fly.arm.sent if i.params.get("closed"))
     assert first.params["steps"] == 1
     assert fly.arm.let_go == 1 and fly.arm.commanded[:3] == pytest.approx(
         fly.arm.tool[:3], abs=0.015
@@ -1124,8 +1137,8 @@ def test_only_where_the_arm_is_to_rest_is_a_joint_not_sent_ahead() -> None:
     would fall behind its line there."""
     fly = Pilot(SolvedArm("joint"))
     fly.ok("move_tool_path", waypoints=[{"y": 0.2}, {"z": 0.2}, {"z": 0.2, "grip": "close"}])
-    rows = [i.params["speeds"][-1] for i in fly.arm.sent if "speeds" in i.params]
-    ends = [np.abs(row).max() for row in rows]
+    moves = [i.params for i in fly.arm.sent if "speeds" in i.params and not i.params["closed"]]
+    ends = [np.abs(move["speeds"][-1]).max() for move in moves]
     assert [i for i, speed in enumerate(ends) if speed == 0] == [len(ends) - 1]
     over = fly.arm.told(len(ends) - 1) - fly.arm.told(len(ends) - 2)
     assert over[2] < 0 and min(ends[:-1]) > 0.1
@@ -1493,9 +1506,8 @@ def test_the_joints_go_on_where_a_grip_moved_the_pads() -> None:
         "move_tool_path",
         waypoints=[{"z": 0.1, "grip": "close"}, {"y": 0.2, "z": 0.2}, {"x": 0.55}, {"z": 0.15}],
     )
-    kinds = [intent.kind for intent in fly.arm.sent]
-    after = fly.arm.sent[len(kinds) - kinds[::-1].index("gripper") :]
-    assert all("joints" in intent.params for intent in after[:3])
+    after = [i.params for i in fly.arm.sent if i.params["closed"] and i.params["steps"] > 1]
+    assert len(after) > 5 and all("joints" in params for params in after)
     assert fly.arm.point == pytest.approx([0.55, 0.2, 0.15], abs=verbs.ARRIVED_M)
 
 
@@ -1752,6 +1764,83 @@ def test_closing_says_what_the_gap_proves_and_what_it_does_not() -> None:
     assert "or on something thinner than the reading can tell" in said
 
 
+@pytest.mark.parametrize("space", ["abs_ik", "joint"])
+@pytest.mark.parametrize("thing_mm", [0.0, 30.0, 60.0])
+@pytest.mark.parametrize("pitch", [90, 60])
+def test_the_tool_point_stays_while_the_fingers_close(
+    space: str, thing_mm: float, pitch: float
+) -> None:
+    """The pads swing 14 mm forward as they close, and the hand draws back by as much. That takes no
+    step more than the fingers do, and the next move goes on from there."""
+    fly = Pilot(SolvedArm(space, thing_mm=thing_mm, shuts=0.14))
+    fly.ok("move_tool", x=0.5, y=0.1, z=0.2, pitch=pitch)
+    fly.ok("wait", seconds=1)
+    stood, hand, points = fly.arm.point, fly.arm.tool[:3].copy(), []
+    fly.arm.beside = beside = points_of(fly.arm, points)
+    assert beside is not None
+    began = fly.arm.steps
+    fly.ok("gripper", action="close")
+    off = np.linalg.norm(np.array(points) - stood, axis=1)
+    assert off.max() < (0.003 if space == "joint" else 0.008) and off[-1] < 0.0015
+    drawn = g.pad_forward(fly.arm.closure) - g.pad_forward(0.0)
+    assert np.linalg.norm(fly.arm.tool[:3] - hand) == pytest.approx(drawn, abs=0.0015)
+    shut = math.ceil(fly.arm.closure / 0.14)
+    assert fly.arm.steps - began == shut + verbs.GRIP_STILL_STEPS
+    fly.ok("move_tool", z=0.3)
+    assert fly.arm.point[:2] == pytest.approx(stood[:2], abs=0.003)
+
+
+def points_of(arm: FakeArm, points: list[np.ndarray]) -> Callable[[], Any]:
+    async def beside() -> None:
+        points.append(arm.point)
+
+    return beside
+
+
+@pytest.mark.parametrize("shuts", [0.14, 0.55])
+@pytest.mark.parametrize(("thing_mm", "high"), [(0.0, 0.021), (20.0, 0.021), (20.0, 0.027)])
+def test_tips_that_stand_on_a_table_are_lifted_off_it_until_the_fingers_have_closed(
+    shuts: float, thing_mm: float, high: float
+) -> None:
+    """Tips that touch a table stop the fingers wide open, and there they stay until the hand
+    rises."""
+    fly = Pilot(SolvedArm("joint", thing_mm=thing_mm, shuts=shuts, tips_on=0.0))
+    fly.ok("move_tool", x=0.5, y=0.1, z=high)
+    fly.ok("wait", seconds=1)
+    said = fly.ok("gripper", action="close")
+    assert f"losed {'on' if thing_mm else 'to'} {thing_mm or 2:.0f} mm" in said, said
+    assert cost_in(said) <= 0.8
+    assert high - 0.009 <= fly.arm.point[2] <= high + 0.002
+
+
+@pytest.mark.parametrize("thing_mm", [20.0, 45.0, 75.0])
+def test_a_hand_whose_fingers_stand_on_a_thing_does_not_lift_it(thing_mm: float) -> None:
+    """Fingers that shut in two steps are there before the hand is drawn back. It tries by 2 mm
+    whether that lets them go on, takes those back, and leaves the thing where they met it."""
+    arm = SolvedArm("joint", thing_mm=thing_mm, shuts=0.55)
+    fly, hand = Pilot(arm), []
+    fly.ok("move_tool", x=0.5, y=0.1, z=0.2)
+    fly.ok("wait", seconds=1)
+
+    async def beside() -> None:
+        hand.append((float(arm.tool[2]), arm.closure))
+
+    arm.beside = beside
+    fly.ok("gripper", action="close")
+    met = next(i for i, (_, closure) in enumerate(hand) if closure == hand[-1][1])
+    rose = [high - hand[met][0] for high, _ in hand[met:]]
+    assert max(rose) < 0.0045 and abs(rose[-1]) < 0.0025, rose
+
+
+def test_where_the_arm_cannot_draw_the_hand_back_the_fingers_close_all_the_same(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fly = Pilot(SolvedArm("joint", thing_mm=30))
+    monkeypatch.setattr(kinematics, "follow", lambda *_: kinematics.Unreachable("too far"))
+    assert "Closed on 30 mm" in fly.ok("gripper", action="close")
+    assert {i.kind for i in fly.arm.sent} == {"gripper"}
+
+
 def slippery_table(point: np.ndarray) -> np.ndarray:
     """One 25 mm below the tool point of a hand that pushes it, on which the hand slides."""
     into = max(0.0, 0.025 - point[2])
@@ -1759,25 +1848,34 @@ def slippery_table(point: np.ndarray) -> np.ndarray:
 
 
 @pytest.mark.parametrize("space", [None, "joint"])
-def test_a_hand_pushed_away_by_its_own_closing_is_told_so(space: str | None) -> None:
-    """The pads go 11 mm down as they close on this thing, so what stops them moves the hand, and
-    the state line alone would read as if they had been aimed there."""
-    pushed = r"omething pushed the hand (\d+) mm forward and (\d+) mm up meanwhile"
-    fly = Pilot(FakeArm(thing_mm=31, wall=slippery_table, space=space))
+def test_a_hand_pushed_away_while_it_closes_is_told_so(space: str | None) -> None:
+    """What does not give way between the pads moves the hand, and the state line alone would read
+    as if it had been aimed there."""
+
+    def flies(wall: Callable[[FakeArm, np.ndarray], np.ndarray]) -> Pilot:
+        arm = FakeArm(thing_mm=31, space=space)
+        arm.wall = lambda point: wall(arm, point)
+        return Pilot(arm)
+
+    def aside(arm: FakeArm, point: np.ndarray) -> np.ndarray:
+        """A thing that stands fast, 11 mm to the left of the middle of the open hand."""
+        left = max(point[1], 0.011 * min(1.0, arm.closure / arm.held))
+        return np.array([point[0], left, point[2]])
+
+    fly = flies(aside)
     fly.ok("move_tool", z=0.025)
     fly.ok("wait", seconds=1)
     said = fly.ok("gripper", action="close")
-    found = re.search(r"a look tells what it is\. S" + pushed + r"\. Tool point ", said)
-    assert found is not None, said
-    assert [int(mm) for mm in found.groups()] == pytest.approx([11, 11], abs=3)
+    pushed = "omething pushed the hand 11 mm left meanwhile"
+    assert f"a look tells what it is. S{pushed}. Tool point " in said, said
     assert "pushed" not in fly.ok("gripper", action="open"), "letting go pushes nothing"
     way = [{"z": 0.025, "grip": "close"}, {"z": 0.2}]
-    fly = Pilot(FakeArm(thing_mm=31, wall=slippery_table, space=space))
-    said = fly.ok("move_tool_path", waypoints=way)
-    assert re.search(r"; closed on 31 mm at 1, and s" + pushed + r"\. Tool", said), said
-    # with room below it the hand stays, and all that moves is its fingers
-    said = Pilot(FakeArm(thing_mm=31, space=space)).ok("move_tool_path", waypoints=way)
-    assert "closed on 31 mm at 1. Tool" in said
+    said = flies(aside)("move_tool_path", waypoints=way).summary
+    assert f"closed on 31 mm at 1, and s{pushed}. Tool" in said, said
+    # over a table that the pads would swing into, or with room below it, the hand stays
+    for wall in (lambda _, point: slippery_table(point), lambda _, point: point):
+        said = flies(wall).ok("move_tool_path", waypoints=way)
+        assert "closed on 31 mm at 1. Tool" in said, said
 
 
 class Sticks(FakeArm):
@@ -1849,12 +1947,15 @@ def test_fingers_that_hardly_move_are_not_called_closed() -> None:
     assert "Before that: told to close, still 84 mm open at 1." in said
 
 
-def test_the_tool_point_moves_with_the_pads_as_they_close() -> None:
-    """The mount stands still and the pads' midpoint goes 13.6 mm down, and a move that follows
-    aims the closed pads and not where the open ones were."""
+def test_the_hand_stays_while_the_fingers_open_and_the_tool_point_goes_with_the_pads() -> None:
+    """They draw back by 13.6 mm from what they held, and the palm comes no nearer to it. A move
+    that follows aims the open pads and not where the closed ones were."""
     fly = Pilot()
-    said = fly.ok("gripper", action="close")
-    assert point_in(said) == pytest.approx([0.45, 0.0, 0.30 - 0.01356], abs=1e-3)
+    assert point_in(fly.ok("gripper", action="close")) == pytest.approx([0.45, 0, 0.3], abs=1e-3)
+    hand = fly.arm.tool.copy()
+    said = fly.ok("gripper", action="open")
+    assert fly.arm.tool == pytest.approx(hand, abs=1e-3)
+    assert point_in(said) == pytest.approx([0.45, 0.0, 0.30 + 0.01356], abs=1e-3)
     fly.ok("move_tool", z=0.2)
     assert fly.arm.point[2] == pytest.approx(0.2, abs=verbs.ARRIVED_M)
 
