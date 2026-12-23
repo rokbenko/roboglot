@@ -75,6 +75,10 @@ def seen_from(name: str, pose: np.ndarray, f: float = 250.0) -> Camera:
     return Camera(name, np.zeros((high, wide, 3), np.uint8), depth.astype(np.float32), k, pose)
 
 
+HAND_CAMERA = play.WRIST_POSE
+"""Where on the hand its camera is, as on RoboLab's: beside the fingers, and looking along them."""
+
+
 @dataclass
 class FakeArm:
     """See the module's docstring."""
@@ -97,6 +101,8 @@ class FakeArm:
     """Whether a joint that comes with its speed is sent ahead by what it trails."""
     name: str = "fake"
     step_s: float = STEP
+    hand: bool = False
+    """Whether it has a camera on its hand beside the two that stand still."""
 
     def __post_init__(self) -> None:
         self.move_lock = asyncio.Lock()
@@ -302,6 +308,8 @@ class FakeArm:
         tool = self.tool if self.readable else np.full(7, np.nan)
         state = State(self.t, self.steps, tool.copy(), np.zeros(7), self.closure)
         self.last_look = Seen(state, dict(self.cameras))
+        if self.hand:
+            self.last_look.cameras["hand"] = seen_from("hand", g.pose_matrix(tool) @ HAND_CAMERA)
         return self.last_look
 
     async def get_frames(self) -> list[CameraFrame]:
@@ -2022,13 +2030,15 @@ MOVES: list[tuple[str, dict[str, Any]]] = [
     ("set_down", {}),
     ("swing", {"x": 0.45, "y": 0.1, "z": 0.3, "degrees": 60}),
     ("push", {"y": 0.4}),
+    ("look_at", {"x": 0.5, "y": 0.1, "z": 0.05, "yaw": 90, "pitch": 45}),
 ]
 
 
 @pytest.mark.parametrize(("verb", "params"), MOVES)
 def test_a_stop_ends_a_tool_between_two_segments(verb: str, params: dict[str, Any]) -> None:
-    arm = FakeArm()
+    arm = FakeArm(hand=True)
     fly = Pilot(arm)
+    fly.ok("observe")
 
     async def beside() -> None:
         if len(arm.sent) == 3:
@@ -2063,7 +2073,8 @@ def test_a_stopped_arm_stays_where_its_answer_says_it_is() -> None:
 def test_the_end_of_the_episode_ends_a_tool_and_nothing_is_sent_after_it(
     verb: str, params: dict[str, Any]
 ) -> None:
-    fly = Pilot(FakeArm(limit=0.4))
+    fly = Pilot(FakeArm(limit=0.4, hand=True))
+    fly.ok("observe")
     said = fly.no(verb, **params)
     assert said == verbs.ENDED and "it ended during this call. Write one closing sentence" in said
     sent = len(fly.arm.sent)
