@@ -143,6 +143,17 @@ def test_with_nothing_near_it_goes_straight_and_keeps_what_was_left_out() -> Non
     assert np.abs(points[:, [0, 2]] - [0.45, 0.3]).max() < 0.02
 
 
+def test_fingers_that_were_pressed_shut_open_on_the_way_and_the_hand_gets_there_all_the_same() -> (
+    None
+):
+    fly = at(pilot(), x=0.45, y=-0.2, z=0.3)
+    fly.arm.closure = 0.98  # as after a plain move that ran into something
+    fly.ok("observe")
+    assert fly.ok("travel", x=0.45, y=0.2, z=0.2).startswith("Reached, took ")
+    assert fly.arm.closure == 0.0
+    assert fly.arm.point == pytest.approx([0.45, 0.2, 0.2], abs=0.005)
+
+
 def test_it_leaves_a_bar_between_its_fingers_back_along_them() -> None:
     bar: Box = (0.6, 0.0, 0.3), (0.02, 0.02, 0.6), 0.0
     fly = pilot(bar)
@@ -164,6 +175,67 @@ def test_it_ends_close_over_a_thing_that_it_may_not_come_so_near_to_on_the_way()
     fly.ok("travel", x=0.5, y=0.2, z=0.13)
     assert fly.arm.point == pytest.approx([0.5, 0.2, 0.13], abs=0.01)
     assert gaps(fly, box).min() > 0.0
+
+
+def test_it_turns_the_hand_only_where_it_is_clear_of_what_stands_beside_it_at_the_ends() -> None:
+    bar: Box = (0.6, 0.0, 0.3), (0.02, 0.02, 0.6), 0.0
+    box: Box = (0.45, -0.3, 0.04), (0.04, 0.04, 0.08), 0.0
+    fly = pilot(bar, box)
+    fly.ok("move_tool", x=0.45, y=0.0, z=0.4, pitch=20)
+    fly.ok("move_tool", x=0.6)
+    fly.ok("observe")
+    fly.stood.clear()  # type: ignore[attr-defined]
+    begins = fly.arm.tool[3:].copy()
+    fly.ok("travel", x=0.45, y=-0.3, z=0.05, pitch=90)  # from round the bar to round the box
+    assert min(gaps(fly, bar).min(), gaps(fly, box).min()) > 0.0
+    turning = [
+        min(g.angle_between(tool[3:], one) for one in (begins, fly.arm.tool[3:])) > 0.1
+        for tool, _ in fly.stood  # type: ignore[attr-defined]
+    ]
+    assert sum(turning) > 5
+    assert min(gaps(fly, bar)[turning].min(), gaps(fly, box)[turning].min()) > 0.02
+
+
+def test_the_next_way_keeps_off_where_the_arm_got_stuck_and_turns_all_the_way_there() -> None:
+    begins, ends = verbs.rotation_of(0, 90, 0), verbs.rotation_of(90, 90, 0)
+    tool = g.base_for_point(np.array([0.5, -0.25, 0.12]), begins, 0.13)
+    look = looked(TALL, tool=tool)
+    room = space.Space.seen([look], space.body_of(look.state.q, tool, 0.0, None))
+    here, there = (np.array([0.5, y, 0.12]) for y in (-0.25, 0.25))
+    search = travel.Search(
+        room, space.Hand.of(0.0), travel._End(here, begins), travel._End(there, ends), 0.03
+    )
+    first, _ = search.ways()
+    # nothing stands beside its two ends but the table, so it turns from 1 cm over them on
+    turned = np.interp([0.1, 0.5, 0.9], *_along(first))
+    assert turned == pytest.approx([0.1, 0.5, 0.9], abs=0.1), first
+    place = search.rounded(first)
+    middle = len(place.at) // 2
+    stuck = np.append(place.at[middle], place.share[middle])
+    search.sticks(stuck)
+    for way in search.ways():
+        at = search.rounded(way)
+        near = np.abs(at.share - stuck[3]) * search.angle < travel.TURN_RAD
+        assert np.linalg.norm(at.at[near] - stuck[:3], axis=1).min() > 0.05, way
+
+
+def _along(corners: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """How much of a way is behind the hand at each corner, and how much of its turn."""
+    far = np.cumsum(np.linalg.norm(np.diff(corners[:, :3], axis=0), axis=1))
+    return np.append(0.0, far / far[-1]), corners[:, 3]
+
+
+def test_a_way_takes_longer_only_where_a_joint_would_have_to_turn_too_fast() -> None:
+    times = np.linspace(0.0, 2.0, 21)
+    way = travel.Way(np.zeros((21, 3)), np.zeros(21))
+    plan = travel._Plan(None, way, np.zeros((2, 4)), times)  # type: ignore[arg-type]
+    joints = np.zeros((31, 7))
+    joints[15:, 4] = 3 * kinematics._STRIDE[4]  # in one of 30 steps three times as far as it may
+    plan.slow(joints)
+    steps = np.diff(plan.times)
+    assert steps[:6] == pytest.approx(0.1) and steps[-7:] == pytest.approx(0.1)
+    assert 0.3 < steps.max() <= 0.1 * 3 / travel.EASE + 1e-9
+    assert 2.0 < plan.times[-1] < 4.0
 
 
 def test_a_pose_in_a_thing_is_refused_with_the_part_and_the_point_and_nothing_moves() -> None:
