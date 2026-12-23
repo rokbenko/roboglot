@@ -35,6 +35,7 @@ from roboglot_robolab import verbs
 from roboglot_robolab.farend import geometry as g
 from roboglot_robolab.farend import kinematics, play
 from roboglot_robolab.farend.wirecodec import Camera, State
+from roboglot_robolab.movements import MOVEMENTS
 from roboglot_robolab.transport import EPISODE_OVER, MAX_SEGMENT_STEPS, Seen
 
 STEP = 1.0 / 15.0
@@ -2003,6 +2004,8 @@ MOVES: list[tuple[str, dict[str, Any]]] = [
     ("move_tool_path", {"waypoints": [{"y": 0.4}, {"y": 0.0, "grip": "close"}]}),
     ("gripper", {"action": "close"}),
     ("wait", {"seconds": 5}),
+    ("feel", {"y": 0.4}),
+    ("swing", {"x": 0.45, "y": 0.1, "z": 0.3, "degrees": 60}),
 ]
 
 
@@ -2438,7 +2441,8 @@ def test_a_dry_run_shows_the_pictures_and_moves_nothing() -> None:
 def test_the_tools_are_the_contracts_and_each_says_whether_it_moves() -> None:
     tools = verbs.robolab_verbs()
     looks = ["observe", "locate", "zoom", "report_state"]
-    assert list(tools) == [*looks, "move_tool", "move_tool_path", "gripper", "wait"]
+    moves = ["move_tool", "move_tool_path", "gripper", "wait", *(one.name for one in MOVEMENTS)]
+    assert list(tools) == [*looks, *moves]
     assert [name for name, verb in tools.items() if verb.read_only] == looks
     assert {name for name, verb in tools.items() if verb.core} == {"observe", "report_state"}
     over = RobotState(extras={"over": True})
@@ -2462,6 +2466,6 @@ def test_the_cards_say_the_numbers_the_tools_work_by_and_stay_short() -> None:
     assert "behind a level hand, can hang 15 cm lower than the point; from pitch 45 on it" in text
     assert "makes up for a weight in the hand, up to 3 kg, and the answer says" in text
     # it is in every prompt of every episode: a word more here has to be worth it
-    assert len(text) < 5300
+    assert len(text) < 5300 + sum(len(one.card) + 150 for one in MOVEMENTS)
     schemas = json.dumps([verb.tool_schema()["input_schema"] for verb in tools.values()])
     assert not re.search(r'anyOf|"title"|null', schemas), schemas
