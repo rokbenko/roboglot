@@ -37,9 +37,9 @@ class Params(v._Params):
 CARD = (
     "Take what is between the fingers once the tool point is at x, y, z: straight in with the open "
     "hand as it is turned, to there or until something stops it, close, and lift_cm straight up, 3 "
-    "if left out. speed in: 0.02 to 0.2, 0.06 if left out. Done only if something hangs free in "
-    "the hand then: it says how wide and heavy, and how far before the point it was stopped. Look "
-    "whether it is the right one, and whether a long one drags an end."
+    "to 20, 3 if left out. speed in: 0.02 to 0.2, 0.06 if left out. Done only if something hangs "
+    "free in the hand then: it says how wide and heavy, and how far before the point it was "
+    "stopped. Look whether it is the right one, and whether a long one drags an end."
 )
 
 
