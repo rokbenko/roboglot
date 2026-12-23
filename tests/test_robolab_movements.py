@@ -856,6 +856,41 @@ def test_what_is_pushed_goes_as_far_as_it_was_told_light_or_heavy(
     assert float(found[2]) == pytest.approx(newtons, abs=0.35 * newtons + 1)
 
 
+class Lifts(Slides):
+    """Something on which the hand goes up by so much of the way it pushes it, or that leaves the
+    hand as high as it is sent."""
+
+    def __init__(self, at: float, much: float | None) -> None:
+        super().__init__(at, 12)
+        self.first, self.much = at, much
+
+    def __call__(self, point: np.ndarray) -> np.ndarray:
+        held = super().__call__(point)
+        if self.height is None:
+            return held
+        by = None if self.much is None else self.much * (self.at - self.first)
+        return np.array([*held[:2], point[2] if by is None else self.height + by])
+
+
+@pytest.mark.parametrize(
+    ("much", "to", "climbs"), [(0.7, {}, True), (0.2, {}, False), (None, {"z": 0.5}, False)]
+)
+def test_a_push_says_how_far_the_hand_climbed_and_not_how_far_it_was_sent_up(
+    much: float | None, to: dict[str, float], climbs: bool
+) -> None:
+    """What rubs too hard to slide tips up, and the hand goes up on it. That it went 8 cm on reads
+    then as if the thing had."""
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.08, z=0.25)
+    fly.arm.wall = Lifts(-0.02, much)
+    said = fly("push", y=-0.3, by_cm=8, **to).summary
+    went = re.search(r"ouched at \(.*, 0\.\d+\), went (\d\.\d) cm on from there with ", said)
+    assert went is not None and float(went[1]) > 7, said
+    found = re.search(r" The hand rose (\d) cm: it climbed on the thing, or tipped it up\. ", said)
+    assert (found is not None) is climbs, said
+    assert not found or abs(float(found[1]) - 100 * (fly.arm.point[2] - 0.25)) < 1, said
+
+
 def test_a_push_goes_to_its_point_and_not_short_of_it_by_what_it_pushes_with() -> None:
     thing = Slides(-0.02, 15)
     fly = Pilot(SolvedArm("joint"))

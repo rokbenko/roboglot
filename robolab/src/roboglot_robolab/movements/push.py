@@ -37,6 +37,9 @@ GONE_STEPS, GONE_N = 3, 0.5
 pushes by this much for so many steps running, it fell over, went ahead or was left behind, and to
 go on would push it about where it lies. That counts from what the hand read in free air just before
 it touched (`Body.usual`)."""
+CLIMBS_M = 0.03
+"""From how far above its way on the hand has climbed on what it pushes. What slides along lifts it
+by up to 2 cm, for so much it gives way to it."""
 ALONG = 0.7
 """From how much of the way on that lies along the line on which the fingers close the hand meets a
 thing with its knuckles, which stand out to both sides and sit 6 cm and more above the tips."""
@@ -133,6 +136,8 @@ async def run(body: Body, p: Params) -> str:
     if pushes:
         said += f" with {round(np.median(pushes))} N, up to {round(max(pushes))}"
     said = f"{_upper(said)}, {took}."
+    if (rose := float((body.arm.at - met) @ up)) > CLIMBS_M:
+        said += f" The hand rose {100 * rose:.0f} cm: it climbed on the thing, or tipped it up."
     if abs(float(matrix(turn)[:, 1] @ way)) > ALONG:
         said += " The fingers close along this way: what reaches the knuckles meets them first."
     if ended:
