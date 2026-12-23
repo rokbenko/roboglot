@@ -50,6 +50,7 @@ ROBOT_TOOLS = (
     "robot_list_verbs",
     "robot_assess_task",
     "robot_run_verb",
+    "robot_run_verbs",
     "robot_observe",
     "robot_say",
     "robot_load_glotfile",
