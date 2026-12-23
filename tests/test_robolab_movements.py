@@ -252,6 +252,14 @@ def test_a_round_that_cannot_be_gone_says_how_far_it_would_go_and_nothing_moves(
     assert len(fly.arm.sent) == sent
 
 
+@pytest.mark.parametrize("kilos", [0.3, 1.5])
+def test_a_hand_that_a_weight_holds_beside_its_place_went_round_all_the_same(kilos: float) -> None:
+    fly = holding(kilos)
+    fly.ok("move_tool", z=0.25)
+    said = fly.ok("swing", x=0.5, y=-0.1, z=0.2, yaw=0, degrees=60)
+    assert re.match(r"Went (5[5-9]|6[0-5]) degrees round, took ", said), said
+
+
 def test_going_round_ends_where_what_was_held_is_gone() -> None:
     fly = holding(0.5, Loses)
     fly.ok("move_tool", z=0.15)
