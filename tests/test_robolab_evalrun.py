@@ -3335,7 +3335,8 @@ def test_a_small_experiment_from_its_first_start_to_its_submission(
     assert won.told["pictures"] == 1
     lost = next(f for f in flights if not f.success)
     assert lost.told["tool_calls"] == {"robot_observe": 1, "robot_run_verbs": 1}
-    assert (lost.told["verbs"], lost.told["chains"]) == ({"move": 2}, [{"steps": 2, "done": True}])
+    chains = [{"steps": 2, "done": True, "over": False}]
+    assert (lost.told["verbs"], lost.told["chains"]) == ({"move": 2}, chains)
     robot = json.loads((folder / "robot.json").read_text("utf-8"))["mcpServers"]["robot"]
     assert "--lock-glotfile" in robot["args"]
     assert robot["args"][robot["args"].index("--address") + 1].endswith(f"/{won.episode}")
