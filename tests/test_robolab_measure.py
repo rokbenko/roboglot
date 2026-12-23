@@ -359,6 +359,27 @@ def test_a_long_thing_is_gripped_in_the_middle_of_its_area_which_is_nearer_to_it
     assert plain.grips[0].at == pytest.approx([0.5, 0.0], abs=0.002)
 
 
+def test_where_a_finger_has_no_room_the_nearest_place_along_a_long_thing_is_named_as_well() -> None:
+    bar = (0.5, 0.0, 0.015), (0.24, 0.03, 0.03), 0.0
+    post = (0.49, 0.055, 0.04), (0.02, 0.03, 0.08), 0.0
+    thing = under(scene(bar, post, eyes=(SHOULDER, ABOVE)), (0.45, 0.0, 0.03))
+    first, second = thing.grips
+    assert first.at == pytest.approx([0.5, 0.0], abs=0.003) and first.free == 2
+    # the post ends at 0.5, and half the hand's 38 mm have to go beside it: the nearer side
+    assert second.at[0] == pytest.approx(0.5 + second.aside, abs=0.003) and second.free == 0
+    assert 0.019 <= second.aside < 0.026 and second.size == pytest.approx(0.03, abs=0.003)
+    assert re.search(
+        r"mm at \(0\.5\d\d, -?0\.00\d\), and both fingers have room, \d\d mm beside where it "
+        r"balances\.",
+        measure.words(thing),
+    )
+    # where there is no such place, or where there is room, one place is enough
+    wall = (0.5, 0.055, 0.04), (0.24, 0.03, 0.08), 0.0
+    for beside, free in (((wall,), 2), ((), 0)):
+        (only,) = under(scene(bar, *beside, eyes=(SHOULDER, ABOVE)), (0.45, 0.0, 0.03)).grips
+        assert only.free == free and not only.aside
+
+
 def test_sides_that_lean_in_come_after_upright_ones_and_are_told_with_where_they_stand() -> None:
     body = (0.5, 0.0, 0.05), (0.07, 0.07, 0.1), 0.0
     gable = (0.5, 0.0, 0.1), (0.0495, 0.07, 0.0495), 90.0, 45.0  # a square bar on its edge
@@ -452,6 +473,7 @@ def test_a_handle_on_an_upright_front_is_told_by_itself_with_how_a_level_hand_ta
     assert (level.grip.size, *level.at) == pytest.approx((0.02, 0.58, 0.0, 0.15), abs=0.004)
     assert abs(level.angles[0]) < 2 and abs(level.angles[2]) == pytest.approx(90, abs=2)
     assert set(level.sides) == {"above", "below"}
+    assert thing.part.holds == [level, down], "the front goes up beside a hand from above"
     assert (down.grip.size, *down.at) == pytest.approx((0.016, 0.58, 0.0, 0.15), abs=0.004)
     assert abs(down.angles[0]) == pytest.approx(90, abs=2)
     said = measure.words(thing)
@@ -461,6 +483,55 @@ def test_a_handle_on_an_upright_front_is_told_by_itself_with_how_a_level_hand_ta
         r"\(0\.5\d\d, -?0\.00\d, 0\.1\d\d\), ",
         said,
     )
+
+
+def test_a_bar_near_a_fronts_upper_edge_is_taken_from_above_first_with_the_hand_moved_off_it() -> (
+    None
+):
+    bar = (0.585, 0.0, 0.22), (0.016, 0.09, 0.02), 0.0  # its side is 47 mm from the front
+    posts = [((0.6165, y, 0.22), (0.047, 0.012, 0.02), 0.0) for y in (-0.039, 0.039)]
+    drawer = (0.76, 0.0, 0.12), (0.2, 0.3, 0.24), 0.0
+    thing = under(scene(FRONT, drawer, bar, *posts), (0.585, 0.01, 0.23))
+    assert thing.part is not None and not thing.grips
+    down, level = thing.part.holds
+    assert (round(down.angles[1]), round(level.angles[1])) == (90, 0)
+    assert down.grip.free == level.grip.free == 0
+    # half the open tips, 55 mm, and 2 more off the front's face, where the bar's middle is 55 off
+    assert (down.grip.size, *down.at) == pytest.approx((0.016, 0.583, 0.0, 0.22), abs=0.0025)
+    assert down.at[0] < 0.584 and np.linalg.norm(down.grip.at - down.grip.middle) >= 0.0015
+    said = measure.words(thing)
+    first = said.index("With the hand at pitch 90")
+    assert 0 < first < said.index("With the hand at pitch 0") and "too wide" not in said
+    assert re.search(
+        r"mm at \(0\.58\d, -?0\.00\d, 0\.22\d\), [2-5] mm off its middle, away from what stands "
+        r"beside it, and both fingers have room\.",
+        said,
+    )
+
+
+@pytest.mark.parametrize(("off", "free"), [(0.044, 0), (0.034, 2)])
+def test_a_hand_is_moved_off_the_middle_as_far_as_a_finger_lacks_and_no_farther(
+    off: float, free: int
+) -> None:
+    bar = (0.5, 0.0, 0.03), (0.2, 0.016, 0.06), 0.0
+    wall = (0.5, 0.008 + off + 0.02, 0.025), (0.3, 0.04, 0.05), 0.0
+    thing = under(scene(bar, wall, eyes=(SHOULDER, ABOVE)), (0.45, 0.0, 0.06))
+    (grip,) = thing.grips
+    assert grip.free == free and grip.middle == pytest.approx([0.5, 0.0], abs=0.002)
+    moved = 0.055 - 0.008 - off + 0.002 if not free else 0.0
+    assert grip.at == pytest.approx([0.5, -moved], abs=0.002)
+    assert ("off its middle, away from what stands" in measure.words(thing)) == (not free)
+
+
+@pytest.mark.parametrize(("high", "free"), [(0.03, 0), (0.06, 2)])
+def test_beside_a_flat_thing_only_what_reaches_the_wide_part_of_the_open_hand_is_in_its_way(
+    high: float, free: int
+) -> None:
+    flat = (0.5, 0.0, 0.005), (0.08, 0.03, 0.01), 0.0  # the pads are 2 cm over the table there
+    block = (0.5, 0.08, high / 2), (0.1, 0.04, high), 0.0  # 45 mm beside it, the tips need 40
+    thing = under(scene(flat, block, eyes=(SHOULDER, ABOVE)), (0.5, 0.0, 0.01))
+    (across,) = [grip for grip in thing.grips if grip.size < 0.05]
+    assert (across.free, across.at[1]) == pytest.approx((free, 0.0), abs=0.002)
 
 
 def test_an_upright_plate_on_a_front_goes_between_pads_that_shut_from_the_sides() -> None:
