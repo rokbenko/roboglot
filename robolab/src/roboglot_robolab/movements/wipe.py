@@ -4,6 +4,9 @@ No surface is quite where a picture has it, nor quite flat. A plain move along o
 over it and touches nothing, or one under it and presses with up to 8 N more. This one lays its way
 square to the fingers and lets the surface say how deep it goes: in every step it presses with what
 was named from where the tips stand by then.
+
+It is for the hand that is shut and empty. What a hand holds, it holds by rubbing: that slides up
+between the pads as the hand goes along, until the tips stand on the surface and press instead.
 """
 
 from __future__ import annotations
@@ -54,6 +57,11 @@ RUBS, STANDS_N = 1.5, 10.0
 more. It ends where they are held back by so many times the push and so many newtons more."""
 NEAR_M = 0.01
 """It went all the way where so little is left: what rubs holds the tips a few millimetres back."""
+SLID = " (by the hand: what it holds may have slid up, and the tips pressed)"
+"""In our own engine something light, held near its top with 1 to 8 mm of it out under the tips,
+slid up by under 2 mm while the hand stood and pressed. As the hand went along it slid on until the
+tips stood on the board, in 6 of 6 tries with 3 and 5 N. On 0 to 25 % of the way it was the thing
+that pressed, and on the rest the tips."""
 
 
 class Params(v._Params):
@@ -66,11 +74,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "Go along something in touch with it, to wipe, spread or draw, or to find its edge: along the "
-    "fingers until they touch, 5 cm at most, then across to x, y, z as deep as the surface is, "
-    "pressing with newtons, 5 if left out, and back by back_cm, 3 if left out. speed: 0.02 to 0.2, "
-    "0.08 if left out. It ends where the touch is lost, as at an edge, or something holds it up, "
-    "and says where. Draw it towards the robot or sideways: pushed away, tips stick."
+    "With the gripper shut and empty, follow a surface: up to 5 cm along the fingers until they "
+    "touch, then across to x, y, z as deep as it is, pressing with newtons (5 if left out), and "
+    "back by back_cm (3). speed: 0.02 to 0.2 (0.08). It ends where the touch is lost, as at an "
+    "edge, or something holds it up, and says where. Go towards the robot or sideways: pushed "
+    "away, tips stick. What is held slides up in the hand: lay it down and push it along."
 )
 
 
@@ -102,6 +110,7 @@ def _fast(gives: np.ndarray, into: np.ndarray, along: np.ndarray, p: Params) -> 
 
 async def run(body: Body, p: Params) -> str:
     start, turn, _ = body.arm.leaves()
+    slid = SLID if body.arm.holds else ""
     to = np.array([a if b is None else b for a, b in zip(start, (p.x, p.y, p.z), strict=True)])
     into = matrix(turn)[:, 0]
     across = to - start - float((to - start) @ into) * into
@@ -165,7 +174,7 @@ async def run(body: Body, p: Params) -> str:
     body.done.append(f"went {100 * went:z.1f} cm along in touch{slowly}")
     if on := pushes[round(STANDS_S / body.step_s) : len(pushes) - gone]:
         hard = f"{np.median(on):z.0f} N, {max(0.0, min(on)):.0f} to {max(on):.0f}"
-        body.done.append(f"pressed with {hard}")
+        body.done.append(f"pressed with {hard}{slid}")
     if end == LOST:
         raise Short(f"What the hand held is gone, took {body.took:.1f} s.")
     here = body.arm.at
