@@ -890,7 +890,7 @@ def _laid_out(
     stride = (metres / strides, radians / strides)
     bounds = zip(stride, (SEGMENT_M, SEGMENT_RAD), strict=True)
     most = min(
-        [SEGMENT_STEPS]
+        [1 if goal.holds else SEGMENT_STEPS]  # what is held is looked after at every step
         + [max(1, math.floor(longest / one)) for one, longest in bounds if one > 1e-6]
     )
     parts = tuple(_segments(strides, most, from_rest=goal.from_rest, to_rest=goal.to_rest))
@@ -1414,9 +1414,11 @@ def _step_s(ctx: VerbContext) -> float:
 
 async def _let_off(ctx: VerbContext) -> Arm:
     """What was sent last comes back to where the arm stands, which costs no time: an arm that was
-    stopped short presses no more, and one that is still on its way does not run on."""
+    stopped short presses no more, and one that is still on its way does not run on. The drives hold
+    up no weight that the hand has lost: the arm would rise by it."""
     transport: Any = ctx.transport
-    transport.let_off()
+    arm = Arm.of(await transport.get_state())
+    transport.let_off(None if arm is None else _dropped(arm))
     return await _read(ctx)
 
 
@@ -1435,6 +1437,31 @@ def _driven(q: np.ndarray, sent: np.ndarray, step: float) -> np.ndarray:
     for row in sent:
         q = q + np.clip(share * (row - q), -most, most)
     return q
+
+
+class _Lost(Exception):
+    """What the hand held is gone, and the move with it: the arm as it stands, and as it was when
+    the fingers last stood still on something."""
+
+    def __init__(self, arm: Arm, firm: Arm) -> None:
+        super().__init__("nothing is held any more")
+        self.arm, self.firm = arm, firm
+
+
+class _Kept:
+    """What the hand holds while the arm moves, looked after at every step."""
+
+    def __init__(self, arm: Arm) -> None:
+        self.last = self.firm = arm
+
+    def after(self, arm: Arm) -> Arm:
+        """The arm after a step, or `_Lost` where nothing is between the pads any more."""
+        if self.last.holds and arm.closed and not arm.holds:
+            raise _Lost(arm, self.firm)
+        if abs(arm.closure - self.last.closure) < GRIP_STILL:
+            self.firm = arm
+        self.last = arm
+        return arm
 
 
 _Place = tuple[np.ndarray, np.ndarray]
@@ -1471,7 +1498,8 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
     what the joints are told, so there the arm may trail its line by the lag at the speed it goes.
 
     A move that comes to rest ends with fingers that rest too. Some that stopped on nothing go on
-    closing once the arm moves, and the gap they come to is what the pilot goes by.
+    closing once the arm moves, and the gap they come to is what the pilot goes by. It ends in the
+    step in which what the hand held is gone (`_Lost`): the rest would carry nothing.
 
     In `joint` the first one after the hand closed ends with a weight that is known. What hangs from
     the hand bends the arm, so the drives are told to hold up more, step by step, until the arm
@@ -1489,14 +1517,15 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
         more + (one / step * kinematics.LAG_S if due is None else 0.0)
         for one, more in zip(leg.stride, stalls, strict=True)
     ]
-    share, sent, last = 0.0, 0, arm
+    share, sent, last, kept = 0.0, 0, arm, _Kept(arm)
     was = (leg.from_at, leg.from_turn) if due is None else (arm.at, arm.turn)
     trailed = arm.off(*was)
     for upto, steps in leg.parts:
         last, before, row = arm, arm.off(goal.at, goal.turn), slice(sent, sent + steps)
         joints, speeds = (None if rows is None else rows[row] for rows in (leg.joints, leg.speeds))
         mount, load = leg.mount(upto), _dropped(arm)
-        arm = await _played(ctx, _pose_intent(mount, arm.closed, steps, joints, speeds, load))
+        told = _pose_intent(mount, arm.closed, steps, joints, speeds, load)
+        arm = kept.after(await _played(ctx, told))
         by_now = arm.sent_at, arm.sent_turn
         if due is not None and sends is not None:
             due = _driven(due, sends[row], step)
@@ -1540,7 +1569,7 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
             break
         if arm.t >= until:
             break
-        last, arm = arm, await _played(ctx, _held(arm, goal, load))
+        last, arm = arm, kept.after(await _played(ctx, _held(arm, goal, load)))
         held, now = True, arm.off(goal.at, goal.turn)
         nearer = off[0] - now[0] >= CREEP_M or off[1] - now[1] >= CREEP_RAD
         moves = nearer or float(np.linalg.norm(arm.at - last.at)) >= CREEP_M
@@ -1607,11 +1636,13 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
             for i, goal in enumerate(goals):
                 where = f" on the way to waypoint {i + 1}"
                 memory.angles = goal.angles
-                arm, there = await _go(ctx, arm, legs[i])
-                if path and there and grip.holds and arm.closed and arm.gap_mm <= NOTHING_MM:
-                    if not arm.as_sent:
-                        arm = await _let_off(ctx)
-                    return await _failed(ctx, _lost(goals, i, grip, arm, began, done))
+                try:
+                    arm, there = await _go(ctx, arm, legs[i])
+                except _Lost as lost:
+                    memory.weight = None
+                    await _let_off(ctx)
+                    said = _lost(goals, i, grip, lost, began, done, path=path)
+                    return await _failed(ctx, said)
                 if (goal.to_rest or not there) and (slipped := _slipped(grip, arm)) is not None:
                     done.append(slipped)
                     grip = arm
@@ -1698,14 +1729,22 @@ def _not_reached(
 
 
 def _lost(
-    goals: Sequence[_Goal], i: int, grip: Arm, arm: Arm, began: Arm, done: Sequence[str]
+    goals: Sequence[_Goal],
+    i: int,
+    grip: Arm,
+    lost: _Lost,
+    began: Arm,
+    done: Sequence[str],
+    *,
+    path: bool,
 ) -> str:
-    """What a path says that ends since what it held is gone. It is asked where a leg ends and not
-    at the grip: fingers that stop on nothing for a while read as a grip until the arm has moved."""
+    """What a move says that ends since what it held is gone, or was never there: fingers that stop
+    on nothing for a while read as a grip until the arm has moved."""
+    way = f" on the way to waypoint {i + 1}" if path else ""
     return (
-        f"Nothing is held any more, took {arm.t - began.t:.1f} s: on the way to waypoint {i + 1} "
-        f"the gap went from {grip.gap_mm:.0f} to {arm.gap_mm:.0f} mm, so the path ends there."
-        f"{_untried(goals, i)}{_before(done)}"
+        f"Nothing is held any more, took {lost.arm.t - began.t:.1f} s:{way} the gap went from "
+        f"{grip.gap_mm:.0f} to {lost.arm.gap_mm:.0f} mm just past {_numbers(lost.firm.at)}, so the "
+        f"{'path' if path else 'move'} ends there.{_untried(goals, i)}{_before(done)}"
     )
 
 
@@ -2232,7 +2271,8 @@ MOVE_TOOL = (
     f"Reached means measured, within {1000 * ARRIVED_M:.0f} mm and "
     f"{math.degrees(ARRIVED_RAD):.0f} degrees. The arm makes up for a weight in the hand, up to "
     f"{kinematics.LOAD_MAX_N / 10:.0f} kg, and the answer says about how much it carries. "
-    "NOT reached says where it stopped: it holds there and tries nothing further. A pose the arm "
+    "NOT reached says where it stopped: it holds there and tries nothing further. A move also ends "
+    "where what the hand held is gone. A pose the arm "
     "cannot hold, or not get to in a straight line, is refused before anything moves, and the "
     "answer says what goes instead. Straight down the arm reaches 0.78 m from its base, 0.7 m at "
     "z 0.45, and 8 cm more with the fingers leaning 15 degrees outward. Nearer to level than "
@@ -2246,8 +2286,8 @@ MOVE_TOOL_PATH = (
     "grip, open or close, done on arrival. What a waypoint leaves out stays as in the one before, "
     "so one with grip alone grips on the spot. "
     "The arm stops at the last one and wherever it grips; any other it only passes, within "
-    f"{100 * PASSED_M:.0f} cm. It ends at the first waypoint not reached, and at one "
-    "where a grip closes on nothing or what the hand held is gone, and says which."
+    f"{100 * PASSED_M:.0f} cm. It ends at the first waypoint not reached, where a grip closes on "
+    "nothing and where what the hand held is gone, and says which."
 )
 GRIPPER = (
     "action open or close, and wait until the fingers stop. The answer gives the gap between the "
