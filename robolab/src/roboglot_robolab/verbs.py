@@ -652,6 +652,9 @@ class _Memory:
     """When what hangs from the hand was weighed, by the simulated time, and how many newtons that
     are. None from when the hand closes until the arm has come to rest with it, and for a hand that
     grips nothing unless something hung on it at the end of the last move (`_hung`)."""
+    missed: tuple[tuple[np.ndarray, np.ndarray], ...] = ()
+    """Where the hand closed for a `take` that brought nothing up, the tool point and its turn,
+    but for places from where one has brought something up since."""
 
 
 _MEMORIES: WeakKeyDictionary[asyncio.Lock, _Memory] = WeakKeyDictionary()
