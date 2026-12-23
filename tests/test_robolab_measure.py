@@ -6,6 +6,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 import numpy as np
@@ -57,6 +58,9 @@ def _seen(name: str, eye_at: Any, things: Sequence[Box | Ball]) -> Camera:
                 if len(turn) > 1:
                     cos, sin = math.cos(math.radians(turn[1])), math.sin(math.radians(turn[1]))
                     into = np.array([[cos, 0.0, sin], [0.0, 1.0, 0.0], [-sin, 0.0, cos]]) @ into
+                if len(turn) > 2:
+                    cos, sin = math.cos(math.radians(turn[2])), math.sin(math.radians(turn[2]))
+                    into = np.array([[1.0, 0.0, 0.0], [0.0, cos, sin], [0.0, -sin, cos]]) @ into
                 start, go = into @ (eye - np.array(middle)), ways @ into.T
                 one, two = (np.array(size) / -2 - start) / go, (np.array(size) / 2 - start) / go
                 enters, leaves = (
@@ -499,16 +503,16 @@ def test_what_is_too_wide_is_gripped_by_what_the_pixel_is_on_where_that_goes() -
     assert not under(cameras, (0.47, 0.0, 0.006)).grips
 
 
-def ring(lean: float, high: float, sides: int = 12) -> list[Box]:
-    """A ring of so many walls, 5 mm thick, whose tops lean out by so many degrees, are 7 cm from
-    the middle and so high."""
+def ring(lean: float, high: float, sides: int = 12, thick: float = 0.005) -> list[Box]:
+    """A ring of so many walls, so thick, whose tops lean out by so many degrees, are 7 cm from the
+    middle and so high."""
     out, up = math.sin(math.radians(lean)), math.cos(math.radians(lean))
     long, wide = high / up, 0.14 * math.tan(math.pi / sides) + 0.002
     far, turns = 0.07 - long / 2 * out, [math.tau * i / sides for i in range(sides)]
     return [
         (
             (0.5 + far * math.cos(a), far * math.sin(a), high / 2),
-            (long, wide, 0.005),
+            (long, wide, thick),
             math.degrees(a),
             90.0 - lean,
         )
@@ -517,7 +521,7 @@ def ring(lean: float, high: float, sides: int = 12) -> list[Box]:
 
 
 @pytest.mark.parametrize(
-    ("high", "leans", "under_mm"), [(0.07, 20, 20), (0.05, 19, 15), (0.045, 14, 13), (0.04, 6, 13)]
+    ("high", "leans", "under_mm"), [(0.07, 20, 20), (0.05, 19, 15), (0.043, 11, 13), (0.04, 6, 13)]
 )
 @pytest.mark.parametrize("side", [-1, 1])
 def test_a_hand_leans_along_a_wall_and_goes_less_deep_where_that_gives_it_room(
@@ -535,15 +539,64 @@ def test_a_hand_leans_along_a_wall_and_goes_less_deep_where_that_gives_it_room(
     a = math.radians(pitch)
     low = thing.along[0].at[2] - measure.v.TIP_M * math.sin(a) - measure.OPEN_M / 2 * math.cos(a)
     assert low >= 0.0025 and (low < 0.005 or high == 0.07)  # and no higher than it has to be
-    along = (
-        "along it" if leans > 14 else r", for its room, \d+ degrees less, so the pads may slide off"
-    )
-    assert re.search(
-        r"on a rim, a wall or a handle\. That leans (19|2[01]) degrees off upright, and the hand"
-        rf" ?{along}:\nWith the hand at pitch \d\d, yaw -?(8[89]|9[0-2]), roll -?90 the pads close "
-        r"on \d+ mm at \(0\.\d+, -?0\.06\d, 0\.0\d\d\), (and|but) ",
+    said = re.search(
+        r"on a rim, a wall or a handle\. That leans (\d+) degrees off upright, and the hand(.*):\n"
+        r"With the hand at pitch (\d+), yaw (-?\d+), roll (-?\d+) the pads close on \d+ mm at "
+        r"\((.*?)\), (?:and|but) ",
         measure.words(thing),
     )
+    assert said is not None, measure.words(thing)
+    slope, how, *angles, at = said.groups()
+    assert int(slope) == pytest.approx(20, abs=2)
+    assert [int(a) for a in angles] == pytest.approx([pitch, yaw, roll], abs=0.51)
+    assert [float(x) for x in at.split(", ")] == pytest.approx(thing.along[0].at, abs=0.0006)
+    less = math.degrees(thing.slope) - 90 + pitch
+    off = f", for its room, {less:.0f} degrees less, so the pads may slide off"
+    assert how == (" along it" if leans > 14 else off)
+
+
+def lying(yaw: float, tilt: float, far: float, long: float, sides: int = 16) -> list[Box]:
+    """A tube on its side, 4 mm thick, so far from its axis to its outer side and so long, whose
+    axis is so far off level, as that of a cup that lies on its handle."""
+    (c, s), (up, down) = ((math.cos(a), math.sin(a)) for a in map(math.radians, (yaw, tilt)))
+    wide, middle = 2 * far * math.tan(math.pi / sides), far * up + long / 2 * down
+    walls = []
+    for i in range(sides):
+        a = math.tau * i / sides
+        side, over = -(far - 0.002) * math.sin(a), (far - 0.002) * math.cos(a)
+        at = 0.5 - over * down * c - side * s, side * c - over * down * s, middle + over * up
+        walls.append((at, (long, wide, 0.004), yaw, tilt, math.degrees(a)))
+    return walls
+
+
+@pytest.mark.parametrize("yaw", [-30, 40, 110])
+def test_what_is_round_and_lies_is_gripped_from_above_and_not_as_a_wall(yaw: int) -> None:
+    # its top slants, and of a thin wall that leans so the pads would close on 3 mm
+    thing = under(scene(*lying(yaw, 17.0, 0.05, 0.072)), (0.5, 0.0, 0.11))
+    assert not thing.along and not thing.here
+    assert any(0.07 < grip.size < 0.085 and grip.free < 2 for grip in thing.grips)
+    assert "off upright" not in measure.words(thing)
+
+
+def test_no_last_bit_decides_whether_a_hand_leans_along_a_wall_or_the_pads_may_slide() -> None:
+    thing = under(scene(*ring(20.0, 0.07), eyes=(SHOULDER,)), (0.5, 0.07, 0.07))
+    assert thing.along and thing.slope is not None
+    yaw, _, roll = thing.along[0].angles
+    for less, slides in ((4.5, False), (5.0, False), (5.5, True), (6.0, True)):  # all it can be
+        for bit in (-1e-12, 0.0, 1e-12):
+            pitch = 90 - math.degrees(thing.slope) + less + bit
+            thing.along = [replace(thing.along[0], angles=(yaw, pitch, roll))]
+            assert ("6 degrees less, so the pads may slide off" in measure.words(thing)) == slides
+
+
+def test_a_wall_seen_from_one_side_alone_is_taken_all_round() -> None:
+    # it shows less than the 3 mm that a wall is taken to have at the least
+    seen = scene(*ring(20.0, 0.07, thick=0.0015), eyes=(SHOULDER,))
+    for turn in range(280, 381, 10):  # the farther part, whose inner side the camera sees
+        a = math.radians(turn)
+        thing = under(seen, (0.5 + 0.0695 * math.cos(a), 0.0695 * math.sin(a), 0.07))
+        assert thing.here and thing.along, turn
+        assert thing.along[0].grip.size == pytest.approx(0.003, abs=0.0005)
 
 
 def test_a_wall_by_itself_that_leans_is_taken_by_a_hand_that_leans_along_it() -> None:
