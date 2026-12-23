@@ -302,7 +302,8 @@ async def run(body: Body, p: Params) -> str:
     if p.lean:
         body.done.append(f"{leans} on the way")
     empty = "" if held else f"the hand is {'closed on nothing' if body.arm.closed else 'open'}"
-    said = ", ".join([*body.done, f"took {body.took:.1f} s", "felt no touch"])
+    felt = ["felt no touch"] if body.joint else []  # in `abs_ik` it would feel none
+    said = ", ".join([*body.done, f"took {body.took:.1f} s", *felt])
     return f"{'; '.join(filter(None, [v._capital(said), body.bears() or empty]))}."
 
 

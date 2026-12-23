@@ -49,13 +49,15 @@ BACK_STEPS, BACK_M_N = 3, 0.004
 at the least. A push grows by what the arm is sent on, 1 N or less for each millimetre. So at 2 cm a
 second it never grows by 5 N in three steps; over 2 cm of way it does, in the second or third step
 of a touch. What is read in free air stays as near to the middle of these as to that of three."""
-FREE_FROM, FREE_STEPS = 3, 9
-"""What pushes is counted from what the hand read in free air just before (`Body.usual`), in the
-middle one of the last so many steps, from where the arm had been sent on evenly for so many: it is
-at its speed by then. In what others recorded of RoboLab's own arm a shut hand read between 1.6 N
-too little and 1 too much along its way there, in 98 steps of 100. What it touches sooner than that
-counts from nothing: while the arm gathers speed a light touch is not told yet, so what it reads by
-then may be the thing."""
+FREE_FROM, FREE_STEPS, FREE_OLD, TOLD_STEPS = 3, 15, 5, 4
+"""What pushes is counted from what the hand read in free air just before (`Body.usual`). From where
+the arm has been sent on evenly for so many steps, and is at its speed, its last so many readings
+are kept, and it goes by the middle one of the oldest so many of them. What a soft thing pushes back
+with grows by some tenths of a newton in a step, so the newer ones tell nothing, and the last so
+many never count: a touch is told within these. In what others recorded of RoboLab's own arm a shut
+hand read between 1.6 N too little and 1 too much along its way there, in 98 steps of 100. What it
+touches sooner counts from nothing: while the arm gathers speed a light touch is not told yet, so
+what it reads by then may be the thing."""
 STILL_M = 0.0005
 BEARS_KG = 0.2
 """What hangs on an open hand is told from here on. On our practice engine 9 of 10 things of 200 g
@@ -179,13 +181,11 @@ class Body:
         moves, turns = self._moves[:, :tell], kinematics.STIFFNESS_NM * self._rest[3 : 3 + tell]
         return np.asarray(np.linalg.solve(moves @ moves.T, moves @ turns))
 
-    def usual(self, but: int = 0) -> np.ndarray:
+    def usual(self) -> np.ndarray:
         """What the hand read in free air on this way, newtons along x, y and z, from which what
-        pushes now is counted: in all but the last so many steps, if it has touched something in
-        those already. Nothing where the way has not gone on evenly for long enough."""
-        if len(self.free) < FREE_STEPS:
-            return np.zeros(3)
-        return np.asarray(np.median(list(self.free)[: FREE_STEPS - but], axis=0))
+        pushes now is counted. Nothing where the way has not gone on evenly for long enough."""
+        before = list(self.free)[:-TOLD_STEPS][:FREE_OLD]
+        return np.asarray(np.median(before, axis=0)) if before else np.zeros(3)
 
     def yields(self, push: np.ndarray) -> np.ndarray:
         """How far the tool point gives way to a push, metres."""
