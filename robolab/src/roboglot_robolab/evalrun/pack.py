@@ -1023,10 +1023,10 @@ def _skills(frozen: Mapping[str, Any]) -> str:
         " The movements are small general skills in code, and no LLM is called while one runs. "
         "Each is run by one call, with the numbers that the LLM gave it or a default that its card "
         "names, and has a loop of its own at the control rate. What ends it is its own rule, "
-        f"mostly by {feels}. By that it may also press on, or give way beside its line, where it "
-        "pushes something. Then it says what came of it. None picks a target, changes a number "
-        "that it was given or tries again, and each way that one goes is checked as a plain move's "
-        "is before the arm goes it."
+        f"mostly by {feels}. By that it may also press on, give way beside its line, or follow the "
+        "way that what it holds can go. Then it says what came of it. None picks a target, changes "
+        "a number that it was given or tries again. Each way is checked as a plain move's line is "
+        "before the arm goes it, or step by step where it is only found as the arm goes."
         + (f" Nothing moves in {_listed(looks)}: there the code only looks." if looks else "")
         + " What each does and what ends it stands under What's new."
     )
