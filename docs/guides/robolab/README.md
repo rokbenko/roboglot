@@ -65,6 +65,8 @@ The pilot calls the arm's verbs through the MCP server's `robot_run_verb`, and `
 | `gripper` | opens or closes it, and reads it once it has settled | yes |
 | `wait` | lets the scene settle for a time the pilot gives | no, but time passes |
 | `feel` | goes straight towards a point and stops at the first touch, and says where that was and how hard | yes |
+| `swing` | takes the tip round a line in space, an edge, a hinge or a rim, with the hand turning along or not, and presses towards the line as hard as the pilot says | yes |
+| `push` | goes straight on until it touches something and pushes it from there by a distance the pilot names, however heavy it is, and says how hard that was | yes |
 | `stop` | ends the move under way, and the arm stands still | no |
 
 Each does one thing the pilot asked for, or refuses it and says why. A move that is refused is

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable
 from typing import Any
@@ -256,3 +257,99 @@ def test_going_round_ends_where_what_was_held_is_gone() -> None:
     fly.ok("move_tool", z=0.15)
     said = fly.no("swing", x=0.4, y=-0.1, z=0.15, yaw=90, degrees=-60)
     assert re.match(r"What the hand held is gone, -\d+ degrees round, took ", said), said
+
+
+# ── push ─────────────────────────────────────────────────────────────────────────────────────
+
+
+class Slides:
+    """Something that stands in the way of a hand that goes along `way`, and rubs on what it stands
+    on, and on the hand, which it holds as high as that touched it."""
+
+    def __init__(self, at: float, newtons: float, way: tuple[float, float] = (0, -1)) -> None:
+        self.at, self.newtons, self.way = at, newtons, np.array([*way, 0.0])
+        self.height: float | None = None
+
+    def __call__(self, point: np.ndarray) -> np.ndarray:
+        """In a step the arm comes nearer by a share of what is left, and it gives way to a newton
+        by about a millimetre: so far it can be behind before the thing slides."""
+        into = float(point @ self.way) - self.at
+        if into < 0:
+            return point
+        self.height = point[2] if self.height is None else self.height
+        behind = 0.001 * self.newtons * (1 - math.exp(-1 / 15 / kinematics.LAG_S))
+        self.at += max(0.0, into - behind)
+        held = point - (float(point @ self.way) - self.at) * self.way
+        return np.array([held[0], held[1], self.height])
+
+
+@pytest.mark.parametrize("newtons", [1.5, 6, 18])
+@pytest.mark.parametrize("speed", [0.04, 0.12])
+def test_what_is_pushed_goes_as_far_as_it_was_told_light_or_heavy(
+    newtons: float, speed: float
+) -> None:
+    thing = Slides(-0.02, newtons)
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.08, z=0.25)
+    fly.arm.wall = thing
+    said = fly.ok("push", y=-0.3, by_cm=8, speed=speed)
+    found = re.match(
+        r"Touched at \(.*\), went (\d\.\d) cm on from there with (\d+) N, up to \d+, took ", said
+    )
+    assert found is not None, said
+    assert point_in(said) == pytest.approx([0.5, 0.02, 0.25], abs=0.003 + speed / 15)
+    assert float(found[1]) == pytest.approx(8, abs=0.5)
+    assert thing.at == pytest.approx(0.06, abs=0.008), said
+    assert float(found[2]) == pytest.approx(newtons, abs=0.35 * newtons + 1)
+
+
+def test_a_push_goes_to_its_point_and_not_short_of_it_by_what_it_pushes_with() -> None:
+    thing = Slides(-0.02, 15)
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.08, z=0.25)
+    fly.arm.wall = thing
+    said = fly.ok("push", y=-0.05)
+    assert said.startswith("Touched at ")
+    assert fly.arm.point[1] == pytest.approx(-0.05, abs=0.005), said
+    assert fly.no("move_tool", y=-0.12, speed=0.1).startswith("NOT reached, "), "which this is for"
+
+
+def test_a_push_that_goes_away_from_the_arm_presses_nothing_down(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pushed back, an arm that is stretched out gives way downwards too, and what it rubs on would
+    be held down by that, the harder the further it is pushed."""
+    felt: list[np.ndarray] = []
+    real = Body.felt.fget
+    assert real is not None
+    monkeypatch.setattr(Body, "felt", property(lambda body: felt.append(real(body)) or felt[-1]))
+    thing = Slides(0.45, 12, (1, 0))
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.4, y=0.0, z=0.05)
+    fly.arm.wall = thing
+    said = fly.ok("push", x=0.65, by_cm=8)
+    assert said.startswith("Touched at ")
+    pushes = np.array(felt[-12:-2])
+    assert np.all(pushes[:, 0] < -8) and np.abs(pushes[:, 2]).max() < 2, pushes
+
+
+def test_a_push_gives_up_at_what_was_named_and_says_how_far_it_came() -> None:
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.08, z=0.25)
+    fly.arm.wall = Slides(-0.02, 60)
+    said = fly.no("push", y=-0.3, by_cm=8, most_n=20)
+    assert re.match(r"Stopped at most_n: touched at \(.*\), went 0\.\d cm on from there ", said), (
+        said
+    )
+    stood = fly.arm.point.copy()
+    fly.ok("wait", seconds=1)
+    assert fly.arm.point == pytest.approx(stood, abs=0.003), "it had gone on pressing"
+
+
+def test_a_push_at_nothing_says_so() -> None:
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.08, z=0.25)
+    said = fly.ok("push", y=-0.12, speed=0.2)
+    assert said.startswith("Touched nothing on 20 cm, took "), said
+    assert fly.arm.point[1] == pytest.approx(-0.12, abs=0.01)
+    assert fly.no("push").startswith("Not moved: the tool point is there already.")
