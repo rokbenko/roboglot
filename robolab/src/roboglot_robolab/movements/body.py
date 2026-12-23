@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import math
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from functools import wraps
 from typing import Any
@@ -79,6 +79,8 @@ class Body:
     """How far beside its way the tool point is sent, metres. The arm gives way by about 1 mm to a
     newton, so this is how a movement presses to a side while it goes: it sets it anew in `until`,
     by what it feels. Back to nothing before the next way begins, or that starts with a jump."""
+    even: int = 0
+    """For how many steps running a way has gone on by as much as in the step before."""
     _off: tuple[np.ndarray, np.ndarray] = field(default_factory=lambda: (np.zeros(3), np.zeros(3)))
     """How far the tool point was off where it was due, one step ago and now."""
     _moved: np.ndarray = field(default_factory=lambda: np.zeros(3))
@@ -203,6 +205,14 @@ class Body:
         metres, turns = float(np.linalg.norm(at - start)), v.angle_between(begun, end)
         self._laid(lambda s: (start + s * (at - start), slerp(begun, end, s)), metres, turns, 0.1)
 
+    async def goes_by(self, points: Sequence[np.ndarray]) -> None:
+        """The same for straight lines from one of these points to the next, turned as it is."""
+        start, turn, q = self.arm.leaves()
+        angles, holds = v.angles_of(turn), self.arm.holds
+        goals = [v._Goal(at, turn, angles, v.SPEED_M_S, holds=holds) for at in points]
+        way, closure = (start, turn, q), self.arm.closure
+        await asyncio.to_thread(v._laid, way, goals, closure, self.step_s, self.joint)
+
     async def way(
         self,
         where: Where,
@@ -268,6 +278,9 @@ class Body:
         due = None if sends is None else np.array(self.arm.q)
         self._off, self._moved = (np.zeros(3), np.zeros(3)), np.zeros(3)
         still, i, by = 0, 0, math.inf if leg.parts else -math.inf
+        points = [leg.from_at, *(() if leg.curve is None else leg.curve[0])]
+        strides = [0.0, *np.linalg.norm(np.diff(points, axis=0), axis=1)]
+        self.even = 0
         while still < v.STILL_STEPS and self.arm.t < by:
             on_the_way = i < len(leg.parts)
             if not on_the_way and self._there(goal):
@@ -281,8 +294,10 @@ class Body:
                 due = v._driven(due, sends[row : row + 1] + beside, self.step_s)
                 there = point_ahead(kinematics.forward(due), pad_forward(self.arm.closure))
                 self._off = (self._off[0], self.arm.at - there)
+            evenly = on_the_way and math.isclose(strides[i], strides[i + 1], rel_tol=0.01)
+            self.even = self.even + 1 if evenly else 0
             if held and not self.arm.holds:
-                return LOST
+                return await self._end(LOST)
             if until is not None and until(self):
                 await self._end(TOUCHED)
                 if held:  # a weight that slips off reads as a push before the fingers have shut

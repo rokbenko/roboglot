@@ -10,7 +10,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from roboglot.verbs.registry import VerbContext, VerbResult
-from roboglot_robolab.movements import feel, measure, push, set_down, swing, take
+from roboglot_robolab.movements import carry, feel, measure, push, set_down, swing, take
 
 
 @dataclass(frozen=True)
@@ -27,6 +27,7 @@ MOVEMENTS = (
     Movement("measure", measure.CARD, measure.measure, measure.Params, looks=True),
     Movement("feel", feel.CARD, feel.feel, feel.Params),
     Movement("take", take.CARD, take.take, take.Params),
+    Movement("carry", carry.CARD, carry.carry, carry.Params),
     Movement("set_down", set_down.CARD, set_down.set_down, set_down.Params),
     Movement("swing", swing.CARD, swing.swing, swing.Params),
     Movement("push", push.CARD, push.push, push.Params),
