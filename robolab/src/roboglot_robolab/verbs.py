@@ -2168,12 +2168,13 @@ NO_PICTURE = "There is no picture yet: observe first."
 SAME_PICTURES = "Nothing has moved since your last look: its pictures still hold."
 
 
-async def locate(ctx: VerbContext, p: LocateParams) -> VerbResult:
+def _pictured(ctx: VerbContext, name: str) -> tuple[Any, Camera, Window | None] | VerbResult:
+    """The last look, the camera of it that `name` calls, and what part of its picture that is if it
+    is the close-up. Or why there is none."""
     transport: Any = ctx.transport
-    seen = _memory(ctx).shown
+    seen, called, window = _memory(ctx).shown, name, None
     if seen is None:
         return VerbResult.fail(NO_PICTURE)
-    name, window = p.camera, None
     if name == CLOSE_UP:
         window = _memory(ctx).close_up
         if window is None or transport.window is not None:
@@ -2183,9 +2184,18 @@ async def locate(ctx: VerbContext, p: LocateParams) -> VerbResult:
         name = window.camera
     camera = seen.cameras.get(name)
     if camera is None:
-        return _no_camera(p.camera, seen)
+        return _no_camera(called, seen)
     if not _placed(camera):
         return VerbResult.fail(f"{_capital(NO_PLACE)}. Look again, or use another camera.")
+    return seen, camera, window
+
+
+async def locate(ctx: VerbContext, p: LocateParams) -> VerbResult:
+    transport: Any = ctx.transport
+    pictured = _pictured(ctx, p.camera)
+    if isinstance(pictured, VerbResult):
+        return pictured
+    seen, camera, window = pictured
     found = [_point_words(camera, window, u, v) for u, v in p.points]
     state = await transport.get_state()
     said = [words for words, _ in found]
@@ -2314,13 +2324,14 @@ def robolab_verbs() -> dict[str, Verb]:
         ("locate", LOCATE, locate, LocateParams, READ_TIMEOUT_S),
         ("zoom", ZOOM, zoom, ZoomParams, READ_TIMEOUT_S),
         ("report_state", REPORT_STATE, report_state, NoParams, READ_TIMEOUT_S),
+        *((m.name, m.card, m.run, m.params, READ_TIMEOUT_S) for m in MOVEMENTS if m.looks),
     )
     moves: tuple[tuple[str, str, Any, type[BaseModel], float], ...] = (
         ("move_tool", MOVE_TOOL, move_tool, MoveToolParams, MOVE_TIMEOUT_S),
         ("move_tool_path", MOVE_TOOL_PATH, move_tool_path, MoveToolPathParams, MOVE_TIMEOUT_S),
         ("gripper", GRIPPER, gripper, GripperParams, MOVE_TIMEOUT_S),
         ("wait", WAIT, wait, WaitParams, MOVE_TIMEOUT_S),
-        *((one.name, one.card, one.run, one.params, MOVE_TIMEOUT_S) for one in MOVEMENTS),
+        *((m.name, m.card, m.run, m.params, MOVE_TIMEOUT_S) for m in MOVEMENTS if not m.looks),
     )
     return {
         name: Verb(

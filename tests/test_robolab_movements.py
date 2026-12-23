@@ -44,9 +44,7 @@ def beside(y: float) -> Callable[[np.ndarray], np.ndarray]:
 def test_a_card_is_short_and_a_name_is_nobody_elses() -> None:
     assert [one.name for one in MOVEMENTS if len(one.card) > 450] == []
     offered = list(verbs.robolab_verbs())
-    assert len(offered) == len(set(offered)) and offered[-len(MOVEMENTS) :] == [
-        one.name for one in MOVEMENTS
-    ]
+    assert len(offered) == len(set(offered)) and {one.name for one in MOVEMENTS} < set(offered)
 
 
 # ── feel ─────────────────────────────────────────────────────────────────────────────────────

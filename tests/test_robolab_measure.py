@@ -1,0 +1,279 @@
+"""`measure` against scenes whose sizes are known: boxes and balls on a table, as two cameras see
+them, one from over a shoulder and one from close by."""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Sequence
+from typing import Any
+
+import numpy as np
+import pytest
+
+pytest.importorskip("roboglot_robolab")
+
+from roboglot_robolab.farend.wirecodec import Camera
+from roboglot_robolab.movements import measure
+from tests.test_robolab_verbs import Pilot, _loops_closed, looking, pixel
+
+__all__ = ["_loops_closed"]
+
+SHOULDER, HAND = ((-0.1, 0.45, 0.65), (0.45, 0.0, 0.0)), ((0.45, -0.1, 0.35), (0.5, 0.02, 0.0))
+"""Where the two cameras are and what each looks at."""
+
+Box = tuple[tuple[float, float, float], tuple[float, float, float], float]
+"""The middle of a box, its length, width and height, and its yaw in degrees."""
+Ball = tuple[tuple[float, float, float], float]
+
+
+def scene(*things: Box | Ball, eyes: Sequence[Any] = (SHOULDER, HAND)) -> dict[str, Camera]:
+    """What cameras see of some things on a table at z 0, 2 m each way."""
+    return {f"eye{i}": _seen(f"eye{i}", eye, things) for i, eye in enumerate(eyes)}
+
+
+def _seen(name: str, eye_at: Any, things: Sequence[Box | Ball]) -> Camera:
+    bare = looking(name, *eye_at)
+    wide, high, f = 640, 360, 500.0
+    k = np.array([[f, 0.0, wide / 2], [0.0, f, high / 2], [0.0, 0.0, 1.0]])
+    u, w = np.meshgrid(np.arange(wide), np.arange(high))
+    rays = np.stack(((u - wide / 2 + 0.5) / f, (w - high / 2 + 0.5) / f, np.ones(u.shape)), axis=-1)
+    ways, eye = rays @ bare.pose[:3, :3].T, bare.pose[:3, 3]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        depth = -eye[2] / ways[..., 2]
+        on = np.abs(eye[:2] + depth[..., None] * ways[..., :2]) < 1.0
+        depth = np.where((depth > 0) & on.all(axis=-1), depth, np.inf)
+        for middle, size, *turn in things:
+            if not turn:
+                b = ways @ (np.array(middle) - eye)
+                a, c = (ways * ways).sum(axis=-1), float(((np.array(middle) - eye) ** 2).sum())
+                root = b * b - a * (c - size**2)  # type: ignore[operator]
+                enters = np.where(root > 0, (b - np.sqrt(np.maximum(root, 0.0))) / a, np.inf)
+            else:
+                cos, sin = math.cos(math.radians(turn[0])), math.sin(math.radians(turn[0]))
+                into = np.array([[cos, sin, 0.0], [-sin, cos, 0.0], [0.0, 0.0, 1.0]])
+                start, go = into @ (eye - np.array(middle)), ways @ into.T
+                one, two = (np.array(size) / -2 - start) / go, (np.array(size) / 2 - start) / go
+                enters, leaves = (
+                    np.minimum(one, two).max(axis=-1),
+                    np.maximum(one, two).min(axis=-1),
+                )
+                enters = np.where((enters > 0) & (enters < leaves), enters, np.inf)
+            depth = np.minimum(depth, enters)
+    rgb = np.zeros((high, wide, 3), np.uint8)
+    return Camera(name, rgb, depth.astype(np.float32), k, bare.pose)
+
+
+def under(cameras: dict[str, Camera], point: Any, eye: str = "eye0") -> measure.Thing:
+    """What `measure` makes of the pixel that shows a point."""
+    column, row = pixel(cameras[eye], point)
+    thing = measure.grow(cameras, eye, column, row)
+    assert isinstance(thing, measure.Thing), thing
+    return thing
+
+
+def yaw_off(thing: measure.Thing, yaw: float) -> float:
+    return abs((math.degrees(thing.yaw) - yaw + 90) % 180 - 90)
+
+
+@pytest.mark.parametrize("eye", ["eye0", "eye1"])
+@pytest.mark.parametrize("yaw", [0.0, 25.0, -60.0])
+def test_a_box_that_two_cameras_see_is_as_large_as_it_is_wherever_it_is_pointed_at(
+    eye: str, yaw: float
+) -> None:
+    cameras = scene(((0.5, 0.02, 0.03), (0.12, 0.05, 0.06), yaw))
+    for along in (-0.045, 0.0, 0.05):
+        c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+        thing = under(cameras, (0.5 + along * c, 0.02 + along * s, 0.06), eye)
+        assert thing.middle == pytest.approx([0.5, 0.02], abs=0.0015)
+        assert (thing.length, thing.width) == pytest.approx((0.12, 0.05), abs=0.003)
+        assert (thing.across, thing.top) == pytest.approx((0.05, 0.06), abs=0.003)
+        assert thing.stands == pytest.approx(0.0, abs=0.0005) and yaw_off(thing, yaw) < 1.0
+        assert thing.grip == pytest.approx([0.5, 0.02], abs=0.0015)
+        assert not thing.cut and thing.meets is None and not thing.round_
+
+
+def test_what_one_camera_cannot_see_is_told_with_how_far_it_may_go() -> None:
+    box = ((0.5, 0.0, 0.05), (0.12, 0.05, 0.1), 0.0)
+    thing = under(scene(box, eyes=(SHOULDER,)), (0.5, 0.0, 0.1))
+    # from over the left shoulder its right side and its far end are behind it
+    ahead, back, left, right = thing.sides
+    assert min(ahead.hidden, right.hidden) > 0.03 and max(back.hidden, left.hidden) < 0.004
+    assert (thing.length, thing.width) == pytest.approx((0.12, 0.05), abs=0.003)
+    said = measure.words(thing)
+    assert re.search(
+        r"Hidden, so it may go on there: up to \d+ mm beyond its end towards yaw 0; up to \d+ mm "
+        r"beyond its right side\.",
+        said,
+    )
+    # one on the other side sees them
+    both = scene(box, eyes=(SHOULDER, ((0.85, -0.3, 0.5), (0.5, 0.0, 0.0))))
+    assert all(side.hidden < 0.004 for side in under(both, (0.5, 0.0, 0.1)).sides)
+
+
+def test_a_ball_is_taken_to_go_on_as_round_as_it_began_and_the_answer_says_so() -> None:
+    thing = under(scene(((0.5, 0.0, 0.04), 0.04), eyes=(SHOULDER,)), (0.49, 0.01, 0.075))
+    seen = np.ptp(thing.points[:, :2], axis=0).min()
+    assert seen < 0.074, "one camera sees no more of it than this"
+    assert (thing.length, thing.width) == pytest.approx((0.08, 0.08), abs=0.004)
+    assert thing.middle == pytest.approx([0.5, 0.0], abs=0.003)
+    assert "of them counted in, as if it were round" in measure.words(thing)
+
+
+def test_two_things_that_meet_in_a_crease_are_two_and_the_answer_has_both() -> None:
+    long, flat = (
+        ((0.5, 0.0, 0.03), (0.12, 0.05, 0.06), 0.0),
+        ((0.5, 0.055, 0.01), (0.1, 0.06, 0.02), 0.0),
+    )
+    cameras = scene(long, flat)
+    thing = under(cameras, (0.5, 0.0, 0.06))
+    assert (thing.length, thing.width) == pytest.approx((0.12, 0.05), abs=0.003)
+    low = under(cameras, (0.5, 0.06, 0.02))
+    assert (low.length, low.width, low.top) == pytest.approx((0.1, 0.06, 0.02), abs=0.003)
+    for one in (thing, low):
+        assert one.meets is not None and one.both is not None
+        assert one.meets[1] == pytest.approx(0.025, abs=0.004)
+        assert one.both == pytest.approx((0.12, 0.11, 0.06, 0.0), abs=0.004)
+        assert "with that 1" in measure.words(one)
+
+
+def test_two_things_that_touch_flush_are_one_as_the_card_says() -> None:
+    cameras = scene(
+        ((0.5, 0.0, 0.03), (0.06, 0.05, 0.06), 0.0), ((0.5, 0.05, 0.03), (0.06, 0.05, 0.06), 0.0)
+    )
+    thing = under(cameras, (0.5, 0.0, 0.06))
+    assert (thing.length, thing.width) == pytest.approx((0.1, 0.06), abs=0.002)
+    assert "two that touch flush are one here" in measure.CARD
+
+
+def test_a_thing_on_another_ends_where_it_stands() -> None:
+    cameras = scene(
+        ((0.5, 0.0, 0.03), (0.2, 0.16, 0.06), 10.0), ((0.5, 0.0, 0.08), (0.06, 0.04, 0.04), 40.0)
+    )
+    small = under(cameras, (0.5, 0.0, 0.1))
+    assert (small.length, small.width) == pytest.approx((0.06, 0.04), abs=0.002)
+    assert small.stands == pytest.approx(0.06, abs=0.0005) and yaw_off(small, 40.0) < 1.0
+    large = under(cameras, (0.57, 0.02, 0.06))
+    assert (large.length, large.width) == pytest.approx((0.2, 0.16), abs=0.003)
+    assert large.stands == pytest.approx(0.0, abs=0.0005)
+
+
+def test_a_handle_belongs_to_what_holds_it_up_and_what_stands_by_itself_does_not() -> None:
+    body = ((0.5, 0.0, 0.05), (0.08, 0.08, 0.1), 0.0)
+    handle = under(scene(body, ((0.5, 0.055, 0.06), (0.012, 0.03, 0.05), 0.0)), (0.5, 0.0, 0.1))
+    assert (handle.length, handle.width) == pytest.approx((0.11, 0.08), abs=0.003)
+    alone = under(scene(body, ((0.5, 0.055, 0.02), (0.012, 0.03, 0.04), 0.0)), (0.5, 0.0, 0.1))
+    assert (alone.length, alone.width) == pytest.approx((0.08, 0.08), abs=0.003)
+
+
+def test_the_floor_of_a_hollow_is_measured_with_the_walls_round_it() -> None:
+    walls = [((0.5, y, 0.03), (0.2, 0.01, 0.06), 0.0) for y in (-0.075, 0.075)]
+    walls += [((x, 0.0, 0.03), (0.01, 0.14, 0.06), 0.0) for x in (0.405, 0.595)]
+    thing = under(scene(((0.5, 0.0, 0.003), (0.2, 0.16, 0.006), 0.0), *walls), (0.5, 0.0, 0.006))
+    assert (thing.length, thing.width, thing.top) == pytest.approx((0.2, 0.16, 0.06), abs=0.004)
+    assert thing.stands == pytest.approx(0.0, abs=0.0005)
+
+
+def test_a_finger_has_the_room_that_is_seen_beside_a_thing() -> None:
+    thing, wall = (
+        ((0.5, 0.0, 0.03), (0.12, 0.05, 0.06), 0.0),
+        ((0.5, -0.075, 0.02), (0.12, 0.02, 0.04), 0.0),
+    )
+    beside = under(scene(thing, wall), (0.5, 0.0, 0.06), "eye1")
+    left, right = beside.room
+    assert left[0] == measure.ROOM_M and right[1] == pytest.approx(0.04, abs=0.001)
+    assert 0.034 < right[0] < 0.041, "up to it, less what is in its shade"
+    said = measure.words(beside)
+    assert re.search(r"left 100 mm and more; right \d+ mm, then something up to z 0.040", said)
+    # and none where nobody sees
+    hidden = under(scene(thing, eyes=(SHOULDER,)), (0.5, 0.0, 0.06)).room[1]
+    assert hidden == (0.0, None)
+
+
+def test_a_thing_that_leaves_the_picture_says_that_it_is_at_least_so_large() -> None:
+    cameras = scene(((0.5, 0.02, 0.03), (0.5, 0.05, 0.06), 90.0), eyes=(HAND,))
+    thing = under(cameras, (0.5, 0.02, 0.06))
+    assert thing.cut and thing.length < 0.45
+    assert "It goes on outside a picture: these sizes are the least." in measure.words(thing)
+
+
+def test_a_low_rim_does_not_make_ground_of_what_is_inside_it() -> None:
+    rim = [((0.5, y, 0.031), (0.1, 0.004, 0.002), 0.0) for y in (-0.043, 0.043)]
+    rim += [((x, 0.0, 0.031), (0.004, 0.09, 0.002), 0.0) for x in (0.452, 0.548)]
+    cameras = scene(((0.5, 0.0, 0.015), (0.1, 0.09, 0.03), 0.0), *rim)
+    thing = under(cameras, (0.5, 0.043, 0.032), "eye1")
+    assert (thing.length, thing.width) == pytest.approx((0.1, 0.09), abs=0.003)
+    assert thing.stands == pytest.approx(0.0, abs=0.0005)
+
+
+def test_a_pixel_in_a_crease_is_the_nearer_sides_and_the_answer_says_so() -> None:
+    cameras = scene(
+        ((0.5, 0.0, 0.03), (0.12, 0.05, 0.06), 0.0), ((0.5, 0.055, 0.01), (0.1, 0.06, 0.02), 0.0)
+    )
+    column, row = pixel(cameras["eye0"], (0.5, 0.0255, 0.0205))
+    thing = measure.grow(cameras, "eye0", column, row)
+    assert isinstance(thing, measure.Thing)
+    assert min(abs(thing.top - 0.06), abs(thing.top - 0.02)) < 0.0005
+    assert "The pixel is in a crease between two surfaces" in measure.words(thing)
+    assert "The pixel" not in measure.words(under(cameras, (0.5, 0.0, 0.06)))
+
+
+def test_a_table_is_no_thing() -> None:
+    cameras = scene(((0.5, 0.0, 0.03), (0.12, 0.05, 0.06), 0.0))
+    column, row = pixel(cameras["eye0"], (0.35, 0.05, 0.0))
+    said = measure.grow(cameras, "eye0", column, row)
+    assert said == "a level surface at z 0.000 that goes on for 40 cm and more"
+
+
+# ── the verb ─────────────────────────────────────────────────────────────────────────────────
+
+
+def test_a_pilot_measures_what_it_points_at_and_nothing_moves() -> None:
+    fly = Pilot()
+    fly.ok("observe")
+    at = pixel(fly.arm.cameras["top"], (0.5, 0.1, 0.05))
+    before = fly.arm.t
+    said = fly.ok("measure", camera="top", u=at[0], v=at[1])
+    assert said.startswith(f"[{at[0]}, {at[1]}]: ") and said.endswith("60.0 of 60 s left.")
+    size = re.search(r": (\d+) by (\d+) mm from above, its length along yaw (-?\d+); middle", said)
+    assert size is not None, said
+    assert [int(n) for n in size.groups()] == pytest.approx([60, 40, 0], abs=3)
+    middle = re.search(r"middle \((.*), (.*)\), top z 0.050, stands on z 0.000\.", said)
+    assert middle is not None, said
+    assert [float(n) for n in middle.groups()] == pytest.approx([0.5, 0.1], abs=0.002)
+    assert fly.arm.t == before and not fly.arm.sent
+
+
+def test_a_pixel_of_the_close_up_is_the_one_it_shows() -> None:
+    fly = Pilot()
+    fly.ok("observe")
+    u, w = pixel(fly.arm.cameras["top"], (0.5, 0.1, 0.05))
+    fly.ok("zoom", camera="top", u=u, v=w)
+    fly.ok("observe")
+    whole = fly.ok("measure", camera="top", u=u, v=w).split("]: ")[1]
+    window = verbs_window(fly)
+    a, b = (u - window.left + 0.5) * window.scale, (w - window.top + 0.5) * window.scale
+    assert fly.ok("measure", camera="close_up", u=a, v=b).split("]: ")[1] == whole
+
+
+def verbs_window(fly: Pilot) -> Any:
+    from roboglot_robolab import verbs
+
+    (memory,) = [m for m in verbs._MEMORIES.values() if m.close_up is not None]
+    return memory.close_up
+
+
+def test_measure_says_what_it_cannot_answer() -> None:
+    fly = Pilot()
+    assert "There is no picture yet: observe first." in fly.no("measure", camera="top", u=1, v=1)
+    fly.ok("observe")
+    assert "There is no camera 'left'" in fly.no("measure", camera="left", u=1, v=1)
+    assert "[400, 1] is outside the picture, which is" in fly.no(
+        "measure", camera="top", u=400, v=1
+    )
+    table = pixel(fly.arm.cameras["top"], (0.42, 0.02, 0.0))
+    said = fly.no("measure", camera="top", u=table[0], v=table[1])
+    assert "a level surface at z 0.000 that goes on for 40 cm and more" in said
+    fly.ok("wait", seconds=1)
+    at = pixel(fly.arm.cameras["top"], (0.5, 0.1, 0.05))
+    assert "The picture is 1.0 s old" in fly.ok("measure", camera="top", u=at[0], v=at[1])
