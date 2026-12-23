@@ -853,21 +853,17 @@ def test_a_push_counts_from_what_the_hand_read_before_it_touched(
     assert gone.summary.startswith("Look: nothing pushes back any more, "), gone.summary
 
 
-@pytest.mark.parametrize("before", [0.015, 0.025, 0.035])
+@pytest.mark.parametrize(("inertia", "before"), [(0.0, 0.005), (3.0, 0.01)])
 def test_what_is_touched_while_the_arm_gathers_speed_is_not_gone(
-    before: float, monkeypatch: pytest.MonkeyPatch
+    inertia: float, before: float
 ) -> None:
-    """On our practice engine it read up to 5 N of its own by then, which died away in 4 steps, and
-    counted from that a lid that pushed back with 2 N was gone."""
-    real, up = Body.felt.fget, np.array([0.0, 8.0, 0.0])
-    assert real is not None
-    own = property(lambda body: real(body) + math.exp(-body.took / 0.1) * up)
-    monkeypatch.setattr(Body, "felt", own)
-    fly = Pilot(SolvedArm("joint"))
+    """It holds the arm back, so its touch is told only once the arm goes as fast as it was told.
+    What the hand read until then was the push of the thing, and counted from that it was gone."""
+    fly = Pilot(SolvedArm("joint", inertia=inertia))
     fly.ok("move_tool", x=0.5, y=0.02 + before, z=0.25)
-    fly.arm.wall = Slides(-0.02, 1.5)
+    fly.arm.wall = Slides(-0.02, 4.5)
     said = fly.ok("push", y=-0.3, by_cm=8)
-    assert re.search(r", went (7\.[5-9]|8\.\d) cm on .* with [12] N", said), said
+    assert re.search(r", went (7\.[5-9]|8\.\d) cm on .* with [34] N", said), said
 
 
 def test_an_arm_that_feels_nothing_does_not_say_that_nothing_was_there() -> None:
