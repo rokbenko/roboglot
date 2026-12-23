@@ -19,11 +19,12 @@ from roboglot_robolab import verbs as v
 from roboglot_robolab.movements.body import LOST, THERE, Body, Short, movement
 
 LIFT_M_S = 0.1
-NOD_M, NOD_M_S, STAYS_N = 0.01, 0.05, 5.0
-"""How far down it goes again after the lift, how fast, and what push up says that the thing does
-not come along. On our practice engine 3 to 4 N pulled the hand down there with what hung in it,
-from 0.05 to 0.9 kg. What stayed where it was had read as a weight of up to 1.8 kg on the lift, and
-pushed up with 10 N and more: a fixed rim, a block of 4 kg, a bar whose far end was caught."""
+NOD_M, NOD_M_S, STAYS_N = 0.01, 0.05, 3.0
+"""How far down it goes again after the lift, how fast, and what push up on the standing hand,
+before or after, says that the thing does not come along. On our practice engine what hung, of 0.05
+to 0.9 kg, left 0 to 1 N down on it. What stayed where it was had read as a weight of up to 1.8 kg
+on the lift, and pushed up with 4 to 13 N: blocks of 1.5 to 4 kg, a fixed rim, a bar whose far end
+was caught."""
 
 
 class Params(v._Params):
@@ -31,15 +32,15 @@ class Params(v._Params):
     y: float | None = None
     z: float | None = None
     lift_cm: float = Field(3.0, ge=3.0, le=20.0)
-    speed: float = Field(0.06, ge=v.SPEED_MIN_M_S, le=0.2)
+    speed: float = Field(0.1, ge=v.SPEED_MIN_M_S, le=0.2)
 
 
 CARD = (
     "Take what is between the fingers once the tool point is at x, y, z: straight in with the open "
     "hand as it is turned, to there or until something stops it, close, and lift_cm straight up, 3 "
-    "if left out. speed in: 0.02 to 0.2, 0.06 if left out. Done only if something hangs free in "
-    "the hand then: it says how wide and heavy, and how far before the point it was stopped. Look "
-    "whether it is the right one, and whether a long one drags an end."
+    "to 20, 3 if left out. speed in: 0.02 to 0.2, 0.1 if left out. Done only if something hangs "
+    "free in the hand then: it says how wide and heavy, and how far before the point it was "
+    "stopped. Look whether it is the right one, and whether a long one drags an end."
 )
 
 
@@ -63,12 +64,14 @@ async def run(body: Body, p: Params) -> str:
         raise Short(f"{why}, {up} further up, took {body.took:.1f} s.")
     if not there:
         raise Short(f"It does not come along: the hand got no further than {up} up. {_stays(body)}")
+    pushed = (await body.still())[2]
     ends = await body.line(body.arm.leaves()[0] - [0.0, 0.0, NOD_M], speed=NOD_M_S)
     if ends == LOST:
         raise Short(f"It slipped out of the hand after the lift, took {body.took:.1f} s.")
-    if ends != THERE or body.felt[2] > STAYS_N:
-        pushed = f"{body.felt[2]:.0f} N pushed up as the hand came 1 cm down again"
-        raise Short(f"It does not hang free: {pushed}. {_stays(body)}")
+    pushed = max(pushed, (await body.still())[2] if ends == THERE else body.felt[2])
+    if ends != THERE or pushed > STAYS_N:
+        up = f"up to {pushed:.0f} N push up on the hand after the lift and 1 cm down again"
+        raise Short(f"It does not hang free: {up}. {_stays(body)}")
     weighs = body.bears() or ("weighs under 200 g" if body.joint else None)
     took = f"took {body.took:.1f} s"
     said = [*body.done, f"lifted {p.lift_cm:g} cm", v._slipped(closed, body.arm), weighs, took]
@@ -89,7 +92,8 @@ def _empty(body: Body) -> str | None:
 def _stays(body: Body) -> str:
     return (
         "The fingers slide on something that stays where it is, or what they hold is too heavy, "
-        f"stands on something or is caught. Took {body.took:.1f} s."
+        "stands on something, is caught or rubs on its neighbours. A few cm further up what comes "
+        f"along hangs free, and from what stays the fingers run off. Took {body.took:.1f} s."
     )
 
 

@@ -8,12 +8,12 @@ from __future__ import annotations
 
 import time
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from itertools import takewhile
 from typing import Any
 
 from .experiment import Experiment, groups_of
-from .figures import in_words, many, mean, percentile, wilson
+from .figures import cut_short, in_words, many, mean, named, percentile, wilson
 from .ledger import CLOSED, ENDED, FLYING, HOW, Flight, fold, read, stamp
 from .pack import not_for_the_form
 from .runner import WRONG
@@ -21,8 +21,6 @@ from .runner import WRONG
 QUIET_H = 3.0
 """How many hours a runner may write nothing until something is wrong with it. An engine's start, a
 session's 90 minutes, the simulator's own time and the wait for the row are less than that."""
-NAMED = 5
-"""How many episodes a line names before it counts the rest. `--json` names all of them."""
 SAME_WINDOW_S = 3600.0
 """Two readings of a usage limit are of one window where their resets are this near. A new window
 of the shortest limit there is resets five hours after the last."""
@@ -225,7 +223,7 @@ def _chains(flown: list[Flight]) -> dict[str, int]:
     return {
         "sent": len(sent),
         "verbs": sum(chain["steps"] for chain in sent),
-        "cut_short": sum(not chain["done"] for chain in sent),
+        "cut_short": cut_short(sent),
     }
 
 
@@ -239,12 +237,7 @@ def _those(which: dict[str, int], of: int, what: str) -> str:
 def _most(which: dict[str, int]) -> str:
     """The episodes something happened to, each with how often, and the most of it first."""
     most = sorted(which.items(), key=lambda one: -one[1])
-    return _named([f"{name} ({times}x)" for name, times in most])
-
-
-def _named(which: Sequence[str]) -> str:
-    more = [f"{len(which) - NAMED:,} more"] if len(which) > NAMED else []
-    return ", ".join([*which[:NAMED], *more])
+    return named([f"{name} ({times}x)" for name, times in most])
 
 
 def _in_words(tokens: dict[str, Any], written: str) -> str:
@@ -412,7 +405,7 @@ def table(said: dict[str, Any]) -> list[str]:
     if said["no_verdict"]:
         lines.append(
             f"no verdict   {many(len(said['no_verdict']), 'row')}, counted as failures as RoboLab "
-            f"counts them: {_named(said['no_verdict'])}"
+            f"counts them: {named(said['no_verdict'])}"
         )
     if said["grounded"]:
         lines.append(f"grounded     {said['grounded']} sessions that could not act, flown again")

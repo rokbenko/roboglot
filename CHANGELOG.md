@@ -111,11 +111,14 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   Franka, and `--robot robolab:sim` reaches it inside RoboLab's own process, over loopback. A
   pilot has nine tools on it through `roboglot serve-mcp`: pictures from every camera, points in
   the robot's frame from a picture's pixels, a close-up, the arm's own reading, one straight move
-  of the gripper's tip, a path of up to six, the gripper, a wait and a stop. Beside them a library
-  of small general movements begins, each a policy with a loop of its own that the pilot chains:
-  `feel` goes towards a point and stops at the first touch. Time passes on the
-  arm only while a move plays, so a run's seconds are the simulator's. `robolab:mock` is the same
-  tools over the same wire to a small tabletop of the package's own, with no simulator and no GPU.
+  of the gripper's tip, a path of up to six, the gripper, a wait and a stop. Beside them stands a
+  library of small general movements that the pilot chains, each a policy with a loop of its own that
+  takes the pilot's numbers, ends by its own rule and says what came of it: `measure`, `room` and
+  `look_at` to see with, and `feel`, `take`, `carry`, `set_down`, `push`, `pull` and `swing` to act
+  with ([ADR-0086](docs/adr/0086-system-0-grows-as-small-movements-that-the-llm-chains.md)). Time
+  passes on the arm only while a move plays, so a run's seconds are the simulator's. `robolab:mock`
+  is the same tools over the same wire to a small tabletop of the package's own, with no simulator
+  and no GPU.
   The far end of that wire runs on the simulator's Python, 3.11 with numpy alone, where a CI job of
   its own, `farend`, runs its tests, and `bridge/robolab/`, which no wheel holds, puts it into
   RoboLab's own evaluation. The package's own command, `roboglot-robolab`, flies the benchmark, one

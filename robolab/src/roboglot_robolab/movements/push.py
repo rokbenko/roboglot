@@ -16,6 +16,7 @@ import numpy as np
 from pydantic import Field
 
 from roboglot_robolab import verbs as v
+from roboglot_robolab.farend.geometry import matrix
 from roboglot_robolab.movements.body import BLOCKED, LOST, Body, Short, movement, touch
 
 MET_N, MET_STEPS = 1.0, 4
@@ -30,6 +31,13 @@ harder in one. As it meets something it knocks on it for a step or two, stretche
 second with up to 90 N on what weighs a kilogram."""
 BEHIND_M = 0.04
 """How far beyond its point the way goes on, for an arm that is behind by what it pushes with."""
+GONE_STEPS, GONE_N = 3, 0.5
+"""A thing that goes along pushes back all the way, one of 100 g with 1.3 N and more. Where nothing
+pushes by this much for so many steps running, it fell over, went ahead or was left behind, and to
+go on would push it about where it lies."""
+ALONG = 0.7
+"""From how much of the way on that lies along the line on which the fingers close the hand meets a
+thing with its knuckles, which stand out to both sides and sit 6 cm and more above the tips."""
 
 
 class Params(v._Params):
@@ -42,11 +50,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "Push something along: go straight towards x, y, z with the hand as it is until it touches, "
-    "and from there by_cm further, or if left out, to the point. What you leave out of the point "
-    "stays. Push low on a tall thing and through its middle, or it tips or turns. speed: 0.02 to "
-    "0.2, 0.06 if left out. Gives up at most_n, 30 if left out. It says where it touched, how far "
-    "it went from there and how hard it pushed. Whether the thing came along, look."
+    "Push something along: straight towards x, y, z (what you leave out stays) until it touches, "
+    "then by_cm further, or to the point. Turn the hand first so that its fingers close across the "
+    "way (pointing down: yaw 0 to push away or towards you, 90 to push left or right), or its "
+    "knuckles tip the thing over. Push low, through the middle. What is light it may not feel: "
+    "name no point beyond where the thing may go. Gives up at most_n, 30 if left out."
 )
 
 
@@ -73,7 +81,7 @@ def _touches(way: np.ndarray, speed: float) -> Callable[[Body], np.ndarray | Non
 
 
 async def run(body: Body, p: Params) -> str:
-    start, _, _ = body.arm.leaves()
+    start, turn, _ = body.arm.leaves()
     to = np.array([a if b is None else b for a, b in zip(start, (p.x, p.y, p.z), strict=True)])
     far = float(np.linalg.norm(to - start))
     if far < v.ARRIVED_M:
@@ -89,17 +97,19 @@ async def run(body: Body, p: Params) -> str:
 
     def enough(body: Body) -> bool:
         nonlocal met, gave_up
+        gone = False
         if met is None:
             met = touches(body)
         else:
             pushes.append(-float(body.felt @ way))
+            gone = len(pushes) >= GONE_STEPS and max(pushes[-GONE_STEPS:]) < GONE_N
             gave_up = len(pushes) >= HARD_STEPS and min(pushes[-HARD_STEPS:]) > p.most_n
         if abs(rubs := float(body.felt @ up)) > RUBS_N:
             gives = float(body.aside @ up) + YIELDS * rubs
             body.aside = float(np.clip(gives, -YIELDS_M, YIELDS_M)) * up
         there = float((body.arm.at - start) @ way) >= far
         done = p.by_cm is not None and past(body.arm.at) >= p.by_cm
-        return gave_up or there or done
+        return gave_up or gone or there or done
 
     hard = p.most_n + KNOCK_N
     end = await body.past(to, speed=p.speed, until=enough, most_n=hard, by=BEHIND_M)
@@ -110,14 +120,30 @@ async def run(body: Body, p: Params) -> str:
     if gave_up or (ended and float(np.linalg.norm(body.felt)) > p.most_n):
         ended = "Stopped at most_n: "
     if met is None:
-        said = f"touched nothing on {100 * float((body.arm.at - start) @ way):.0f} cm"
-    else:
-        said = f"touched at {v._numbers(met)}, went {past(body.arm.at):.1f} cm on from there"
+        said = (
+            f"{ended}touched nothing on {100 * float((body.arm.at - start) @ way):.0f} cm, {took}."
+        )
+        if ended or body.joint:
+            raise Short(_upper(said))
+        return f"{_upper(said)} This arm does not feel what it pushes."
+    said = f"{ended}touched at {v._numbers(met)}, went {past(body.arm.at):.1f} cm on from there"
     if pushes:
-        said += f" with {np.median(pushes):.0f} N, up to {max(pushes):.0f}"
+        said += f" with {round(np.median(pushes))} N, up to {round(max(pushes))}"
+    said = f"{_upper(said)}, {took}."
+    if abs(float(matrix(turn)[:, 1] @ way)) > ALONG:
+        said += " The fingers close along this way: what reaches the knuckles meets them first."
     if ended:
-        raise Short(f"{ended}{said}, {took}.")
-    return f"{said[0].upper()}{said[1:]}, {took}."
+        raise Short(said)
+    if pushes and pushes[-1] < GONE_N:
+        why = "nothing pushes back any more, so it fell over, went ahead or was left behind"
+        raise Short(f"Look: {why}. {said}")
+    if p.by_cm is not None and (short := p.by_cm - past(body.arm.at)) > 100 * v.ARRIVED_M:
+        said += f" It ended at the point, {short:.0f} cm short of by_cm."
+    return said
+
+
+def _upper(said: str) -> str:
+    return said[0].upper() + said[1:]
 
 
 push = movement(run)

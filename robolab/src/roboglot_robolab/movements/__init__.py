@@ -15,7 +15,10 @@ from roboglot_robolab.movements import (
     feel,
     look_at,
     measure,
+    press,
+    pull,
     push,
+    room,
     set_down,
     swing,
     take,
@@ -34,6 +37,7 @@ class Movement:
 
 MOVEMENTS = (
     Movement("measure", measure.CARD, measure.measure, measure.Params, looks=True),
+    Movement("room", room.CARD, room.room, room.Params, looks=True),
     Movement("look_at", look_at.CARD, look_at.look_at, look_at.Params),
     Movement("feel", feel.CARD, feel.feel, feel.Params),
     Movement("take", take.CARD, take.take, take.Params),
@@ -41,4 +45,6 @@ MOVEMENTS = (
     Movement("set_down", set_down.CARD, set_down.set_down, set_down.Params),
     Movement("swing", swing.CARD, swing.swing, swing.Params),
     Movement("push", push.CARD, push.push, push.Params),
+    Movement("press", press.CARD, press.press, press.Params),
+    Movement("pull", pull.CARD, pull.pull, pull.Params),
 )

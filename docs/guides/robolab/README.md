@@ -62,6 +62,7 @@ through `robot_observe`, which brings the pictures:
 | `zoom` | sets a close-up that the next `observe` brings, that one alone | no |
 | `report_state` | where the gripper's tip is and how it is turned, and what the gripper reads | no |
 | `measure` | says how large the thing under one pixel is, where its middle is and which way it lies, from depth alone, and what of it no camera sees | no |
+| `room` | says where a thing of a given size can be put down on the surface under one pixel, inside walls too: up to three places, how it lies there and how far each is free on its four sides, or what is missing | no |
 | `move_tool` | one move of the tip, in a straight line, to a pose the pilot chose | yes |
 | `move_tool_path` | up to six such poses in turn, opening or closing the gripper on arrival | yes |
 | `gripper` | opens or closes it, and reads it once it has settled | yes |
@@ -69,10 +70,12 @@ through `robot_observe`, which brings the pictures:
 | `look_at` | puts the hand where the camera on it looks at a point, from the side, the height and the distance the pilot names, and says where the point falls in the next picture and which way up that is | yes |
 | `feel` | goes straight towards a point and stops at the first touch, and says where that was and how hard | yes |
 | `take` | goes straight in with the open hand, to its point or until something stops it, closes, lifts a little, and says how wide and heavy what hangs in the hand is. It has failed where nothing hangs free after the lift | yes |
-| `carry` | takes what the hand holds straight up to a height and then level to a place, and stops at the first touch on the way: it says where that was, how hard, and which way it was pushed | yes |
-| `set_down` | goes straight down until what the hand holds stands on something, stands still, opens and draws back, turning on the way out if asked to, and says whether something still hangs on the hand | yes |
+| `carry` | takes what the hand holds straight up to a height and then level to a place, turning it on the way across if asked to, and stops at the first touch: it says where that was, how hard, and which way it was pushed. If asked to, the hand leans over one finger on the way, so that something heavy does not slide out | yes |
+| `set_down` | goes straight down until what the hand holds stands on something, quickly to 3 cm over a height that is given and slowly from there, stands still, opens and draws back, turning on the way out if asked to, and says whether something still hangs on the hand | yes |
 | `swing` | goes round a line in space, the hand turning with it or not, and presses towards the line as hard as the pilot says: to tip something up, lay it down, pour or open a lid | yes |
-| `push` | goes straight on until it touches something and pushes it from there by a distance the pilot names, however heavy it is, and says how hard that was | yes |
+| `push` | goes straight on until it touches something and pushes it from there by a distance the pilot names, however heavy it is, and says how hard that was. It has failed where it touched nothing, and where nothing pushed back any more: there it ends | yes |
+| `press` | goes straight and slowly until it touches something, presses on it with the newtons and for the seconds the pilot names, and draws back: for a button or a switch, or to find out whether something is firm. It says how hard it really pressed and by how much that gave way | yes |
+| `pull` | pulls or pushes what the hand holds and lets it lead: straight on, or round a hinge that nobody named, as far as the pilot says. It says what way that was, so that `swing` can come back on it | yes |
 | `stop` | ends the move under way, and the arm stands still | no |
 
 Each does one thing the pilot asked for, or refuses it and says why. A move that is refused is
@@ -86,14 +89,15 @@ the pose the arm started in, where no straight line leads there.
 `feel` is the first of a library of small general movements, `roboglot_robolab/movements/`. The
 verbs above it in the table take the tip to a place. A movement is a small policy: it runs its own
 loop at the control rate, fifteen times a second, and goes by what it feels. The joints are springs,
-so how far the tip is from where it is due by now says how hard something pushes on it.
+so how far each is from where it is due by now says how hard something pushes on the hand.
 
 A job is then a chain of movements that the LLM puts together, and no program is written for a job.
 What is asked of each of them:
 
 - **The LLM decides and the movement carries out.** Where, which way, how far and how hard come from
-  the call, or are a default that the verb's own text names. A movement picks no target, changes no
-  number it was given and never tries again. It may stop early, and then says where and why.
+  the call, or are a default that stands in the call as the LLM reads it. A movement picks no
+  target, changes no number it was given and never tries again. It may go slower than it was asked
+  to. It may stop early, and then says where and why.
 - **It is general.** Nothing in it is about one job, one thing or one scene.
 - **It chains.** It starts from wherever the arm is, ends at rest, and its answer has what the next
   call needs.
@@ -101,6 +105,16 @@ What is asked of each of them:
   by count, over the same scenes.
 
 [ADR-0086](../../adr/0086-system-0-grows-as-small-movements-that-the-llm-chains.md) has the reasons.
+
+To write one, start from a copy of `feel.py`, the shortest. In `robolab/src/roboglot_robolab/`:
+
+| Step | Where | What it is |
+|---|---|---|
+| 1. The file | `movements/NAME.py` | `Params`, the numbers that the LLM gives, each with its bounds, and with a default where it can be left out |
+| 2. The card | `CARD`, in that file | All that the LLM is told of it, in 450 characters: what it does, what each number means, what ends it, and what its answer does not prove |
+| 3. The loop | `async def run(body, p)`, in that file, and `NAME = movement(run)` below it | `body` is the arm (`Body`, in `movements/body.py`). Its `line` goes straight to a point and asks `until` after every step whether to end there, by what `body.felt` or `body.against` says of a push, and `seek` goes until something is touched. `run` returns what it has done as a sentence, or raises `Short` with why it ended early, which makes it a step that failed |
+| 4. The line | `MOVEMENTS` in `movements/__init__.py` | It is a verb with that, and its card is in the prompt. The LLM may use it once `allow` in `tasks/tabletop.glot` has its name, too |
+| 5. The tests | `tests/test_robolab_movements.py` | A part of its own: something in the way, nothing in the way, a hand that holds something, one that loses it, and a place out of reach. The tests that are there ask for the rest: a row in the table above and in [the log](protocol.md#the-log), a card that says what ends it, and no word of the benchmark's |
 
 Nothing in the prompt, the verbs or the task file was written for one of RoboLab's tasks. But counts
 over what other entries published of the same 120 tasks have shaped the prompt's advice on gripping
@@ -266,6 +280,7 @@ that was stopped goes on from there.
 | `roboglot-robolab run` | flies the episodes that are left. Each is one session of Claude Code, with the robot's tools and no others, and all that it said is kept |
 | `roboglot-robolab status` | says at any time, in its first line, whether all is well, how much is done, when the rest will be and what to do if it is not. Below that: what is running and left, and how many episodes succeeded |
 | `roboglot-robolab timing` | works out the two times the leaderboard's form asks for: how long the LLM takes to answer, and how long the arm waits for it |
+| `roboglot-robolab compare` | holds two rounds of the same tasks against each other, episode by episode. It says what was not the same between them, which of them won what, and what each episode took. A difference is called real only where the number of tasks carries it |
 | `roboglot-robolab pack` | holds the rows RoboLab wrote against the runner's own ledger, and writes the folder that is submitted, or says why there is none. `form.md` in it answers the leaderboard's form, and marks what only a person can say. Practice can be packed too, to look at, and what is written then is marked `PRACTICE, not for the form`. What was flown in the small world needs `--rehearsal` besides |
 | `roboglot-robolab probe` | starts one session that calls nothing, and shows what it opens with |
 

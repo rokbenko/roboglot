@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -27,6 +28,7 @@ from roboglot_robolab.evalrun.figures import wilson
 from roboglot_robolab.evalrun.ledger import HOW
 from roboglot_robolab.evalrun.pilot import ROBOT_TOOLS
 from roboglot_robolab.evalrun.rows import NAME
+from roboglot_robolab.movements import MOVEMENTS
 
 LLM = "claude-opus-5-6"
 ROBOGLOT, ROBOLAB, CODE = "a" * 40, "b" * 40, "2" * 64
@@ -636,6 +638,82 @@ def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> 
         "and words in their place where nothing has moved since it last looked",
     ):
         assert words in said
+
+
+def test_every_movement_is_told_by_its_own_card(scored: SimpleNamespace) -> None:
+    """The form wants every component told that has a hand in the arm's actions. So what a movement
+    does and what ends it stands there in the words the LLM has of it, and a new one whose card
+    does not say what ends it fails here."""
+    answers, count = scored.told["answers"], pack._word(len(MOVEMENTS))
+    new, how = answers["whats_new"], answers["lm_action_gen_name"]
+    rules = pack._movements(settings())
+    assert list(rules) == [one.name for one in MOVEMENTS]
+    for one in MOVEMENTS:
+        first, *more = re.split(r"(?<=\.) ", rules[one.name])
+        assert one.card.startswith(first) and all(said in one.card for said in more)
+        assert one.looks or pack.ENDS.search(rules[one.name]), f"what ends {one.name}?"
+        still = " (moves nothing)" if one.looks else ""
+        assert f"\n- `{one.name}`{still}: {rules[one.name]}\n" in new
+    assert f"\n\nMovements: a library of {count} small general skills in code, System 0 in" in new
+    # which is what the form calls skills, and what they never do
+    assert answers["lm_action_gen"] == "Skills"
+    assert how.startswith(f"The LLM itself, by plain moves and by our library of {count} small ")
+    assert pack.NEVER in new and pack.NEVER in how
+    looks = pack._listed([f"`{one.name}`" for one in MOVEMENTS if one.looks])
+    assert f"Nothing moves in {looks}: there the code only looks." in how
+    assert answers["lm_tools"][-1].endswith(f"and sizes and places worked out from it, by {looks}")
+    assert "of a movement also where something stopped or touched it" in answers["lm_context"]
+    assert "a library of small movements in code, with no learned robot" in answers["description"]
+    [box] = [one for one in scored.told["boxes"] if one["box"].startswith("No scripted actions")]
+    assert "A person has to know: is any of the movements one of these?" in box["what_there_is"]
+    [box] = [one for one in scored.told["boxes"] if one["box"].startswith("No task-specific")]
+    assert "the library of movements and the message for a pilot" in box["what_there_is"]
+
+
+def test_where_the_movements_come_from_is_the_protocols_log(scored: SimpleNamespace) -> None:
+    """Every change since the first practice flight has its row there, and so has each movement."""
+    page = Path(__file__).parents[1].joinpath(pack.PROTOCOL).read_text("utf-8")
+    log = "\n".join(row for row in page.splitlines() if row.startswith("| 2"))
+    assert "181 were lost" in log and "A library of small general movements" in log
+    for one in MOVEMENTS:
+        assert f"`{one.name}`" in log, f"the log has no row that names {one.name}"
+    said = told_of(scored.told, "Where the movements come from.")
+    assert said in scored.told["answers"]["notes"]
+    for words in (
+        "over the episodes that another entry has published, all of them together",
+        "They are of the same 120 tasks.",
+        "a practice engine of our own, on MuJoCo",
+    ):
+        assert words in said
+
+
+def test_a_movement_that_is_added_is_told_with_no_word_written_for_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    card = "Tap on what is there. x: where. It stops at the third tap. It says how it sounded."
+    more = (*MOVEMENTS, replace(MOVEMENTS[-1], name="tap", card=card))
+    monkeypatch.setattr("roboglot_robolab.movements.MOVEMENTS", more)
+    frozen = settings(verbs=[one.name for one in more])
+    assert pack._movements(frozen)["tap"] == "Tap on what is there. It stops at the third tap."
+    said = pack._whats_new(frozen)
+    assert "\n- `tap`: Tap on what is there. It stops at the third tap.\n" in said
+    assert f"a library of {pack._word(len(more))} small general skills" in said
+
+
+def test_a_run_without_movements_tells_of_none(tmp_path: Path) -> None:
+    ours = {one.name for one in MOVEMENTS}
+    thin = [name for name in settings()["verbs"] if name not in ours]
+    told = pack.pack(
+        Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1, verbs=thin).land(),
+        tmp_path / "out",
+        {},
+    )
+    answers = told["answers"]
+    assert answers["lm_action_gen"] == "Direct output"
+    assert answers["lm_action_gen_name"].startswith("The LLM itself. Each call carries the targets")
+    said = json.dumps([answers, told["boxes"], told["disclosures"]])
+    assert "movement" not in said and "System 0" not in said
+    assert not [name for name in ours if f"`{name}`" in said]
 
 
 ACT = {"kind": "act", "episode": 1, "who": "roboglot", "wall": 1_800_000_000.0}

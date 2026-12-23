@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import math
 import sys
 from collections.abc import Callable, Container, Iterator, Sequence
@@ -432,7 +433,8 @@ def angles_of(rotation: np.ndarray, like: Angles | None = None) -> Angles:
 
     Every turn has two names: (yaw, pitch, roll) and, with the hand turned round and upside down,
     (yaw + 180, 180 - pitch, roll + 180). It gets the one nearer to `like`, the angles the pilot
-    gave last, who thinks in those and may change one of them alone. Without any it gets the one
+    gave last, who thinks in those and may change one of them alone, and where both are as near,
+    as after a lean to a finger's side, the one with the pitch under 90. Without any it gets the one
     whose roll is within 90 degrees of level, so that fingers that lean back past straight down
     read as a pitch over 90. Straight up and down, yaw and roll turn the hand about one line, and
     all of it that `like` does not call roll is called yaw."""
@@ -452,7 +454,7 @@ def angles_of(rotation: np.ndarray, like: Angles | None = None) -> Angles:
         return one
     if like is None:
         return one if abs(one[2]) <= 90 + 1e-6 else other
-    return min(one, other, key=lambda name: _far_from(name, like))
+    return min(one, other, key=lambda name: _far_from(name, like) + (name[1] > 90.0))
 
 
 def _far_from(name: Angles, like: Angles) -> float:
@@ -1432,10 +1434,14 @@ def _hurried(before: Arm, after: Arm) -> bool:
 
 def _driven(q: np.ndarray, sent: np.ndarray, step: float) -> np.ndarray:
     """Where the joints are after these rows if nothing stands in their way: in each step one makes
-    up a share of what is left, and no more than it can turn."""
-    share, most = 1.0 - math.exp(-step / kinematics.LAG_S), kinematics.SPEED_RAD_S * step
+    up a share of what is left. One that is so far behind that it would have to turn faster than it
+    can goes as fast as it can until it is not, which may be in the middle of a step."""
+    most, lag = kinematics.SPEED_RAD_S, kinematics.LAG_S
     for row in sent:
-        q = q + np.clip(share * (row - q), -most, most)
+        left = row - q
+        full = np.clip(np.abs(left) / most - lag, 0.0, step)  # seconds as fast as it can
+        ran = np.sign(left) * most * full
+        q = q + ran + (left - ran) * (1.0 - np.exp((full - step) / lag))
     return q
 
 
@@ -2361,7 +2367,12 @@ def cards(allowed: Container[str] | None = None) -> str:
 
 
 def _call(name: str, params: type[BaseModel]) -> str:
-    fields = list(params.model_fields)
+    """The call, and in it what counts for a value that is left out, where the verb has one of its
+    own: the pilot flies by it and has to know it, whether the card has room for it or not."""
+    fields = []
+    for key, field in params.model_fields.items():
+        own = None if field.is_required() else field.default
+        fields.append(key if own is None else f"{key}={json.dumps(own).removesuffix('.0')}")
     if params is MoveToolPathParams:
         fields = [f"waypoints: [{{{', '.join(Waypoint.model_fields)}}}, ...]"]
     return f"{name} {{{', '.join(fields)}}}"

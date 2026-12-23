@@ -569,17 +569,19 @@ The verbs the LLM can pick from are the robot's real, existing capabilities and 
 
 ## The three systems
 
-In Daniel Kahneman's *Thinking, Fast and Slow*, System 1 is fast and automatic and System 2 is slow and deliberate. Robotics borrowed both names: System 1 for the fast part that moves the robot, System 2 for the slow part that reads the scene and the words. In Roboglot System 1 is a learned policy, System 2 is an LLM that reasons, and a third stands beside them. **System 0 is Code as a Policy:** a Python program written for one task, which does no thinking at all while the arm moves. The loop above is System 2 alone.
+In Daniel Kahneman's *Thinking, Fast and Slow*, System 1 is fast and automatic and System 2 is slow and deliberate. Robotics borrowed both names: System 1 for the fast part that moves the robot, System 2 for the slow part that reads the scene and the words. In Roboglot System 1 is a learned policy, System 2 is an LLM that reasons, and a third stands beside them. The loop above is System 2 alone.
+
+**System 0 is Code as a Policy:** Python that does no thinking at all while the arm moves. It is either a program written for one task, or one of many small general movements, such as going down until something is touched, that an LLM chains into a task nobody prepared.
 
 | | System 0 | System 1 | System 2 |
 |---|---|---|---|
-| **What it is** | Code as a Policy: a Python program for one task | a learned policy: ACT or a VLA | an LLM, the pilot |
+| **What it is** | Code as a Policy: a Python program for one task, or a small general movement | a learned policy: ACT or a VLA | an LLM, the pilot |
 | **How it knows what to do** | a person wrote it down | it was trained on demonstrations | it reasons, from the arm's verbs and its datasheet |
 | **What its thinking costs** | no LLM call | no LLM call, and one inference per chunk of motion | an LLM call for every verb, and two more: the ten calls of [the run at the top](#what-happened-in-that-run) took 62.1 of its 78.8 seconds |
-| **What it is for** | the task it was written for | the motion it was trained on | a task nobody prepared |
-| **How a run names it** | `--policy-url`, to `roboglot policy serve --policy program:PATH --robot NAME` | `--policy-url`, to `roboglot policy serve --policy OWNER/NAME@REVISION` | `--llm VENDOR[:LLM]` |
-| **How far it has got** | 🧪 programs have run on the test suite's fake arm, and none on the real arm through Roboglot | 🧪 a trained ACT has answered Roboglot's client from a laptop's CPU, and none has driven the real arm | 🤖 two LLMs have flown the real arm, the first on 2026-09-15 |
-| **Read on** | [Code as a Policy](#code-as-a-policy-python-programs-for-the-arm) | [Learned policies and VLAs](#learned-policies-and-vlas) | [Pilot LLMs](#pilot-llms) |
+| **What it is for** | the task it was written for, or one step of any task | the motion it was trained on | a task nobody prepared |
+| **How a run names it** | `--policy-url`, to `roboglot policy serve --policy program:PATH --robot NAME`. A movement is a verb of the arm, as `move_joints` is | `--policy-url`, to `roboglot policy serve --policy OWNER/NAME@REVISION` | `--llm VENDOR[:LLM]` |
+| **How far it has got** | 🧪 programs have run on the test suite's fake arm, and none on the real arm through Roboglot. The movements are on [one simulated arm](docs/guides/robolab/README.md#the-movements) so far, and an LLM has chained them there in practice flights | 🧪 a trained ACT has answered Roboglot's client from a laptop's CPU, and none has driven the real arm | 🤖 two LLMs have flown the real arm, the first on 2026-09-15 |
+| **Read on** | [Code as a Policy](#code-as-a-policy-python-programs-for-the-arm), [the movements](docs/guides/robolab/README.md#the-movements) | [Learned policies and VLAs](#learned-policies-and-vlas) | [Pilot LLMs](#pilot-llms) |
 
 ```mermaid
 flowchart TD

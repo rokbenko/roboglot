@@ -511,18 +511,21 @@ def test_what_a_session_came_to(tmp_path: Path) -> None:
 def test_a_step_of_a_chain_that_ran_is_a_call_of_its_verb(tmp_path: Path) -> None:
     """And one that was asked for and not tried is none. The chain is one call of its tool, in one
     answer, and all that the robot does from the last answer's end to its own is its."""
+    from roboglot_robolab.transport import EPISODE_OVER
+    from roboglot_robolab.verbs import ENDED as DURING
+
     record = Record(tmp_path / "stream.jsonl")
     events = Events("s", LLM)
-    at = iter(range(100, 200, 10))
+    at = iter(range(100, 220, 10))
 
     def feed(event: dict[str, Any]) -> None:
         record._understand({**event, "received": float(next(at))})
 
     steps = [{"verb": verb, "params": {}} for verb in ("move", "grip", "move", "observe")]
 
-    def report(ran: dict[int, bool]) -> list[dict[str, Any]]:
+    def report(ran: dict[int, bool], words: str = "took 1.0 s") -> list[dict[str, Any]]:
         each = [
-            {"step": n, "verb": steps[n - 1]["verb"], "ok": ok, "summary": "took 1.0 s"}
+            {"step": n, "verb": steps[n - 1]["verb"], "ok": ok, "summary": words}
             for n, ok in ran.items()
         ]
         said = {"ok": all(ran.values()), "summary": "as far as it came", "steps": each}
@@ -544,16 +547,23 @@ def test_a_step_of_a_chain_that_ran_is_a_call_of_its_verb(tmp_path: Path) -> Non
     refused = events.calls("robot_run_verbs", {"steps": steps})
     feed(refused)
     feed(events.answered(refused, [{"type": "text", "text": "nothing that is a report"}]))
+    last = events.calls("robot_run_verbs", {"steps": steps})
+    feed(last)
+    feed(events.answered(last, report({1: True, 2: False, 4: False}, DURING)))  # at 200
     feed(events.calls("robot_run_verbs", {"steps": steps}))  # and one that was never answered
     said = record.totals()
-    assert (said["turns"], said["tool_calls"]) == (4, {"robot_run_verb": 1, "robot_run_verbs": 4})
-    assert said["verbs"] == {"grip": 2, "move": 4, "observe": 1}
+    assert (said["turns"], said["tool_calls"]) == (5, {"robot_run_verb": 1, "robot_run_verbs": 5})
+    assert said["verbs"] == {"grip": 3, "move": 5, "observe": 2}
     assert said["chains"] == [
-        {"steps": 3, "done": False},
-        {"steps": 3, "done": True},
-        {"steps": 0, "done": False},
+        {"steps": 3, "done": False, "over": False},
+        {"steps": 3, "done": True, "over": False},
+        {"steps": 0, "done": False, "over": False},
+        {"steps": 3, "done": False, "over": True},
     ]
-    assert said["acted"] == [[100.0, 140.0], [140.0, 160.0], [160.0, 180.0]]
+    # what the episode's end ended did not end early, and the arm's verbs say both in these words
+    assert figures.cut_short(said["chains"]) == 2
+    assert DURING.startswith(stream.OVER) and EPISODE_OVER.startswith(stream.OVER)
+    assert said["acted"] == [[100.0, 140.0], [140.0, 160.0], [160.0, 180.0], [180.0, 200.0]]
     record.forget()
     assert [record.totals()[name] for name in ("verbs", "chains", "acted")] == [{}, [], []]
 
@@ -756,7 +766,7 @@ def test_the_prompt_has_the_cards_of_what_the_contract_allows(tmp_path: Path) ->
     has = [[name for name in verbs if f"\n{name} {{" in prompt] for prompt in (said, less)]
     assert has == [verbs[:-1], fewer[:-1]], "each but `stop`, which every robot has"
     path.write_text("a contract\n", "utf-8")
-    with pytest.raises(Refusal, match="--glotfile"):
+    with pytest.raises(Refusal, match=r"the task contract .*fewer\.glot is none"):
         cli.default_prompt(path)
 
 
@@ -3325,7 +3335,8 @@ def test_a_small_experiment_from_its_first_start_to_its_submission(
     assert won.told["pictures"] == 1
     lost = next(f for f in flights if not f.success)
     assert lost.told["tool_calls"] == {"robot_observe": 1, "robot_run_verbs": 1}
-    assert (lost.told["verbs"], lost.told["chains"]) == ({"move": 2}, [{"steps": 2, "done": True}])
+    chains = [{"steps": 2, "done": True, "over": False}]
+    assert (lost.told["verbs"], lost.told["chains"]) == ({"move": 2}, chains)
     robot = json.loads((folder / "robot.json").read_text("utf-8"))["mcpServers"]["robot"]
     assert "--lock-glotfile" in robot["args"]
     assert robot["args"][robot["args"].index("--address") + 1].endswith(f"/{won.episode}")

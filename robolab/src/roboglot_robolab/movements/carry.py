@@ -3,24 +3,47 @@
 In 1,200 episodes that others recorded of RoboLab's own arm 181 were lost, and 36 of those on the
 way, most of them because what was carried met something. Between the first push that could be read
 and the loss lay three steps and more in 124 of 149 cases, so an arm that stops at that push mostly
-still holds what it carried. A plain move goes on to its end and says so afterwards."""
+still holds what it carried. A plain move goes on to its end and says so afterwards.
+
+What is heavy slides out of the pads while the hand moves. It all but stops where the hand leans
+over one finger, which then lies partly under it (`SLIDE_LEAN` in `verbs.py` has the count). How far
+to lean is the caller's to say, and the arm's reach decides over which of the two fingers."""
 
 from __future__ import annotations
 
-from collections import deque
+import asyncio
+import contextlib
+import math
+from collections.abc import Iterable, Sequence
+from typing import Any, NamedTuple
 
 import numpy as np
 from pydantic import Field
 
 from roboglot_robolab import verbs as v
+from roboglot_robolab.farend import kinematics
+from roboglot_robolab.farend.geometry import (
+    angle_between,
+    base_for_point,
+    matrix,
+    multiply,
+    pad_forward,
+    turned,
+)
 from roboglot_robolab.movements.body import (
     BLOCKED,
     LOST,
+    OFF_M,
+    OFF_M_S,
     THERE,
+    TOUCHED,
     Body,
+    Lay,
     Short,
     movement,
+    straight,
     touch,
+    turning,
 )
 
 SPEED_M_S = 0.2
@@ -28,25 +51,48 @@ EVEN_STEPS = 3
 """A push counts as a touch where the arm was sent on evenly for so many steps before. At a bend or
 a change of speed the arm's own weight reads as much: in those recordings no bound under 30 N was
 right there 49 times of 50. On even ways 5 N were read without a touch in 3 of 644 carries."""
-OFF_M = 0.03
-"""How far a thing whose weight is not known yet is lifted first, as a plain move does it: it comes
-off what it stands on, which pushes too, and the arm takes its weight up."""
+STANDS_N = 1.5
+"""What pushes level on the hand from here on, once it is at its place, stands there: where the arm
+slows down no touch is told. On our practice engine it read 0.5 N at most at 15 free ends, with 0.1
+to 0.8 kg in the hand, and 2 to 6 N at 15 low walls that only the thing had met."""
+LOOKS = 6
+"""How many looks running have to read that. A hand that has just turned back from its lean still
+sways, and with 0.6 to 1.4 kg in it read more than that at the first look in 3 of 12 free ends."""
+LESS_DEG, LOWER_M = 5.0, 0.05
+"""Where the arm has no way, one with less of a lean and one less high are looked for in such steps,
+only to say what would go."""
+WAYS = 3
+"""How many other ways a refusal names, at the most."""
+ANGLES = ("yaw", "pitch", "roll")
 
 
 class Params(v._Params):
     x: float | None = None
     y: float | None = None
     z: float | None = None
+    yaw: float | None = Field(None, ge=-360, le=360)
+    pitch: float | None = Field(None, ge=-90, le=180)
+    roll: float | None = Field(None, ge=-180, le=180)
     speed: float = Field(SPEED_M_S, ge=0.05, le=0.5)
+    lean: float = Field(0.0, ge=0.0, le=45.0)
 
 
 CARD = (
-    "Carry what the hand holds: straight up to height z, then level to x, y, turned as it is. It "
-    "stops at the first touch, before what is met pulls it out of the hand; a plain move goes on. "
-    "x, y, z: the tool point; what you leave out stays. Choose z so that the lowest part of the "
-    "thing clears all on the way. speed: 0.05 to 0.5, 0.2 if left out. It says where it touched, "
-    "how hard and which way it was pushed. What is light gives way unfelt."
+    "Carry what the hand holds: straight up to z, then level to x, y, turning to yaw, pitch, roll; "
+    "what you leave out stays. It stops at the first touch and says where and how hard. What is "
+    "light gives way unfelt, as does the lower end of what is long or swings between the fingers: "
+    "choose z to clear all, and look afterwards. speed, after a slow start: 0.2 if left out; "
+    "faster, its first 5 cm feel nothing. lean: 30 keeps over 0.5 kg from sliding out."
 )
+
+
+class _Part(NamedTuple):
+    """One part of the way: up, across, or the hand turning back from its lean at the place."""
+
+    name: str
+    at: np.ndarray
+    turn: np.ndarray
+    lay: Lay
 
 
 class _Meets:
@@ -54,7 +100,7 @@ class _Meets:
 
     def __init__(self, way: np.ndarray) -> None:
         self.way, self.rule = way, touch(way)
-        self.felt = deque[np.ndarray](maxlen=4)
+        self.felt: list[np.ndarray] = []
         """In every step what pushed against the way, and then along x, y and z, newtons."""
 
     def __call__(self, body: Body) -> bool:
@@ -62,48 +108,189 @@ class _Meets:
         return self.rule(body) and body.even >= EVEN_STEPS
 
     def __str__(self) -> str:
-        """`back with 12 N`: what the last step feels more than the ones before it, and to which
-        side the most of that goes."""
+        """`back with 12 N`: what the last step feels more than the middle one of the way before it,
+        and to which side the most of that goes."""
         *before, now = self.felt
-        against, *push = now - np.median(before, axis=0)
-        most = max(abs(n) for n in push)
-        ways = [way[int(n < 0)] for n, way in zip(push, v._WAYS, strict=True) if abs(n) > most / 2]
-        return f"{' and '.join(ways)} with {against:.0f} N"
+        more = now - np.median(before, axis=0)
+        return _met(more[1:], more[0])
+
+
+def _goal(body: Body, p: Params) -> v._Goal:
+    """The place and the turn that were asked for, as `move_tool` reads them."""
+    (x, y, z), turn, _ = body.arm.leaves()
+    to = [now if asked is None else asked for now, asked in ((x, p.x), (y, p.y), (z, p.z))]
+    named = v._memory(body.ctx).angles
+    if p.yaw is None and p.pitch is None and p.roll is None:
+        return v._Goal(np.array(to), turn, named or v.angles_of(turn), p.speed)
+    place = dict(zip("xyz", to, strict=True))
+    asked = v.MoveToolParams(**place, yaw=p.yaw, pitch=p.pitch, roll=p.roll)
+    return v._goals(body.arm, [asked], named)[0]
+
+
+def _planned(body: Body, p: Params) -> list[_Part]:
+    """The parts of the way, each as it will be flown, or what the kinematics say where the arm
+    cannot go there. The hand leans over the finger that is lower already, if either is and the arm
+    can, else over the other, and over the same one all the way."""
+    goal, (here, turn, _) = _goal(body, p), body.arm.leaves()
+    over = np.array([*here[:2], goal.at[2]])
+    unknown = body.arm.holds and v._memory(body.ctx).weight is None
+    now = _tilt(turn)
+    lower = math.copysign(1.0, now)
+    refused: v._No | None = None
+    for side in (lower, -lower) if abs(now) < math.radians(p.lean) else (lower,):
+        there, then = (_leaning(each, side * math.radians(p.lean)) for each in (turn, goal.turn))
+        up = turning(over, there, speed=p.speed, clear=OFF_M if unknown else 0.0)
+        parts = [
+            _Part("up", over, there, up),
+            _Part("across", goal.at, then, straight(goal.at, then)),
+            _Part("back", goal.at, goal.turn, straight(goal.at, goal.turn)),
+        ]
+        try:
+            body.goes_by([part.lay for part in parts], p.speed)
+            return parts
+        except v._No as no:
+            refused = refused or no
+    assert refused is not None
+    raise refused
+
+
+def _tilt(turn: np.ndarray) -> float:
+    """How far off level the line is on which the pads close, radians: over 0 where the finger on
+    its near side is the lower one."""
+    return math.asin(float(np.clip(matrix(turn)[2, 1], -1.0, 1.0)))
+
+
+def _leaning(turn: np.ndarray, tilt: float) -> np.ndarray:
+    """The hand turned the shortest way so that it leans so far, or as it is, if it does already."""
+    level, now = np.cross(matrix(turn)[:, 1], v._Z), _tilt(turn)
+    if not tilt or math.copysign(1.0, tilt) * now >= abs(tilt) or not level.any():
+        return turn
+    return multiply(turned(level, tilt - now), turn)
+
+
+def _side(turn: np.ndarray) -> str:
+    """Which way the hand leans: where its lower finger is, seen from the tool point."""
+    return _ways(-math.copysign(1.0, _tilt(turn)) * matrix(turn)[:2, 1])
+
+
+def _ways(push: np.ndarray) -> str:
+    """The way or the two that the most of it goes, in words."""
+    most = float(np.abs(push).max())
+    ways = [way[int(n < 0)] for n, way in zip(push, v._WAYS, strict=False) if abs(n) > most / 2]
+    return " and ".join(ways)
+
+
+def _met(push: np.ndarray, newtons: float) -> str:
+    """The hand gives way to the side that it is pushed to."""
+    return f"something pushed {_ways(push)} with {newtons:.0f} N"
+
+
+def _instead(body: Body, p: Params) -> str:
+    """What to ask for where the arm cannot go as it was asked to, each laid out as it would be
+    flown: leaning less, turning not at all or to another turn, not so high, or to a place near."""
+    goal, z = _goal(body, p), float(body.arm.leaves()[0][2])
+    less = np.arange(LESS_DEG * math.ceil(p.lean / LESS_DEG - 1), -1.0, -LESS_DEG)
+    under = np.arange(goal.at[2] - LOWER_M, z, -LOWER_M)
+    groups: tuple[Iterable[dict[str, Any]], ...] = (
+        [{"lean": float(degrees)} for degrees in less],
+        [dict.fromkeys(ANGLES)] if any(getattr(p, name) is not None for name in ANGLES) else [],
+        v._other_turns(goal, held=_hold(body, [goal])[0], loaded=True),
+        [{"z": round(float(height), 2)} for height in under],
+        v._other_places(goal),
+    )
+    asks = [(kind, changes) for kind, group in enumerate(groups) for changes in group]
+    asked = [p.model_copy(update=changes) for _, changes in asks]
+    held = _hold(body, [_goal(body, ask) for ask in asked]) if asked else []
+    ways: dict[int, str] = {}
+    for (kind, changes), ask, ok in zip(asks, asked, held, strict=True):
+        if ok and kind not in ways and len(ways) < WAYS:
+            with contextlib.suppress(v._No):
+                _planned(body, ask)
+                out = None in changes.values()
+                ways[kind] = "without yaw, pitch and roll" if out else f"with {v._named(changes)}"
+    if not ways:
+        return f"Nothing near it goes from here. The start pose always does: {v._named(v.START)}."
+    return f"It goes {', or '.join(ways.values())}."
+
+
+def _hold(body: Body, goals: Sequence[v._Goal]) -> list[bool]:
+    """Which of these the arm can hold, however it gets there, which is known at once."""
+    ahead = pad_forward(body.arm.closure)
+    mounts = np.array([base_for_point(goal.at, goal.turn, ahead) for goal in goals])
+    turns = np.array([matrix(mount[3:]) for mount in mounts])
+    return [bool(ok) for ok in kinematics._which_hold(turns, mounts[:, :3])]
 
 
 async def run(body: Body, p: Params) -> str:
-    start, _, _ = body.arm.leaves()
-    to = np.array([a if b is None else b for a, b in zip(start, (p.x, p.y, p.z), strict=True)])
-    if to[2] < start[2] - v.ARRIVED_M:
+    here, memory = body.arm.leaves()[0], v._memory(body.ctx)
+    goal = _goal(body, p)
+    if goal.at[2] < here[2] - v.ARRIVED_M:
         raise Short("Not moved: z is under the tool point, and this goes up and across.")
-    over = np.array([start[0], start[1], to[2]])
-    ways = [(name, at) for name, at in (("up", over), ("across", to)) if _far(at - start)]
-    if not ways:
-        raise Short("Not moved: the tool point is there already.")
-    await body.goes_by([at for _, at in ways])
-    for name, at in ways:
-        here, _, _ = body.arm.leaves()
-        meets, end = _Meets(at - here), THERE
-        new = name == "up" and body.arm.holds and v._memory(body.ctx).weight is None
-        if new and not await body.lift(min(OFF_M, float(at[2] - here[2])), speed=p.speed):
-            end = BLOCKED
-        if end == THERE and _far(at - body.arm.leaves()[0]):
-            end = await body.line(at, speed=p.speed, until=meets)
+    if not _far(goal.at - here):
+        raise Short("Not moved: the tool point is there already. `move_tool` turns the hand there.")
+    try:  # in a thread, so that a heartbeat need not wait for the sums
+        parts = await asyncio.to_thread(_planned, body, p)
+    except v._No as no:
+        instead = await asyncio.to_thread(_instead, body, p)
+        raise Short(f"Not moved: {no.wrong}. {instead}") from None
+    first, last = (_side(part.turn) for part in parts[:2])
+    leans = f"leaning {p.lean:g} degrees {first}{'' if last == first else f' and then {last}'}"
+    held = body.arm.holds
+    askew = " What the hand holds may sit askew in it now." if held else ""
+    askew += " Go straight up before anything else."
+    for name, at, turn, lay in parts:
+        here, now, _ = body.arm.leaves()
+        far, end = _far(at - here), THERE
+        if not far and angle_between(now, turn) <= v.ARRIVED_RAD:
+            continue
+        if far and name == "up" and held and memory.weight is None:
+            up = float(at[2] - here[2])
+            if p.lean:  # at once, since until it leans what is heavy slides
+                lifted = body.lift(up, speed=p.speed, turn=turn, clear=OFF_M)
+            else:
+                lifted = body.lift(min(OFF_M, up), speed=min(p.speed, OFF_M_S))
+            end, lay = THERE if await lifted else BLOCKED, straight(at, turn)
+        left = at - body.arm.leaves()[0]
+        meets = _Meets(left) if _far(left) else None
+        if end == THERE:
+            end = await body.way(*lay(body.arm.leaves()), speed=p.speed, until=meets)
         went = f"{100 * float(np.linalg.norm(body.arm.at - here)):.0f} cm {name}"
+        went = went if far else "as the hand turned"
         if end == LOST:
             raise Short(f"What the hand held is gone, {went}.")
-        if end == BLOCKED:
-            raise Short(f"The arm got no further, {went}, and holds there.")
-        if end != THERE:
-            raise Short(
-                f"Stopped at the first touch, {went}, at {v._numbers(body.arm.at)}: something "
-                f"pushed {meets}. What the hand holds may sit askew in it now. Go straight up "
-                "before anything else."
-            )
-        body.done.append(went)
-    bears = body.bears()
+        if end == THERE:
+            if far:
+                body.done.append(went)
+            elif name == "across":
+                body.done.append("turned there, where nothing is felt")
+            continue
+        if end == TOUCHED:
+            why = f"Stopped at the first touch, {went}, at {v._numbers(body.arm.at)}: {meets}."
+        else:
+            newtons = body.against(at - here) if far else 0.0
+            met = f": {_met(body.arm.at - at, newtons)}" if newtons >= STANDS_N else ""
+            why = f"The arm got no further, {went}, at {v._numbers(body.arm.at)}, and holds there"
+            why += f"{met}."
+        leant = f" The hand is leaning {p.lean:g} degrees {_side(body.arm.turn)}."
+        raise Short(f"{why}{askew}{leant if p.lean else ''}")
+    memory.angles = goal.angles  # its turn goes by the name that was asked for
+    for _ in range(LOOKS):
+        newtons = float(np.linalg.norm((await body.still())[:2]))
+        if newtons < STANDS_N:
+            break
+    off = (body.arm.at - goal.at)[:2]
+    if held and not body.arm.holds:  # what is heavy slides on until it stands
+        await body.let_off()
+        memory.weight = None
+        raise Short("What the hand held is gone, as the arm came to a stand.")
+    if newtons >= STANDS_N:
+        await body.let_off()
+        raise Short(f"It is at its place, but not free there: {_met(off, newtons)}.{askew}")
+    if p.lean:
+        body.done.append(f"{leans} on the way")
+    empty = "" if held else f"the hand is {'closed on nothing' if body.arm.closed else 'open'}"
     said = ", ".join([*body.done, f"took {body.took:.1f} s", "felt no touch"])
-    return f"{v._capital(said)}{'' if bears is None else f'; {bears}'}."
+    return f"{'; '.join(filter(None, [v._capital(said), body.bears() or empty]))}."
 
 
 def _far(way: np.ndarray) -> bool:

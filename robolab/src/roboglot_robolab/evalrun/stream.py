@@ -239,7 +239,7 @@ class Record:
         self._calls: dict[str, tuple[str, str]] = {}
         self._chains: dict[str, dict[str, Any]] = {}
         """What came of each `robot_run_verbs`, which is several verbs in one call: whether every
-        step was done, and the verbs of those that ran."""
+        step was done, whether the episode ended in it, and the verbs of the steps that ran."""
         self._given = 0.0
         """When it was last given anything to go on from: its opening, or a tool's answer."""
         self._spans: dict[str, list[float]] = {}
@@ -443,14 +443,12 @@ class Record:
                 self._spans[self._asked_in[call]][1] = received
             if self._calls.get(call, ("", ""))[0].endswith("__robot_run_verbs"):
                 report = _report_in(block.get("content"))
-                steps = report.get("steps")
+                told = report.get("steps")
+                steps = [s for s in (told if isinstance(told, list) else []) if isinstance(s, dict)]
                 self._chains[call] = {
                     "done": report.get("ok") is True,
-                    "verbs": [
-                        str(step.get("verb"))
-                        for step in (steps if isinstance(steps, list) else [])
-                        if isinstance(step, dict)
-                    ],
+                    "over": any(str(step.get("summary")).startswith(OVER) for step in steps),
+                    "verbs": [str(step.get("verb")) for step in steps],
                 }
 
     # ── what it came to ──────────────────────────────────────────────────────────────────────
@@ -512,7 +510,7 @@ class Record:
             # each step of a chain that ran is a call of its verb, and the chain one of its tool
             "verbs": dict(sorted(verbs.items())),
             "chains": [
-                {"steps": len(chain["verbs"]), "done": chain["done"]}
+                {"steps": len(chain["verbs"]), "done": chain["done"], "over": chain["over"]}
                 for chain in self._chains.values()
             ],
             "acted": [span for span in self._spans.values() if span[0] < span[1]],
@@ -544,6 +542,10 @@ class Record:
             0 < later < earlier and answers not in self._summed_up
             for answers, (earlier, later) in enumerate(pairwise(read), 1)
         )
+
+
+OVER = "the episode is over"
+"""How everything begins that the arm's verbs say once the episode has ended."""
 
 
 def _report_in(content: Any) -> dict[str, Any]:

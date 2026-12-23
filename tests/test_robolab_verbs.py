@@ -19,11 +19,11 @@ import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
-from pathlib import Path
 from typing import Any, ClassVar
 
 import numpy as np
 import pytest
+from pydantic import BaseModel
 
 pytest.importorskip("roboglot_robolab")
 
@@ -676,7 +676,7 @@ def test_an_answer_says_how_fast_a_weight_slides_out_until_the_hand_leans(
     if found is None:
         return
     assert int(found[1]) == pytest.approx(slides, abs=4)
-    # leaned as the prompt says it, over one finger, and then along the pads, which helps nothing
+    # leaned over one finger, as `carry` leans it, and then along the pads, which helps nothing
     over = fly.ok("move_tool", z=0.3, pitch=60, yaw=90, roll=90)
     assert carries(over) == pytest.approx(kilos, abs=0.15) and "slides" not in over
     along = fly.ok("move_tool", z=0.25, pitch=60, yaw=0, roll=0)
@@ -756,24 +756,6 @@ def test_an_arm_that_still_swings_beside_its_place_has_not_stopped_there() -> No
     way = [{"z": 0.2}, {"x": 0.5, "y": -0.01, "z": 0.31}, {"x": 0.47, "y": -0.12, "z": 0.28}]
     said = fly.ok("move_tool_path", waypoints=[{**point, "speed": 0.4} for point in way])
     assert carries(said) == pytest.approx(0.5, abs=0.21)
-
-
-def test_the_prompt_leans_the_hand_over_a_finger_and_turns_it_no_other_way() -> None:
-    said = (Path(verbs.__file__).parent / "pilot.md").read_text(encoding="utf-8")
-    assert "straight down that is pitch 60, with yaw and roll each 90 more than before" in said
-    assert "from a level hand it is roll alone, 30 more" in said
-    for yaw, roll in itertools.product((-90, 0, 35, 120), (0, 180)):
-        down = verbs.rotation_of(yaw, 90, roll)
-        over = verbs.rotation_of(yaw + 90, 60, roll + 90)
-        assert math.degrees(g.angle_between(down, over)) == pytest.approx(30, abs=1e-6)
-        pads = g.matrix(over)
-        assert abs(pads[2, 1]) == pytest.approx(0.5), "this much of the weight lies on one finger"
-        assert pads[2, 2] == pytest.approx(0, abs=1e-9), "and the pads are level across"
-        for pitch in (0, 30, 45):
-            level = verbs.rotation_of(yaw, pitch, roll)
-            over = verbs.rotation_of(yaw, pitch, roll + 30)
-            assert math.degrees(g.angle_between(level, over)) == pytest.approx(30, abs=1e-6)
-            assert abs(g.matrix(over)[2, 1]) > verbs.SLIDE_LEAN
 
 
 def test_a_path_with_something_heavy_passes_its_points_and_goes_to_its_end() -> None:
@@ -2030,6 +2012,8 @@ MOVES: list[tuple[str, dict[str, Any]]] = [
     ("set_down", {}),
     ("swing", {"x": 0.45, "y": 0.1, "z": 0.3, "degrees": 60}),
     ("push", {"y": 0.4}),
+    ("press", {"y": 0.4}),
+    ("pull", {"y": 0.4}),
     ("look_at", {"x": 0.5, "y": 0.1, "z": 0.05, "yaw": 90, "pitch": 45}),
 ]
 
@@ -2084,6 +2068,7 @@ def test_the_end_of_the_episode_ends_a_tool_and_nothing_is_sent_after_it(
         ("zoom", {"camera": "top", "u": 1, "v": 1}),
         ("report_state", {}),
         ("measure", {"camera": "top", "u": 1, "v": 1}),
+        ("room", {"camera": "top", "u": 1, "v": 1, "length_cm": 5}),
     ]
     for name, given in looks + MOVES:
         assert EPISODE_OVER in fly.no(name, **given), name
@@ -2499,3 +2484,17 @@ def test_the_cards_say_the_numbers_the_tools_work_by_and_stay_short() -> None:
     assert len(text) < 5300 + sum(len(one.card) + 150 for one in MOVEMENTS)
     schemas = json.dumps([verb.tool_schema()["input_schema"] for verb in tools.values()])
     assert not re.search(r'anyOf|"title"|null', schemas), schemas
+
+
+def test_the_call_has_what_counts_for_a_value_that_is_left_out() -> None:
+    """A movement ended at its own bound, and the pilot, who had given none, was never told how
+    much that is."""
+
+    class Params(BaseModel):
+        x: float
+        z: float | None = None
+        speed: float = 0.06
+        most_n: float = 25.0
+        turn_hand: bool = True
+
+    assert verbs._call("tap", Params) == "tap {x, z, speed=0.06, most_n=25, turn_hand=true}"

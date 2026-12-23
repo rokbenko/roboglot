@@ -15,6 +15,7 @@ pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab.farend.wirecodec import Camera
 from roboglot_robolab.movements import measure
+from roboglot_robolab.movements.own import Own
 from tests.test_robolab_verbs import Pilot, _loops_closed, looking, pixel
 
 __all__ = ["_loops_closed"]
@@ -22,8 +23,9 @@ __all__ = ["_loops_closed"]
 SHOULDER, HAND = ((-0.1, 0.45, 0.65), (0.45, 0.0, 0.0)), ((0.45, -0.1, 0.35), (0.5, 0.02, 0.0))
 """Where the two cameras are and what each looks at."""
 
-Box = tuple[tuple[float, float, float], tuple[float, float, float], float]
-"""The middle of a box, its length, width and height, and its yaw in degrees."""
+Box = tuple[Any, ...]
+"""The middle of a box, its length, width and height, its yaw in degrees, and by how much its length
+points up, if it does."""
 Ball = tuple[tuple[float, float, float], float]
 
 
@@ -52,6 +54,9 @@ def _seen(name: str, eye_at: Any, things: Sequence[Box | Ball]) -> Camera:
             else:
                 cos, sin = math.cos(math.radians(turn[0])), math.sin(math.radians(turn[0]))
                 into = np.array([[cos, sin, 0.0], [-sin, cos, 0.0], [0.0, 0.0, 1.0]])
+                if len(turn) > 1:
+                    cos, sin = math.cos(math.radians(turn[1])), math.sin(math.radians(turn[1]))
+                    into = np.array([[cos, 0.0, sin], [0.0, 1.0, 0.0], [-sin, 0.0, cos]]) @ into
                 start, go = into @ (eye - np.array(middle)), ways @ into.T
                 one, two = (np.array(size) / -2 - start) / go, (np.array(size) / 2 - start) / go
                 enters, leaves = (
@@ -87,9 +92,11 @@ def test_a_box_that_two_cameras_see_is_as_large_as_it_is_wherever_it_is_pointed_
         thing = under(cameras, (0.5 + along * c, 0.02 + along * s, 0.06), eye)
         assert thing.middle == pytest.approx([0.5, 0.02], abs=0.0015)
         assert (thing.length, thing.width) == pytest.approx((0.12, 0.05), abs=0.003)
-        assert (thing.across, thing.top) == pytest.approx((0.05, 0.06), abs=0.003)
+        (grip,) = thing.grips  # its length does not go between the pads
+        assert (grip.size, thing.top) == pytest.approx((0.05, 0.06), abs=0.003)
         assert thing.stands == pytest.approx(0.0, abs=0.0005) and yaw_off(thing, yaw) < 1.0
-        assert thing.grip == pytest.approx([0.5, 0.02], abs=0.0015)
+        assert grip.at == pytest.approx([0.5, 0.02], abs=0.0015) and grip.yaw == thing.yaw
+        assert thing.upper is None and thing.on is None
         assert not thing.cut and thing.meets is None and not thing.round_
 
 
@@ -174,20 +181,187 @@ def test_the_floor_of_a_hollow_is_measured_with_the_walls_round_it() -> None:
     assert thing.stands == pytest.approx(0.0, abs=0.0005)
 
 
-def test_a_finger_has_the_room_that_is_seen_beside_a_thing() -> None:
-    thing, wall = (
-        ((0.5, 0.0, 0.03), (0.12, 0.05, 0.06), 0.0),
-        ((0.5, -0.075, 0.02), (0.12, 0.02, 0.04), 0.0),
+THING: Box = ((0.5, 0.0, 0.03), (0.12, 0.04, 0.06), 0.0)
+ABOVE = ((0.5, 0.02, 0.6), (0.5, 0.0, 0.0))
+"""A thing whose sides go between the pads one way alone, and a camera over it."""
+
+
+def beside(edge: float, wide: float, high: float) -> Box:
+    """What stands so far to the right of `THING`, so wide and so high."""
+    return (0.5, -0.02 - edge - wide / 2, high / 2), (0.1, wide, high), 0.0
+
+
+@pytest.mark.parametrize(
+    ("edge", "wide", "high", "said"),
+    [
+        (0.05, 0.02, 0.04, "and both fingers have room"),
+        (0.025, 0.02, 0.04, "but a finger would come down on what stands 2[456] mm to its right"),
+        (0.01, 0.008, 0.05, "but they would close on what stands (9|10|11) mm to its right"),
+        (
+            0.01,
+            0.06,
+            0.05,
+            "but a finger would come down on what stands (19|20|21) mm to its right",
+        ),
+        # the hand is wider from 2 cm over its pads on, and its tips end 2 cm over the table
+        (0.045, 0.03, 0.05, "and both fingers have room"),
+        (0.045, 0.03, 0.09, "but a finger would come down on what stands 4[456] mm to its right"),
+        (0.025, 0.02, 0.028, "and both fingers have room"),
+    ],
+)
+def test_the_answer_says_what_a_finger_of_the_open_hand_would_come_down_on(
+    edge: float, wide: float, high: float, said: str
+) -> None:
+    cameras = scene(THING, beside(edge, wide, high), eyes=(SHOULDER, ABOVE))
+    thing = under(cameras, (0.5, 0.0, 0.06))
+    (grip,) = thing.grips
+    assert grip.size == pytest.approx(0.04, abs=0.002) and grip.left is None
+    words = measure.words(thing)
+    up_to = "" if "both" in said else rf", up to z 0\.0{1000 * high:.0f}"
+    start = r"With the hand at yaw 0 the pads close on 4\d mm at \(0\.50\d, -?0\.00\d\), "
+    assert re.search(start + said + up_to, words), words
+    assert grip.free == (0 if "both" in said else 2)
+
+
+def test_a_finger_that_goes_where_no_camera_sees_is_told_too() -> None:
+    low = ((-0.1, 0.5, 0.2), (0.5, 0.0, 0.0))
+    thing = under(scene(THING, eyes=(low,)), (0.5, 0.0, 0.06))
+    (grip,) = thing.grips
+    assert grip.free == 1 and grip.left is None
+    said = measure.words(thing)
+    assert ", but no camera sees whether the finger to its right has room." in said
+
+
+def test_the_yaw_with_room_for_both_fingers_comes_first() -> None:
+    block = (0.5, 0.0, 0.03), (0.06, 0.05, 0.06), 0.0
+    wall = (0.5, -0.06, 0.04), (0.2, 0.02, 0.08), 0.0
+    free = under(scene(block, eyes=(ABOVE,)), (0.5, 0.0, 0.06))
+    assert [round(math.degrees(grip.yaw)) % 180 for grip in free.grips] == [0, 90]
+    shut = under(scene(block, wall, eyes=(ABOVE,)), (0.5, 0.0, 0.06))
+    assert [round(math.degrees(grip.yaw)) % 180 for grip in shut.grips] == [90, 0]
+    assert [grip.free for grip in shut.grips] == [0, 2]
+    first, second = (line for line in measure.words(shut).splitlines() if "With the" in line)
+    assert first.endswith("and both fingers have room.") and "at yaw 90 " in first
+    assert "at yaw 0 the pads close on 50 mm" in second and "a finger would come" in second
+
+
+def test_the_hand_itself_is_not_in_its_own_way() -> None:
+    fingers = [((0.5, y, 0.12), (0.02, 0.012, 0.09), 0.0) for y in (-0.048, 0.048)]
+    cameras = scene(THING, *fingers, eyes=(((0.1, 0.0, 0.3), (0.5, 0.0, 0.0)),))
+    column, row = pixel(cameras["eye0"], (0.45, 0.0, 0.06))
+    mount = np.eye(4)
+    mount[:3, :3], mount[:3, 3] = [[0, 0, 1], [0, 1, 0], [-1, 0, 0]], (0.5, 0.0, 0.25)
+    own = Own(np.array([(0.5, 0.0, 0.5), (0.5, 0.0, 0.4)]), mount, 0.16, holds=False)
+    for arm, free in ((None, 2), (own, 0)):
+        thing = measure.grow(cameras, "eye0", column, row, arm)
+        assert isinstance(thing, measure.Thing)
+        assert thing.grips[0].free == free
+
+
+@pytest.mark.parametrize("point", [(0.46, 0.02, 0.1), (0.5, 0.03, 0.05)])
+def test_the_pads_close_on_the_upper_part_where_the_whole_is_too_wide(point: Any) -> None:
+    body = (0.5, 0.0, 0.05), (0.1, 0.095, 0.1), 0.0
+    cap = (0.51, 0.0, 0.11), (0.05, 0.03, 0.02), 20.0
+    assert not under(scene(body), point if point[2] == 0.1 else (0.5, 0.0475, 0.05)).grips
+    thing = under(scene(body, cap), point if point[2] == 0.1 else (0.5, 0.0475, 0.05))
+    assert (thing.length, thing.width, thing.top) == pytest.approx((0.1, 0.095, 0.1), abs=0.003)
+    assert thing.on == pytest.approx(0.12, abs=0.0005) and thing.meets is None
+    said = measure.words(thing)
+    assert "Something stands on it, a part of it or another thing, up to z 0.120." in said
+    assert re.search(r"The top 3 cm of that are 5\d by 3\d mm, wider from z 0.10\d down\.", said)
+    grip = thing.grips[0]
+    assert (grip.size, *grip.at) == pytest.approx((0.03, 0.51, 0.0), abs=0.003)
+    assert round(math.degrees(grip.yaw)) % 180 == pytest.approx(20, abs=2)
+
+
+def test_what_goes_between_the_pads_itself_is_gripped_itself_whatever_stands_on_it() -> None:
+    body = (0.5, 0.0, 0.05), (0.06, 0.05, 0.1), 0.0
+    thing = under(scene(body, ((0.5, 0.0, 0.115), (0.02, 0.03, 0.03), 0.0)), (0.48, 0.0, 0.1))
+    grip = thing.grips[0]
+    assert (grip.size, *grip.at) == pytest.approx((0.05, 0.5, 0.0), abs=0.003)
+    assert thing.on == pytest.approx(0.13, abs=0.0005) and not thing.of_that
+    said = measure.words(thing)
+    assert "Something stands on it, a part of it or another thing, up to z 0.130." in said
+    assert "The top 3 cm" not in said
+
+
+def test_a_thin_thing_on_a_wide_round_one_is_not_told_from_it_and_the_answer_says_so() -> None:
+    dome = (0.5, 0.0, -0.25), 0.3  # 33 cm wide on the table and 5 cm high
+    thin, thick = (((0.5, 0.0, z - 0.01), (0.04, 0.02, 0.02), 30.0) for z in (0.0515, 0.056))
+    thing = under(scene(dome, thin), (0.5, 0.0, 0.0515))
+    assert min(thing.length, thing.width) > 0.3 and not thing.grips
+    assert (
+        "From above it is too wide for the open hand, 85 mm. If the pixel is on something under 3 "
+        "mm thin that lies on it, depth may not part the two" in measure.words(thing)
     )
-    beside = under(scene(thing, wall), (0.5, 0.0, 0.06), "eye1")
-    left, right = beside.room
-    assert left[0] == measure.ROOM_M and right[1] == pytest.approx(0.04, abs=0.001)
-    assert 0.034 < right[0] < 0.041, "up to it, less what is in its shade"
-    said = measure.words(beside)
-    assert re.search(r"left 100 mm and more; right \d+ mm, then something up to z 0.040", said)
-    # and none where nobody sees
-    hidden = under(scene(thing, eyes=(SHOULDER,)), (0.5, 0.0, 0.06)).room[1]
-    assert hidden == (0.0, None)
+    alone = under(scene(dome, thick), (0.5, 0.0, 0.056))
+    assert (alone.length, alone.width) == pytest.approx((0.04, 0.02), abs=0.01)
+
+
+def test_a_handle_that_rises_over_what_holds_it_is_what_the_pads_close_on() -> None:
+    body = (0.5, 0.0, 0.0275), (0.12, 0.11, 0.055), 0.0
+    handle = (0.5, 0.075, 0.07), (0.02, 0.06, 0.04), 0.0
+    thing = under(scene(body, handle, eyes=(SHOULDER, ABOVE)), (0.47, -0.02, 0.055))
+    assert (thing.length, thing.top) == pytest.approx((0.16, 0.09), abs=0.003)
+    assert thing.upper == pytest.approx((0.06, 0.02, 0.055), abs=0.003) and thing.on is None
+    first, second = thing.grips
+    assert (first.size, second.size) == pytest.approx((0.02, 0.06), abs=0.003)
+    assert first.at == pytest.approx([0.5, 0.075], abs=0.002)
+    assert round(math.degrees(first.yaw)) % 180 == 90
+    said = measure.words(thing)
+    assert re.search(r"The top 3 cm are \d+ by \d+ mm, wider from z 0.05\d down\.", said)
+    assert "With the hand at yaw 90 the pads close on 20 mm at (0.500, 0.075), " in said
+
+
+def test_a_long_thing_is_gripped_in_the_middle_of_its_area_which_is_nearer_to_its_heavy_end() -> (
+    None
+):
+    shaft = (0.5, 0.0, 0.01), (0.2, 0.02, 0.02), 0.0
+    head = (0.62, 0.0, 0.01), (0.04, 0.08, 0.02), 0.0
+    thing = under(scene(shaft, head, eyes=(SHOULDER, ABOVE)), (0.45, 0.0, 0.02))
+    assert thing.middle == pytest.approx([0.52, 0.0], abs=0.002)
+    assert thing.balance == pytest.approx(0.0333, abs=0.004)
+    (grip,) = thing.grips
+    assert (grip.size, *grip.at) == pytest.approx((0.02, 0.553, 0.0), abs=0.004)
+    said = measure.words(thing)
+    assert re.search(
+        r"The middle of its area is (29|3\d) mm nearer to its end towards yaw 0,", said
+    )
+    plain = under(scene(shaft, eyes=(SHOULDER, ABOVE)), (0.45, 0.0, 0.02))
+    assert plain.balance == 0.0 and "area" not in measure.words(plain)
+    assert plain.grips[0].at == pytest.approx([0.5, 0.0], abs=0.002)
+
+
+def test_a_long_thing_that_leans_is_gripped_at_the_height_it_has_there() -> None:
+    lean = (0.5, 0.0, 0.05), (0.2, 0.03, 0.02), 0.0, 20.0
+    thing = under(scene(lean, eyes=(SHOULDER, ABOVE)), (0.5, 0.0, 0.0606))
+    assert thing.top == pytest.approx(0.0936, abs=0.002) and thing.upper is None
+    (grip,) = thing.grips
+    # the middle one of the pads' 22 mm is as high as the thing there, their edges 4 mm more or less
+    assert (grip.size, grip.top) == pytest.approx((0.03, 0.0646), abs=0.002)
+    assert grip.at == pytest.approx([0.5, 0.0], abs=0.004)
+    assert re.search(
+        r"mm at \(0\.\d+, -?0\.\d+\), top z 0\.06\d there, and both", measure.words(thing)
+    )
+
+
+def test_what_is_too_wide_is_gripped_by_what_the_pixel_is_on_where_that_goes() -> None:
+    walls = [((0.5, y, 0.03), (0.2, 0.01, 0.06), 0.0) for y in (-0.075, 0.075)]
+    walls += [((x, 0.0, 0.03), (0.01, 0.14, 0.06), 0.0) for x in (0.405, 0.595)]
+    bar = (0.5, 0.0, 0.0525), (0.02, 0.14, 0.015), 0.0
+    floor = (0.5, 0.0, 0.003), (0.2, 0.16, 0.006), 0.0
+    cameras = scene(floor, bar, *walls, eyes=(SHOULDER, ABOVE))
+    thing = under(cameras, (0.5, 0.01, 0.06))
+    assert (thing.length, thing.width) == pytest.approx((0.2, 0.16), abs=0.004) and thing.here
+    (grip,) = thing.grips
+    assert (grip.size, *grip.at) == pytest.approx((0.02, 0.5, 0.01), abs=0.003)
+    assert round(math.degrees(grip.yaw)) % 180 == pytest.approx(90, abs=4) and grip.free == 0
+    assert (
+        "From above it is too wide for the open hand, 85 mm, but not where the pixel is, on a rim, "
+        "a wall or a handle:\nWith the hand at yaw " in measure.words(thing)
+    )
+    # the floor inside goes nowhere between the pads
+    assert not under(cameras, (0.47, 0.0, 0.006)).grips
 
 
 def test_a_thing_that_leaves_the_picture_says_that_it_is_at_least_so_large() -> None:
