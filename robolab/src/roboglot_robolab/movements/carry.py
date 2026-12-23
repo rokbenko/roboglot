@@ -75,11 +75,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "Carry what the hand holds: straight up to z, then level to x, y, turning evenly to yaw, "
-    "pitch, roll; what you leave out stays. It stops at the first touch and says where, how hard "
-    "and to which side. What is light gives way unfelt, as does the lower end of what is long or "
-    "swings between the fingers: choose z to clear all, and look afterwards. speed: 0.2 if left "
-    "out; faster, its first 5 cm feel nothing. lean: 30 keeps over 0.5 kg from sliding out."
+    "Carry what the hand holds: straight up to z, then level to x, y, turning to yaw, pitch, roll; "
+    "what you leave out stays. It stops at the first touch and says where and how hard. What is "
+    "light gives way unfelt, as does the lower end of what is long or swings between the fingers: "
+    "choose z to clear all, and look afterwards. speed, after a slow start: 0.2 if left out; "
+    "faster, its first 5 cm feel nothing. lean: 30 keeps over 0.5 kg from sliding out."
 )
 
 
