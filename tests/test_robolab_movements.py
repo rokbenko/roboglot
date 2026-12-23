@@ -267,6 +267,57 @@ def test_going_round_ends_where_what_was_held_is_gone() -> None:
     assert re.match(r"What the hand held is gone, -\d+ degrees round, took ", said), said
 
 
+# ── take ─────────────────────────────────────────────────────────────────────────────────────
+
+
+def above(**arm: Any) -> Pilot:
+    """The open hand 8 cm above something that stands there."""
+    fly = Pilot(SolvedArm("joint", **arm))
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
+    return fly
+
+
+@pytest.mark.parametrize(
+    ("kilos", "weighs"),
+    [(0.05, "weighs under 100 g"), (0.4, "carries about 0.4 kg"), (1.5, "carries about 1.5 kg")],
+)
+def test_what_is_taken_hangs_in_the_hand_and_is_weighed(kilos: float, weighs: str) -> None:
+    fly = above(kilos=kilos, thing_mm=36, stands=True)
+    said = fly.ok("take", z=0.04)
+    assert re.match(rf"Closed on 36 mm at \(.*\), lifted 3 cm, {weighs}.*, took \d\.\d s\. T", said)
+    assert fly.arm.point[2] == pytest.approx(0.07, abs=0.006)
+
+
+def test_a_hand_that_comes_down_on_something_stops_there_and_stays_open() -> None:
+    fly = above(kilos=0.4, thing_mm=36, wall=floor(0.075))
+    said = fly.no("take", z=0.04)
+    assert said.startswith("Not closed: something stands against the hand with ")
+    assert "3.5 cm before the point" in said and "gripper open at 85 mm" in said
+    assert not any(intent.params.get("closed") for intent in fly.arm.sent)
+
+
+def test_tips_that_stand_on_the_table_just_before_the_point_close_all_the_same() -> None:
+    fly = above(kilos=0.4, thing_mm=30, wall=floor(0.044))
+    assert "carries about 0.4 kg" in fly.ok("take", z=0.04)
+
+
+def test_a_hand_that_closed_on_nothing_says_so_after_the_lift() -> None:
+    fly = above(thing_mm=0)
+    said = fly.no("take", z=0.04)
+    assert re.match(
+        r"Nothing hangs in the hand: 3 cm further up its fingers are 2 mm apart, ", said
+    )
+    assert "Before that: closed to 2 mm at (" in said
+    assert fly.no("take", z=0.04).startswith("Not moved: the hand is closed. Open it first")
+
+
+def test_something_too_thin_to_read_is_known_by_its_weight() -> None:
+    fly = above(thing_mm=0, hung=0.3)
+    said = fly.ok("take", z=0.04)
+    assert said.startswith("Closed to 2 mm at (")
+    assert "something of about 0.3 kg hangs on the hand" in said
+
+
 # ── set_down ─────────────────────────────────────────────────────────────────────────────────
 
 

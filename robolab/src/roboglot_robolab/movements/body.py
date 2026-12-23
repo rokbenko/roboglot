@@ -37,10 +37,11 @@ further, or where what the hand held was gone."""
 
 TOUCH_N = 5.0
 """A touch: so many newtons more against the way than in the three steps before. In what others
-recorded of RoboLab's own arm, going down with something in the hand at up to 6 cm a second, 1 step
-in 100 read 2.6 N more than that, and 1 way of 5 cm in 150 read 5 N. What the arm meets pushes with
-1 N for each millimetre its drives are ahead, which is a fifth of a second of its way, and does so
-from the first step on: 6 N at 3 cm a second, 12 at 6, 40 at 20."""
+recorded of RoboLab's own arm, at 1 to 40 cm a second, the push up and down stayed within about 1 N
+of the middle one of those three in 99 steps of 100 with an empty hand, and within 2 to 4 N with
+something in it. What the arm meets pushes with 1 N for each millimetre its drives are ahead, which
+is a fifth of a second of its way, and does so from the first step on: 6 N at 3 cm a second, 12 at
+6, 40 at 20."""
 STILL_M = 0.0005
 EDGE_STEPS, EDGE_N = 3, 40.0
 """While the arm gathers speed and loses it, its own weight reads as a push, in free air too: in the
@@ -316,6 +317,24 @@ class Body:
             self.arm = await v._played(self.ctx, intent)
             if float(np.linalg.norm(self.arm.at - last.at)) < STILL_M:
                 return
+
+    async def lift(self, metres: float, *, speed: float) -> bool:
+        """Go straight up with what the hand holds, until the arm bears it and knows its weight.
+        Whether it got there."""
+        start, turn, _ = self.arm.leaves()
+        up = np.array([0.0, 0.0, metres])
+        leg = await asyncio.to_thread(
+            self._laid, lambda share: (start + share * up, turn), metres, 0.0, speed
+        )
+        self.arm, there = await v._go(self.ctx, self.arm, leg)
+        if not there:
+            await self.let_off()
+        return there
+
+    def bears(self) -> str | None:
+        """What hangs in the hand, by the weight the arm bears, in the words of an answer: from
+        100 g on, and None where nobody knows it, which is so in `abs_ik`."""
+        return v._carries(v._memory(self.ctx).weight, self.arm, self.began.t)
 
     async def bears_kg(self) -> float:
         """What hangs on a hand that grips nothing, by how the arm stands at the end of its way, or
