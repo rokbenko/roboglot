@@ -347,7 +347,7 @@ class Body:
         if (off := float(np.linalg.norm(begins - at))) > v.ARRIVED_M:  # it would start with a jump
             raise v._No(f"its way begins {100 * off:.1f} cm from where the hand is")
         goal = v._Goal(end_at, end_turn, v.angles_of(end_turn), speed, holds=self.arm.holds)
-        times, why = 1.0, ""
+        times, tried, why = 1.0, 1.0, ""
         for _ in range(1 + v.STRETCHES):
             strides = max(metres / speed, radians / v.TURN_RAD_S) / self.step_s * times
             if strides <= 1e-3:
@@ -376,9 +376,11 @@ class Body:
                 return v._led([leg], q, self.step_s)[0]
             why = joints.why
             if joints.slower is None:
-                break
-            times *= joints.slower
-        raise v._No(why)
+                raise v._No(why)
+            tried, times = times, times * joints.slower
+        why, _, _ = why.partition(": take ")
+        cure = "so turn the hand otherwise, or begin somewhere else"
+        raise v._No(f"{why}, even {tried:.1f} times as slowly, {cure}")
 
     async def _go(
         self, leg: v._Leg, until: Callable[[Body], bool] | None, most_n: float | None

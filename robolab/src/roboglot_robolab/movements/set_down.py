@@ -30,7 +30,7 @@ from roboglot_robolab.movements.body import (
 DOWN_M_S = 0.05
 NEAR_M, NEAR_M_S = 0.03, 0.2
 """Where the height is known at which it will stand, the hand is this quick until so far over it."""
-UNDER_M, OVER_M = 0.02, 0.01
+UNDER_M, OVER_M = 0.04, 0.01
 """So far under that height the hand still looks for what it is to stand on, and from so far over it
 on the answer says that something touched too early."""
 CLEAR_M, CLEAR_M_S, OUT_M_S = 0.03, 0.08, 0.25
@@ -47,7 +47,7 @@ class Params(v._Params):
 CARD = (
     "Set down what the hand holds: down until something stops it, then still, open, and back along "
     "the fingers by back_cm, 8 if left out. z: the tool point's height when it stands; quickly to "
-    "3 cm over it, then slowly, to 2 cm under it at most. Without z slowly, at most down_cm, 10 if "
+    "3 cm over it, then slowly, to 4 cm under it at most. Without z slowly, at most down_cm, 10 if "
     "left out. In the air it is not let go. What leans over 5 degrees mostly tips: level it. turn: "
     "only where a finger stands in the thing: 45 to 90, the open hand turns."
 )
@@ -59,7 +59,7 @@ async def run(body: Body, p: Params) -> str:
     start, turn, _ = body.arm.leaves()
     lowest = start[2] - p.down_cm / 100 if p.z is None else p.z - UNDER_M
     if lowest >= start[2]:
-        raise Short("Not moved: the tool point is more than 2 cm under this z.")
+        raise Short("Not moved: the tool point is more than 4 cm under this z.")
     end = THERE
     if p.z is not None and start[2] > p.z + NEAR_M:
         near = np.array([*start[:2], p.z + NEAR_M])
@@ -89,11 +89,12 @@ async def run(body: Body, p: Params) -> str:
             raise Short("The open hand could not turn all the way.")
         body.done.append(f"turned {p.turn:g} degrees")
     ways = ((min(CLEAR_M, back), CLEAR_M_S), (back, OUT_M_S))
-    drew = [await body.line(here - far * out, speed=speed) == THERE for far, speed in ways]
+    for far, speed in ways:  # a wall beside may hold a finger up at first: the end counts
+        end = await body.line(here - far * out, speed=speed)
     came = 100 * float((here - body.arm.at) @ out)
     said = v._capital(", ".join([*body.done, f"drew back {came:.0f} cm"]))
     hung = await body.bears_kg()
-    if hung or not all(drew):
+    if hung or end != THERE:
         body.done.clear()
         left = f"and about {hung:.1f} kg still hangs on the hand" if hung else "and got no further"
         raise Short(f"{said}, {left}.")
