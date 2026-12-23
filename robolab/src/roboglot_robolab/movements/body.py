@@ -29,6 +29,7 @@ from roboglot_robolab.farend.geometry import (
     base_for_point,
     pad_forward,
     point_ahead,
+    segment,
     slerp,
 )
 
@@ -48,6 +49,13 @@ BACK_STEPS, BACK_M_N = 3, 0.004
 at the least. A push grows by what the arm is sent on, 1 N or less for each millimetre. So at 2 cm a
 second it never grows by 5 N in three steps; over 2 cm of way it does, in the second or third step
 of a touch. What is read in free air stays as near to the middle of these as to that of three."""
+FREE_FROM, FREE_STEPS = 3, 9
+"""What pushes is counted from what the hand read in free air just before (`Body.usual`), in the
+middle one of the last so many steps, from where the arm had been sent on evenly for so many: it is
+at its speed by then. In what others recorded of RoboLab's own arm a shut hand read between 1.6 N
+too little and 1 too much along its way there, in 98 steps of 100. What it touches sooner than that
+counts from nothing: while the arm gathers speed a light touch is not told yet, so what it reads by
+then may be the thing."""
 STILL_M = 0.0005
 BEARS_KG = 0.2
 """What hangs on an open hand is told from here on. On our practice engine 9 of 10 things of 200 g
@@ -112,6 +120,8 @@ class Body:
     by what its spring gives way to that (`leans`). Every way begins with none of this either."""
     even: int = 0
     """For how many steps running a way has gone on, and round, by as much as in the one before."""
+    free: deque[np.ndarray] = field(default_factory=lambda: deque(maxlen=FREE_STEPS))
+    """What the hand read in the last of these steps, newtons along x, y and z."""
     _off: tuple[np.ndarray, np.ndarray] = field(default_factory=lambda: (np.zeros(10),) * 2)
     """How far the arm was off where it was due, one step ago and now: the tool point along x, y and
     z, metres, and then each joint, radians."""
@@ -168,6 +178,14 @@ class Body:
         tell = self.arm.tells
         moves, turns = self._moves[:, :tell], kinematics.STIFFNESS_NM * self._rest[3 : 3 + tell]
         return np.asarray(np.linalg.solve(moves @ moves.T, moves @ turns))
+
+    def usual(self, but: int = 0) -> np.ndarray:
+        """What the hand read in free air on this way, newtons along x, y and z, from which what
+        pushes now is counted: in all but the last so many steps, if it has touched something in
+        those already. Nothing where the way has not gone on evenly for long enough."""
+        if len(self.free) < FREE_STEPS:
+            return np.zeros(3)
+        return np.asarray(np.median(list(self.free)[: FREE_STEPS - but], axis=0))
 
     def yields(self, push: np.ndarray) -> np.ndarray:
         """How far the tool point gives way to a push, metres."""
@@ -309,36 +327,43 @@ class Body:
     async def led(self, onto: Callable[[Body], Place | None]) -> str:
         """Go a way that is only found as it is gone. Before every step `onto` says where the tool
         point and the hand's turn go in it, a step from where they were sent last, and how fast that
-        is by the way itself, or None where the way ends. Raises what the kinematics say where the
-        arm cannot go on, and it stands there. One that feels nothing, in `abs_ik`, is blocked where
-        it stays behind."""
+        is by the way itself, or None where the way ends. Where a joint would have to turn too fast
+        for that, the way goes on slower: one step of it takes two or more. Raises what the
+        kinematics say where the arm cannot go on, and it stands there. One that feels nothing, in
+        `abs_ik`, is blocked where it stays behind."""
         held, (_, _, q) = self.arm.holds, self.arm.leaves()
-        row = due = q
+        row, due, comes = q, q, self.arm.at
         self._forget()
         while (place := onto(self)) is not None:
-            last, ahead = self.arm, pad_forward(self.arm.closure)
-            mount = base_for_point(place.at, place.turn, ahead)
-            joints = speeds = None
-            if self.joint:
-                found = kinematics.follow(mount[None], row)
-                if isinstance(found, kinematics.Unreachable):
-                    await self._end(BLOCKED)
-                    raise v._No(found.why)
-                joints, row = found, found[0]
-                goes = place.goes + np.cross(place.spins, mount[:3] - place.at)
-                speeds = _solved(kinematics.jacobian(row), np.append(goes, place.spins))[None]
-                speeds /= max(1.0, float(np.abs(speeds / kinematics.SPEED_RAD_S).max()))
-            intent = v._pose_intent(mount, last.closed, 1, joints, speeds, v._dropped(last))
-            self.arm = await v._played(self.ctx, intent)
-            self._moved = self.arm.at - last.at
-            if joints is not None and speeds is not None:
-                sent = np.clip(joints + last.lead_s * speeds, *kinematics.LIMITS_RAD.T)
-                due = v._driven(due, sent, self.step_s)
-                self._off = (self._off[1], self._behind(due))
-            if held and not self.arm.holds:
-                return await self._end(LOST)
-            trails = place.at - kinematics.LAG_S * place.goes
-            if not self.joint and float(np.linalg.norm(self.arm.at - trails)) > v.STALL_M:
+            mounts = base_for_point(place.at, place.turn, pad_forward(self.arm.closure))[None]
+            found = kinematics.follow(mounts, row) if self.joint else None
+            if isinstance(found, kinematics.Unreachable) and found.slower is not None:
+                steps = math.ceil(found.slower)
+                mounts = segment(kinematics.forward(row), mounts[0], steps)
+                found = kinematics.follow(mounts, row)
+            if isinstance(found, kinematics.Unreachable):
+                await self._end(BLOCKED)
+                raise v._No(found.why)
+            for i, mount in enumerate(mounts):
+                last, joints, speeds = self.arm, None, None
+                if found is not None:
+                    joints, row = found[i : i + 1], found[i]
+                    goes = place.goes + np.cross(place.spins, mount[:3] - place.at)
+                    goes = np.append(goes, place.spins) / len(mounts)
+                    speeds = _solved(kinematics.jacobian(row), goes)[None]
+                    speeds /= max(1.0, float(np.abs(speeds / kinematics.SPEED_RAD_S).max()))
+                intent = v._pose_intent(mount, last.closed, 1, joints, speeds, v._dropped(last))
+                self.arm = await v._played(self.ctx, intent)
+                self._moved = self.arm.at - last.at
+                if joints is not None and speeds is not None:
+                    sent = np.clip(joints + last.lead_s * speeds, *kinematics.LIMITS_RAD.T)
+                    due = v._driven(due, sent, self.step_s)
+                    self._off = (self._off[1], self._behind(due))
+                if held and not self.arm.holds:
+                    return await self._end(LOST)
+            comes = self._comes(comes, place.at)
+            late = self._late(comes, place.at)
+            if not self.joint and float(np.linalg.norm(late)) > v.STALL_M:
                 return await self._end(BLOCKED)
         await self._end(TOUCHED)
         await self.still()
@@ -400,13 +425,14 @@ class Body:
         self, leg: v._Leg, until: Callable[[Body], bool] | None, most_n: float | None
     ) -> str:
         held, goal, sends = self.arm.holds, leg.goal, leg.sends(self.arm.lead_s)
-        due = None if sends is None else np.array(self.arm.q)
+        due = np.array(self.arm.at if sends is None else self.arm.q)
         self._forget()
         self.aside, self.presses = np.zeros(3), np.zeros(3)
         still, i, by = 0, 0, math.inf if leg.parts else -math.inf
         poses = [(leg.from_at, leg.from_turn), *zip(*(leg.curve or ((), ())), strict=True)]
         strides = [(0.0, 0.0), *(_stride(*pair) for pair in pairwise(poses))]
         self.even = 0
+        self.free.clear()
         while still < v.STILL_STEPS and self.arm.t < by:
             on_the_way = i < len(leg.parts)
             if not on_the_way and self._there(goal):
@@ -415,13 +441,17 @@ class Body:
             beside = self._beside(leg, row)
             last, self.arm = self.arm, await self._step(leg, row, beside)
             self._moved = self.arm.at - last.at
-            if due is not None and sends is not None:
+            if sends is not None:
                 due = v._driven(due, sends[row : row + 1] + beside, self.step_s)
                 self._off = (self._off[1], self._behind(due))
-            else:
-                self._off = (self._off[1], np.append(self.arm.at - self._due(leg, i), np.zeros(7)))
+            elif leg.curve is not None:
+                sent = leg.curve[0][row] + self.aside
+                due = self._comes(due, sent)
+                self._off = (self._off[1], np.append(self._late(due, sent), np.zeros(7)))
             evenly = on_the_way and np.allclose(strides[i], strides[i + 1], rtol=0.01, atol=1e-6)
             self.even = self.even + 1 if evenly else 0
+            if self.even >= FREE_FROM:
+                self.free.append(self.felt)
             if held and not self.arm.holds:
                 return await self._end(LOST)
             if until is not None and until(self):
@@ -479,13 +509,18 @@ class Body:
         there = point_ahead(kinematics.forward(due), pad_forward(arm.closure))
         return np.append(arm.at - there, np.subtract(arm.q, due))
 
-    def _due(self, leg: v._Leg, i: int) -> np.ndarray:
-        """Where the tool point is due by now, if nobody knows what the joints are told: where the
-        way was a lag ago."""
-        if leg.curve is None:
-            return self.arm.at
-        ago = i - round(kinematics.LAG_S / self.step_s)
-        return leg.from_at if ago < 0 else leg.curve[0][min(ago, len(leg.parts) - 1)]
+    def _comes(self, due: np.ndarray, sent: np.ndarray) -> np.ndarray:
+        """Where the tool point is due a step later if nobody knows what the joints are told: nearer
+        to where it is sent by the share of what is left that the drives make up in a step. So the
+        faster it goes the more it trails, by 8 cm at 0.5 m/s, and that is not held up."""
+        share = 1.0 - math.exp(-self.step_s / kinematics.LAG_S)
+        return np.asarray(due + share * (sent - due))
+
+    def _late(self, due: np.ndarray, sent: np.ndarray) -> np.ndarray:
+        """How far the tool point is behind where it is due then, or beside it. Ahead of it nothing
+        holds it up: by what others recorded RoboLab's own drives lag by less (`LEAD_S`)."""
+        off, way = self.arm.at - due, _one(sent - due)
+        return np.asarray(off - max(0.0, float(off @ way)) * way)
 
     def _too_hard(self, held: bool, most_n: float | None) -> bool:
         if most_n is None or not self.joint:

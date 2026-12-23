@@ -53,11 +53,19 @@ a change of speed the arm's own weight reads as much: in those recordings no bou
 right there 49 times of 50. On even ways 5 N were read without a touch in 3 of 644 carries."""
 STANDS_N = 1.5
 """What pushes level on the hand from here on, once it is at its place, stands there: where the arm
-slows down no touch is told. On our practice engine it read 0.5 N at most at 15 free ends, with 0.1
-to 0.8 kg in the hand, and 2 to 6 N at 15 low walls that only the thing had met."""
-LOOKS = 6
-"""How many looks running have to read that. A hand that has just turned back from its lean still
-sways, and with 0.6 to 1.4 kg in it read more than that at the first look in 3 of 12 free ends."""
+slows down no touch is told. On our practice engine that told all of 20 low walls that only the
+thing had met, which pushed with 1.8 to 5.6 N, and none of 20 free ends. From 2.5 N on it would have
+told 6. It has to push by so much more than the hand read in free air just before as well
+(`Body.usual`): at calm ends of 61 carries that others recorded RoboLab's own arm read more than
+this in 12, with nothing there, and in 1 of them by so much more than before. And not by that alone,
+for some of what it read before is what the arm trails by, which is gone once it stands."""
+LOOKS, LAST, QUIET_N = 6, 3, 0.5
+"""How many looks it has for that and how many of the last have to read it, and under how little,
+twice running, it needs no more. A hand that has just turned back from its lean still sways: with
+0.6 to 1.4 kg in it, it read over 1.5 N at the first look in 6 of 25 free ends, 3.7 at the most, and
+under that at the second. And at a wall the arm still comes on by then: at 5 of 18 it read under 1.5
+N at the first look, and in another run at 2 at the second too, where 1.6 to 3.2 N stood in the
+end."""
 LESS_DEG, LOWER_M = 5.0, 0.05
 """Where the arm has no way, one with less of a lean and one less high are looked for in such steps,
 only to say what would go."""
@@ -238,6 +246,7 @@ async def run(body: Body, p: Params) -> str:
     held = body.arm.holds
     askew = " What the hand holds may sit askew in it now." if held else ""
     askew += " Go straight up before anything else."
+    usual: np.ndarray = np.zeros(2)
     for name, at, turn, lay in parts:
         here, now, _ = body.arm.leaves()
         far, end = _far(at - here), THERE
@@ -254,6 +263,9 @@ async def run(body: Body, p: Params) -> str:
         meets = _Meets(left) if _far(left) else None
         if end == THERE:
             end = await body.way(*lay(body.arm.leaves()), speed=p.speed, until=meets)
+            # where the last part only turns the hand it stays that of the level one, or none: the
+            # least of the two counts, so it can only take back what the bound alone would tell
+            usual = body.usual()[:2] if meets else usual
         went = f"{100 * float(np.linalg.norm(body.arm.at - here)):.0f} cm {name}"
         went = went if far else "as the hand turned"
         if end == LOST:
@@ -274,10 +286,11 @@ async def run(body: Body, p: Params) -> str:
         leant = f" The hand is leaning {p.lean:g} degrees {_side(body.arm.turn)}."
         raise Short(f"{why}{askew}{leant if p.lean else ''}")
     memory.angles = goal.angles  # its turn goes by the name that was asked for
-    for _ in range(LOOKS):
-        newtons = float(np.linalg.norm((await body.still())[:2]))
-        if newtons < STANDS_N:
-            break
+    looks = list[float]()
+    while len(looks) < LOOKS and (len(looks) < 2 or max(looks[-2:]) >= QUIET_N):
+        push = (await body.still())[:2]
+        looks.append(float(np.linalg.norm([push, push - usual], axis=1).min()))
+    newtons = min(looks[-LAST:])
     off = (body.arm.at - goal.at)[:2]
     if held and not body.arm.holds:  # what is heavy slides on until it stands
         await body.let_off()
