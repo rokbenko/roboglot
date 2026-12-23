@@ -38,6 +38,9 @@ the hand turns, or jumps by 0.5 where the fingers are shut on something thin, wi
 way. The line follows the one, and for the other a step has to be over it by so many times what the
 steps so far were off it in the middle. That told a stop in 1 of 100 of those runs, and in 4 where
 the hand held something thin. Held against the middle one of 8 steps it was 26 and 49."""
+ALIKE_STEPS = 16
+"""A new grip feels another moment of the arm's own, since the hand has turned back. Only where so
+many steps, a quarter of a turn, have felt alike are its first ones held against those before it."""
 SPARE_RAD = 0.35
 """How far from its limit the wrist ends a turn. It is sent ahead of its way by what it trails, and
 nothing is sent past a limit, so nearer to it the wrist slows down, and that reads as a stop."""
@@ -54,11 +57,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "Close on a knob, a tap or a cap and turn it round the line the fingers point along: by so "
-    "many degrees, 3 turns at most, clockwise as you look along them, which shuts a cap, below 0 "
-    "the other way. Where the wrist runs out it lets go, draws back 4 cm, turns back and grips "
-    "again. Ends at a stop, where it gets harder by most_nm, 0.08 if left out, more on a restless "
-    "arm. Misses one in the first 30 degrees. Says how far the hand turned, not the thing."
+    "Close on a knob, tap or cap and turn it round the line the fingers point along: by so many "
+    "degrees, 3 turns at most, clockwise as you look along them, which shuts a cap, below 0 the "
+    "other way. Where the wrist runs out it lets go, draws back 4 cm, turns back and grips again. "
+    "Ends at a stop, where it gets harder by most_nm, 0.08 if left out, more on a restless arm, "
+    "but not in a grip's first 30 degrees. Says how far the hand turned, not the thing."
 )
 
 
@@ -73,22 +76,24 @@ class _Felt:
     """This grip's, each with its number."""
     off: list[float] = field(default_factory=list)
     """How far each was off what the ones before it had led to expect."""
+    odd: list[float] = field(default_factory=list)
+    """The same of the last ones running that were too hard, until the next tells what they are."""
     bounds: list[float] = field(default_factory=list)
     """By how much more each would have had to be over that to be told as a stop."""
     rose: float = 0.0
-    """The most that one was over it, but for a stop."""
+    """The most that one was over it."""
 
     def anew(self) -> None:
         """The hand has gripped again, turned otherwise, so the line begins anew."""
         self.before += [felt for _, felt in self.steps]
-        self.steps = []
+        self.steps, self.odd = [], []
 
     def over(self, step: int, felt: float) -> float:
         """By how much this one is too hard, or 0 where it is not, or where nothing tells yet."""
         if len(self.steps) >= 2:
-            at, lately = np.transpose(self.steps[-LATELY:])
-            due = float(np.polyval(np.polyfit(at, lately, min(1, len(at) - 2)), step))
-        elif len(self.before) >= LATELY and np.ptp(self.before) <= self.most_nm:
+            line = np.array(self.steps[-LATELY:])
+            due = float(np.polyval(np.polyfit(line[:, 0], line[:, 1], 1), step))
+        elif len(self.before) >= ALIKE_STEPS and np.ptp(self.before) <= self.most_nm:
             due = float(np.median(self.before))  # it has felt alike all round
         else:
             self.off += [abs(felt - last) for _, last in self.steps]
@@ -97,11 +102,13 @@ class _Felt:
         usual = float(np.median(self.off)) if len(self.off) > 2 else max(self.off, default=0.0)
         bound = max(self.most_nm, RESTLESS * usual)
         self.bounds.append(bound)
-        if felt - due > bound:
-            return felt - due
-        self.off.append(abs(felt - due))
+        self.rose = max(self.rose, more := felt - due)
+        if more > bound:
+            self.odd.append(more)
+            return more
+        self.off += [*self.odd, abs(more)]
+        self.odd = []
         self.steps.append((step, felt))
-        self.rose = max(self.rose, felt - due)
         return 0.0
 
 
