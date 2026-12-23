@@ -769,12 +769,26 @@ def test_a_carry_that_ends_against_something_says_so(short_mm: int) -> None:
     fly = holding(0.3)
     fly.arm.wall = beside_of_what_is_held(fly.arm, 0.3 - short_mm / 1000)
     said = fly.no("carry", y=0.3, z=0.2)
-    began = "It is at its place, 40 cm across, but not free there" if short_mm < 5 else ".*across.*"
+    began = "It is at its place, but not free there" if short_mm < 5 else ".* 39 cm across, .*"
     found = re.match(rf"{began}: something pushed right with (\d+) N\. What the hand holds ", said)
     assert found and int(found[1]) >= 2, said
     met, fly.arm.wall = fly.arm.point.copy(), lambda point: point
     fly.ok("wait", seconds=1)
     assert fly.arm.point[1] < met[1] + 0.0005, "it had gone on pressing"
+
+
+def test_an_arm_that_still_sways_at_the_end_is_looked_at_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fly, stands, reads = holding(0.3), Body.still, [0.4, 1.9, 2.5]
+
+    async def still(body: Body) -> np.ndarray:
+        await stands(body)
+        return np.array([0.0, reads.pop() if reads else 2.5, 0.0])
+
+    monkeypatch.setattr(Body, "still", still)
+    assert "felt no touch" in fly.ok("carry", y=0.1, z=0.2) and not reads
+    assert "but not free there" in fly.no("carry", y=0.0)
 
 
 def test_what_slips_out_as_the_arm_comes_to_stand_was_not_carried(
@@ -788,7 +802,8 @@ def test_what_slips_out_as_the_arm_comes_to_stand_was_not_carried(
 
     monkeypatch.setattr(Body, "still", still)
     said = fly.no("carry", y=0.3, z=0.2)
-    assert said.startswith("What the hand held is gone, 40 cm across. Before that: 14 cm up."), said
+    gone = "What the hand held is gone, as the arm came to a stand. Before that: 14 cm up; 40 cm "
+    assert said.startswith(gone), said
     monkeypatch.undo()
     assert "hangs" not in fly.ok("wait", seconds=1) and fly.arm.load_n == 0
 
