@@ -49,6 +49,9 @@ slipped by as much, and so is less than this of a way that was to go round. The 
 level or upright the line may be that it went round and still be called so."""
 SHUT_M = 0.01
 """What has come no further than this has not given at all."""
+STANDS_RAD = math.radians(20)
+"""What has gone round by so much is out of its place, and stands where the hand may want to go
+next. The hand moves it back with 2 to 3 N, which it does not feel."""
 
 
 class Params(v._Params):
@@ -176,31 +179,53 @@ async def run(body: Body, p: Params) -> str:
     went = f"{100 * way.gone:.1f} cm"
     hard = f"with {round(np.median(pulls))} N, up to {round(max(pulls))}" if pulls else "with 0 N"
     took = f"took {body.took:.1f} s"
-    said = f"{went} {_named(way, p.degrees is not None)}, {hard}, {took}"
+    line = _line(way, p.degrees is not None)
+    said, stands = f"{went} {_named(way, line)}, {hard}, {took}", _stands(line)
     if end == LOST:
         raise Short(f"What the hand held is gone. Until then the hand went {said}.")
     if (ended or end == BLOCKED) and way.gone < SHUT_M:
         raise Short(f"It does not give: {felt[-1]:.0f} N and only {went}, {took}.")
     if end == BLOCKED:
-        raise Short(f"Stopped, it goes no further: {said}.")
+        raise Short(f"Stopped, it goes no further: {said}.{stands}")
     if ended:
-        raise Short(f"Stopped at most_n, it gives no further: {said}.")
+        raise Short(f"Stopped at most_n, it gives no further: {said}.{stands}")
     if why:
-        raise Short(f"Stopped, the arm goes no further: {why}. The hand went {said}.")
-    return f"The hand went {said}."
+        raise Short(f"Stopped, the arm goes no further: {why}. The hand went {said}.{stands}")
+    return f"The hand went {said}.{stands}"
 
 
-def _named(way: _Way, hinged: bool) -> str:
-    """The way in the words that the next call can use."""
+_Line = tuple[np.ndarray, float, np.ndarray]
+"""What it went round, as `_Way.circle` has it: a point on it, how far off that is, and the turn."""
+
+
+def _line(way: _Way, hinged: bool) -> _Line | None:
+    """What it went round, or None where it went straight on."""
     middle, metres, by = way.circle()
     angle = float(np.linalg.norm(by))
     bent = angle > LEAST_RAD if hinged else way.gone * angle / 8 > STRAIGHT_M
-    if not metres or not bent:
+    return (middle, metres, by) if metres and bent else None
+
+
+def _stands(line: _Line | None) -> str:
+    """Where what it moved stands now, if that went round by a good part of a turn."""
+    if line is None or float(np.linalg.norm(line[2])) < STANDS_RAD:
+        return ""
+    return (
+        f" What it moved now stands between {v._numbers(line[0])} and the tool point: going across "
+        "there moves it back."
+    )
+
+
+def _named(way: _Way, round_it: _Line | None) -> str:
+    """The way in the words that the next call can use."""
+    if round_it is None:
         goes = _one(way.points[-1] - way.points[0])
         up = round(math.degrees(math.asin(float(np.clip(goes[2], -1, 1)))))
         if abs(up) > 80:
             return "straight up" if up > 0 else "straight down"
         return f"straight on, by yaw {_yaw(goes)}" + (f", {up} degrees up" if abs(up) > 5 else "")
+    middle, metres, by = round_it
+    angle = float(np.linalg.norm(by))
     axis, degrees = by / angle, math.degrees(angle)
     if abs(axis[2]) > math.cos(LINE_RAD):
         line, degrees = "a line straight up", math.copysign(degrees, axis[2])

@@ -1091,7 +1091,7 @@ def test_what_goes_straight_is_followed_though_its_way_was_named_askew(
     found = re.match(
         r"The hand went (\d+\.\d) cm straight on, by yaw (-?\d+), with (\d+) N, up to (\d+), ", said
     )
-    assert found is not None, said
+    assert found is not None and " stands between " not in said, said
     assert thing.gone == pytest.approx(0.12, abs=0.006)
     assert abs(float(found[2])) >= 177 and float(found[1]) == pytest.approx(12, abs=0.6)
     assert newtons / 2 < float(found[3]) < 2 * newtons + 1
@@ -1130,6 +1130,32 @@ def test_what_turns_on_a_hinge_takes_the_hand_round_it_and_back(
     x, y, z = point_in(said)
     fly.ok("swing", x=x, y=y, z=z, **level, degrees=-float(found[2]))
     assert math.degrees(thing.gone / radius) == pytest.approx(0, abs=5), "and back by its own words"
+
+
+@pytest.mark.parametrize("axis", [(0, 0, 1), (1, 0, 0)])
+@pytest.mark.parametrize(("degrees", "ends"), [(60, math.inf), (90, 40), (12, math.inf)])
+def test_after_a_good_part_of_a_turn_it_says_what_now_stands_in_the_way(
+    axis: tuple[int, int, int], degrees: float, ends: float
+) -> None:
+    """What went round a line straight up, or a level one, is a wall by now: a plain move to where
+    it was goes through it, moves it back with 2 to 3 N, and tells of nothing."""
+    fly = gripped(x=0.55, y=-0.05)
+    at = fly.arm.point.copy()
+    hinge = at - np.array([0, 0.2, 0])
+    way = np.cross(axis, at - hinge) / 0.2
+    line = np.array(axis, dtype=float)
+    fly.arm.wall = Leads(at, way, 4, (hinge, line), 0.2 * math.radians(ends))
+    result = fly("pull", **towards(at, way), degrees=degrees)
+    assert result.ok is (ends == math.inf), result.summary
+    stands = re.search(
+        r" s\. (What it moved now stands between (\(.*?\)) and the tool point: "
+        r"going across there moves it back\.) Tool point \(",
+        result.summary,
+    )
+    assert bool(stands) is (degrees > 20), result.summary
+    if stands:
+        assert f"cm round {stands[2]}, 20 cm off, " in result.summary, "the line it has named"
+        assert len(stands[1].split()) <= 25
 
 
 def test_a_hand_that_keeps_its_angles_goes_the_same_way_round() -> None:
