@@ -758,7 +758,8 @@ def _measured(
 
     name = out.cameras[0]
     part, ours = parts[name], set(np.unique(parts[name].label[masks[name]]).tolist())
-    on = [p.at[p.mask(_on(p, masks[n], points))] for n, p in parts.items()]
+    now = eyes[0][1]  # an earlier look shows nothing of its own hand (`Part`)
+    on = [p.at[p.mask(_on(p, masks[n], points, None if p.look else now))] for n, p in parts.items()]
     beside_ = partial(_beside, eyes, part.pitch)
     whole = points
     if len(over := np.concatenate(on)):
@@ -877,9 +878,10 @@ def _rounding(points: np.ndarray, way: np.ndarray, down: float) -> float:
     return max(0.0, min(rest, 2 * crown - float(t.min()) - end))
 
 
-def _on(part: Part, mask: np.ndarray, points: np.ndarray) -> set[int]:
+def _on(part: Part, mask: np.ndarray, points: np.ndarray, own: Own | None) -> set[int]:
     """What stands on a thing, a part of it beyond a crease, as a cap is, or another: it meets the
-    thing near its top, goes up from there, and is not beside it."""
+    thing near its top, goes up from there, and is not beside it. The hand over it does not, nor
+    what that holds."""
     ours = set(np.unique(part.label[mask]).tolist())
     out: set[int] = set()
     top = float(points[:, 2].max())
@@ -888,6 +890,8 @@ def _on(part: Part, mask: np.ndarray, points: np.ndarray) -> set[int]:
         for n, where in part.around(ours | out, steps=True).items():
             at = part.at[part.label == n]
             if n < 0 or np.median(where[:, 2]) < top - ON_M or at[:, 2].max() < top + 0.002:
+                continue
+            if own is not None and own.has(at).mean() > 0.5:
                 continue
             if _outside(at, points) < 0.3:
                 new.add(n)
@@ -1316,7 +1320,7 @@ async def measure(ctx: VerbContext, p: Params) -> VerbResult:
     if not (np.isfinite(camera.depth[row, column]) and camera.depth[row, column] > 0):
         return VerbResult.fail(f"{here}: nothing within the camera's range.")
     cameras = {name: one for name, one in seen.cameras.items() if v._placed(one)}
-    own = Own.of(seen.state)
+    own = Own.of(seen)
     thing = await asyncio.to_thread(grow, cameras, camera.name, column, row, own, before(ctx))
     state = await transport.get_state()
     left = f"{v._capital(v._left(state))}."

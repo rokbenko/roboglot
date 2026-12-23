@@ -435,6 +435,10 @@ class SolvedArm(FakeArm):
         state.extras["pinches"] = self.reads.pinches if self.space == "joint" else False
         return state
 
+    async def look(self) -> Seen:
+        self.last_look = replace(await super().look(), pinches=bool(self.reads.pinches))
+        return self.last_look
+
     @property
     def grips(self) -> bool:
         return self.closed and self.thing_mm > 0 and self.closure >= self.held
