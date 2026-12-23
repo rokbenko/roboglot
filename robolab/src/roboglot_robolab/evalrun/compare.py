@@ -207,8 +207,8 @@ def _settings(one: Experiment, events: list[dict[str, Any]]) -> dict[str, Any]:
 
 def _versions(events: list[dict[str, Any]]) -> dict[str, Any]:
     """What the engine said of itself last."""
-    ready = (e for e in reversed(events) if e["event"] == "engine_ready")
-    return dict(next(ready, {}).get("versions") or {})
+    told = [e["versions"] for e in events if e["event"] == "engine_ready" and e.get("versions")]
+    return dict(told[-1]) if told else {}
 
 
 def _not_the_same(a: Mapping[str, Any], b: Mapping[str, Any]) -> list[str]:

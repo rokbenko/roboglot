@@ -756,7 +756,7 @@ def test_the_prompt_has_the_cards_of_what_the_contract_allows(tmp_path: Path) ->
     has = [[name for name in verbs if f"\n{name} {{" in prompt] for prompt in (said, less)]
     assert has == [verbs[:-1], fewer[:-1]], "each but `stop`, which every robot has"
     path.write_text("a contract\n", "utf-8")
-    with pytest.raises(Refusal, match="the task contract .*fewer.glot is none"):
+    with pytest.raises(Refusal, match=r"the task contract .*fewer\.glot is none"):
         cli.default_prompt(path)
 
 
