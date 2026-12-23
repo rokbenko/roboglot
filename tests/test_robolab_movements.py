@@ -547,10 +547,47 @@ def test_a_push_gives_up_at_what_was_named_and_says_how_far_it_came() -> None:
     assert fly.arm.point == pytest.approx(stood, abs=0.003), "it had gone on pressing"
 
 
+@pytest.mark.parametrize(("yaw", "along"), [(0, True), (90, False)])
+def test_a_push_says_when_the_fingers_close_along_its_way(yaw: float, along: bool) -> None:
+    """They do so from left and right at yaw 0, and from front and back at yaw 90."""
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.08, z=0.25, yaw=yaw)
+    fly.arm.wall = Slides(-0.02, 5)
+    assert ("The fingers close along this way" in fly.ok("push", y=-0.3, by_cm=5)) is along
+
+
+def test_a_push_that_ends_at_its_point_before_its_way_is_gone_says_so() -> None:
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.08, z=0.25)
+    fly.arm.wall = Slides(-0.02, 5)
+    said = fly.ok("push", y=-0.03, by_cm=10)
+    assert "It ended at the point, 5 cm short of by_cm." in said
+    assert "short of by_cm" not in fly.ok("push", y=-0.3, by_cm=4)
+
+
+@pytest.mark.parametrize(("until", "goes"), [(0.02, (4.0, 6.0)), (0.0545, (7.4, 8.7))])
+def test_what_pushes_back_no_more_is_not_pushed_on(until: float, goes: tuple[float, float]) -> None:
+    """It fell over, or went ahead, or the hand went past it: on the way, or just before the end."""
+    thing = Slides(-0.02, 6)
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.08, z=0.25)
+    fly.arm.wall = lambda point: thing(point) if thing.at < until else point
+    said = fly.no("push", y=-0.3, by_cm=8)
+    assert said.startswith("Look: nothing pushes back any more, so it fell over, went ahead or ")
+    found = re.search(r"\. Touched at \(.*\), went (\d\.\d) cm on from there with ", said)
+    assert found is not None and goes[0] < float(found[1]) < goes[1], said
+
+
+def test_an_arm_that_feels_nothing_does_not_say_that_nothing_was_there() -> None:
+    fly = Pilot(SolvedArm("abs_ik"))
+    fly.ok("move_tool", x=0.5, y=0.08, z=0.25)
+    assert "This arm does not feel what it pushes." in fly.ok("push", y=-0.02)
+
+
 def test_a_push_at_nothing_says_so() -> None:
     fly = Pilot(SolvedArm("joint"))
     fly.ok("move_tool", x=0.5, y=0.08, z=0.25)
-    said = fly.ok("push", y=-0.12, speed=0.2)
+    said = fly.no("push", y=-0.12, speed=0.2)
     assert said.startswith("Touched nothing on 20 cm, took "), said
     assert fly.arm.point[1] == pytest.approx(-0.12, abs=0.01)
     assert fly.no("push").startswith("Not moved: the tool point is there already.")
