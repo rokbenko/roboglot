@@ -411,6 +411,42 @@ def test_a_long_thing_is_gripped_where_it_should_balance_which_is_nearer_to_its_
     assert plain.grips[0].at == pytest.approx([0.5, 0.0], abs=0.002)
 
 
+def test_a_long_thing_is_gripped_beside_where_it_balances_if_its_sides_widen_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    handle = (0.5, 0.0, 0.01), (0.16, 0.012, 0.02), 0.0
+    head = (0.6, 0.0, 0.01), (0.05, 0.05, 0.02), 45.0  # its corner is at 0.565
+    cameras = scene(handle, head, eyes=(SHOULDER, ABOVE))
+    thing = under(cameras, (0.47, 0.0, 0.02))
+    # it should balance at 0.572, where 22 mm of pads reach from 12 mm of handle to 36 of head
+    assert thing.middle[0] + thing.balance == pytest.approx(0.572, abs=0.004)
+    (grip,) = thing.grips
+    assert (grip.at[0], grip.size) == pytest.approx((0.56, 0.018), abs=0.006)
+    assert not grip.widens and grip.aside == pytest.approx(0.01, abs=0.001)
+    said = measure.words(thing)
+    assert ", and both fingers have room, 10 mm beside where it balances, since its sides " in said
+    assert "so the pads may slide off along it" not in said
+    # with no such place as near as pads go it is gripped where it balances, and the answer says so
+    monkeypatch.setattr(measure, "FARTHER_M", 0.0)
+    thing = under(cameras, (0.47, 0.0, 0.02))
+    (grip,) = thing.grips
+    assert grip.widens and not grip.aside and grip.at[0] == pytest.approx(0.572, abs=0.004)
+    said = measure.words(thing)
+    assert "room.\nIts sides widen there, so the pads may slide off along it." in said
+
+
+def test_a_place_with_room_where_the_sides_widen_is_named_only_if_there_is_no_other() -> None:
+    def across(on: float, wide: float = 0.0) -> measure.Grip:
+        at = np.array([on, 0.0])
+        met = measure.Beside(0.01, 0.1) if abs(on) < 0.02 else None
+        return measure.Grip(0.0, 0.03, at, at, 0.1, 0.08, met, aside=abs(on), widens=on > wide)
+
+    even = measure._farther(across, 0.0, 0.1)
+    assert even is not None and even.at[0] == pytest.approx(-0.028) and not even.widens
+    slides = measure._farther(lambda on: across(on, -1.0), 0.0, 0.1)
+    assert slides is not None and slides.at[0] == pytest.approx(0.028) and slides.widens
+
+
 def test_where_a_finger_has_no_room_the_nearest_place_along_a_long_thing_is_named_first() -> None:
     bar = (0.5, 0.0, 0.015), (0.24, 0.03, 0.03), 0.0
     post = (0.49, 0.055, 0.04), (0.02, 0.03, 0.08), 0.0
@@ -574,7 +610,7 @@ def test_what_is_round_and_lies_is_gripped_from_above_and_not_as_a_wall(yaw: int
     # its top slants, and of a thin wall that leans so the pads would close on 3 mm
     thing = under(scene(*lying(yaw, 17.0, 0.05, 0.072)), (0.5, 0.0, 0.11))
     assert not thing.along and not thing.here
-    assert any(0.07 < grip.size < 0.085 and grip.free < 2 for grip in thing.grips)
+    assert any(0.065 < grip.size < 0.085 and grip.free < 2 for grip in thing.grips)
     assert "off upright" not in measure.words(thing)
 
 
