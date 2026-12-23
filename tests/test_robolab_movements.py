@@ -511,7 +511,7 @@ def test_what_is_held_is_let_go_where_it_stands_by_a_still_hand(kilos: float, ab
     assert abs(heights[-1] - foot) < 0.004 and seen[let_go - 1][2] < 0.004, "it still pressed"
 
 
-@pytest.mark.parametrize(("off", "told"), [(-0.05, ", 5 cm over that z"), (0.0, ""), (0.015, "")])
+@pytest.mark.parametrize(("off", "told"), [(-0.05, ", 5 cm over that z"), (0.0, ""), (0.03, "")])
 def test_to_a_height_that_is_known_it_goes_quickly_and_stands_as_softly(
     off: float, told: str
 ) -> None:
@@ -544,10 +544,10 @@ def test_at_a_height_that_was_named_too_high_it_is_not_let_go() -> None:
     fly = holding(0.5)
     foot = float(fly.arm.point[2])
     fly.ok("move_tool", z=foot + 0.15)
-    said = fly.no("set_down", z=foot + 0.05)
-    assert said.startswith("Not let go: it touched nothing on 12 cm down. Tool point (")
+    said = fly.no("set_down", z=foot + 0.06)
+    assert said.startswith("Not let go: it touched nothing on 13 cm down. Tool point (")
     said = fly.no("set_down", z=foot + 0.08)
-    assert said.startswith("Not moved: the tool point is more than 2 cm under this z.")
+    assert said.startswith("Not moved: the tool point is more than 4 cm under this z.")
     assert "gripper closed at 36 mm" in said
 
 
