@@ -50,6 +50,7 @@ def settings(**changes: Any) -> dict[str, Any]:
         "claude_code": "2.1.354",
         "prompt_sha256": "0" * 64,
         "glotfile_sha256": "1" * 64,
+        "verbs": [*verbs.robolab_verbs(), "stop"],
         "action_space": "joint",
         "init_pose_noise": [],
         "seed": 0,

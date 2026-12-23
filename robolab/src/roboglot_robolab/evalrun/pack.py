@@ -916,7 +916,7 @@ def _policy(
         "contribution": [
             "Inference or harness method (e.g. a new planning, memory, or coordination method)"
         ],
-        "whats_new": _whats_new(_by_joints(frozen)),
+        "whats_new": _whats_new(frozen),
     }
 
 
@@ -958,7 +958,7 @@ HOME = (
 """`verbs.py` has it so that no arm is stuck where only refusals are left (`_by_joints`)."""
 
 
-def _whats_new(by_joints: bool) -> str:
+def _whats_new(frozen: Mapping[str, Any]) -> str:
     from roboglot_robolab import verbs
 
     stops, passes, hangs = _arrivals()
@@ -966,13 +966,13 @@ def _whats_new(by_joints: bool) -> str:
         f"within {stops} where the arm stops, and within {passes} at a waypoint it only passes. "
         f"The arm makes up for the weight of what the hand holds, up to {_most_held_up()}. The "
         f"answer says about how much that is, and {_slides()}"
-        if by_joints
+        if _by_joints(frozen)
         else f"within {stops} where the arm stops, within {passes} at a waypoint it only passes, "
         f"and within {hangs} where nothing but the weight in the hand bends the arm off its "
         "target, and then the answer says by how much."
     )
     waypoints = _word(verbs.MAX_WAYPOINTS)
-    count = _word(len(verbs.robolab_verbs()) + 1)  # and `stop`, which every robot of Roboglot has
+    count = _word(len(frozen["verbs"]))
     return (
         "The LLM is used as released. What is new is the harness: Roboglot, an open-source MCP "
         "server that gives an LLM a robot's verbs and stands between the two, with an allow-list, "
@@ -1506,7 +1506,7 @@ def disclosures(
         "Nothing is left out, and nothing was flown twice: "
         f"{many(len(whole), 'episode')}, {_runs(experiment)}.",
         *_one_system(experiment),
-        *_its_tools(),
+        *_its_tools(frozen["verbs"]),
         f"The simulator is {ready['engine']} {json.dumps(ready['versions'], sort_keys=True)}. "
         f"{moved or 'No layout was moved.'} It stands still while the LLM decides, and an "
         "episode's time limit counts what is played and nothing else.",
@@ -1545,17 +1545,18 @@ def _one_system(experiment: Experiment) -> list[str]:
     ]
 
 
-def _its_tools() -> list[str]:
-    """What the LLM can do, and what its tools do that it did not ask for."""
+def _its_tools(allowed: Sequence[str]) -> list[str]:
+    """What the LLM can do with the verbs its task contract allows, and what its tools do that it
+    did not ask for."""
     from roboglot_robolab import verbs
 
-    ours = verbs.robolab_verbs()
+    ours = {name: verb for name, verb in verbs.robolab_verbs().items() if name in allowed}
     look = [f"`{name}`" for name, verb in ours.items() if verb.read_only]
     move = [f"`{name}`" for name, verb in ours.items() if not verb.read_only]
     return [
         f"Its tools. The LLM has the {_word(len(ROBOT_TOOLS))} tools of Roboglot's MCP server and "
         f"no other: {_listed([f'`{name}`' for name in ROBOT_TOOLS])}. Through `robot_run_verb` it "
-        f"has the arm's {_word(len(ours) + 1)} verbs, and through `robot_run_verbs` up to "
+        f"has the arm's {_word(len(allowed))} verbs, and through `robot_run_verbs` up to "
         f"{_word(CHAIN_MAX)} of them in one call. {_listed(look)} look, and cost no simulated "
         f"time. {_listed(move)} play control steps. `stop` ends one that is running.",
         "What the tools do by themselves. Nothing moves before the LLM has given a verdict on the "

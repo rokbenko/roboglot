@@ -85,6 +85,7 @@ def frozen(**changes: Any) -> dict[str, Any]:
         "claude_code": VERSION,
         "prompt_sha256": "0" * 64,
         "glotfile_sha256": "1" * 64,
+        "verbs": ["observe", "move_tool", "stop"],
         "action_space": "joint",
         "init_pose_noise": [],
         "seed": 0,
@@ -737,6 +738,25 @@ def test_the_default_prompt_has_every_tool_it_speaks_of(recipe: pilot.Recipe) ->
     assert [name for name in names if f"\n{name} {{" not in f"\n{below}"] == []
     whole = dataclasses.replace(recipe, prompt=said)
     assert len(said) < pilot.command_length(whole) < pilot.LONGEST_COMMAND
+
+
+def test_the_prompt_has_the_cards_of_what_the_contract_allows(tmp_path: Path) -> None:
+    """So the same code flies the same tasks with fewer verbs, by a shorter contract alone."""
+    from roboglot_robolab.movements import MOVEMENTS
+
+    whole = cli.CONTRACT.read_text("utf-8")
+    verbs = cli.allowed_by(cli.CONTRACT)
+    fewer = [name for name in verbs if name not in {one.name for one in MOVEMENTS}]
+    assert len(fewer) < len(verbs)
+    path = tmp_path / "fewer.glot"
+    path.write_text(whole.replace(", ".join(verbs), ", ".join(fewer)), "utf-8")
+    assert cli.allowed_by(path) == fewer
+    said, less = cli.default_prompt(), cli.default_prompt(path)
+    has = [[name for name in verbs if f"\n{name} {{" in prompt] for prompt in (said, less)]
+    assert has == [verbs[:-1], fewer[:-1]], "each but `stop`, which every robot has"
+    path.write_text("a contract\n", "utf-8")
+    with pytest.raises(Refusal, match="--glotfile"):
+        cli.default_prompt(path)
 
 
 def test_the_robots_tools_are_the_servers() -> None:
@@ -3153,7 +3173,7 @@ class Field:
         self.prompt = folder / "prompt.md"
         self.contract = folder / "contract.glot"
         self.prompt.write_text("You drive an arm.\n", "utf-8")
-        self.contract.write_text("a contract\n", "utf-8")
+        self.contract.write_text(cli.CONTRACT.read_text("utf-8"), "utf-8")
         self.claude = [sys.executable, "-S", str(FAKE), "claude", "--script", str(self.script)]
         self.robot = [sys.executable, str(FAKE), "robot"]
         self.engine = [sys.executable, str(FAKE), "engine"]
@@ -3273,6 +3293,9 @@ def test_a_small_experiment_from_its_first_start_to_its_submission(
         0,
         1,
     }
+
+    settings = json.loads((field.experiment / "experiment.json").read_text("utf-8"))["frozen"]
+    assert settings["verbs"] == cli.allowed_by(cli.CONTRACT)
 
     # the record of one of them
     won = next(f for f in flights if f.success)

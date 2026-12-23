@@ -63,7 +63,7 @@ import asyncio
 import contextlib
 import math
 import sys
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Container, Iterator, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from itertools import pairwise
@@ -2298,11 +2298,14 @@ def robolab_verbs() -> dict[str, Verb]:
     }
 
 
-def cards() -> str:
+def cards(allowed: Container[str] | None = None) -> str:
     """Every tool as the pilot reads it in its prompt: the call, then the card. They are the words
-    `robot_list_verbs` returns, without the JSON around them, which is as long again."""
+    `robot_list_verbs` returns, without the JSON around them, which is as long again. With
+    `allowed`, the verbs of a task contract, those alone."""
     return "\n\n".join(
-        f"{_call(verb.name, verb.params)}\n{verb.description}" for verb in robolab_verbs().values()
+        f"{_call(verb.name, verb.params)}\n{verb.description}"
+        for verb in robolab_verbs().values()
+        if allowed is None or verb.name in allowed
     )
 
 

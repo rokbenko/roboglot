@@ -96,13 +96,24 @@ a stand-in for it that is not in this repository: this way reached 35 of them, t
 once our tools had learned to work that solver out (docs/adr/0085)."""
 
 
-def default_prompt() -> str:
+def default_prompt(glotfile: Path = CONTRACT) -> str:
     """The system prompt a pilot flies by unless `--pilot-prompt` names another: `pilot.md`, which
-    speaks of the tools "described below", and below them the arm's own cards."""
+    speaks of the tools "described below", and below them the cards of those that the task contract
+    allows. So the same code flies with fewer verbs by a shorter contract alone."""
     from roboglot_robolab.verbs import cards
 
     said = _text(PROMPT, "the pilot's prompt", "--pilot-prompt")
-    return f"{said.rstrip()}\n\n# Tools\n\n{cards()}"
+    return f"{said.rstrip()}\n\n# Tools\n\n{cards(allowed_by(glotfile))}"
+
+
+def allowed_by(glotfile: Path) -> list[str]:
+    """The verbs that a task contract lets the pilot run."""
+    from roboglot.glotfile.parser import GlotParseError, load_glot
+
+    try:
+        return list(load_glot(glotfile).frontmatter.verbs.allow)
+    except GlotParseError as e:
+        raise Refusal(f"the task contract of --glotfile is none: {e}") from e
 
 
 def _say(line: str) -> None:
@@ -330,7 +341,7 @@ def _session_recipe(
         claude_code=version,
         llm=llm,
         effort=effort,
-        prompt=default_prompt()
+        prompt=default_prompt(glotfile or CONTRACT)
         if prompt is None
         else _text(prompt, "the pilot's prompt", "--pilot-prompt"),
         glotfile=glotfile,
@@ -371,6 +382,7 @@ def _settings(args: argparse.Namespace, there: Mapping[str, Any], recipe: Recipe
         "claude_code": recipe.claude_code,
         "prompt_sha256": text_hash(recipe.prompt),
         "glotfile_sha256": text_hash(_text(recipe.glotfile, "the task contract", "--glotfile")),
+        "verbs": allowed_by(recipe.glotfile or CONTRACT),
         "action_space": of("action_space", ACTION_SPACE),
         "init_pose_noise": _noise(args, there),
         "seed": of("seed", 0),
@@ -748,7 +760,12 @@ def _frozen_flags(run: argparse.ArgumentParser) -> None:
         "frozen at the first start", "a later start takes them from the folder, or has to agree"
     )
     _session_flags(asked)
-    asked.add_argument("--glotfile", type=Path, help="the task contract (default: the package's)")
+    asked.add_argument(
+        "--glotfile",
+        type=Path,
+        help="the task contract (default: the package's). The prompt has the cards of the verbs "
+        "that it allows and no others",
+    )
     asked.add_argument(
         "--robot", metavar="ROBOT", help="Roboglot's name for the robot (default: robolab:sim)"
     )
