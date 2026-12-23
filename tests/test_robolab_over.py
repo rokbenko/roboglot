@@ -44,9 +44,9 @@ def found(*yaws: float, stands: float = 0.0) -> measure.Thing:
     return measure.Thing(np.empty((0, 3)), [], top=0.06, stands=stands, grips=grips)
 
 
-def room(yaw: float, pitch: float, at: Sequence[float], *boxes: Box) -> float:
+def room(yaw: float, pitch: float, at: Sequence[float], *boxes: Box, roll: float = 0.0) -> float:
     """How far the skin of the hand is from these boxes, whose sides run along x and y."""
-    turn = g.matrix(verbs.rotation_of(yaw, pitch, 0.0))
+    turn = g.matrix(verbs.rotation_of(yaw, pitch, roll))
     hand = space.Hand.of(0.0)
     skin = hand.stands(np.array(at)[None], turn[None])[0]
     gaps = []
@@ -111,6 +111,24 @@ def test_a_grip_that_has_room_only_turned_half_round_is_turned_and_that_is_told(
     assert (hold.angles, hold.sides) == ((90.0, 90.0, 0.0), ("b", "a")), (
         "a part's grip is turned too"
     )
+
+
+def test_a_hand_that_leans_along_a_rim_is_turned_half_round_for_its_room_too() -> None:
+    tall: Box = (0.72, 0.0, 0.2), (0.1, 0.3, 0.4), 0.0  # 7 cm beyond it, where the arm is not
+    spot, rolls = [0.6, 0.0, 0.04], (90.0, -90.0)
+    stuck, goes = sorted(rolls, key=lambda roll: room(90, 70, spot, tall, roll=roll))
+    assert room(90, 70, spot, tall, roll=goes) > 0 > room(90, 70, spot, tall, roll=stuck) + 0.005
+    said = {}
+    for roll in rolls:
+        thing, grip = found(), found(90).grips[0]
+        hold = measure.Hold(grip, np.array(spot), (90.0, 70.0, roll), ("below", "above"))
+        thing.along = [hold]
+        said[roll] = over.whole_hand([look(LOW, tall)], thing)
+        assert thing.along[0].angles == (90.0, 70.0, goes)
+        assert thing.along[0].sides == ("below", "above"), "it leans as before"
+    assert said[goes] == []
+    named = f"Turned by 180 degrees, at pitch 70, yaw 90, roll {stuck:.0f}, the "
+    assert len(said[stuck]) == 1 and said[stuck][0].startswith(named), said
 
 
 def test_beside_something_tall_it_leans_away_from_it() -> None:
