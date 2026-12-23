@@ -107,6 +107,7 @@ it. How a pilot did there is not a result on RoboLab, and is given as none.
 | 23 December 2026 | In our own program: `take` said that something hung in the hand when its fingers had slid up on a fixed rim, on a block too heavy for them and on a bar whose far end was caught | It goes a centimetre down again after the lift, and what pushes up then does not hang free | `d915c90f` |
 | 23 December 2026 | Read in the same episodes: a turn of the open hand by 45 degrees and more on the spot went with coming free where a finger stood in the thing or through it, 25 of 45 against 26 of 172, and never with what is as wide as the hand | `set_down`'s card and the prompt say so. Before, the card named the turn for whatever hangs on the open hand | `d915c90f` |
 | 23 December 2026 | Read in the same episodes: a thing held by a side of 70 to 78 mm came free of the opened hand in 60 of 61 cases, by a wider one in 62 of 108 | The prompt asks for a side of at most 78 mm. Before, it said 80 | `d915c90f` |
+| 23 December 2026 | Counted offline on 216 pixels of level surfaces in the scenes of the practice tasks: with the middle and the corners of the outline located by hand and up to three places tried, a place was found for 69 of the 133 pixels that had one, and 15 of 87 places taken were wrong | `room` names up to three places near a pixel where a thing of a given size can be put down. It found one for 125 of the 133, and 302 of 304 were free | `071e344c` |
 
 No practice flight has been flown on RoboLab's simulator yet.
 
