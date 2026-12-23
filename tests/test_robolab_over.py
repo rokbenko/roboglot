@@ -1,0 +1,177 @@
+"""What `over.py` says of a grip whose fingers have room and the hand that follows them has not, in
+scenes whose things are known."""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Sequence
+from dataclasses import replace
+from typing import Any
+
+import numpy as np
+import pytest
+
+pytest.importorskip("roboglot_robolab")
+
+from roboglot_robolab import verbs
+from roboglot_robolab.farend import geometry as g
+from roboglot_robolab.farend import kinematics
+from roboglot_robolab.farend.wirecodec import State
+from roboglot_robolab.movements import measure, over, space
+from roboglot_robolab.transport import Seen
+from tests.test_robolab_measure import Box, scene
+
+FRONT, ABOVE = ((-0.1, 0.35, 0.3), (0.6, 0.0, 0.08)), ((0.1, 0.5, 1.0), (0.55, 0.0, 0.1))
+"""One camera that sees under a roof from the front, and one that sees over what is tall."""
+LOW: Box = (0.6, 0.0, 0.03), (0.05, 0.05, 0.06), 0.0
+"""A small box on the table."""
+TABLE: Box = (0.5, 0.0, -0.05), (2.0, 2.0, 0.1), 0.0
+
+
+def look(*things: Any, eyes: Sequence[Any] = (FRONT, ABOVE)) -> Seen:
+    """What the cameras see with the arm out of the way."""
+    tool = g.base_for_point(np.array([0.36, 0.0, 0.6]), g.DOWN, g.pad_forward(0.0))
+    q = kinematics.inverse(tool, kinematics.START_RAD)
+    assert isinstance(q, kinematics.Solved)
+    return Seen(State(0.0, 0, np.array(tool), q.q, 0.0), scene(*things, eyes=eyes))
+
+
+def found(*yaws: float, stands: float = 0.0) -> measure.Thing:
+    """What `measure` finds on the small box: a grip from above at each of these yaws."""
+    spot = np.array([0.6, 0.0])
+    grips = [measure.Grip(math.radians(yaw), 0.05, spot, spot, 0.06, 0.04) for yaw in yaws]
+    return measure.Thing(np.empty((0, 3)), [], top=0.06, stands=stands, grips=grips)
+
+
+def room(yaw: float, pitch: float, at: Sequence[float], *boxes: Box, roll: float = 0.0) -> float:
+    """How far the skin of the hand is from these boxes, whose sides run along x and y."""
+    turn = g.matrix(verbs.rotation_of(yaw, pitch, roll))
+    hand = space.Hand.of(0.0)
+    skin = hand.stands(np.array(at)[None], turn[None])[0]
+    gaps = []
+    for middle, size, _ in boxes:
+        beyond = np.maximum(np.abs(skin - np.array(middle)) - np.array(size) / 2, 0.0)
+        gaps.append(float((np.linalg.norm(beyond, axis=1) - hand.radii).min()))
+    return min(gaps)
+
+
+def leant(text: str) -> tuple[float, float, list[float], list[float]]:
+    """Yaw, pitch, the place before and the tool point of the lean that a sentence names."""
+    said = re.fullmatch(
+        r"All of the hand has room at pitch (\d+), yaw (-?\d+), straight in from \((.*?)\) to "
+        r"\((.*?)\)\.",
+        text,
+    )
+    assert said is not None, text
+    before, at = ([float(x) for x in said[i].split(",")] for i in (3, 4))
+    return float(said[2]), float(said[1]), before, at
+
+
+def test_where_all_of_the_hand_has_room_nothing_is_added_and_no_grip_is_turned() -> None:
+    thing = found(0, 90)
+    assert over.whole_hand([look(LOW)], thing) == []
+    assert [math.degrees(grip.yaw) for grip in thing.grips] == [0, 90]
+
+
+def test_under_a_roof_it_says_what_is_over_it_and_names_a_lean_that_goes() -> None:
+    roof: Box = (0.65, 0.0, 0.26), (0.24, 0.4, 0.02), 0.0
+    first, other = over.whole_hand([look(LOW, roof)], found(0))
+    assert re.match(r"But at yaw 0 the [a-z ]+ would stand in what is ", first), first
+    assert first.endswith("up to z 0.270, and turned by 180 degrees too."), first
+    holds = replace(look(LOW, roof), pinches=True)
+    assert over.whole_hand([holds], found(0)) == [], "it grips nothing more until that is let go"
+    yaw, pitch, before, at = leant(other)
+    assert pitch <= 60 and abs(yaw) < 1, "from the front, where it is open"
+    assert at[:2] == pytest.approx([0.6, 0.0], abs=0.001)
+    for place in (before, at):
+        assert room(yaw, pitch, place, roof, TABLE) > -0.005
+
+
+def test_a_grip_that_has_room_only_turned_half_round_is_turned_and_that_is_told() -> None:
+    tall: Box = (0.6, -0.12, 0.2), (0.3, 0.1, 0.4), 0.0  # 7 cm behind the hand at yaw 90
+    assert room(90, 90, (0.6, 0.0, 0.04), tall) > 0 > room(-90, 90, (0.6, 0.0, 0.04), tall) + 0.005
+    thing = found(-90)
+    thing.grips[0].left = measure.Beside(0.03, None)
+    (said,) = over.whole_hand([look(LOW, tall)], thing)
+    assert said.startswith("Turned by 180 degrees, at yaw -90, the wrist would stand in what is ")
+    assert re.search(r" is \d cm ahead, at \(0\.\d+, -0\.07\d\), up to z 0\.4\d\d\.$", said), said
+    (grip,) = thing.grips
+    assert math.degrees(grip.yaw) == pytest.approx(90)
+    assert grip.left is None and grip.right is not None, "what is beside it is on its other side"
+
+    thing, part = found(), measure.Piece(0.05, 0.05, 0.0, 0.06, 0.0, 0.05, [])
+    part.holds.append(
+        measure.Hold(grip, np.array([0.6, 0.0, 0.04]), (-90.0, 90.0, 0.0), ("a", "b"))
+    )
+    thing.part = part
+    (said,) = over.whole_hand([look(LOW, tall)], thing)
+    (hold,) = part.holds
+    assert said.startswith("Turned by 180 degrees, at yaw -90, the wrist would")
+    assert (hold.angles, hold.sides) == ((90.0, 90.0, 0.0), ("b", "a")), (
+        "a part's grip is turned too"
+    )
+
+
+def test_a_hand_that_leans_along_a_rim_is_turned_half_round_for_its_room_too() -> None:
+    tall: Box = (0.72, 0.0, 0.2), (0.1, 0.3, 0.4), 0.0  # 7 cm beyond it, where the arm is not
+    spot, rolls = [0.6, 0.0, 0.04], (90.0, -90.0)
+    stuck, goes = sorted(rolls, key=lambda roll: room(90, 70, spot, tall, roll=roll))
+    assert room(90, 70, spot, tall, roll=goes) > 0 > room(90, 70, spot, tall, roll=stuck) + 0.005
+    said = {}
+    for roll in rolls:
+        thing, grip = found(), found(90).grips[0]
+        hold = measure.Hold(grip, np.array(spot), (90.0, 70.0, roll), ("below", "above"))
+        thing.along = [hold]
+        said[roll] = over.whole_hand([look(LOW, tall)], thing)
+        assert thing.along[0].angles == (90.0, 70.0, goes)
+        assert thing.along[0].sides == ("below", "above"), "it leans as before"
+    assert said[goes] == []
+    named = f"Turned by 180 degrees, at pitch 70, yaw 90, roll {stuck:.0f}, the "
+    assert len(said[stuck]) == 1 and said[stuck][0].startswith(named), said
+
+
+def test_beside_something_tall_it_leans_away_from_it() -> None:
+    near: Box = (0.6, -0.09, 0.2), (0.3, 0.1, 0.4), 0.0  # 4 cm behind the hand at yaw 90
+    first, other = over.whole_hand([look(LOW, near)], found(90))
+    assert re.match(r"But at yaw 90 the .* is [45] cm behind it, at .*, up to z 0\.4", first), first
+    yaw, pitch, before, at = leant(other)
+    assert pitch >= 45 and before[1] > at[1] + 0.01, "with the fingertips towards it"
+    assert room(yaw, pitch, at, near) > -0.005
+
+
+def test_a_grip_that_goes_is_enough_and_the_other_one_is_told() -> None:
+    near: Box = (0.6, -0.11, 0.12), (0.3, 0.1, 0.24), 0.0  # 6 cm to the right at yaw 0
+    thing = found(0, 90)
+    (said,) = over.whole_hand([look(LOW, near)], thing)
+    assert re.match(r"But at yaw 0 the .* is [67] cm to its right, .*, up to z 0\.24", said), said
+    assert [round(math.degrees(grip.yaw)) for grip in thing.grips] == [90, 0], "that one is first"
+
+
+def test_where_no_lean_goes_either_it_says_so() -> None:
+    walls = [((0.6, y, 0.2), (0.4, 0.1, 0.4), 0.0) for y in (-0.11, 0.11)]
+    walls += [((x, 0.0, 0.2), (0.1, 0.3, 0.4), 0.0) for x in (0.49, 0.71)]
+    eyes = (((0.55, 0.05, 1.0), (0.6, 0.0, 0.0)), ABOVE)
+    *_, last = over.whole_hand([look(LOW, *walls, eyes=eyes)], found(0))
+    assert last == "Nor has it room when it leans to one side or the other over the same grip."
+
+
+def test_the_arm_behind_the_hand_needs_room_too() -> None:
+    tall: Box = (0.42, 0.0, 0.16), (0.1, 0.3, 0.32), 0.0  # 13 cm off, towards the robot
+    assert room(90, 90, (0.6, 0.0, 0.04), tall) > 0.02, "the hand itself has it"
+    first, other = over.whole_hand([look(LOW, tall)], found(90))
+    assert re.match(r"But at yaw 90 the arm behind the hand .* 13 cm to its left", first), first
+    assert first.endswith(", up to z 0.320, and turned by 180 degrees too."), first
+    yaw, pitch, _, at = leant(other)
+    assert yaw == 90 and pitch <= 75 and room(yaw, pitch, at, tall) > 0
+    assert over.whole_hand([look(LOW, tall)], found(90, stands=0.05)) == [first], (
+        "no lean on what goes up by a centimetre only"
+    )
+
+
+def test_a_hand_that_was_stopped_is_told_what_stands_there_by_the_looks_before() -> None:
+    tall: Box = (0.42, 0.0, 0.16), (0.1, 0.3, 0.32), 0.0
+    at, turn = np.array([0.6, 0.0, 0.04]), verbs.rotation_of(90.0, 90.0, 0.0)
+    said = over.stands([look(LOW, tall), None], at, turn)
+    assert re.match(r"the arm behind the hand would stand in what is 13 cm to its left, at ", said)
+    assert over.stands([look(LOW)], at, turn) == "" == over.stands([], at, turn)

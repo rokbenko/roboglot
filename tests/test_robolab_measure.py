@@ -499,6 +499,114 @@ def test_what_is_too_wide_is_gripped_by_what_the_pixel_is_on_where_that_goes() -
     assert not under(cameras, (0.47, 0.0, 0.006)).grips
 
 
+def ring(lean: float, high: float, sides: int = 12) -> list[Box]:
+    """A ring of so many walls, 5 mm thick, whose tops lean out by so many degrees, are 7 cm from
+    the middle and so high."""
+    out, up = math.sin(math.radians(lean)), math.cos(math.radians(lean))
+    long, wide = high / up, 0.14 * math.tan(math.pi / sides) + 0.002
+    far, turns = 0.07 - long / 2 * out, [math.tau * i / sides for i in range(sides)]
+    return [
+        (
+            (0.5 + far * math.cos(a), far * math.sin(a), high / 2),
+            (long, wide, 0.005),
+            math.degrees(a),
+            90.0 - lean,
+        )
+        for a in turns
+    ]
+
+
+@pytest.mark.parametrize(
+    ("high", "leans", "under_mm"), [(0.07, 20, 20), (0.05, 19, 15), (0.045, 14, 13), (0.04, 6, 13)]
+)
+@pytest.mark.parametrize("side", [-1, 1])
+def test_a_hand_leans_along_a_wall_and_goes_less_deep_where_that_gives_it_room(
+    high: float, leans: int, under_mm: int, side: int
+) -> None:
+    # of the nearer side the one camera sees the top alone: it leans as the rest of the ring does
+    thing = under(scene(*ring(20.0, high), eyes=(SHOULDER,)), (0.5, side * 0.07, high))
+    assert thing.here and thing.slope is not None and thing.along and not thing.grips
+    assert math.degrees(thing.slope) == pytest.approx(20, abs=2)
+    yaw, pitch, roll = thing.along[0].angles  # in over the rim, with one finger under the wall
+    assert (yaw, pitch, abs(roll)) == pytest.approx((-90 * side, 90 - leans, 90), abs=2.1)
+    deep = under_mm / 1000
+    middle = 0.07 - deep * math.tan(math.radians(20))  # of the wall, so far under its top
+    assert thing.along[0].at == pytest.approx([0.5, side * middle, high - deep], abs=0.003)
+    a = math.radians(pitch)
+    low = thing.along[0].at[2] - measure.v.TIP_M * math.sin(a) - measure.OPEN_M / 2 * math.cos(a)
+    assert low >= 0.0025 and (low < 0.005 or high == 0.07)  # and no higher than it has to be
+    along = (
+        "along it" if leans > 14 else r", for its room, \d+ degrees less, so the pads may slide off"
+    )
+    assert re.search(
+        r"on a rim, a wall or a handle\. That leans (19|2[01]) degrees off upright, and the hand"
+        rf" ?{along}:\nWith the hand at pitch \d\d, yaw -?(8[89]|9[0-2]), roll -?90 the pads close "
+        r"on \d+ mm at \(0\.\d+, -?0\.06\d, 0\.0\d\d\), (and|but) ",
+        measure.words(thing),
+    )
+
+
+def test_a_wall_by_itself_that_leans_is_taken_by_a_hand_that_leans_along_it() -> None:
+    wall = (0.5, 0.0, 0.035), (0.0745, 0.14, 0.005), 90.0, 70.0
+    thing = under(scene(wall, eyes=(SHOULDER, ABOVE)), (0.5, 0.0125, 0.07))
+    assert not thing.here and thing.along
+    assert thing.along[0].angles[1] == pytest.approx(70, abs=2)
+    assert "Where the pads go it leans 20 degrees off upright, and the hand along it:\nWith " in (
+        measure.words(thing)
+    )
+    # what stands upright, is thick or leans in from both sides is not such a wall
+    for other in (
+        ((0.5, 0.0, 0.035), (0.005, 0.14, 0.07), 0.0),
+        ((0.5, 0.0, 0.035), (0.07, 0.05, 0.07), 0.0),
+        ((0.5, 0.0, 0.035), 0.035),
+    ):
+        assert not under(scene(other, eyes=(SHOULDER, ABOVE)), (0.5, 0.0, 0.07)).along
+
+
+@pytest.mark.parametrize(("floor", "leans"), [(0.0, 20), (0.025, 12), (0.035, None)])
+def test_a_hand_leans_into_a_hollow_only_as_far_as_the_floor_in_there_gives_it_room(
+    floor: float, leans: int | None
+) -> None:
+    # its tops lean in by 20 degrees, so that the lower finger is the one inside
+    more = [((0.5, 0.0, floor / 2), (0.12, 0.12, floor), 0.0)] if floor else []
+    thing = under(scene(*ring(-20.0, 0.07), *more, eyes=(SHOULDER, ABOVE)), (0.5, -0.07, 0.07))
+    assert thing.here and thing.slope is not None and not thing.grips
+    assert math.degrees(thing.slope) == pytest.approx(20, abs=2)
+    if leans is None:
+        assert not thing.along and "a hand has no room to lean along it." in measure.words(thing)
+    else:  # it points outwards, down along the wall
+        assert thing.along
+        assert thing.along[0].angles[:2] == pytest.approx((-90, 90 - leans), abs=2)
+
+
+def test_what_hides_under_a_lip_may_lean_and_the_answer_says_so() -> None:
+    wide = 0.14 * math.tan(math.pi / 12) + 0.01
+    lip = [
+        (
+            (0.5 + 0.07 * math.cos(a), 0.07 * math.sin(a), 0.072),
+            (0.03, wide, 0.004),
+            math.degrees(a),
+        )
+        for a in (math.tau * i / 12 for i in range(12))
+    ]
+    thing = under(scene(*ring(0.0, 0.07), *lip, eyes=(ABOVE,)), (0.5, -0.07, 0.074))
+    assert thing.here and thing.slope is None and not thing.along and thing.grips
+    assert (
+        "Whether that leans is not seen, and the pads slide off what does:\nWith the hand at "
+        in (measure.words(thing))
+    )
+
+
+def test_the_rim_of_what_is_flat_gives_no_grip_and_the_answer_says_why() -> None:
+    thing = under(scene(*ring(60.0, 0.027), eyes=(SHOULDER, ABOVE)), (0.5, -0.066, 0.025))
+    assert thing.here and not thing.grips and not thing.along
+    assert re.search(
+        r"leans (5\d|6\d) degrees off upright: the pads slide off it, and a hand has no room to "
+        r"lean along it\.",
+        measure.words(thing),
+    )
+
+
 FRONT: Box = (0.65, 0.0, 0.12), (0.02, 0.3, 0.24), 0.0
 """An upright board that faces the robot."""
 

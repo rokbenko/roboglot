@@ -75,7 +75,8 @@ _WRIST = (
 )
 """The open hand and the arm's last link as spheres: x, y and z in the frame of the hand's mount, x
 along the fingers and y the way the pads part, and how large each is, metres. They cover the shapes
-that touch in RoboLab's own robot file and in MuJoCo Menagerie's Panda, to 3 mm."""
+that touch in RoboLab's own robot file and in MuJoCo Menagerie's Panda, to 3 mm on the hand and to
+6 mm on the arm's last link."""
 _LINKS = (
     (
         3,

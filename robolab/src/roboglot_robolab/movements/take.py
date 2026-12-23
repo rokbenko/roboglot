@@ -4,15 +4,19 @@ Fingers that have stopped say little. Some stop on nothing until the arm moves, 
 a thing that stays where it is, and the arm feels a weight as they do. So after the grip it lifts,
 weighs, and goes a centimetre down again: what hangs goes along, and what does not pushes up.
 
-Something in the way in is told, and is no reason not to close. Of 4,393 closings on a thing that
-others recorded of RoboLab's own hand 301 came after a push of 5 N and more with over 6 mm still to
-go, and 158 of them held; no harder push parted good ones from bad. Where they failed, they left the
-thing no worse than the others that did.
+Something in the way in is told, and is no reason not to close, unless it was far before the point
+(`EARLY_M`). Of 4,393 closings on a thing that others recorded of RoboLab's own hand 301 came after
+a push of 5 N and more with over 6 mm still to go, and 158 of them held; no harder push parted good
+ones from bad. Where they failed, they left the thing no worse than the others that did.
 """
 
 from __future__ import annotations
 
+import asyncio
 import math
+from collections.abc import Sequence
+from contextlib import suppress
+from typing import Any
 
 import numpy as np
 from pydantic import Field
@@ -20,6 +24,7 @@ from pydantic import Field
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import matrix
 from roboglot_robolab.movements.body import LOST, THERE, Body, Short, movement
+from roboglot_robolab.movements.over import stands
 
 LIFT_M_S = 0.1
 NOD_M, NOD_M_S, STAYS_N = 0.01, 0.05, 3.0
@@ -33,6 +38,11 @@ TURNED = 0.5
 turned until that lies along them. It was so in 5 of 11 such grips that did not hang free, in our
 practice flights and on our practice engine, and in none of 23 others, which kept two thirds and
 more."""
+EARLY_M, BACK_M = 0.05, 0.01
+"""A hand that something stops so far before its point, or further, does not close there, and draws
+back by so much. In our practice flights 133 of 193 takes that nothing had stopped brought something
+up, 18 of 48 that were stopped later than that, and none of 14 that were stopped so early: the pads
+had nothing between them there, or something that did not come along."""
 AGAIN_M, AGAIN_DEG = 0.03, 20.0
 """What counts as the same grip. In our practice flights the next `take` after one that failed went
 that near to it in 26 of 70 cases and brought something up in 4 of them, and the others in 17 of
@@ -49,10 +59,10 @@ class Params(v._Params):
 
 CARD = (
     "Take what is between the fingers with the tool point at x, y, z: straight in with the open "
-    "hand as it is turned, to there or until something stops it, close, and lift_cm straight up, 3 "
-    "to 20, 3 if left out. speed in: 0.02 to 0.2, 0.1 if left out. Done only if something hangs "
-    "free in the hand: it says how wide and heavy, and how far short the hand was. Look if it is "
-    "the right one. Not for what is fixed, as a handle is: the lift draws the hand off."
+    "hand as it is turned, to there or until something stops it, close if under 5 cm short, and "
+    "lift_cm straight up, 3 to 20, 3 if left out. speed: 0.02 to 0.2, 0.1 if left out. Done only "
+    "if something hangs free in the hand: it says how wide and heavy, and how far short it was. "
+    "Look what it is. Not for a handle, which is fixed: the lift draws the hand off."
 )
 
 
@@ -91,12 +101,12 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     """The movement. What the arm was as the hand had closed goes into `grips`."""
     if body.arm.closed:
         raise Short("Not moved: the hand is closed. Open it first, where nothing is in its way.")
-    start, _, _ = body.arm.leaves()
+    (start, turn, _), memory = body.arm.leaves(), v._memory(body.ctx)
+    looks = () if memory.touched else (memory.shown, *memory.looks)  # a touch on the way ends them
     to = np.array([a if b is None else b for a, b in zip(start, (p.x, p.y, p.z), strict=True)])
     far = float(np.linalg.norm(to - start)) > v.ARRIVED_M
     if far and await body.line(to, speed=p.speed) != THERE:
-        left = 100 * float(np.linalg.norm(to - body.arm.at))
-        body.done.append(f"something stopped it {left:.1f} cm before the point")
+        body.done.append(await _stopped(body, start, to, turn, looks))
     at = body.arm.at
     await body.close()
     closed = body.arm
@@ -128,15 +138,44 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     return v._capital(", ".join(filter(None, said))) + "."
 
 
+async def _stopped(
+    body: Body, start: np.ndarray, to: np.ndarray, turn: np.ndarray, looks: Sequence[Any]
+) -> str:
+    """What is known of what stopped the open hand on its way in. Raises `Short` where that was so
+    early that it does not close: it draws back from it a little."""
+    at, way = body.arm.at, (to - start) / float(np.linalg.norm(to - start))
+    early = float(np.linalg.norm(to - at))
+    met = await asyncio.to_thread(stands, looks, to, turn)
+    if early < EARLY_M:
+        said = f"something stopped it {100 * early:.1f} cm before the point"
+        return f"{said}, where by the looks so far {met}" if met else said
+    hard = f", with {-float(body.felt @ way):.0f} N" if body.joint else ""
+    back = min(BACK_M, float((at - start) @ way))
+    if back > v.ARRIVED_M:
+        with suppress(v._No):
+            await body.line(at - back * way, speed=NOD_M_S)
+    what = f"By the looks so far {met}." if met else "Look what stands there."
+    raise Short(
+        f"Not closed: something stopped the open hand {100 * early:.1f} cm before the point, at "
+        f"{v._numbers(at)}{hard}. {what} If that is the thing itself, do not go so far in, else "
+        f"come from another side. Took {body.took:.1f} s."
+    )
+
+
 def _empty(body: Body) -> str | None:
-    """Why nothing seems to hang in the hand."""
-    arm = body.arm
-    apart = f"its fingers are {arm.gap_mm:.0f} mm apart"
-    if body.bears() or (arm.holds and arm.gap_mm <= v.OPEN_MM):
-        return None
+    """Why nothing seems to hang in the hand. Something may pull at a hand that is wholly shut, as
+    what it leans on does, and that is nothing it has taken: something thin the wrist tells."""
+    arm, pulls, apart = body.arm, body.bears(), f"{body.arm.gap_mm:.0f} mm apart"
     if arm.holds:
-        return f"Nothing of 200 g or more hangs in the hand: {apart}, as wide as open"
-    return f"Nothing hangs in the hand, or it is light and thin: {apart}"
+        if pulls or arm.gap_mm <= v.OPEN_MM:
+            return None
+        return (
+            f"Nothing of 200 g or more hangs in the hand: its fingers are {apart}, as wide as open"
+        )
+    if pulls:
+        thin = "" if arm.asks else ", and the wrist reads nothing thin there"
+        return f"Nothing is between the fingers: they are {apart}{thin}. {v._capital(pulls)}"
+    return f"Nothing hangs in the hand, or it is light and thin: its fingers are {apart}"
 
 
 def _stays(body: Body, closed: v.Arm) -> str:

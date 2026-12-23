@@ -37,7 +37,9 @@ FIRM = 50_000.0
 class Cushion:
     """Under the tool point, `top` metres high: it pushes back by `stiff` newtons for every metre it
     is pressed in, and is firm from `gives` metres on. In a step the arm gives way to that by a
-    share of what it would in the end, and a little to a side."""
+    share of what it would in the end, and a little to a side. Its push goes `out`, which is up."""
+
+    out = np.array([0.0, 0.0, 1.0])
 
     def __init__(self, arm: SolvedArm, top: Any, stiff: float = FIRM, gives: float = math.inf):
         self.arm, self.stiff, self.gives = arm, stiff, gives
@@ -45,15 +47,16 @@ class Cushion:
         self.pushes: list[float] = []
 
     def __call__(self, point: np.ndarray) -> np.ndarray:
-        deep = float(self.top(point) - point[2])
+        deep = float(self.top(point) - point[2]) * self.out[2]
         if deep <= 0:
             self.pushes.append(0.0)
             return point
         moves = self.arm.levers(np.array(self.arm.q))
-        eases = (1 - math.exp(-STEP / kinematics.LAG_S)) * moves @ moves[2] / 400
-        push = deep / (1 / self.stiff + eases[2])
+        eases = (1 - math.exp(-STEP / kinematics.LAG_S)) * moves @ (self.out @ moves) / 400
+        lets = self.out @ eases
+        push = deep / (1 / self.stiff + lets)
         if push / self.stiff > self.gives:
-            push = (deep - self.gives + self.stiff * self.gives / FIRM) / (1 / FIRM + eases[2])
+            push = (deep - self.gives + self.stiff * self.gives / FIRM) / (1 / FIRM + lets)
         self.pushes.append(push)
         return np.asarray(point + push * eases)
 
@@ -129,6 +132,27 @@ def test_what_gives_way_as_far_as_the_point_was_not_pressed_as_told() -> None:
     assert float(found[1]) == pytest.approx(20, abs=4) and 4 <= float(found[2]) <= 9
     assert max(thing.pushes) == pytest.approx(8, abs=1.5) and thing.pushes[-1] == 0
     assert fly.arm.point[2] == pytest.approx(0.126, abs=0.012)
+
+
+@pytest.mark.parametrize("hand", ["open", "close"])
+@pytest.mark.parametrize(
+    ("to", "side"), [({"z": 0.08}, "back"), ({"x": 0.6}, "up")], ids=["down", "forward"]
+)
+def test_a_press_that_comes_back_aslant_says_which_way_it_pushed_the_hand(
+    hand: str, to: dict[str, float], side: str
+) -> None:
+    """With a knob between the open fingers a lid stood still under what it told as 20 N."""
+    fly, thing = over(lambda point: 0.1 + (point[0] - 0.5))
+    fly.ok("gripper", action=hand)
+    thing.out = np.array([-1.0, 0.0, 1.0]) / math.sqrt(2)
+    said = fly.ok("press", newtons=10, **to)
+    found = re.search(
+        rf"\. Besides, something pushed {side} with (\d+) N: the hand is on an edge or a slope "
+        r"there(, or something stands between its open fingers)?\. Press where it is flat\. Drew ",
+        said,
+    )
+    assert found is not None and (found[2] is not None) == (hand == "open"), said
+    assert float(found[1]) == pytest.approx(10, abs=2)
 
 
 def test_a_press_goes_back_no_further_than_where_it_began() -> None:
@@ -228,6 +252,19 @@ def test_a_wipe_ends_where_the_surface_does_and_says_where_that_is() -> None:
     assert -0.06 < fly.arm.point[1] < 0.0 and thing.pushes[-1] == 0
 
 
+@pytest.mark.parametrize("own", [-1.6, 1.6])
+def test_a_wipe_counts_from_what_the_hand_read_before_it_touched(own: float) -> None:
+    """So many newtons a shut hand read along its fingers in free air, in what others recorded of
+    RoboLab's own arm. An edge was not told then, or it pressed by so much harder or less hard."""
+    fly, thing = over(lambda point: 0.1 if point[1] > 0.0 else -1.0, hung=-own / 9.81)
+    said = fly.no("wipe", y=-0.1)
+    found = re.match(r"The touch was lost at (\(.*?\)): it ends there, or falls away\. ", said)
+    assert found is not None, said
+    assert point_in(found[1])[1] == pytest.approx(0, abs=0.012)
+    pressed = [push for push in thing.pushes[1::2] if push]  # asked twice a step, and goes by that
+    assert np.median(pressed) == pytest.approx(5, abs=0.5), said
+
+
 def test_a_wipe_ends_at_what_stands_in_its_way_and_says_where_and_how_hard() -> None:
     fly, thing = over(0.1)
 
@@ -260,18 +297,12 @@ def test_a_wipe_goes_slowly_where_the_arm_would_press_tips_that_stick_on_the_har
     assert took["away"] > took["back"] + 2
 
 
-def test_tips_that_spring_off_what_they_wipe_come_back_to_it() -> None:
-    """By 4 mm at once: at 3 N it would sink by less than one in a step from where it stands."""
-    fly, thing = over(0.1)
-    hops = [0.004]
-
-    def wall(point: np.ndarray) -> np.ndarray:
-        point = thing(point)
-        return point + np.array([0, 0, hops.pop()]) if point[1] < 0 and hops else point
-
-    fly.arm.wall = wall
-    fly.ok("wipe", y=-0.1, newtons=3)
-    assert not hops
+def test_a_wipe_goes_on_over_a_groove() -> None:
+    """A centimetre wide, which the tips are over in a step or two."""
+    fly, _ = over(lambda point: 0.05 if -0.01 < point[1] < 0 else 0.1)
+    found = WIPED.search(fly.ok("wipe", y=-0.1).replace("Touched", "touched"))
+    assert found is not None and float(found[1]) == pytest.approx(20, abs=1)
+    assert float(found[3]) == 0, "it says that it pressed with nothing there"
 
 
 def test_a_wipe_over_nothing_says_so_and_one_that_cannot_be_gone_moves_nothing() -> None:
@@ -283,6 +314,21 @@ def test_a_wipe_over_nothing_says_so_and_one_that_cannot_be_gone_moves_nothing()
     assert len(fly.arm.sent) == sent
     said = fly.no("wipe", y=0.1)
     assert re.match(r"Touched nothing on [45]\.\d cm along the fingers, took \d", said), said
+
+
+def test_a_wipe_with_something_held_says_that_the_tips_may_have_pressed() -> None:
+    """What it felt is the push on the hand, and not that of what it holds."""
+    fly = holding(0.2)
+    fly.ok("move_tool", z=0.17)
+    fly.arm.wall = Cushion(fly.arm, 0.15)
+    said = fly.ok("wipe", y=0.05)
+    assert re.search(
+        r"pressed with \d+ N, \d+ to \d+ \(by the hand: what it holds may have slid up, and the "
+        r"tips pressed\), drew back 3 cm",
+        said,
+    ), said
+    empty, _ = over(0.1)
+    assert "slid up" not in empty.ok("wipe", y=-0.05)
 
 
 def test_a_wipe_ends_where_what_was_held_is_gone() -> None:
