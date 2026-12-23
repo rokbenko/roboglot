@@ -917,7 +917,7 @@ class RobotSession:
             {"steps": [step.model_dump() for step in steps]},
             lambda: self._run_chain(steps, captured),
         )
-        if not (report["ok"] and captured):
+        if not (captured and report["steps"][-1]["ok"]):
             return [report]
         return [report, *await self._with_pictures(report["steps"][-1], captured)]
 
@@ -929,7 +929,8 @@ class RobotSession:
 
         No step is retried, changed, moved or left out here. The LLM wrote each on the ones before
         it having gone as planned, and where one did not, the rest was planned for a body that
-        is not where it is."""
+        is not where it is. A look at the end is taken all the same: it moves nothing, and where the
+        body is now is what the LLM has to see before it plans again."""
         # A stop asked for from beside the chain is the brake pulled on the whole of it, between two
         # of its steps too, as it is on a composite's calls (`Executor.context`).
         stops = self.executor.stops
@@ -937,8 +938,11 @@ class RobotSession:
             return {"ok": False, "summary": f"nothing was run: {refusal}", "steps": []}
         ran: list[dict[str, Any]] = []
         for number, step in enumerate(steps, 1):
+            look = self.registry.canonical(step.verb) == "observe"
+            if not (look or all(one["ok"] for one in ran)):
+                continue
             try:
-                if self.registry.canonical(step.verb) == "observe":
+                if look:
                     result = await self._look(step.params, captured)
                 else:
                     result = await self._run(step.verb, step.params, outer_stops=stops)
@@ -955,12 +959,10 @@ class RobotSession:
                     "summary": result["summary"],
                 }
             )
-            if not result["ok"]:
-                break
         summary = _how_far(ran, len(steps))
         if self.executor.dry_run:
             summary = f"[dry-run] {summary}"
-        return {"ok": ran[-1]["ok"], "summary": summary, "steps": ran}
+        return {"ok": all(one["ok"] for one in ran), "summary": summary, "steps": ran}
 
     async def _chain_refusal(self, steps: Sequence[ChainStep]) -> str | None:
         """Why a chain does not begin, naming the step, or None. Every step is read before the first
@@ -1410,19 +1412,21 @@ def _result(r: VerbResult) -> dict[str, Any]:
 
 
 def _how_far(ran: Sequence[Mapping[str, Any]], total: int) -> str:
-    """How far a chain of `total` steps came, in words: `3 of 5 done; 4, move, did not do what was
-    asked: ...; 5 was not tried`."""
-    done = sum(1 for step in ran if step["ok"])
-    said = f"{done} of {total} done"
-    if done == total:
-        return said
-    last = ran[-1]
-    why = str(last["summary"]).rstrip(".")
-    said += f"; {last['step']}, {last['verb']}, did not do what was asked: {why}"
-    if (left := total - len(ran)) == 1:
-        said += f"; {total} was not tried"
+    """How far a chain of `total` steps came, in words: `3 of 6 done; 4, move, did not do what was
+    asked: ...; 5 was not tried; 6, observe, shows where it ended`."""
+    bad = next((step for step in ran if not step["ok"]), None)
+    if bad is None:
+        return f"{total} of {total} done"
+    at, why = bad["step"], str(bad["summary"]).rstrip(".")
+    said = f"{at - 1} of {total} done; {at}, {bad['verb']}, did not do what was asked: {why}"
+    look = ran[-1] if ran[-1] is not bad else None
+    if (left := total - at - (look is not None)) == 1:
+        said += f"; {at + 1} was not tried"
     elif left:
-        said += f"; {len(ran) + 1} to {total} were not tried"
+        said += f"; {at + 1} to {at + left} were not tried"
+    if look is not None:
+        became = "shows where it ended" if look["ok"] else "failed too"
+        said += f"; {look['step']}, {look['verb']}, {became}"
     return said
 
 
@@ -2001,8 +2005,9 @@ def build_team_server(
         "not do what it was asked, and nothing is retried: the answer gives the result of each "
         "step that ran, and says which one ended the chain and which were not tried. Every "
         "step is read before the first one runs, and a verb the robot lacks or may not run, or "
-        "a wrong param, refuses the whole chain. observe can only be the last step, and its "
-        "pictures come with the answer. stop cannot be a step: send it with robot_run_verb.",
+        "a wrong param, refuses the whole chain. observe can only be the last step. It is taken "
+        "wherever the chain ended, so its pictures come with the answer in any case. stop cannot "
+        "be a step: send it with robot_run_verb.",
         structured_output=False,
     )
     async def robot_run_verbs(

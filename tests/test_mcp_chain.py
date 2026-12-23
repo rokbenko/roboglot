@@ -203,12 +203,29 @@ async def test_a_look_can_only_be_the_last_step() -> None:
     assert done == [] and not seen
 
 
-async def test_a_look_behind_a_step_that_failed_is_not_taken() -> None:
-    async with connected(TwoCameraMock(), registry=_registry([])) as (client, session, _transport):
+@pytest.mark.parametrize(
+    ("steps", "between"), [(2, ""), (3, "3 was not tried; "), (4, "3 to 4 were not tried; ")]
+)
+async def test_a_look_at_the_end_is_taken_wherever_the_chain_ended(
+    steps: int, between: str
+) -> None:
+    """It moves nothing, and an LLM whose plan failed has to see where the body is now. Without it,
+    each failure would cost it one more answer."""
+    done: list[int] = []
+    registry = _registry(done)
+    async with connected(TwoCameraMock(), registry=registry) as (client, session, _transport):
         await _cleared(client)
-        report, seen = await _chain(client, [*_nudges(1, slips=1), {"verb": "observe"}])
-        assert not seen and session.last_frames == []
-    assert report["summary"].endswith("; 2 was not tried")
+        moves = _nudges(*range(1, steps + 1), slips=2)
+        report, seen = await _chain(client, [*moves, {"verb": "observe"}])
+        assert _steps_charged(session) == 3
+    last = steps + 1
+    assert done == [1, 2] and report["ok"] is False
+    assert [(s["step"], s["ok"]) for s in report["steps"]] == [(1, True), (2, False), (last, True)]
+    assert report["summary"] == (
+        f"1 of {last} done; 2, nudge, did not do what was asked: nudge 2 slipped; {between}"
+        f"{last}, observe, shows where it ended"
+    )
+    assert [c.type for c in seen] == ["text", "text", "image", "text", "image"]
 
 
 @pytest.mark.parametrize(
@@ -271,16 +288,27 @@ async def test_a_dry_run_of_a_chain_sends_nothing_and_says_so() -> None:
 
 
 async def test_a_chain_meets_the_verdict_and_an_aborted_session_as_one_call_does() -> None:
+    """The look at its end does too: it is taken before the verdict and not after an abort, as
+    `robot_observe` is."""
     done: list[int] = []
-    async with connected(registry=_registry(done)) as (client, session, _transport):
+    move_and_look = [*_nudges(1), {"verb": "observe"}]
+    async with connected(TwoCameraMock(), registry=_registry(done)) as (client, s, _transport):
         report, _ = await _chain(client, [{"verb": "report_state"}, *_nudges(2, 3)])
-        assert [s["ok"] for s in report["steps"]] == [True, False], "looking needs no verdict"
+        assert [step["ok"] for step in report["steps"]] == [True, False], "looking needs no verdict"
         assert "robot_assess_task" in report["summary"]
+        report, seen = await _chain(client, move_and_look)
+        assert report["summary"].endswith("; 2, observe, shows where it ended")
+        assert [c.type for c in seen].count("image") == 2
         await _cleared(client)
-        session.executor.abort.set()
+        s.executor.abort.set()
         report, _ = await _chain(client, _nudges(1, 2))
         assert report["summary"].startswith("0 of 2 done; 1, nudge, did not do what was asked: ")
         assert "session aborted" in report["summary"]
+        report, seen = await _chain(client, move_and_look)
+        assert report["summary"].endswith("; 2, observe, failed too") and not seen
+        alone = (await client.call_tool("robot_observe", {})).content
+        assert [c.type for c in alone].count("image") == 0
+        assert report["steps"][-1]["summary"] in alone[0].text
     assert done == []
 
 

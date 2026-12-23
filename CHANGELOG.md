@@ -137,8 +137,8 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   Nothing is retried or changed. An LLM that sent its next moves in the same turn as one that failed
   had them played all the same. Every step is read before the first one runs, so a verb the robot
   lacks or may not run, or a wrong param, refuses the whole chain with nothing moved. `observe` can
-  be the last step, and its pictures come with the answer. `stop` cannot be a step, and one sent
-  while a chain runs ends the chain
+  be the last step: it is taken wherever the chain ended, and its pictures come with the answer.
+  `stop` cannot be a step, and one sent while a chain runs ends the chain
   ([docs/guides/mcp.md](docs/guides/mcp.md#several-verbs-in-one-call)).
 
 ### Changed
