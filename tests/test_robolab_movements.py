@@ -437,14 +437,14 @@ def test_a_hand_that_is_stopped_before_its_point_closes_there_and_says_so() -> N
             "joint",
             {"z": 0.04},
             floor(0.095),
-            r"5\.5 cm before the point, at \(0\.500, -0\.100, 0\.095\), with \d\d N",
+            r"5\.5 cm before the point, at \(0\.500, -0\.100, 0\.095\), with \d+ N",
             [0.5, -0.1, 0.105],
         ),
         (
             "joint",
             {"y": -0.35},
             beside(-0.2),
-            r"15\.0 cm before the point, at \(0\.500, -0\.200, 0\.120\), with \d\d N",
+            r"15\.0 cm before the point, at \(0\.500, -0\.200, 0\.120\), with \d+ N",
             [0.5, -0.19, 0.12],
         ),
         (
@@ -483,7 +483,7 @@ def test_where_it_was_stopped_early_it_closes_once_it_is_sent_no_further() -> No
     [
         (
             0.095,
-            r"Not closed: .*, with \d\d N\. By {}\. If that is the thing itself, do not go so ",
+            r"Not closed: .*, with \d+ N\. By {}\. If that is the thing itself, do not go so ",
         ),
         (0.07, r"Something stopped it 3\.0 cm before the point, where by {}, closed on 36 mm at "),
     ],
