@@ -82,7 +82,8 @@ async def _turns(
     and by how much more that was than lately, from one grip to the next."""
     at, turn, _ = body.arm.leaves()
     fingers = matrix(turn)[:, 0]
-    aside, told, gone, speed = np.zeros(3), 0.0, 0.0, 0.0
+    aside: np.ndarray = np.zeros(3)
+    told, gone, speed = 0.0, 0.0, 0.0
     waits, even, began, last = 0, 0, body.arm, body.arm
     over: list[tuple[float, float]] = []
 
