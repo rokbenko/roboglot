@@ -24,6 +24,7 @@ from roboglot_robolab.movements import (
     set_down,
     swing,
     take,
+    travel,
     twist,
     wipe,
 )
@@ -43,6 +44,7 @@ MOVEMENTS = (
     Movement("measure", measure.CARD, measure.measure, measure.Params, looks=True),
     Movement("room", room.CARD, room.room, room.Params, looks=True),
     Movement("look_at", look_at.CARD, look_at.look_at, look_at.Params),
+    Movement("travel", travel.CARD, travel.travel, travel.Params),
     Movement("feel", feel.CARD, feel.feel, feel.Params),
     Movement("take", take.CARD, take.take, take.Params),
     Movement("carry", carry.CARD, carry.carry, carry.Params),

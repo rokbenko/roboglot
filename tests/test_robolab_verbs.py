@@ -2029,6 +2029,7 @@ MOVES: list[tuple[str, dict[str, Any]]] = [
     ("move_tool_path", {"waypoints": [{"y": 0.4}, {"y": 0.0, "grip": "close"}]}),
     ("gripper", {"action": "close"}),
     ("wait", {"seconds": 5}),
+    ("travel", {"y": 0.4}),
     ("feel", {"y": 0.4}),
     ("take", {"y": 0.4}),
     ("carry", {"y": 0.4, "z": 0.35}),
