@@ -233,6 +233,17 @@ def test_a_turn_the_arm_cannot_hold_there_is_refused_with_two_that_go() -> None:
         at(pilot(), **begin).ok("travel", **{**asked, **turned})
 
 
+def test_where_the_wrist_runs_out_of_turn_it_goes_there_with_the_pads_changed_over() -> None:
+    fly = at(pilot(), x=0.53, y=0.25, z=0.08, yaw=58.0)
+    asked = {"x": 0.615, "y": -0.025, "z": 0.16, "yaw": -15.0, "pitch": 5.0}
+    assert "With roll 180 it goes, and that is the same grip." in fly.no("move_tool", **asked)
+    said = fly.ok("travel", **asked)
+    assert said.startswith("Reached with roll 180, the same grip: as asked no way goes, took "), (
+        said
+    )
+    assert verbs.angle_between(fly.arm.tool[3:], verbs.rotation_of(-15.0, 5.0, 180.0)) < 0.1
+
+
 def test_a_pose_from_above_under_a_roof_is_refused_with_one_from_the_side() -> None:
     roof: Box = (0.7, 0.0, 0.33), (0.28, 0.5, 0.02), 0.0
     fly = at(
