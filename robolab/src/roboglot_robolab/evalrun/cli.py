@@ -5,6 +5,7 @@
     roboglot-robolab run FOLDER --max-sessions 40
     roboglot-robolab status FOLDER
     roboglot-robolab timing FOLDER
+    roboglot-robolab compare FOLDER ANOTHER
     roboglot-robolab pack FOLDER OUT
     roboglot-robolab probe --llm NAME --effort high
 
@@ -49,6 +50,7 @@ from .experiment import (
     Code,
     Experiment,
     Refusal,
+    allowed_by,
     commit_of,
     draw,
     installed,
@@ -104,16 +106,6 @@ def default_prompt(glotfile: Path = CONTRACT) -> str:
 
     said = _text(PROMPT, "the pilot's prompt", "--pilot-prompt")
     return f"{said.rstrip()}\n\n# Tools\n\n{cards(allowed_by(glotfile))}"
-
-
-def allowed_by(glotfile: Path) -> list[str]:
-    """The verbs that a task contract lets the pilot run."""
-    from roboglot.glotfile.parser import GlotParseError, load_glot
-
-    try:
-        return list(load_glot(glotfile).frontmatter.verbs.allow)
-    except GlotParseError as e:
-        raise Refusal(f"the task contract of --glotfile is none: {e}") from e
 
 
 def _say(line: str) -> None:
@@ -577,6 +569,15 @@ def _timing(args: argparse.Namespace) -> int:
     return DONE
 
 
+def _compare(args: argparse.Namespace) -> int:
+    from .compare import survey, table
+
+    said = survey(Experiment.load(args.a.resolve()), Experiment.load(args.b.resolve()))
+    for line in [json.dumps(said, indent=2)] if args.json else table(said):
+        _say(line)
+    return DONE
+
+
 def _pack(args: argparse.Namespace) -> int:
     from .pack import pack
 
@@ -701,6 +702,14 @@ def parser() -> argparse.ArgumentParser:
         reads.add_argument("--json", action="store_true")
         if do is _status:
             reads.add_argument("--groups", metavar="SEED:N,N,...", help=GROUPS)
+
+    compare = commands.add_parser(
+        "compare", help="hold two rounds of the same tasks against each other, episode by episode"
+    )
+    compare.set_defaults(do=_compare)
+    compare.add_argument("a", type=Path, metavar="A", help="the folder of one of them")
+    compare.add_argument("b", type=Path, metavar="B", help="the folder of the other")
+    compare.add_argument("--json", action="store_true")
 
     pack = commands.add_parser("pack", help="write the submission, or say why there is none")
     pack.set_defaults(do=_pack)
