@@ -795,7 +795,8 @@ def robot(argv: Sequence[str]) -> int:
         if params["name"] == "robot_run_verb":
             content = [{"type": "text", "text": play(given.get("params") or {})[1]}]
         elif params["name"] == "robot_run_verbs":
-            content = [{"type": "text", "text": json.dumps(run_verbs(given["steps"]), indent=2)}]
+            said = json.dumps(run_verbs(given["steps"]), separators=(",", ":"))
+            content = [{"type": "text", "text": said}]
         elif params["name"] == "robot_observe":
             content = observe()
         return {"content": content, "isError": False}
