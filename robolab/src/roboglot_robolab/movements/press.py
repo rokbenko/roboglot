@@ -12,7 +12,7 @@ way until that pushes back as hard.
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 import numpy as np
 from pydantic import Field
@@ -60,16 +60,22 @@ CARD = (
 )
 
 
-def rises(way: np.ndarray) -> Callable[[Body], np.ndarray | None]:
+def usual(free: Iterable[float]) -> float:
+    """What the hand read along its way before it touched: the middle one of the first third of its
+    last steps. The later ones may be of the touch by then."""
+    before = sorted(list(free)[: FREE_STEPS // 3])
+    return before[len(before) // 2] if before else 0.0
+
+
+def rises(way: np.ndarray, free: deque[float]) -> Callable[[Body], np.ndarray | None]:
     """Asked after every step of an even way: where the tool point was as it began to press on
     something, once it does. By all of the push along the way: what the tips rub on and cannot
-    slide aside from `against` hardly feels, or not at all."""
-    free, over = deque[float](maxlen=FREE_STEPS), list[np.ndarray]()
+    slide aside from `against` hardly feels, or not at all. `free` takes what it read until then."""
+    over = list[np.ndarray]()
 
     def rule(body: Body) -> np.ndarray | None:
         push = -float(body.felt @ way)
-        before = sorted(list(free)[: FREE_STEPS // 3])
-        more = push - (before[len(before) // 2] if before else 0.0)
+        more = push - usual(free)
         even = body.even >= RISES_STEPS  # until then the arm's own gathering of speed reads as one
         if more > (RISES_N if even else KNOCK_N):
             over.append(body.arm.at - body._moved)
@@ -89,7 +95,7 @@ async def run(body: Body, p: Params) -> str:
     if far < v.ARRIVED_M:
         raise Short("Not moved: the tool point is there already. Name a point behind the surface.")
     way, speed = (to - start) / far, NEAR_M_S * min(1.0, p.newtons / LIGHT_N)
-    touches = rises(way)
+    touches = rises(way, deque(maxlen=FREE_STEPS))
     met: np.ndarray | None = None
 
     def deep_enough(body: Body) -> bool:

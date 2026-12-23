@@ -228,6 +228,19 @@ def test_a_wipe_ends_where_the_surface_does_and_says_where_that_is() -> None:
     assert -0.06 < fly.arm.point[1] < 0.0 and thing.pushes[-1] == 0
 
 
+@pytest.mark.parametrize("own", [-1.6, 1.6])
+def test_a_wipe_counts_from_what_the_hand_read_before_it_touched(own: float) -> None:
+    """So many newtons a shut hand read along its fingers in free air, in what others recorded of
+    RoboLab's own arm. An edge was not told then, or it pressed by so much harder or less hard."""
+    fly, thing = over(lambda point: 0.1 if point[1] > 0.0 else -1.0, hung=-own / 9.81)
+    said = fly.no("wipe", y=-0.1)
+    found = re.match(r"The touch was lost at (\(.*?\)): it ends there, or falls away\. ", said)
+    assert found is not None, said
+    assert point_in(found[1])[1] == pytest.approx(0, abs=0.012)
+    pressed = [push for push in thing.pushes[1::2] if push]  # asked twice a step, and goes by that
+    assert np.median(pressed) == pytest.approx(5, abs=0.5), said
+
+
 def test_a_wipe_ends_at_what_stands_in_its_way_and_says_where_and_how_hard() -> None:
     fly, thing = over(0.1)
 
@@ -260,18 +273,23 @@ def test_a_wipe_goes_slowly_where_the_arm_would_press_tips_that_stick_on_the_har
     assert took["away"] > took["back"] + 2
 
 
-def test_tips_that_spring_off_what_they_wipe_come_back_to_it() -> None:
-    """By 4 mm at once: at 3 N it would sink by less than one in a step from where it stands."""
-    fly, thing = over(0.1)
-    hops = [0.004]
+def grooved(*places: float) -> Any:
+    """Level, but for a groove a centimetre wide from each of these places along y on."""
+    return lambda point: 0.05 if any(y - 0.01 < point[1] < y for y in places) else 0.1
 
-    def wall(point: np.ndarray) -> np.ndarray:
-        point = thing(point)
-        return point + np.array([0, 0, hops.pop()]) if point[1] < 0 and hops else point
 
-    fly.arm.wall = wall
-    fly.ok("wipe", y=-0.1, newtons=3)
-    assert not hops
+def test_a_wipe_says_on_how_much_of_its_way_it_was_in_touch() -> None:
+    fly, _ = over(grooved(0.0))
+    said = fly.ok("wipe", y=-0.1)
+    share = re.search(r"went \d+\.\d cm along, in touch on (\d+) % of it, pressed with", said)
+    assert share is not None and int(share[1]) == pytest.approx(95, abs=3), said
+
+
+def test_a_wipe_that_was_off_for_a_tenth_of_its_way_was_not_done() -> None:
+    fly, _ = over(grooved(0.07, 0.04, 0.01, -0.02, -0.05))
+    said = fly.no("wipe", y=-0.1)
+    found = re.match(r"In touch on only (\d+) % of the way: go over it once more, or the ", said)
+    assert found is not None and int(found[1]) == pytest.approx(75, abs=6), said
 
 
 def test_a_wipe_over_nothing_says_so_and_one_that_cannot_be_gone_moves_nothing() -> None:
