@@ -166,6 +166,25 @@ def test_it_ends_close_over_a_thing_that_it_may_not_come_so_near_to_on_the_way()
     assert gaps(fly, box).min() > 0.0
 
 
+def test_it_turns_the_hand_only_where_it_is_clear_of_what_stands_beside_it_at_the_ends() -> None:
+    bar: Box = (0.6, 0.0, 0.3), (0.02, 0.02, 0.6), 0.0
+    box: Box = (0.45, -0.3, 0.04), (0.04, 0.04, 0.08), 0.0
+    fly = pilot(bar, box)
+    fly.ok("move_tool", x=0.45, y=0.0, z=0.4, pitch=20)
+    fly.ok("move_tool", x=0.6)
+    fly.ok("observe")
+    fly.stood.clear()  # type: ignore[attr-defined]
+    begins = fly.arm.tool[3:].copy()
+    fly.ok("travel", x=0.45, y=-0.3, z=0.05, pitch=90)  # from round the bar to round the box
+    assert min(gaps(fly, bar).min(), gaps(fly, box).min()) > 0.0
+    turning = [
+        min(g.angle_between(tool[3:], one) for one in (begins, fly.arm.tool[3:])) > 0.1
+        for tool, _ in fly.stood  # type: ignore[attr-defined]
+    ]
+    assert sum(turning) > 5
+    assert min(gaps(fly, bar)[turning].min(), gaps(fly, box)[turning].min()) > 0.02
+
+
 def test_a_pose_in_a_thing_is_refused_with_the_part_and_the_point_and_nothing_moves() -> None:
     box: Box = (0.5, 0.2, 0.05), (0.06, 0.06, 0.10), 0.0
     fly = at(pilot(box), x=0.5, y=-0.1, z=0.3)

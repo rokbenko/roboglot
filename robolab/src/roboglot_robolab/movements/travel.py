@@ -65,6 +65,10 @@ NAMED, SOUGHT = 2, 3
 and to so many of these a way is looked for: that takes over a second each."""
 FINE_M, FINE_RAD = 0.012, math.radians(4.0)
 """How far apart the poses are at which a way is held against the points."""
+STUCK = 2
+"""How many places of the lattice round one where the arm got stuck the next way keeps off."""
+AS_THERE_RAD = math.radians(2.0)
+"""A hand turned by less than that from how it is at an end counts as turned as it is there."""
 ROUND_M = 0.10
 """How far before a corner a way begins to go round it, at the most."""
 TRAILS_M_S = 0.2
@@ -94,12 +98,19 @@ CARD = (
 
 @dataclass
 class _End:
-    """One end of a way: the tool point and the hand's turn, and what is near the hand there."""
+    """One end of a way: the tool point and the hand's turn."""
 
     at: np.ndarray
     turn: np.ndarray
-    near: s.Things | None = None
-    need: float = 0.0
+
+
+@dataclass
+class _Beside:
+    """What is near the hand at one of the ends, or at both, and how far it keeps off that."""
+
+    things: s.Things
+    needs: tuple[float, float, float]
+    """While it is turned as at the start, in between, and as at the goal."""
 
 
 @dataclass
@@ -113,9 +124,17 @@ class Way:
 class Search:
     """All that is known for one way from a pose to another."""
 
-    def __init__(self, room: s.Space, hand: s.Hand, start: _End, goal: _End, clear: float) -> None:
+    def __init__(
+        self,
+        room: s.Space,
+        hand: s.Hand,
+        start: _End,
+        goal: _End,
+        clear: float,
+        turns_near: bool = False,
+    ) -> None:
         self.room, self.hand, self.start, self.goal = room, hand, start, goal
-        self.clear = clear
+        self.clear, self.turns_near = clear, turns_near
         self.about = v._turn(start.turn, goal.turn)
         """What takes the hand from its turn at the start to that at the goal."""
         self.angle = float(np.linalg.norm(self.about))
@@ -131,25 +150,36 @@ class Search:
         self.shape = tuple(NODE * (n - 1) + 1 + 2 * self.margin for n in self.many)
         self._sort()
         self.shut = np.zeros((self.layers, *self.many), dtype=bool)
-        """Where the arm cannot take the hand, as has been found out on the way."""
+        """Where on the lattice no way goes, as has been found out on the way."""
+        self.stuck: list[tuple[np.ndarray, float]] = []
+        """Places, and the share of the turn there, where the arm could not take the hand on, and
+        how near to each no way goes any more with the hand turned much like that."""
         self._weigh()
 
     # ── what is where ────────────────────────────────────────────────────────────────────────
 
     def _sort(self) -> None:
-        """Part the points: those near the hand at one of the ends, and all the others."""
-        points, left = self.room.points, np.ones(len(self.room.points), dtype=bool)
+        """Part the points: those near the hand at one of the ends, and all the others. A hand that
+        turns sweeps wider than one that goes straight, so it comes as near as at an end only while
+        it is turned as it is there, unless `turns_near`."""
+        points = self.room.points
         most = math.ceil((float(self.hand.radii.max()) + self.clear) / s.CELL_M) + 2
         gaps = [self.gaps_of(end, points) for end in (self.start, self.goal)]
-        near = [gap < self.clear + s.CELL_M for gap in gaps]
-        for end, gap in zip((self.start, self.goal), gaps, strict=True):
-            end.need = min(self.clear, float(gap.min(initial=self.clear)) - SPARE_M)
-        nearer = self.start.need <= self.goal.need
-        for end, some, first in ((self.start, near[0], nearer), (self.goal, near[1], not nearer)):
-            own = some if first else some & ~near[int(end is self.start)]
-            end.near = s.Things.at(points[own], self.low, self.shape, most) if own.any() else None
-            left &= ~some
-        self.rest = s.Things.at(points[left], self.low, self.shape, most)
+        begins, ends = (gap < self.clear + s.CELL_M for gap in gaps)
+        need = [min(self.clear, float(gap.min(initial=self.clear)) - SPARE_M) for gap in gaps]
+        self.beside: list[_Beside] = []
+        for some, at_start, at_goal in (
+            (begins & ~ends, need[0], self.clear),
+            (ends & ~begins, self.clear, need[1]),
+            (begins & ends, need[0], need[1]),
+        ):
+            if some.any():
+                needs = at_start, self.clear, at_goal
+                if self.turns_near or self.layers == 1:
+                    needs = min(needs), min(needs), min(needs)
+                things = s.Things.at(points[some], self.low, self.shape, most)
+                self.beside.append(_Beside(things, needs))
+        self.rest = s.Things.at(points[~begins & ~ends], self.low, self.shape, most)
 
     def gaps_of(self, end: _End, points: np.ndarray) -> np.ndarray:
         """How far each point is from the skin of the hand at an end, right where that is little."""
@@ -201,11 +231,11 @@ class Search:
 
             self.free[k] = gap(self.rest) >= self.clear + ROUGH_M / 2
             close = np.full(self.many, self.clear, dtype=np.float32)
-            for end in (self.start, self.goal):
-                if end.near is not None:
-                    one = gap(end.near)
-                    self.free[k] &= one >= end.need - ROUGH_M
-                    np.minimum(close, one, out=close)
+            stage = 0 if k == 0 else 2 if k == self.layers - 1 else 1
+            for beside in self.beside:
+                one = gap(beside.things)
+                self.free[k] &= one >= beside.needs[stage] - ROUGH_M
+                np.minimum(close, one, out=close)
             self.price[k] += CLOSE * np.clip(1.0 - close / self.clear, 0.0, 1.5)
             for at in (np.rint(off / NODE_M).astype(int) + pads).tolist():
                 view = tuple(slice(a, a + n) for a, n in zip(at, self.many, strict=True))
@@ -219,10 +249,17 @@ class Search:
         spheres = self.hand.stands(at, self.turns(share))
         spare = self.rest.gaps(spheres, self.hand.radii, self.clear).min(axis=1) - self.clear
         close = np.full(len(at), self.clear)
-        for end in (self.start, self.goal):
-            if end.near is not None:
-                gap = end.near.gaps(spheres, self.hand.radii, self.clear).min(axis=1)
-                spare, close = np.minimum(spare, gap - end.need), np.minimum(close, gap)
+        turned = np.asarray(share) * self.angle
+        stage = np.where(
+            turned < AS_THERE_RAD, 0, np.where(self.angle - turned < AS_THERE_RAD, 2, 1)
+        )
+        for beside in self.beside:
+            gap = beside.things.gaps(spheres, self.hand.radii, self.clear).min(axis=1)
+            spare = np.minimum(spare, gap - np.array(beside.needs)[stage])
+            close = np.minimum(close, gap)
+        for place, near in self.stuck:
+            there = np.linalg.norm(at - place[:3], axis=1) < near
+            spare[there & (np.abs(share - place[3]) * self.angle < 2 * TURN_RAD)] = -1.0
         price = 1.0 + CLOSE * np.clip(1.0 - close / self.clear, 0.0, 1.5)
         return spare, price + UNSEEN * (~self.was_seen(spheres)).mean(axis=1)
 
@@ -243,6 +280,13 @@ class Search:
         return bool(spare.min() >= -0.001), float(price.mean()) * (far + turn)
 
     # ── the way ──────────────────────────────────────────────────────────────────────────────
+
+    def ways(self) -> list[np.ndarray]:
+        """Ways to try on the arm, as corners: the best one with the turn spread over it, the
+        careful path, and the best one with the turn where that costs the least."""
+        best = self.way()
+        some = [None if best is None else self.spread(best), self.careful(), best]
+        return [one for one in some if one is not None]
 
     def way(self) -> np.ndarray | None:
         """The best way there is, as corners, (n, 4): places and the share of the turn."""
@@ -332,6 +376,12 @@ class Search:
                 return i + 1 if i + 1 < len(corners) - 3 else i
         return None
 
+    def sticks(self, place: np.ndarray) -> None:
+        """The arm cannot take the hand on from this place: no other way comes by there."""
+        ends = [float(np.linalg.norm(place[:3] - end.at)) for end in (self.start, self.goal)]
+        self.stuck.append((place, min(STUCK * NODE_M, 0.7 * min(ends))))
+        self._close(place, STUCK)
+
     def _close(self, place: np.ndarray, beside: int) -> None:
         """No way goes by there any more, nor by what is so many places beside it."""
         n = np.rint((place[:3] - self.first) / NODE_M).astype(int)
@@ -361,6 +411,73 @@ class Search:
             i = good
             out.append(corners[i])
         return np.array(out)
+
+    def spread(self, corners: np.ndarray) -> np.ndarray | None:
+        """The same places with the turn spread evenly over all of the way that is clear of what
+        stands beside the hand at the two ends, or None where it has no room to turn like that. The
+        search sees no joints, and an arm turns the hand the more easily the longer that takes."""
+        if self.layers == 1:
+            return None
+        upto = np.concatenate(
+            ([0.0], np.cumsum(np.linalg.norm(np.diff(corners[:, :3], axis=0), axis=1)))
+        )
+        along = np.linspace(0.0, upto[-1], 2 + math.ceil(upto[-1] / FINE_M))
+        at = np.column_stack([np.interp(along, upto, corners[:, i]) for i in range(3)])
+        some = 1.5 * AS_THERE_RAD / self.angle
+        begins, ends = (
+            self.judge(at, np.full(len(at), x))[0] >= -0.001 for x in (some, 1.0 - some)
+        )
+        first, last = int(begins.argmax()), len(at) - 1 - int(ends[::-1].argmax())
+        if not begins.any() or not ends.any() or along[last] - along[first] < 2 * FINE_M:
+            return None
+        places = np.unique(np.concatenate((upto, along[[first, last]])))
+        share = np.clip((places - along[first]) / (along[last] - along[first]), 0.0, 1.0)
+        out = np.column_stack([*(np.interp(places, upto, corners[:, i]) for i in range(3)), share])
+        return out if all(self.line(a, b)[0] for a, b in pairwise(out)) else None
+
+    def careful(self) -> np.ndarray | None:
+        """Out along the fingers, up, across with the turn, down and in, as low as that goes, or
+        None where it does not. It is seldom the shortest way, but the arm follows a few long lines
+        where it cannot follow many short ones."""
+        begins, ends = self._rises(self.start, 0.0), self._rises(self.goal, 1.0)
+        low = max(float(self.start.at[2]), float(self.goal.at[2]))
+        for high in np.arange(low, low + OVER_M, NODE_M):
+            outs, intos = ([at for at, top in some if top >= high] for some in (begins, ends))
+            for out, into in product(outs[:1] + outs[1:][-1:], intos[:1] + intos[1:][-1:]):
+                corners = np.array(
+                    [
+                        [*self.start.at, 0.0],
+                        [*out, 0.0],
+                        [*out[:2], max(high, out[2]), 0.0],
+                        [*into[:2], max(high, into[2]), 1.0],
+                        [*into, 1.0],
+                        [*self.goal.at, 1.0],
+                    ]
+                )
+                if self.line(corners[2], corners[3])[0]:
+                    apart = np.abs(np.diff(corners, axis=0)).max(axis=1) > 1e-6
+                    return np.asarray(corners[np.append(True, apart)])
+        return None
+
+    def _rises(self, end: _End, share: float) -> list[tuple[np.ndarray, float]]:
+        """Places to go straight up from, the end itself and others back along its fingers, each
+        with the height that the hand gets to from there."""
+        back, out = -matrix(end.turn)[:, 0], []
+        top = max(float(self.start.at[2]), float(self.goal.at[2])) + OVER_M
+        for i in range(1 + round(OUT_M / NODE_M) if back[2] < 0.97 else 1):
+            at = end.at + i * NODE_M * back
+            if i and not self.line(np.append(at - NODE_M * back, share), np.append(at, share))[0]:
+                break
+            up = at + np.arange(0.0, max(top - at[2], 0.0) + s.CELL_M, s.CELL_M)[:, None] * [
+                0,
+                0,
+                1,
+            ]
+            bad = np.flatnonzero(self.judge(up, np.full(len(up), share))[0] < -0.001)
+            free = int(bad[0]) if len(bad) else len(up)
+            if free:
+                out.append((at, float(up[free - 1][2])))
+        return out
 
     def rounded(self, corners: np.ndarray) -> Way:
         """A way that goes round these corners, as far as the points let it, in even small steps."""
@@ -517,17 +634,23 @@ def _found(body: Body, goal: v._Goal, room: s.Space, hand: s.Hand, p: Params, tr
     if isinstance(no, kinematics.Unreachable):
         raise Short(f"Not moved: {v._No(no.why).wrong}.")
     _taken(hand, room, goal)
-    search = Search(room, hand, _End(at, turn), _End(goal.at, goal.turn), p.clear_cm / 100)
+    ends = _End(at, turn), _End(goal.at, goal.turn)
+    search = Search(room, hand, *ends, p.clear_cm / 100)
     why = None
     for _ in range(tries):
-        if (corners := search.way()) is None:
-            break
-        way = search.rounded(corners)
-        plan = _Plan(search, way, corners, _times(search, way, p.speed))
-        if (bad := _arm_goes(body, plan, p.speed)) is None:
-            return plan
+        if not (some := search.ways()):
+            if why is not None or search.turns_near:
+                break
+            search = Search(room, hand, *ends, p.clear_cm / 100, turns_near=True)
+            if not (some := search.ways()):
+                break
+        for laid in some:
+            way = search.rounded(laid)
+            plan = _Plan(search, way, laid, _times(search, way, p.speed))
+            if (bad := _arm_goes(body, plan, p.speed)) is None:
+                return plan
         place, why = bad
-        search._close(place, 2)
+        search.sticks(place)
     raise Short(f"Not moved: {_no_way(search, why)}")
 
 
@@ -693,8 +816,8 @@ def words(plan: _Plan) -> str:
     said = [f"{100 * along[-1]:.0f} cm {f'by way of {by}' if by else 'straight'}."]
     spheres, radii = search.hand.stands(way.at, search.turns(way.share)), search.hand.radii
     best: tuple[float, str, np.ndarray] | None = None
-    for things in (search.rest, search.start.near, search.goal.near):
-        if things is not None and len(things.points):
+    for things in (search.rest, *(beside.things for beside in search.beside)):
+        if len(things.points):
             i, j = np.unravel_index(
                 int(things.gaps(spheres, radii, 0.0).argmin()), spheres.shape[:2]
             )
