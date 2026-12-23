@@ -68,6 +68,7 @@ through `robot_observe`, which brings the pictures:
 | `gripper` | opens or closes it, and reads it once it has settled | yes |
 | `wait` | lets the scene settle for a time the pilot gives | no, but time passes |
 | `look_at` | puts the hand where the camera on it looks at a point, from the side, the height and the distance the pilot names, and says where the point falls in the next picture and which way up that is | yes |
+| `travel` | brings the empty hand to a pose by a way round everything the pictures have shown since something was last touched, keeping off it by as much as the pilot says, and stops at the first touch. It says which way it went, how near it came to what, and how much of the way no picture has shown. Where no way goes it does not move and says what is in the way | yes |
 | `feel` | goes straight towards a point and stops at the first touch, and says where that was and how hard | yes |
 | `take` | goes straight in with the open hand, to its point or until something stops it, closes, lifts a little, and says how wide and heavy what hangs in the hand is. It has failed where nothing hangs free after the lift, so it is not for what is fixed, such as a handle | yes |
 | `carry` | takes what the hand holds straight up to a height and then level to a place, turning it on the way across if asked to, and stops at the first touch: it says where that was, how hard, and which way it was pushed. If asked to, the hand leans over one finger on the way, so that something heavy does not slide out | yes |

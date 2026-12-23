@@ -1,0 +1,239 @@
+"""`travel` and the space it goes through: what the map keeps and what it leaves out, and ways past
+things whose places are known, gone by the stand-in arm of `test_robolab_verbs.py`."""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Sequence
+from typing import Any
+
+import numpy as np
+import pytest
+
+pytest.importorskip("roboglot_robolab")
+
+from roboglot_robolab import verbs
+from roboglot_robolab.farend import geometry as g
+from roboglot_robolab.farend import kinematics
+from roboglot_robolab.farend.wirecodec import State
+from roboglot_robolab.movements import space, travel
+from roboglot_robolab.transport import Seen
+from tests.test_robolab_measure import Box, scene
+from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, floor, point_in
+
+__all__ = ["_loops_closed"]
+
+NEAR, FAR = ((-0.3, 0.9, 0.9), (0.45, 0.0, 0.25)), ((1.2, -0.9, 0.9), (0.45, 0.0, 0.25))
+"""Two cameras that see all the space over the table, from two sides of what stands on it."""
+TALL: Box = (0.5, 0.0, 0.15), (0.08, 0.08, 0.30), 0.0
+"""It stands between the two sides of the table, higher than the fingertips are."""
+LEFT = {"x": 0.5, "y": 0.25, "z": 0.12}
+RIGHT = {"x": 0.5, "y": -0.25, "z": 0.12}
+
+
+def pilot(*things: Any, eyes: Sequence[Any] = (NEAR, FAR), **options: Any) -> Pilot:
+    """One whose cameras show these things on a table, and who has not looked yet."""
+    fly = Pilot(SolvedArm("joint", **options))
+    fly.arm.cameras = scene(*things, eyes=eyes)
+    fly.stood = []  # type: ignore[attr-defined]
+
+    async def beside() -> None:
+        fly.stood.append((fly.arm.tool.copy(), fly.arm.closure))  # type: ignore[attr-defined]
+
+    fly.arm.beside = beside
+    return fly
+
+
+def at(fly: Pilot, **pose: float) -> Pilot:
+    """The same with the hand brought there by a plain move, and a look from there."""
+    fly.ok("move_tool", z=0.4)
+    fly.ok("move_tool", **{**pose, "z": 0.4})
+    fly.ok("move_tool", **pose)
+    fly.ok("observe")
+    fly.stood.clear()  # type: ignore[attr-defined]
+    return fly
+
+
+def gaps(fly: Pilot, box: Box) -> np.ndarray:
+    """How far the skin of the hand was from a box in every step since the last look."""
+    middle, size, yaw = box
+    c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+    out = []
+    for tool, closure in fly.stood:  # type: ignore[attr-defined]
+        hand, turn = space.Hand.of(closure), g.matrix(tool[3:])
+        point = tool[:3] + g.pad_forward(closure) * turn[:, 0]
+        off = hand.stands(point[None], turn[None])[0] - np.array(middle)
+        off = np.column_stack((off[:, :2] @ np.array([[c, -s], [s, c]]), off[:, 2]))
+        beyond = np.maximum(np.abs(off) - np.array(size) / 2, 0.0)
+        out.append(float((np.linalg.norm(beyond, axis=1) - hand.radii).min()))
+    return np.array(out)
+
+
+# ── the map ──────────────────────────────────────────────────────────────────────────────────
+
+
+def looked(*things: Any, tool: Any, eyes: Sequence[Any] = (NEAR, FAR)) -> Seen:
+    q = kinematics.inverse(tool, kinematics.START_RAD)
+    assert isinstance(q, kinematics.Solved)
+    return Seen(State(0.0, 0, np.array(tool), q.q, 0.0), scene(*things, eyes=eyes))
+
+
+def test_a_bar_between_the_open_fingers_stays_in_the_map_and_the_hand_round_it_does_not() -> None:
+    bar: Box = (0.5, 0.0, 0.1), (0.02, 0.02, 0.2), 0.0
+    tool = g.base_for_point(np.array([0.5, 0.0, 0.12]), verbs.rotation_of(0, 0, 0), 0.13)
+    look = looked(tool=tool)
+    arm = space.body_of(look.state.q, tool, 0.0, None)
+    look = looked(bar, *((tuple(at), r) for *at, r in arm.tolist()), tool=tool)
+    room = space.Space.seen([look], arm)
+    off = np.abs(room.points - [0.5, 0.0, 0.1]) - [0.01, 0.01, 0.1]
+    on_it = (off < 0.004).all(axis=1) & (room.points[:, 2] > 0.01)
+    assert (np.abs(room.points[on_it][:, 2] - 0.12) < 0.02).sum() >= 3, "between the fingers"
+    beside = ~on_it & (room.points[:, 2] > 0.01)
+    assert not beside.any(), room.points[beside]
+    # the air beside it is known to be free, and what is behind the hand from both cameras is not
+    assert room.known(np.array([[0.3, 0.2, 0.3], [0.5, 0.0, 0.05]])).tolist() == [True, False]
+
+
+def test_what_a_newer_look_sees_through_is_gone_and_what_it_cannot_see_stays() -> None:
+    tool = g.base_for_point(np.array([0.4, 0.0, 0.6]), g.DOWN, 0.13)
+    box: Box = (0.5, 0.2, 0.05), (0.06, 0.06, 0.1), 0.0
+    older, newer = looked(box, tool=tool, eyes=(FAR,)), looked(tool=tool, eyes=(NEAR,))
+    arm = space.body_of(older.state.q, tool, 0.0, None)
+
+    def high(*looks: Seen) -> int:
+        points = space.Space.seen(looks, arm).points
+        near = np.linalg.norm(points[:, :2] - [0.5, 0.2], axis=1) < 0.05
+        return int((near & (points[:, 2] > 0.03)).sum())
+
+    assert high(older) > 20 and high(newer, older) == 0
+    # something before the lens hides the place where it stood
+    hides: Box = (0.1, 0.55, 0.475), (0.2, 0.2, 0.2), 0.0
+    assert high(looked(hides, tool=tool, eyes=(NEAR,)), older) > 20
+
+
+# ── ways ─────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_it_goes_past_what_stands_in_the_way_and_says_how_near_it_came() -> None:
+    fly = at(pilot(TALL), **RIGHT)
+    said = fly.ok("travel", **LEFT)
+    assert fly.arm.point == pytest.approx(list(LEFT.values()), abs=0.01)
+    near = re.search(
+        r"^Reached, took \d\.\d s\. (\d+) cm by way of \(.*\)\. Nearest the [a-z ]+ came within "
+        r"(\d+\.\d) cm of \((-?\d\.\d{3}), (-?\d\.\d{3}), (-?\d\.\d{3})\)\.",
+        said,
+    )
+    assert near is not None, said
+    assert 50 < float(near[1]) < 110 and gaps(fly, TALL).min() > 0.02
+    assert 100 * gaps(fly, TALL).min() == pytest.approx(float(near[2]), abs=1.0)
+    # a plain straight move would have hit it
+    plain = at(pilot(TALL), **RIGHT)
+    plain.ok("move_tool", **LEFT)
+    assert gaps(plain, TALL).min() < 0
+
+
+def test_with_nothing_near_it_goes_straight_and_keeps_what_was_left_out() -> None:
+    fly = at(pilot(), x=0.45, y=-0.2, z=0.3, yaw=30)
+    said = fly.ok("travel", y=0.2)
+    assert said.startswith("Reached, took ") and " 40 cm straight. " in said, said
+    assert "pitch 90, yaw 30" in said
+    assert fly.arm.point == pytest.approx([0.45, 0.2, 0.3], abs=0.01)
+    points = np.array([g.point_ahead(tool, 0.13) for tool, _ in fly.stood])  # type: ignore[attr-defined]
+    assert np.abs(points[:, [0, 2]] - [0.45, 0.3]).max() < 0.02
+
+
+def test_it_leaves_a_bar_between_its_fingers_back_along_them() -> None:
+    bar: Box = (0.6, 0.0, 0.3), (0.02, 0.02, 0.6), 0.0
+    fly = pilot(bar)
+    fly.ok("move_tool", x=0.45, y=0.0, z=0.4, pitch=20)
+    fly.ok("move_tool", x=0.6)
+    fly.ok("observe")
+    fly.stood.clear()  # type: ignore[attr-defined]
+    fly.ok("travel", x=0.5, y=0.3)
+    assert gaps(fly, bar).min() > 0.01
+    points = np.array([g.point_ahead(tool, 0.13) for tool, _ in fly.stood])  # type: ignore[attr-defined]
+    aside = np.flatnonzero(np.abs(points[:, 1]) > 0.03)[0]
+    assert points[aside, 0] < 0.6 - 0.02, "back first, then to the side"
+
+
+def test_it_ends_close_over_a_thing_that_it_may_not_come_so_near_to_on_the_way() -> None:
+    box: Box = (0.5, 0.2, 0.05), (0.06, 0.06, 0.10), 0.0
+    fly = at(pilot(box), x=0.5, y=-0.1, z=0.1)
+    # the fingertips end 1 cm over it, and 3 cm is what it keeps off otherwise
+    fly.ok("travel", x=0.5, y=0.2, z=0.13)
+    assert fly.arm.point == pytest.approx([0.5, 0.2, 0.13], abs=0.01)
+    assert gaps(fly, box).min() > 0.0
+
+
+def test_a_pose_in_a_thing_is_refused_with_the_part_and_the_point_and_nothing_moves() -> None:
+    box: Box = (0.5, 0.2, 0.05), (0.06, 0.06, 0.10), 0.0
+    fly = at(pilot(box), x=0.5, y=-0.1, z=0.3)
+    sent = len(fly.arm.sent)
+    said = fly.no("travel", x=0.5, y=0.235, z=0.06)
+    assert re.match(r"Not moved: at that pose the (left|right) finger would be in what", said), said
+    assert point_in(said) == pytest.approx([0.5, 0.2, 0.06], abs=0.05)
+    assert len(fly.arm.sent) == sent
+
+
+def test_where_no_way_goes_it_stays_and_says_so() -> None:
+    wall: Box = (0.5, 0.0, 0.6), (2.0, 0.02, 1.2), 0.0
+    fly = at(pilot(wall, eyes=(NEAR,)), x=0.45, y=0.25, z=0.3)
+    sent = len(fly.arm.sent)
+    said = fly.no("travel", y=-0.25)
+    assert said.startswith("Not moved: "), said
+    assert len(fly.arm.sent) == sent
+
+
+def test_it_wants_a_look_first_and_a_new_one_once_something_was_touched() -> None:
+    fly = pilot(thing_mm=40)
+    assert "Not moved. There is no picture yet: observe first." in fly.no("travel", y=0.2)
+    fly.ok("observe")
+    fly.ok("gripper", action="close")
+    fly.ok("gripper", action="open")
+    said = fly.no("travel", y=0.2)
+    assert "since the last look something was touched" in said and "Look first." in said
+    fly.ok("observe")
+    fly.ok("travel", y=0.2)
+
+
+def test_what_no_look_has_seen_is_gone_through_only_where_it_has_to_be_and_is_told() -> None:
+    wall: Box = (0.45, 0.0, 0.2), (0.6, 0.02, 0.4), 0.0
+    fly = at(pilot(wall, eyes=(NEAR,)), x=0.45, y=0.25, z=0.3)
+    said = fly.ok("travel", x=0.45, y=-0.15, z=0.2)
+    assert re.search(r"On \d+ cm of it, round \(.*\), a part of the hand went where no look", said)
+    assert gaps(fly, wall).min() > 0.02
+    seen = at(pilot(wall), x=0.45, y=0.25, z=0.3).ok("travel", x=0.45, y=-0.15, z=0.2)
+    assert "no look has seen" not in seen
+
+
+def test_it_stops_at_the_first_touch_of_what_no_look_has_shown() -> None:
+    fly = at(pilot(), x=0.45, y=0.0, z=0.35)
+    fly.arm.wall = floor(0.25)
+    said = fly.no("travel", z=0.12)
+    found = re.match(r"Stopped at the first touch, (\d+) cm from where it began, at \(", said)
+    assert found is not None and 8 <= int(found[1]) <= 13, said
+    assert point_in(said)[2] == pytest.approx(0.25, abs=0.02)
+    assert "Look first." in fly.no("travel", z=0.35)
+
+
+def test_a_turn_the_arm_cannot_hold_there_is_refused_with_one_that_it_can() -> None:
+    fly = at(pilot(), x=0.45, y=0.0, z=0.35)
+    asked = {"x": 0.7, "y": 0.0, "z": 0.1, "yaw": 180.0, "pitch": 0.0}
+    said = fly.no("travel", **asked)
+    found = re.search(r" It can hold the hand there with (yaw|pitch|roll) (-?\d+)\.", said)
+    assert found is not None, said
+    fly.ok("travel", **{**asked, found[1]: float(found[2])})
+
+
+def test_it_is_for_the_empty_hand() -> None:
+    fly = pilot(thing_mm=40)
+    fly.ok("gripper", action="close")
+    fly.ok("observe")
+    sent = len(fly.arm.sent)
+    assert "this is for the empty hand" in fly.no("travel", y=0.2)
+    assert len(fly.arm.sent) == sent
+
+
+def test_the_card_is_as_short_as_the_others() -> None:
+    assert len(travel.CARD) <= 450
