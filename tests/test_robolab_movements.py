@@ -220,6 +220,25 @@ def test_what_a_hand_felt_is_forgotten_as_its_fingers_move_and_read_anew_as_it_s
     assert fly.run(movement(run)(fly.executor.context(), None)).ok
 
 
+@pytest.mark.parametrize("newtons", [5, 20, 40])
+@pytest.mark.parametrize(("pitch", "yaw"), [(90, 0), (20, 40), (120, -30)])
+def test_a_hand_that_stands_feels_what_pushes_on_it_however_far_it_gives_way(
+    newtons: float, pitch: float, yaw: float
+) -> None:
+    """By how far the tool point was off, 40 N read as anything from 26 to 69."""
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.45, y=0.15, z=0.35, pitch=pitch, yaw=yaw)
+
+    async def run(body: Body, _: Any) -> str:
+        fly.arm.hung = newtons / 9.81  # type: ignore[attr-defined]
+        for _ in range(3):
+            felt = await body.still()
+        assert felt == pytest.approx([0, 0, -newtons], abs=0.02 * newtons)
+        return "Done."
+
+    assert fly.run(movement(run)(fly.executor.context(), None)).ok
+
+
 # ── swing ────────────────────────────────────────────────────────────────────────────────────
 
 LINE = {"x": 0.5, "y": 0.0, "z": 0.2}
@@ -950,7 +969,7 @@ def test_what_goes_straight_is_followed_though_its_way_was_named_askew(
     assert thing.gone == pytest.approx(0.12, abs=0.006)
     assert abs(float(found[2])) >= 177 and float(found[1]) == pytest.approx(12, abs=0.6)
     assert newtons / 2 < float(found[3]) < 2 * newtons + 1
-    assert float(found[4]) < 2 * float(found[3]) + 6, "it was not drawn aside"
+    assert float(found[4]) < 2 * newtons + 8, "it was not drawn aside"
     assert np.degrees(angle_between(fly.arm.tool[3:], turn)) < 4
 
 

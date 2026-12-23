@@ -88,7 +88,7 @@ the pose the arm started in, where no straight line leads there.
 `feel` is the first of a library of small general movements, `roboglot_robolab/movements/`. The
 verbs above it in the table take the tip to a place. A movement is a small policy: it runs its own
 loop at the control rate, fifteen times a second, and goes by what it feels. The joints are springs,
-so how far the tip is from where it is due by now says how hard something pushes on it.
+so how far each is from where it is due by now says how hard something pushes on the hand.
 
 A job is then a chain of movements that the LLM puts together, and no program is written for a job.
 What is asked of each of them:
