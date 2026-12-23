@@ -208,7 +208,7 @@ class Search:
 
     def _weigh(self) -> None:
         """For every place on the lattice and every step of the turn whether the hand may be there,
-        and how much a stretch of a way counts for there."""
+        whether it may turn there, and how much a stretch of a way counts for there."""
         pads = self.margin // NODE
         wide = [n + 2 * pads for n in self.many]
         lattice = np.stack(np.meshgrid(*map(np.arange, wide), indexing="ij"), axis=-1)
@@ -216,6 +216,7 @@ class Search:
         hidden = (~self.seen).astype(np.float32) / len(self.hand.radii)
         shape, radii = (self.layers, *self.many), self.hand.radii.tolist()
         self.free, self.price = np.ones(shape, dtype=bool), np.ones(shape, dtype=np.float32)
+        self.turns_at = np.ones(shape, dtype=bool)
         for k, turn in enumerate(self.turns(np.linspace(0.0, 1.0, self.layers))):
             off = self.hand.at @ turn.T
             cells = (np.rint(off / s.CELL_M).astype(int) + self.margin).tolist()
@@ -239,6 +240,7 @@ class Search:
             for beside in self.beside:
                 one = gap(beside.things)
                 self.free[k] &= one >= beside.needs[stage] - ROUGH_M
+                self.turns_at[k] &= self.turns_near | (one >= self.clear)
                 np.minimum(close, one, out=close)
             self.price[k] += CLOSE * np.clip(1.0 - close / self.clear, 0.0, 1.5)
             for at in (np.rint(off / NODE_M).astype(int) + pads).tolist():
@@ -353,8 +355,9 @@ class Search:
 
     def _through(self, out: list[Any], into: list[Any]) -> np.ndarray | None:
         """The cheapest way over the lattice from any of these places to any of those."""
-        price = np.where(self.free & ~self.shut, self.price, np.float32(np.inf))
-        far = _wave(price, {node: much for _, node, much in into}, out)
+        goes = np.where(self.free & ~self.shut, self.price, np.float32(np.inf))
+        prices = goes, np.where(self.turns_at, goes, np.float32(np.inf))
+        far = _wave(prices, {node: much for _, node, much in into}, out)
         first = min(out, key=lambda one: one[2] + float(far[one[1]]))
         if not math.isfinite(float(far[first[1]])):
             return None
@@ -364,6 +367,7 @@ class Search:
             for step, length in _STEPS:
                 to = tuple(n + d for n, d in zip(node, step, strict=True))
                 if all(0 <= n < m for n, m in zip(to, far.shape, strict=True)):
+                    price = prices[step[0]]
                     much = float(far[to]) + length * float(price[node] + price[to]) / 2
                     if much < best:
                         best, then = much, to
@@ -483,14 +487,18 @@ def _steps() -> list[tuple[tuple[int, ...], float]]:
 _STEPS = _steps()
 
 
-def _wave(price: np.ndarray, begins: dict[tuple[int, ...], float], ends: list[Any]) -> np.ndarray:
+def _wave(
+    prices: tuple[np.ndarray, np.ndarray], begins: dict[tuple[int, ...], float], ends: list[Any]
+) -> np.ndarray:
     """What the cheapest way from each place of a lattice to one of these begins counts for: it
-    spreads from there one place at a time until it is at the ends and gets no cheaper there."""
-    far = np.full(price.shape, np.inf, dtype=np.float32)
+    spreads from there one place at a time until it is at the ends and gets no cheaper there. The
+    second price is for a step with which the hand turns."""
+    far = np.full(prices[0].shape, np.inf, dtype=np.float32)
     for node, much in begins.items():
         far[node] = min(much, float(far[node]))
     moves = []
     for step, length in _STEPS:
+        price = prices[step[0]]
         if any(abs(d) >= n for d, n in zip(step, price.shape, strict=True)):
             continue
         a = tuple(slice(max(-d, 0), n - max(d, 0)) for d, n in zip(step, price.shape, strict=True))
@@ -756,10 +764,23 @@ class _Meets:
         return _met(now - np.median(before, axis=0), self.pushes)
 
 
+def _opened(arm: v.Arm) -> v.Arm:
+    """The same arm with its fingers open. Where they were told to be and something presses them
+    shut, they open once the hand is off it, and the tool point draws back by up to 14 mm."""
+    by = pad_forward(0.0) - pad_forward(arm.closure)
+    at, sent_at = (
+        a + by * matrix(r)[:, 0] for a, r in ((arm.at, arm.turn), (arm.sent_at, arm.sent_turn))
+    )
+    return replace(arm, closure=0.0, at=at, sent_at=sent_at)
+
+
 async def run(body: Body, p: Params) -> str:
-    looks, goal = _looked(body), _goal(body, p)
+    looks = _looked(body)
     if body.arm.holds:
         raise Short("Not moved: the hand holds something, and this is for the empty hand.")
+    if not body.arm.closed:
+        body.arm = _opened(body.arm)
+    goal = _goal(body, p)
     here, turn, _ = body.arm.leaves()
     far = float(np.linalg.norm(goal.at - here))
     if far <= v.ARRIVED_M and v.angle_between(turn, goal.turn) <= v.ARRIVED_RAD:

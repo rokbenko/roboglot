@@ -143,6 +143,17 @@ def test_with_nothing_near_it_goes_straight_and_keeps_what_was_left_out() -> Non
     assert np.abs(points[:, [0, 2]] - [0.45, 0.3]).max() < 0.02
 
 
+def test_fingers_that_were_pressed_shut_open_on_the_way_and_the_hand_gets_there_all_the_same() -> (
+    None
+):
+    fly = at(pilot(), x=0.45, y=-0.2, z=0.3)
+    fly.arm.closure = 0.98  # as after a plain move that ran into something
+    fly.ok("observe")
+    assert fly.ok("travel", x=0.45, y=0.2, z=0.2).startswith("Reached, took ")
+    assert fly.arm.closure == 0.0
+    assert fly.arm.point == pytest.approx([0.45, 0.2, 0.2], abs=0.005)
+
+
 def test_it_leaves_a_bar_between_its_fingers_back_along_them() -> None:
     bar: Box = (0.6, 0.0, 0.3), (0.02, 0.02, 0.6), 0.0
     fly = pilot(bar)
