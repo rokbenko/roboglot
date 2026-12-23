@@ -9,6 +9,7 @@ nor come close to anything."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
 from collections import deque
 from dataclasses import dataclass
@@ -33,6 +34,7 @@ from roboglot_robolab.movements.body import (
     movement,
 )
 from roboglot_robolab.movements.carry import EVEN_STEPS, _met
+from roboglot_robolab.movements.over import ARM_IN_M, IN_M, arm_in
 
 NODE = 3
 NODE_M = NODE * s.CELL_M
@@ -52,16 +54,21 @@ what nobody has seen, and where it all but touches a thing that is nearer to one
 SPARE_M, ROUGH_M = 0.003, 0.006
 """How much nearer than at an end the hand may come to what stands beside it there: by the points,
 and by the cells, which are only right to so much."""
-IN_M = 0.004
-"""A pose is taken where the hand would stand in something by more than this."""
-ARM_IN_M, ARM_SPARE_M = 0.03, 0.005
-"""The same for the arm behind the hand, whose spheres are too large by up to so much."""
+ARM_SPARE_M = 0.005
+"""And the arm behind the hand, whose spheres are larger than it is."""
 TRIES = 5
 """How many ways are laid out at the most for an arm that cannot go them."""
+PITCHES, YAWS = (0, 30, 60, 90), range(-135, 181, 45)
+NAMED, SOUGHT = 2, 3
+"""Where a pose is refused, so many other turns of the hand at the same place are named at the most,
+and to so many of these a way is looked for: that takes over a second each."""
 FINE_M, FINE_RAD = 0.012, math.radians(4.0)
 """How far apart the poses are at which a way is held against the points."""
 ROUND_M = 0.10
 """How far before a corner a way begins to go round it, at the most."""
+TRAILS_M_S = 0.2
+"""And no faster with an arm that does not tell its joints: that one counts as held up where it is 2
+cm from where the way was a lag before, and it is so far ahead of that as it gathers more speed."""
 
 
 class Params(v._Params):
@@ -281,7 +288,7 @@ class Search:
             begins = on[[i for i, _ in asks]]
             both = np.concatenate(((ends + begins) / 2, ends))
             spare, price = self.judge(both, np.full(len(both), share))
-            goes = (spare.reshape(2, -1) >= -0.001).all(axis=0)
+            goes = np.asarray((spare.reshape(2, -1) >= -0.001).all(axis=0))
             cost = price.reshape(2, -1).mean(axis=0) * np.linalg.norm(ends - begins, axis=1)
             for (i, node), ok, more in zip(asks, goes, cost, strict=True):
                 much = float(count[i] - count[0] + more)
@@ -485,15 +492,27 @@ def planned(body: Body, goal: v._Goal, looks: list[Any], p: Params) -> _Plan:
         base_for_point(goal.at, goal.turn, ahead),
         kinematics.START_RAD if q is None else q,
     )
-    if isinstance(no := kinematics.inverse(mount, near), kinematics.Unreachable):
-        raise Short(f"Not moved: {v._No(no.why).wrong}.{_other_turn(goal, ahead)}")
     lens = s.lens_of(looks[0])
     now = s.body_of(q, base_for_point(at, turn, ahead), body.arm.closure, lens)
-    hand, room = s.Hand.of(body.arm.closure, lens), s.Space.seen(looks, now)
+    # a camera on the hand touches nothing in the robot's own file
+    hand, room = s.Hand.of(body.arm.closure), s.Space.seen(looks, now)
+    try:
+        if isinstance(no := kinematics.inverse(mount, near), kinematics.Unreachable):
+            raise Short(f"Not moved: {v._No(no.why).wrong}.")
+        return _found(body, goal, room, hand, p)
+    except Short as why:
+        raise Short(f"{why}{_others(body, goal, room, hand, p)}") from None
+
+
+def _found(
+    body: Body, goal: v._Goal, room: s.Space, hand: s.Hand, p: Params, tries: int = TRIES
+) -> _Plan:
+    """The way to a pose that the arm can hold."""
+    at, turn, _ = body.arm.leaves()
     _taken(hand, room, goal)
     search = Search(room, hand, _End(at, turn), _End(goal.at, goal.turn), p.clear_cm / 100)
     why = None
-    for _ in range(TRIES):
+    for _ in range(tries):
         if (corners := search.way()) is None:
             break
         way = search.rounded(corners)
@@ -526,8 +545,8 @@ def _arm_goes(body: Body, plan: _Plan, speed: float) -> tuple[np.ndarray, str] |
         return plan.place(float(shares[min(gone, many - 1)])), no.wrong
     if leg.joints is None or not len(points):
         return None
-    rows = np.vstack((first, leg.joints[:: max(1, len(leg.joints) // 24)], leg.joints[-1:]))
-    skins = np.array([s.skin(q) for q in rows])
+    some = np.vstack((first, leg.joints[:: max(1, len(leg.joints) // 24)], leg.joints[-1:]))
+    skins = np.array([s.skin(q) for q in some])
     far, which = s.nearest(points, skins[..., :3].reshape(-1, 3), 0.15)
     gaps = far.reshape(skins.shape[:2]) - skins[..., 3]
     which = which.reshape(gaps.shape)
@@ -543,22 +562,46 @@ def _arm_goes(body: Body, plan: _Plan, speed: float) -> tuple[np.ndarray, str] |
         return None
     row, sphere = bad[len(bad) // 2]
     point = v._numbers(points[which[row + 1, sphere]])
-    place = plan.place(float(row) / max(len(rows) - 2, 1))
+    place = plan.place(float(row) / max(len(some) - 2, 1))
     return place, f"the arm behind the hand would meet what stands at {point}"
 
 
-def _other_turn(goal: v._Goal, ahead: float) -> str:
-    """The nearest turn of the hand that the arm can hold at a place it cannot hold as asked."""
-    others = list(v._other_turns(goal, held=False, loaded=False))
-    if not others:
-        return ""
-    named = [{**dict(zip(("yaw", "pitch", "roll"), goal.angles, strict=True)), **a} for a in others]
-    turns = [v.rotation_of(a["yaw"], a["pitch"], a["roll"]) for a in named]
-    mounts = np.array([base_for_point(goal.at, turn, ahead) for turn in turns])
-    held = kinematics._which_hold(np.array([matrix(m[3:]) for m in mounts]), mounts[:, :3])
-    if not held.any():
-        return ""
-    return f" It can hold the hand there with {v._named(others[int(np.argmax(held))])}."
+def _others(body: Body, goal: v._Goal, room: s.Space, hand: s.Hand, p: Params) -> str:
+    """Up to two other turns of the hand at the place that was asked for at which all of it and the
+    arm have room and to which there is a way, the nearest to the one asked for first."""
+    ahead, roll = pad_forward(body.arm.closure), goal.angles[2]
+    near = kinematics.START_RAD if (q := body.arm.leaves()[2]) is None else q
+    angles = [(float(yaw), float(pitch), roll) for pitch in PITCHES for yaw in YAWS]
+    goals = [v._Goal(goal.at, v.rotation_of(*a), a, goal.speed) for a in angles]
+    goals = [one for one in goals if v.angle_between(one.turn, goal.turn) > FINE_RAD]
+    goals.sort(key=lambda one: v.angle_between(one.turn, goal.turn))
+    turns = np.array([matrix(one.turn) for one in goals])
+    held = kinematics._which_hold(turns, goal.at - ahead * turns[:, :, 0])
+    gaps = np.ones(len(goals))
+    if len(room.points):
+        at = hand.stands(np.repeat(goal.at[None], len(goals), axis=0), turns)
+        far, _ = s.nearest(room.points, at.reshape(-1, 3), 0.1)
+        gaps = (far.reshape(len(goals), -1) - hand.radii).min(axis=1)
+    fits: list[v._Goal] = []
+    goes: list[v._Goal] = []
+    for one, holds, gap in zip(goals, held, gaps, strict=True):
+        if len(goes) == NAMED or len(fits) == SOUGHT:
+            break
+        if not holds or gap < 0:
+            continue
+        arm = kinematics.inverse(base_for_point(goal.at, one.turn, ahead), near)
+        if not isinstance(arm, kinematics.Solved) or arm_in(room.points, arm.q)[0] > ARM_IN_M:
+            continue
+        fits.append(one)
+        with contextlib.suppress(Short, v._No):
+            _found(body, one, room, hand, p, tries=1)
+            goes.append(one)
+    if not fits:
+        return " Nor has it room at that place turned otherwise, in steps of 45 degrees."
+    turned = " and ".join(f"pitch {g.angles[1]:g}, yaw {g.angles[0]:g}" for g in goes or fits[:1])
+    if not goes:
+        return f" It has room at that place with {turned}, but no way there was found either."
+    return f" At that place the hand has room and a way with {turned}."
 
 
 def _taken(hand: s.Hand, room: s.Space, goal: v._Goal) -> None:
@@ -615,6 +658,8 @@ async def run(body: Body, p: Params) -> str:
     far = float(np.linalg.norm(goal.at - here))
     if far <= v.ARRIVED_M and v.angle_between(turn, goal.turn) <= v.ARRIVED_RAD:
         raise Short("Not moved: the hand is there already.")
+    if not body.joint:
+        p = p.model_copy(update={"speed": min(p.speed, TRAILS_M_S)})
     # in a thread, so that a heartbeat need not wait for the sums
     plan = await asyncio.to_thread(planned, body, goal, looks, p)
     meets = _Meets()
@@ -651,7 +696,7 @@ def words(plan: _Plan) -> str:
     if best is not None and best[0] < search.clear + 0.05:
         near = f"{100 * max(best[0], 0.0):.1f} cm of {v._numbers(best[2])}"
         said.append(f"Nearest the {best[1]} came within {near}.")
-    hidden = ~search.was_seen(spheres).all(axis=1)
+    hidden = np.asarray(~search.was_seen(spheres).all(axis=1))
     much = float((np.diff(along) * (hidden[1:] | hidden[:-1])).sum())
     if much >= 0.02:
         middle = way.at[np.flatnonzero(hidden)[int(hidden.sum()) // 2]]
