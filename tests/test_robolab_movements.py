@@ -551,7 +551,27 @@ def test_fingers_that_slide_on_something_that_stays_have_taken_nothing(
     said = fly.no("take", z=0.04)
     assert re.match(why, said), said
     assert "Before that: closed on 16 mm at (" in said and "gripper closed at 16 mm" in said
-    assert "lies elsewhere now: measure it again, and grip nearer to that side. Took " in said
+    assert "open where it is, measure it anew, and grip it nearer to that side, or " in said
+
+
+def test_what_is_held_by_its_wall_and_turns_with_it_is_told_from_what_is_too_heavy() -> None:
+    """The wall lies along the pads then, which are far nearer to each other than they closed."""
+
+    class Turns(Stays):
+        def _step(self, target: np.ndarray) -> None:
+            super()._step(target)
+            if self.grips and self.point[2] > 0.06:
+                self.thing_mm = 6.0
+
+    fly = Pilot(Turns("joint", thing_mm=28))
+    fly.arm.rubs = 0.006
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
+    said = fly.no("take", z=0.04)
+    assert re.match(
+        r"It does not hang free: up to \d+ N push up .*\. It seems to have turned", said
+    )
+    assert "its wall lies along the pads, 28 mm apart as they closed and 6 mm now, " in said
+    assert "take it by its wall with the hand leaning as that wall leans. Took " in said
 
 
 def test_as_wide_as_open_it_is_known_by_its_weight_alone() -> None:
@@ -810,6 +830,44 @@ def test_what_pushes_back_no_more_is_not_pushed_on(until: float, goes: tuple[flo
     assert said.startswith("Look: nothing pushes back any more, so it fell over, went ahead or ")
     found = re.search(r"\. Touched at \(.*\), went (\d\.\d) cm on from there with ", said)
     assert found is not None and goes[0] < float(found[1]) < goes[1], said
+
+
+@pytest.mark.parametrize("off", [-1.6, 1.0])
+def test_a_push_counts_from_what_the_hand_read_before_it_touched(
+    off: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """So much a shut hand read in free air, in what others recorded of RoboLab's own arm. What is
+    light and comes along was gone then, and what was gone was not."""
+    real, shift = Body.felt.fget, np.array([0.0, off, 0.0])
+    assert real is not None
+    monkeypatch.setattr(Body, "felt", property(lambda body: real(body) + shift))
+
+    def pushed(until: float) -> Any:
+        thing, fly = Slides(-0.02, 1.5), Pilot(SolvedArm("joint"))
+        assert fly("move_tool", x=0.5, y=0.08, z=0.25).ok
+        fly.arm.wall = lambda point: thing(point) if thing.at < until else point
+        return fly("push", y=-0.3, by_cm=8)
+
+    along, gone = pushed(1.0), pushed(0.02)
+    assert along.ok and re.search(r", went (7\.[5-9]|8\.\d) cm on .* with [12] N", along.summary)
+    assert gone.summary.startswith("Look: nothing pushes back any more, "), gone.summary
+
+
+@pytest.mark.parametrize("before", [0.015, 0.025, 0.035])
+def test_what_is_touched_while_the_arm_gathers_speed_is_not_gone(
+    before: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On our practice engine it read up to 5 N of its own by then, which died away in 4 steps, and
+    counted from that a lid that pushed back with 2 N was gone."""
+    real, up = Body.felt.fget, np.array([0.0, 8.0, 0.0])
+    assert real is not None
+    own = property(lambda body: real(body) + math.exp(-body.took / 0.1) * up)
+    monkeypatch.setattr(Body, "felt", own)
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.02 + before, z=0.25)
+    fly.arm.wall = Slides(-0.02, 1.5)
+    said = fly.ok("push", y=-0.3, by_cm=8)
+    assert re.search(r", went (7\.[5-9]|8\.\d) cm on .* with [12] N", said), said
 
 
 def test_an_arm_that_feels_nothing_does_not_say_that_nothing_was_there() -> None:

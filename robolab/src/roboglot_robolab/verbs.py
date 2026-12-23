@@ -2383,10 +2383,11 @@ MOVE_TOOL_PATH = (
     "nothing and where what the hand held is gone, and says which."
 )
 GRIPPER = (
-    "action open or close, and wait until the fingers stop. The answer gives the gap between the "
-    "pads: 85 mm open, 2 mm closed on nothing. It says where the fingers stopped, not why: on "
-    "the thing, an edge or the table, or on nothing, since they sometimes stick until the arm "
-    "moves. A gap that is still there after a short lift proves that something that thick is "
+    "action open or close, and wait until the fingers stop. To pick up what is loose use take "
+    "instead, which lifts it a little and says whether it came along. The answer gives the gap "
+    "between the pads: 85 mm open, 2 mm closed on nothing. It says where the fingers stopped, not "
+    "why: on the thing, an edge or the table, or on nothing, since they sometimes stick until the "
+    "arm moves. A gap that is still there after a short lift proves that something that thick is "
     "between them, not what it is nor that it will hold. "
     "The hand draws back as they close, so that the tool point stays, within 1 cm, and the tips do "
     "not press on a table. For a low thing of any width close with the point "
