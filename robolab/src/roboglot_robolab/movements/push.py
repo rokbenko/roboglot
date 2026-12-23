@@ -101,11 +101,13 @@ async def run(body: Body, p: Params) -> str:
         done = p.by_cm is not None and past(body.arm.at) >= p.by_cm
         return gave_up or there or done
 
-    ends = {"speed": p.speed, "until": enough, "most_n": p.most_n + KNOCK_N}
+    async def go(to: np.ndarray) -> str:
+        return await body.line(to, speed=p.speed, until=enough, most_n=p.most_n + KNOCK_N)
+
     try:  # the arm is behind by what it pushes with, so its way goes on beyond the point by that
-        end = await body.line(to + BEHIND_M * way, **ends)
+        end = await go(to + BEHIND_M * way)
     except v._No:
-        end = await body.line(to, **ends)
+        end = await go(to)
     took = f"took {body.took:.1f} s"
     if end == LOST:
         raise Short(f"What the hand held is gone, {took}.")
