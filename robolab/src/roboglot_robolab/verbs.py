@@ -249,6 +249,10 @@ GRIP_STILL_STEPS = 4
 """In 2 of that episode's 7 closes the fingers stood still for three readings and then went on."""
 GRIP_BEGIN_S = 0.4
 """How long a reading that has not moved at all is waited for before it counts as stopped."""
+GRIP_STANDS_M = 0.001
+"""And the hand stands where it went by less than this in such a step. Something thin in the fingers
+turns the wrist of RoboLab's own arm by itself, and the hand comes back from that once the arm is
+sent against it (`wrist.py`)."""
 GRIP_MAX_S = 2.0
 """The longest the fingers are waited for. A close on nothing took 0.5 s in that episode, and takes
 1.3 s with silos-0's gripper, whose physics is another."""
@@ -503,6 +507,9 @@ class Arm:
     load_n: float | None = None
     """What the drives were told to hold up in the last step, newtons, or None where nobody tells
     them: in `abs_ik`."""
+    pinches: bool | None = False
+    """Whether something thin is between fingers that read wholly shut, as the wrist tells it
+    (`wrist.py`), or None while it has yet to tell."""
 
     @classmethod
     def of(cls, state: RobotState) -> Arm | None:
@@ -525,6 +532,7 @@ class Arm:
             q_sent=state.extras.get("q_sent"),
             lead_s=float(state.extras.get("lead_s") or 0.0),
             load_n=state.extras.get("load_n"),
+            pinches=state.extras.get("pinches", False),
         )
 
     @property
@@ -533,13 +541,23 @@ class Arm:
 
     @property
     def holds(self) -> bool:
-        """Whether something is between the pads, as far as their reading tells."""
-        return self.closed and self.gap_mm > NOTHING_MM
+        """Whether something is between the pads, as far as their reading tells, or the wrist's."""
+        return self.closed and (self.gap_mm > NOTHING_MM or bool(self.pinches))
+
+    @property
+    def thin(self) -> bool:
+        """Whether that is something of which only the wrist tells: the fingers read shut on it."""
+        return self.holds and self.gap_mm <= NOTHING_MM
+
+    @property
+    def asks(self) -> bool:
+        """Whether the wrist has yet to tell if something thin is there."""
+        return self.closed and self.gap_mm <= NOTHING_MM and self.pinches is None
 
     @property
     def tells(self) -> int:
         """How many of its joints, from the first on, tell what pushes on the hand (`TELLS`)."""
-        return TELLS if self.closed else 7
+        return TELLS if self.holds or self.asks else 7
 
     @property
     def bend(self) -> np.ndarray:
@@ -620,7 +638,8 @@ def state_line(state: RobotState, like: Angles | None = None) -> str:
         return f"The arm's reading is not a number now; {_left(state)}."
     return (
         f"Tool point {_numbers(arm.at)}, {_facing(arm.turn, like)}, gripper "
-        f"{'closed' if arm.closed else 'open'} at {arm.gap_mm:.0f} mm, {_left(state)}."
+        f"{'closed' if arm.closed else 'open'} at {arm.gap_mm:.0f} mm"
+        f"{', on something thin' if arm.thin else ''}, {_left(state)}."
     )
 
 
@@ -1784,9 +1803,12 @@ def _lost(
     """What a move says that ends since what it held is gone, or was never there: fingers that stop
     on nothing for a while read as a grip until the arm has moved."""
     way = f" on the way to waypoint {i + 1}" if path else ""
+    gone = f"the gap went from {grip.gap_mm:.0f} to {lost.arm.gap_mm:.0f} mm"
+    if lost.firm.thin:
+        gone = "the wrist read nothing thin between the fingers any more"
     return (
-        f"Nothing is held any more, took {lost.arm.t - began.t:.1f} s:{way} the gap went from "
-        f"{grip.gap_mm:.0f} to {lost.arm.gap_mm:.0f} mm just past {_numbers(lost.firm.at)}, so the "
+        f"Nothing is held any more, took {lost.arm.t - began.t:.1f} s:{way} "
+        f"{gone} just past {_numbers(lost.firm.at)}, so the "
         f"{'path' if path else 'move'} ends there.{_untried(goals, i)}{_before(done)}"
     )
 
@@ -1907,9 +1929,13 @@ async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
         told = told or Intent(kind="gripper", params={"open": opened, "steps": 1})
         arm = await _played(ctx, told)
         still = still + 1 if abs(arm.closure - before.closure) < GRIP_STILL else 0
+        went = float(np.linalg.norm(arm.at - before.at))
+        if arm.thin and (not before.thin or went >= GRIP_STANDS_M):
+            still = 0
         begun = abs(arm.closure - first.closure) >= GRIP_STILL
         held = arm.t - first.t + half_a_step
-        if held >= GRIP_MAX_S or (still >= GRIP_STILL_STEPS and (begun or held >= GRIP_BEGIN_S)):
+        done = still >= GRIP_STILL_STEPS and (begun or held >= GRIP_BEGIN_S)
+        if held >= GRIP_MAX_S or (done and not arm.asks):
             return arm
 
 
@@ -1920,6 +1946,8 @@ def _gripped(arm: Arm) -> str:
     published, a third of such stops had hardly left the open hand."""
     if not arm.closed:
         return f"opened to {arm.gap_mm:.0f} mm"
+    if arm.thin:
+        return "closed on something thin"
     if arm.gap_mm <= NOTHING_MM:
         return f"closed to {arm.gap_mm:.0f} mm, on nothing"
     if arm.gap_mm > OPEN_MM:
@@ -1932,6 +1960,8 @@ def _why_there(arm: Arm) -> str:
     that press on a table do not close at all: 3 of 3 tries on MuJoCo, under 88 N and more."""
     if not arm.closed:
         return "" if arm.gap_mm > OPEN_MM else ": something holds the pads together"
+    if arm.thin:
+        return ", as the wrist reads: the fingers read shut on what is up to 13 mm thick"
     if arm.gap_mm <= NOTHING_MM:
         return ", or on something thinner than the reading can tell"
     if arm.gap_mm > OPEN_MM:
