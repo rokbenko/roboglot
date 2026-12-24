@@ -30,9 +30,12 @@ from roboglot_robolab.movements.body import (
 DOWN_M_S = 0.05
 NEAR_M, NEAR_M_S = 0.03, 0.2
 """Where the height is known at which it will stand, the hand is this quick until so far over it."""
-UNDER_M, OVER_M = 0.04, 0.01
-"""So far under that height the hand still looks for what it is to stand on, and from so far over it
-on the answer says that something touched too early."""
+UNDER_M, OVER_M, HIGH_M = 0.04, 0.01, 0.05
+"""So far under that height the hand still looks for what it is to stand on. From so far over it on
+the answer says that something touched too early, and from `HIGH_M` on it is not let go: it met
+something else, such as the rim of what it is to go into. On our practice engine what came to stand
+was stopped at most 2 cm over that height, and what weighs over 600 g slides down by up to 5 cm in
+the hand on its way."""
 CLEAR_M, CLEAR_M_S, OUT_M_S = 0.03, 0.08, 0.25
 """The fingers leave what stands between them slowly for so far, so as not to draw it along."""
 
@@ -46,10 +49,10 @@ class Params(v._Params):
 
 CARD = (
     "Set down what the hand holds: down until something stops it, then still, open, and back along "
-    "the fingers by back_cm, 8 if left out. z: the tool point's height when it stands; quickly to "
-    "3 cm over it, then slowly, to 4 cm under it at most. Without z slowly, at most down_cm, 10 if "
-    "left out. In the air it is not let go. What leans over 5 degrees mostly tips: level it. turn: "
-    "only where a finger stands in the thing: 45 to 90, the open hand turns."
+    "the fingers by back_cm, 8 if left out. z: the tool point's height when it stands: quickly to "
+    "3 cm over it, slowly to 4 cm under it; over 5 cm above it, or in the air, not let go. "
+    "Without z slowly, at most down_cm, 10 if left out. What leans over 5 degrees mostly tips: "
+    "level it. turn: only where a finger stands in the thing: 45 to 90, the open hand turns."
 )
 
 
@@ -76,6 +79,12 @@ async def run(body: Body, p: Params) -> str:
     stood, out, back = body.arm.at, matrix(turn)[:, 0], p.back_cm / 100
     at = f"with the tool point at {v._numbers(stood)}"
     over = 0.0 if p.z is None else float(stood[2] - p.z)
+    if over > HIGH_M:
+        raise Short(
+            f"Not let go: something stopped it from below {at}, {went:.0f} cm down and still "
+            f"{100 * over:.0f} cm over that z. Go up and past that, or leave z out if it is to "
+            "stand there."
+        )
     early = f", {100 * over:.0f} cm over that z" if over >= OVER_M else ""
     body.done.append(f"it was stopped from below {at}, {went:.1f} cm down{early}")
     spun = multiply(turned(out, math.radians(p.turn)), turn)

@@ -36,11 +36,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "Take what is between the fingers once the tool point is at x, y, z: straight in with the open "
+    "Take what is between the fingers with the tool point at x, y, z: straight in with the open "
     "hand as it is turned, to there or until something stops it, close, and lift_cm straight up, 3 "
     "to 20, 3 if left out. speed in: 0.02 to 0.2, 0.1 if left out. Done only if something hangs "
-    "free in the hand then: it says how wide and heavy, and how far before the point it was "
-    "stopped. Look whether it is the right one, and whether a long one drags an end."
+    "free in the hand: it says how wide and heavy, and how far short the hand was. Look if it is "
+    "the right one. Not for what is fixed, as a handle is: the lift draws the hand off."
 )
 
 
@@ -66,9 +66,11 @@ async def run(body: Body, p: Params) -> str:
         raise Short(f"It does not come along: the hand got no further than {up} up. {_stays(body)}")
     pushed = (await body.still())[2]
     ends = await body.line(body.arm.leaves()[0] - [0.0, 0.0, NOD_M], speed=NOD_M_S)
-    if ends == LOST:
-        raise Short(f"It slipped out of the hand after the lift, took {body.took:.1f} s.")
     pushed = max(pushed, (await body.still())[2] if ends == THERE else body.felt[2])
+    if ends == LOST or (closed.holds and not body.arm.holds):  # what is heavy slides on for a while
+        await body.let_off()
+        v._memory(body.ctx).weight = None
+        raise Short(f"It slipped out of the hand after the lift, took {body.took:.1f} s.")
     if ends != THERE or pushed > STAYS_N:
         up = f"up to {pushed:.0f} N push up on the hand after the lift and 1 cm down again"
         raise Short(f"It does not hang free: {up}. {_stays(body)}")
