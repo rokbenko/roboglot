@@ -734,8 +734,9 @@ def test_what_the_prompt_says_of_the_simulator_is_held_up(tmp_path: Path) -> Non
         experiment.keep(prompt, "glot: 1\n")
         told = pack.pack(experiment, tmp_path / f"out{number}", {})
         [box] = [one for one in told["boxes"] if one["box"].startswith("No task-specific")]
-        listed = " Of the server's answers `robot_list` alone names either, as the arm's adapter, "
-        assert box["what_there_is"].endswith(f"{words}{listed}`robolab`, and its backend, `sim`.")
+        given = " Neither has an answer of the tools that it is given. The server's `robot_list` "
+        assert f"{words}{given}" in box["what_there_is"]
+        assert box["what_there_is"].endswith("`robolab`, and the pilot does not have it.")
 
 
 def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> None:

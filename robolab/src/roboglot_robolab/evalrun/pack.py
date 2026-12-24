@@ -1597,8 +1597,8 @@ def _told_of_robolab(experiment: Experiment) -> str:
     sentences = re.split(r"(?<=[.:])\s+", experiment.prompt.read_text("utf-8"))
     found = [" ".join(one.split()) for one in sentences if OF_ROBOLAB.search(one)]
     listed = (
-        " Of the server's answers `robot_list` alone names either, as the arm's adapter, "
-        "`robolab`, and its backend, `sim`."
+        " Neither has an answer of the tools that it is given. The server's `robot_list` would "
+        "name the arm's adapter, `robolab`, and the pilot does not have it."
     )
     if not found:
         return f" The prompt has no word of RoboLab or of a simulator.{listed}"
