@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections.abc import Callable, Sequence
@@ -40,6 +41,13 @@ from tests.test_robolab_verbs import (
 )
 
 __all__ = ["_loops_closed"]
+
+
+def named(said: str) -> tuple[str, dict[str, Any]]:
+    """The one call that an answer gives ready to send."""
+    calls = re.findall(r"`(\w+)` (\{[^}]*\})", said)
+    [(verb, params)] = [(verb, params) for verb, params in calls if ".." not in params]
+    return verb, json.loads(params)
 
 
 def beside(y: float) -> Callable[[np.ndarray], np.ndarray]:
@@ -630,13 +638,16 @@ def test_what_is_heavy_stays_where_it_stands_until_somebody_names_a_lean() -> No
     """In our practice flights the next take after one out of which it had slipped held in 19 of 98,
     and 101 of 118 that failed were at things of 0.45 kg and more."""
     fly = above(kilos=0.9, thing_mm=36, stands=True)
-    said = fly.no("take", z=0.04)
-    assert said.startswith("Not lifted: it weighs about 0.9 kg, if not more, or something "), said
-    assert "the hand open around it. If nothing holds it, go on from here with `hop`: " in said
-    assert "only with the pads within 1 cm of where it balances, in height too (lean 30)" in said
-    assert "Before that: closed on 36 mm at (0.500, -0.100, 0.04" in said
-    assert not fly.arm.grips and fly.arm.point[:2] == pytest.approx([0.5, -0.1], abs=0.003)
-    assert "hangs" not in fly.ok("wait", seconds=1) and fly.arm.load_n == 0
+    said = fly.ok("take", z=0.04)
+    assert re.match(
+        r"Closed on 36 mm at \(0\.500, -0\.100, 0\.04\d\), not lifted: it weighs about 0\.9 kg, "
+        r"if not more, or something holds it down, .* back where it was, in the closed hand\.",
+        said,
+    ), said
+    assert 'From right here it can be set over by `hop` {"x": .., "y": ..}, with the tool ' in said
+    assert "With a lean named `take` lifts it all the same. " in said
+    assert fly.arm.grips and fly.arm.point == pytest.approx([0.5, -0.1, 0.04], abs=0.003)
+    assert fly.no("take", x=0.6, z=0.04).startswith("Not moved: the hand is closed. Open it first")
     said = fly.ok("take", z=0.04, lean=30)
     assert "lifted 5 cm, leaning 30 degrees" in said and "carries about 0.9 kg" in said
     assert "grips here" not in said
@@ -901,9 +912,8 @@ def test_what_hardly_comes_up_is_heavy_or_held_down_and_the_answer_says_both() -
     fly = Pilot(Stays("joint", thing_mm=16))
     fly.arm.rubs = 0.006
     fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
-    said = fly.no("take", z=0.04)
-    assert re.match(r"Not lifted: it weighs about 0\.\d kg, if not more, or something holds ", said)
-    assert not fly.arm.grips
+    said = fly.ok("take", z=0.04)
+    assert re.search(r", not lifted: it weighs about 0\.\d kg, if not more, or something ", said)
 
 
 def test_what_is_held_by_its_wall_and_turns_with_it_is_told_from_what_is_too_heavy() -> None:
@@ -1377,6 +1387,25 @@ def test_it_does_not_set_out_where_the_looks_show_something_on_its_way(
     assert across[0] == pytest.approx([0.6, 0.2, 0.25])
     turned = verbs.angle_between(here[1], across[1])
     assert math.degrees(turned) == pytest.approx(30, abs=1)
+
+
+@pytest.mark.parametrize("lean", [{}, {"lean": 0}])
+def test_what_would_slide_out_on_the_way_is_not_carried_and_the_answer_names_the_hop(
+    lean: dict[str, float],
+) -> None:
+    """In our practice flights 22 of 27 such ways lost it, and the small LLM began one of them eight
+    times running."""
+    fly = above(kilos=0.9, thing_mm=36, stands=True)
+    fly.ok("take", z=0.04, **lean)
+    stood = fly.arm.point.copy()
+    said = fly.no("carry", x=0.6, y=0.1, z=0.2)
+    assert said.startswith("Not moved: it weighs about 0.9 kg, and that slides out of a hand that ")
+    assert named(said) == ("hop", {"x": 0.6, "y": 0.1})
+    assert "With lean 0 it goes all the same. In low hops it stands in between" in said
+    said = fly.no("carry", z=0.2)
+    assert "`hop`" not in said and "With lean 0 it goes all the same." in said, "straight up"
+    assert fly.arm.point == pytest.approx(stood, abs=0.002)
+    assert "20 cm across" in fly.ok("carry", y=0.1, z=0.2, lean=0), "who names it means it"
 
 
 @pytest.mark.parametrize("kilos", [0.3, 1.5])
@@ -1935,7 +1964,7 @@ def test_nobody_levels_a_hand_that_has_turned_or_let_go_since_it_leaned(since: s
     fly.arm.wall = floor(0.02)
     if since == "turned":
         fly.ok("move_tool", z=0.15, pitch=70, yaw=0, roll=0)
-        said = fly.ok("carry", y=0.1)
+        said = fly.ok("carry", y=0.1, lean=0)
         assert "leaning" not in said and re.search(r"pitch (69|70|71), yaw (0|1|359), ", said), said
     else:
         fly.ok("gripper", action="open")
@@ -1997,17 +2026,18 @@ def test_what_goes_on_beside_the_hand_is_not_pressed_down_as_that_leans(
     fly.arm.cameras = scene(HANDLE, HEAD, eyes=(FRONT, ABOVE))
     fly.ok("observe")
     if weighed:
-        assert fly.no("take", z=0.02).startswith("Not lifted: it weighs about 0.9 kg")
+        assert "not lifted: it weighs about 0.9 kg" in fly.ok("take", z=0.02)
     seen = tilts(fly)
     said = fly.ok("take", z=0.02, lean=30, **lift)
     assert "leaning 30 degrees" in said, said
     ends = [
-        z - 0.02 * math.cos(math.radians(lean)) - 0.07 * math.sin(math.radians(lean))
+        (z - 0.02 * math.cos(math.radians(lean)) - 0.07 * math.sin(math.radians(lean)), lean)
         for z, lean, shut in seen
         if shut
     ]
-    assert min(ends) > -0.007, "one end of the head went into the table"  # it was -0.025
-    assert max(ends[: len(ends) // 2]) < 0.012, "it hung in a hand that had hardly leaned"
+    assert min(ends)[0] > -0.007, "one end of the head went into the table"  # it was -0.025
+    hung = max(end for end, lean in ends if lean < 15)
+    assert hung < 0.012, "it hung in a hand that had hardly leaned"
 
 
 def test_a_lift_too_short_for_what_goes_on_beside_the_hand_is_refused_with_the_one_it_needs() -> (

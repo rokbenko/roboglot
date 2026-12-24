@@ -674,7 +674,7 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
         assert said in how
         for other in re.findall(r"`(\w+)`", said):
             assert other == name, f"{name} is told by another's name, which may be left out"
-    assert "From 0.6 kg on it puts it back and opens the hand, by our rule" in settled["take"]
+    assert "From 0.6 kg on it puts it back and stays closed on it, by our rule" in settled["take"]
     assert "names up to three places" in settled["room"]
     few = settings(verbs=["observe", "take", "stop"])
     assert pack._settles(few).endswith(f"LLM of it: {settled['take']}")
@@ -718,7 +718,7 @@ def test_a_movement_that_grips_more_than_once_says_so(tmp_path: Path) -> None:
         assert (second in how) == ("set_down" in allows)
         assert "and our code does not start it again" in how
         assert "Our code sends none again that was refused or not done" in how
-        assert "puts it back and opens the hand, by our rule, unless the LLM has said" in how
+        assert "puts it back and stays closed on it, by our rule, unless the LLM has said" in how
 
 
 def test_what_the_prompt_says_of_the_simulator_is_held_up(tmp_path: Path) -> None:

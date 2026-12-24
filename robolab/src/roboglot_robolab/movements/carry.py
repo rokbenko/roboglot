@@ -44,6 +44,7 @@ from roboglot_robolab.movements.body import (
     Body,
     Lay,
     Short,
+    call,
     half_round,
     leaning,
     lower_side,
@@ -56,6 +57,7 @@ from roboglot_robolab.movements.body import (
     ways_of,
 )
 from roboglot_robolab.movements.over import in_the_way
+from roboglot_robolab.movements.take import HEAVY_KG
 
 SPEED_M_S = 0.2
 TOUCHES_N = 2.0
@@ -107,7 +109,7 @@ CARD = (
     "what you leave out stays. It stops at the first touch and says where and how hard. What is "
     "light gives way unfelt, as does the lower end of what is long or swings in the hand: "
     "choose z to clear all, and look afterwards. speed: 0.2 if left out; faster, its first 5 cm "
-    "feel nothing. lean: 30 keeps over 0.5 kg from sliding out; left out, as `take` leaned."
+    "feel nothing. lean: as `take` leaned if left out. Over 0.6 kg name one, 0 too, or `hop`."
 )
 
 
@@ -220,8 +222,31 @@ def _hold(body: Body, goals: Sequence[v._Goal]) -> list[bool]:
     return [bool(ok) for ok in kinematics._which_hold(turns, mounts[:, :3])]
 
 
+def _too_heavy(body: Body, p: Params) -> str | None:
+    """What to do with something that would slide out of the hand on its way, since that does not
+    lean, or None. In our practice flights 27 of these ways were begun with 0.6 to 1.4 kg: 22 lost
+    it, 19 of them within 15 cm, and one LLM began the same one eight times running."""
+    weight, turn = v._memory(body.ctx).weight, body.arm.leaves()[1]
+    if weight is None or weight[1] < HEAVY_KG * v.G_M_S2 or not body.arm.holds:
+        return None
+    if body.level() is not None or abs(float(matrix(turn)[2, 1])) > v.SLIDE_LEAN:
+        return None
+    here, hops = body.arm.leaves()[0], ""
+    x, y = (float(now if to is None else to) for now, to in zip(here, (p.x, p.y), strict=False))
+    if math.hypot(x - here[0], y - here[1]) > OFF_M:
+        ready = call("hop", x=round(x, 3), y=round(y, 3))
+        hops = f" In low hops it stands in between, and loses less: from right here {ready}."
+    return (
+        f"Not moved: it weighs about {weight[1] / v.G_M_S2:.1f} kg, and that slides out of a hand "
+        "that does not lean: in practice 22 of 27 such ways lost it, most of them within 15 cm. "
+        f"With lean 0 it goes all the same.{hops}"
+    )
+
+
 async def run(body: Body, p: Params) -> str:
     here, memory = body.arm.leaves()[0], v._memory(body.ctx)
+    if p.lean is None and (heavy := _too_heavy(body, p)) is not None:
+        raise Short(heavy)
     if p.lean is None:
         lean = 0.0 if body.level() is None else abs(tilt(body.arm.leaves()[1]))
         p = p.model_copy(update={"lean": float(round(math.degrees(lean)))})

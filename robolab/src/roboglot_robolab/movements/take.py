@@ -63,6 +63,9 @@ before or after, says that the thing does not come along. On our practice engine
 to 0.9 kg, left 0 to 1 N down on it. What stayed where it was had read as a weight of up to 1.8 kg
 on the lift, and pushed up with 4 to 13 N: blocks of 1.5 to 4 kg, a fixed rim, a bar whose far end
 was caught."""
+HAS_M = 0.01
+"""A hand that has closed on something so near to the point goes on from there: a `take` that names
+a lean, after one that only weighed."""
 TURNED = 0.5
 """Less than this share of the gap at the closing is left where what the pads hold by its wall has
 turned until that lies along them. It was so in 5 of 11 such grips that did not hang free, in our
@@ -73,6 +76,12 @@ EARLY_M, BACK_M = 0.05, 0.01
 back by so much. In our practice flights 133 of 193 takes that nothing had stopped brought something
 up, 18 of 48 that were stopped later than that, and none of 14 that were stopped so early: the pads
 had nothing between them there, or something that did not come along."""
+HOPS = (
+    '`hop` {"x": .., "y": ..}, with the tool point where it is to stand, in low hops on level '
+    'ground. Onto something or into it, hop close to that first and then in one, {"x": .., "y": '
+    '.., "z": .., "each_cm": 30}, over a wall with "drop": true.'
+)
+"""How something heavy is set over from where the hand is round it. Where to, the pilot knows."""
 AGAIN_M, AGAIN_DEG = 0.03, 20.0
 """What counts as the same grip. In our practice flights the next `take` after one that failed went
 that near to it in 26 of 70 cases and brought something up in 4 of them, and the others in 17 of
@@ -90,10 +99,10 @@ class Params(v._Params):
 
 CARD = (
     "Take what is between the fingers at tool point x, y, z: straight in with the open hand as it "
-    "is turned, to there or until something stops it, close if under 5 cm short, and lift_cm up, "
-    "3 to 20, 3 if left out. Over 0.6 kg stays down unless you name lean: 30 holds it if gripped "
-    "near its balance, in height too, 0 for a short way. Done only if something hangs free; says "
-    "how wide and heavy. Look what it is. Not for fixed handles: the hand slides off."
+    "is turned, to there or until stopped, close if under 5 cm short, and lift_cm up, 3 if left "
+    "out. Over 0.6 kg stays where it stood, in the closed hand, for `hop`, unless you name lean: 0 "
+    "for a short lift, 30 if gripped within 1 cm of its balance, in height too. Else done only if "
+    "it hangs free. Says width and weight: look what it is. Not for fixed handles."
 )
 
 
@@ -130,20 +139,23 @@ def _again(body: Body, grip: v.Arm | None = None) -> str:
 
 async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     """The movement. What the arm was as the hand had closed goes into `grips`."""
-    if body.arm.closed:
-        raise Short("Not moved: the hand is closed. Open it first, where nothing is in its way.")
     (start, turn, _), memory = body.arm.leaves(), v._memory(body.ctx)
+    to = np.array([a if b is None else b for a, b in zip(start, (p.x, p.y, p.z), strict=True)])
+    off = float(np.linalg.norm(to - start))
+    has = body.arm.holds and off <= HAS_M  # closed on it there already, as a `take` that weighed is
+    if body.arm.closed and not has:
+        raise Short("Not moved: the hand is closed. Open it first, where nothing is in its way.")
     named = memory.angles or v.angles_of(turn)
     looks = () if memory.touched else (memory.shown, *memory.looks)  # a touch on the way ends them
-    to = np.array([a if b is None else b for a, b in zip(start, (p.x, p.y, p.z), strict=True)])
+    if has and memory.grip is not None:  # which was the closing itself, and it stands as it did
+        looks = (memory.shown,)
     lift_cm = p.lift_cm or (LEANS_CM if p.lean else LIFT_CM)
     leant, out_m, beside = None, 0.0, ""
     if p.lean:
         leant, out_m, lift_cm, beside = await asyncio.to_thread(_leant, body, p, to, lift_cm, looks)
-    far = float(np.linalg.norm(to - start)) > v.ARRIVED_M
-    if far and await body.line(to, speed=p.speed) != THERE:
+    if off > v.ARRIVED_M and not has and await body.line(to, speed=p.speed) != THERE:
         body.done.append(await _stopped(body, start, to, turn, looks))
-    at, known = body.arm.at, (memory.looks, memory.touched, memory.grip)
+    at = body.arm.at
     await body.close()
     closed = body.arm
     grips.append(closed)
@@ -153,9 +165,7 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     memory.level = None
     weighs_first = p.lean is None and closed.holds and body.joint and not _leans(turn)
     if weighs_first and (heavy := await _weigh(body)) is not None:
-        grips.clear()  # it held, and to lean it may close there once more
-        memory.looks, memory.touched, memory.grip = known  # it stands where they showed it
-        raise Short(heavy)
+        return heavy
     rest = lift_cm / 100 + NOD_M - max(0.0, float(body.arm.leaves()[0][2] - closed.leaves()[0][2]))
     there = await body.lift(rest, speed=LIFT_M_S, turn=leant, out_m=out_m)
     if leant is not None:
@@ -164,9 +174,8 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     if (why := _empty(body)) is not None:
         raise Short(f"{why}, {up} further up, took {body.took:.1f} s.")
     if not there:
-        raise Short(
-            f"It does not come along: the hand got no further than {up} up. {_stays(body, closed)}"
-        )
+        what = f"It does not come along: the hand got no further than {up} up."
+        raise Short(f"{what} {_stays(body, closed)}")
     pushed = (await body.still())[2]
     ends = await body.line(body.arm.leaves()[0] - [0.0, 0.0, NOD_M], speed=NOD_M_S)
     pushed = max(pushed, (await body.still())[2] if ends == THERE else body.felt[2])
@@ -179,7 +188,8 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
         if beside:
             took = f"Open here, clear that first, or lean it less. Took {body.took:.1f} s."
             raise Short(f"It does not hang free: {up}. By the looks so far {beside}. {took}")
-        raise Short(f"It does not hang free: {up}. {_stays(body, closed)}")
+        what = f"It does not hang free: {up}."
+        raise Short(f"{what} {_stays(body, closed)}")
     weighs = body.bears() or ("weighs under 200 g" if body.joint else None)
     took = f"took {body.took:.1f} s"
     leans = f"leaning {p.lean:g} degrees {lower_side(leant)}" if leant is not None else None
@@ -195,7 +205,7 @@ def _leans(turn: np.ndarray) -> bool:
 
 async def _weigh(body: Body) -> str | None:
     """What to say where the hand has closed on something so heavy that it would slide out of a hand
-    that does not lean, or None. It stands where it stood then, and the hand is open around it.
+    that does not lean, or None. It stands where it stood then, and the hand is closed on it.
 
     The lift ends with the arm standing where it was sent, its drives holding the weight up. So the
     thing comes down where it was, and the arm lifts on without giving way. What hardly rose, since
@@ -205,19 +215,15 @@ async def _weigh(body: Body) -> str | None:
     newtons = (body.arm.load_n or 0.0) if memory.weight is None else memory.weight[1]
     if newtons < HEAVY_KG * v.G_M_S2:
         return None
-    if await body.line(start, speed=NOD_M_S) == LOST:
+    if await body.line(start, speed=NOD_M_S) == LOST or not body.arm.holds:
         memory.weight = None
         raise Short(f"It slipped out of the hand as it was weighed, took {body.took:.1f} s.")
-    await body.open()
     return (
-        f"Not lifted: it weighs about {newtons / v.G_M_S2:.1f} kg, if not more, or something holds "
-        "it down, and it would slide out of a hand that does not lean. It stands where it stood, "
-        "the hand open around it. If nothing holds it, go on from here with `hop`: in low hops on "
-        "level ground, and in one high hop from close by onto something, or with drop over a "
-        "wall. A leaning hand holds it only with the pads within 1 cm of where it balances, in "
-        "height too (lean 30): what is too tall for that, lay on its side first with `tip_over`. "
-        "With lean 0 it is lifted as it is, for a short way. "
-        f"Took {body.took:.1f} s."
+        f"{v._capital(', '.join(body.done))}, not lifted: it weighs about "
+        f"{newtons / v.G_M_S2:.1f} kg, if not more, or something holds it down, and on the way it "
+        "would slide out of a hand that does not lean. It is back where it was, in the closed "
+        f"hand. From right here it can be set over by {HOPS} With a lean named `take` lifts it all "
+        f"the same. Took {body.took:.1f} s."
     )
 
 
@@ -228,7 +234,9 @@ def _leant(
     down, how high it is lifted: as far as that needs where nobody says. And what the hand would
     stand in as it leans, where by the looks it has room to neither side. Raises `Short` where the
     arm cannot, before it moves."""
-    turn, half_m = body.arm.leaves()[1], body.arm.gap_mm / 2000  # of the open hand
+    turn, half_m = body.arm.leaves()[1], v.OPEN_MM / 2000
+    if not body.arm.closed:
+        half_m = body.arm.gap_mm / 2000
     its = Between(looks, to, turn, 2 * half_m)
     met = dict[float, str]()
 

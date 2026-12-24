@@ -1021,7 +1021,7 @@ def _settled() -> dict[str, str]:
     """What a movement settles by a rule in code although nobody asked for it in the call, by the
     movement's name. A strict reader of the form has to find it there, so what is not told by the
     first sentence of a card or by what ends the movement has its sentence here."""
-    from roboglot_robolab.movements import room, set_down, take
+    from roboglot_robolab.movements import hop, room, set_down, take
 
     return {
         "measure": "`measure` names up to two ways to grip what is under the LLM's pixel, and the "
@@ -1034,13 +1034,15 @@ def _settled() -> dict[str, str]:
         "what the cameras' depth has shown lays the way there for the empty hand and the arm. If "
         "it finds none, nothing moves.",
         "take": f"`take` weighs what it has gripped. From {take.HEAVY_KG:g} kg on it puts it "
-        "back and opens the hand, by our rule, unless the LLM has said in the call how far the "
+        "back and stays closed on it, by our rule, unless the LLM has said in the call how far the "
         "hand is to lean. The LLM is told the weight and decides what comes next. `take` leans the "
         "hand to the side where there is room, before it lifts or on the way up. Where something "
         f"stops the open hand {100 * take.EARLY_M:g} cm or more before the point, it draws back by "
         f"up to {100 * take.BACK_M:g} cm and ends without closing.",
         "carry": "`carry` leans the hand, where the LLM asks for that, over the finger with which "
-        "the arm has a way.",
+        f"the arm has a way. With {take.HEAVY_KG:g} kg or more in a hand that does not lean it "
+        "does not set out, by our rule, unless the LLM has said in the call how far to lean, which "
+        "may be not at all.",
         "set_down": "`set_down` turns a hand that leans level before it opens. Where something "
         f"stops that turn it rises {100 * set_down.OVER_M:g} cm, by our rule, and turns it level "
         "from there, once.",
@@ -1048,8 +1050,9 @@ def _settled() -> dict[str, str]:
         "the wrist has no way without that.",
         "hop": "`hop` may close the hand several times in one call, by our rule: it goes the way "
         "that the LLM named in short hops, and in each it closes, lifts, crosses, sets down and "
-        "opens. A hand that leans it turns level before the first, unless the LLM has said in the "
-        "call that it lets go up there. With the first hop that loses the thing it ends. Where the "
+        "opens. A hand that leans it turns level first, and then it lowers what hangs there until "
+        f"that stands, by up to {100 * hop.STANDS_M:g} cm, unless the LLM has said in the call to "
+        "let go up there. With the first hop that loses the thing it ends. Where the "
         "cameras' depth shows something in the way, which it can tell once it has closed, it goes "
         "nowhere, and a hand that was open before opens again.",
         "twist": "`twist` may close the hand several times in one call, by our rule: where the "

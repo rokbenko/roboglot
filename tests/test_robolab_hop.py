@@ -114,6 +114,29 @@ def test_a_long_way_is_several_hops_and_it_stands_between_them() -> None:
     assert ", 2 of 2 hops, 1" in said, said
 
 
+@pytest.mark.parametrize(("up", "first"), [(0.0, ""), (0.03, "Lowered it 3 cm until it stood, ")])
+def test_it_begins_with_what_hangs_in_the_hand_already(up: float, first: str) -> None:
+    """As after a `take`, or a `carry` that did not go."""
+    fly = round_it(slides=0.0)
+    fly.ok("gripper", action="close")
+    fly.ok("move_tool", z=GRIP + up)
+    said = fly.ok("hop", y=-0.1)
+    assert said.startswith(f"{first or 'C'}{'closed' if first else 'losed'} on 36 mm, 3 of 3 hops")
+    assert fly.arm.point == pytest.approx([0.5, -0.1, GRIP], abs=0.03) and not fly.arm.closed
+
+
+def test_what_nothing_bears_does_not_hop() -> None:
+    fly = round_it(ground=lambda _: -0.2)
+    fly.ok("gripper", action="close")
+    fly.ok("move_tool", z=GRIP + 0.03)
+    said = fly.no("hop", y=-0.1)
+    assert said.startswith(
+        "Not set over: a hop begins where the thing stands, and 10 cm further down nothing bears "
+        "it yet. `set_down` goes on down with it."
+    )
+    assert fly.arm.closed and fly.arm.point[:2] == pytest.approx([0.5, 0.1], abs=0.01)
+
+
 def test_the_hand_does_not_lean_more_with_every_hop() -> None:
     """A weight bends the arm, by a degree or so each time, and what is tall falls over once that
     has added up."""
