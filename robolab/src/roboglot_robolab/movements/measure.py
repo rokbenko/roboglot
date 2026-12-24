@@ -1073,7 +1073,7 @@ def _measured(
     out.middle = ahead * (a0 + a1) / 2 + left * (b0 + b1) / 2
 
     name = out.cameras[0]
-    part, ours = parts[name], set(np.unique(parts[name].label[masks[name]]).tolist())
+    part = parts[name]
     now = eyes[0][1]  # an earlier look shows nothing of its own hand (`Part`)
     on = [p.at[p.mask(_on(p, masks[n], points, None if p.look else now))] for n, p in parts.items()]
     beside_ = partial(_beside, eyes, part.pitch)
@@ -1081,17 +1081,9 @@ def _measured(
     if len(over := np.concatenate(on)):
         out.on, whole = float(over[:, 2].max()), np.concatenate((points, over))
         out.of_that = min(out.length, out.width) > OPEN_M
-    met = [where for n, where in part.around(ours, steps=True).items() if n >= 0]
-    if sum(map(len, met)) >= 4 and out.on is None:
-        out.meets = np.median(np.concatenate(met), axis=0)
-        ours |= {n for n in part.around(ours, steps=True) if n >= 0}
-        some = np.concatenate((points, part.edged(part.mask(ours))))
-        yaw, _ = _box(some)
-        way = np.array([[math.cos(yaw), math.sin(yaw)], [-math.sin(yaw), math.cos(yaw)]])
-        long, wide = _along(some, way[0]), _along(some, way[1])
-        top, low = float(some[:, 2].max()), float(some[:, 2].min())
-        middle = np.array([sum(long) / 2, sum(wide) / 2]) @ way
-        out.both = (long[1] - long[0], wide[1] - wide[0], middle, top, low)
+    if out.on is None and (begins := _begins(part, masks[name], points)):
+        out.meets, some = begins
+        out.both = _both(some)
         (low, high), (one, two) = _along(some, ahead), _along(points, ahead)
         out.beyond = high - two, one - low
     _gripped(out, whole if out.of_that else points, whole, beside_, ground)
@@ -1101,12 +1093,44 @@ def _measured(
         most = min(OPEN_M, out.width - NARROWER_M)
         if here := _narrow(points, point, part.pitch, most, beside_, ground):
             out.grips, out.here, out.of_that, out.upper = [here], True, False, None
-    begins = 0.0 if out.meets is None else abs(float((out.meets[:2] - out.middle) @ ahead))
-    if out.unsure or begins > AT_END * out.length / 2:
+    far = 0.0 if out.meets is None else abs(float((out.meets[:2] - out.middle) @ ahead))
+    if out.unsure or far > AT_END * out.length / 2:
         out.balance = 0.0  # what begins there may be more of it
         for grip in out.grips:
             grip.aside = 0.0
+    if out.meets is None and out.on is None:  # it may begin on a side that only others show
+        axes = np.array([[*ahead, 0.0], [*left, 0.0], [0.0, 0.0, 1.0]]).T
+        low, high = (points @ axes).min(axis=0), (points @ axes).max(axis=0)
+        for n in out.cameras[1:]:
+            if begins := _begins(parts[n], masks[n], points):
+                its = begins[1] @ axes
+                if max(*(its.max(axis=0) - high), *(low - its.min(axis=0))) > BEYOND_M:
+                    out.meets, out.both = begins[0], _both(begins[1])
+                    break
     return out
+
+
+def _begins(
+    part: Part, mask: np.ndarray, points: np.ndarray
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Where in a picture something begins right beside a thing, across a crease or a small step,
+    and the points of both."""
+    ours = set(np.unique(part.label[mask]).tolist())
+    met = {n: where for n, where in part.around(ours, steps=True).items() if n >= 0}
+    if sum(map(len, met.values())) < 4:
+        return None
+    some = np.concatenate((points, part.edged(part.mask(ours | set(met)))))
+    return np.median(np.concatenate(list(met.values())), axis=0), some
+
+
+def _both(some: np.ndarray) -> tuple[float, float, np.ndarray, float, float]:
+    """How long and wide the box round these points is, its middle, its top and its foot."""
+    yaw, _ = _box(some)
+    way = np.array([[math.cos(yaw), math.sin(yaw)], [-math.sin(yaw), math.cos(yaw)]])
+    long, wide = _along(some, way[0]), _along(some, way[1])
+    middle = np.array([sum(long) / 2, sum(wide) / 2]) @ way
+    top, low = float(some[:, 2].max()), float(some[:, 2].min())
+    return long[1] - long[0], wide[1] - wide[0], middle, top, low
 
 
 def _cut(name: str, parts: Mapping[str, Part], masks: Mapping[str, np.ndarray]) -> bool:
