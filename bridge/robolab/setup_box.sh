@@ -361,7 +361,12 @@ do_version() {
   cmp -s "$SELF" "$ROBOGLOT/bridge/robolab/setup_box.sh" \
     || warn "this script is not the one of that commit. This makes it so:
           ln -sf $ROBOGLOT/bridge/robolab/setup_box.sh ~/setup_box.sh"
-  [ "$SCORED" = 0 ] || git -C "$ROBOGLOT" fetch --quiet --tags origin
+  if [ "$SCORED" = 1 ]; then
+    # A scored run that was stopped asks this again, and does not wait for a GitHub that is silent.
+    if timeout 60 git -C "$ROBOGLOT" ls-remote --quiet origin HEAD > /dev/null; then
+      git -C "$ROBOGLOT" fetch --quiet --tags origin
+    else warn "GitHub does not answer, so this goes by what it said the last time"; fi
+  fi
   tag=$(git -C "$ROBOGLOT" tag --points-at HEAD | sed -n 1p)
   if [ -n "$tag" ]; then ok "published, as the tag $tag"
   elif git -C "$ROBOGLOT" merge-base --is-ancestor HEAD origin/main; then ok "published, on main"

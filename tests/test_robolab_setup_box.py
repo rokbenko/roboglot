@@ -185,7 +185,12 @@ def test_the_scored_run_takes_a_commit_that_stays_published(machine: Machine) ->
     assert code == 1 and "a commit that is on main or at a tag" in said, said
     code, said = machine.run("roboglot", *named(machine.tagged, TAGGED))
     assert code == 0 and "published, as the tag flown-1" in said, said
-    assert machine.run("version", "--scored")[0] == 0
+    code, said = machine.run("version", "--scored")
+    assert code == 0 and "GitHub does not answer" not in said, said
+    # a run that goes on after a stop does not wait for a GitHub that is silent
+    machine.github.rename(machine.folder / "away")
+    code, said = machine.run("version", "--scored")
+    assert code == 0 and "GitHub does not answer" in said and "as the tag flown-1" in said, said
     # the copy that Rok brought may be older than the one that flies
     old = machine.folder / "older.sh"
     old.write_text(SCRIPT.read_text("utf-8") + "# older\n", "utf-8", newline="\n")
