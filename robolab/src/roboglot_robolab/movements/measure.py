@@ -479,19 +479,22 @@ def _leaves(parts: Mapping[str, Part], masks: Mapping[str, np.ndarray]) -> bool:
 
 
 def _with_head(
-    parts: Mapping[str, Part], masks: dict[str, np.ndarray], own: Own | None
+    parts: Mapping[str, Part], masks: dict[str, np.ndarray], own: Own | None, every: int = 2
 ) -> tuple[tuple[np.ndarray, float, float] | None, bool]:
     """Add to a stick the head that follows on at its end, and to a head its stick: one is thicker
     than the other, so a step parts them in every picture. Where it begins, how long it is and how
     wide. Or, with nothing added, whether they may go on outside what is looked at."""
-    names = [n for n, p in parts.items() if p.seen.any()]
-    at = np.concatenate([parts[n].at[parts[n].seen] for n in names])
-    ours = np.concatenate([masks[n][parts[n].seen] for n in names])
+    if every * max(p.pitch for p in parts.values()) > CELL_M / 2:
+        every = 1  # else some of the pixels do, for it is seldom that there is one
+    names, few = [n for n, p in parts.items() if p.seen.any()], np.s_[::every, ::every]
+    seen = {n: parts[n].seen[few] for n in names}
+    at = np.concatenate([parts[n].at[few][seen[n]] for n in names])
+    ours = np.concatenate([masks[n][few][seen[n]] for n in names])
     if ours.sum() < 12:
         return None, False
     itself = False
     if (new := _follows(at, ours, own)) is None:  # or does it follow on at the end of one itself?
-        edge = np.concatenate([parts[n].border(whole=False)[parts[n].seen] for n in names])
+        edge = np.concatenate([parts[n].border(False, every)[few][seen[n]] for n in names])
         for stick in _beside_it(at, ours):
             if edge[stick].any():
                 if _narrower(at[stick], at[ours]):
@@ -503,6 +506,8 @@ def _with_head(
                 new = None
     if new is None:
         return None, False
+    if every > 1:
+        return _with_head(parts, masks, own, 1)
     way, start = new[1], 0
     end = at[ours if itself else new[0] & (at[:, :2] @ way >= new[2])]
     (near, far), (one, two) = _along(end, way), _along(end, np.array([-way[1], way[0]]))
