@@ -12,6 +12,7 @@ from roboglot_robolab.farend import geometry as g
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.movements import hop
 from tests.test_robolab_hop import round_it
+from tests.test_robolab_movements import Edge, above
 from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, floor
 
 __all__ = ["_loops_closed"]
@@ -74,3 +75,14 @@ def test_a_hand_that_something_keeps_from_levelling_does_not_let_go_up_there() -
     fly.arm.shelf = None
     said = fly.ok("set_down", down_cm=30)
     assert "It was stopped from below" in said and abs(fly.arm.tool[3:] @ g.DOWN) > 0.999, said
+
+
+def test_what_stands_already_is_let_go_of_though_it_keeps_the_hand_from_levelling() -> None:
+    """Held near its top a thing stands higher in a level hand than in one that leans, so the table
+    stops the hand there. That pushes up on it, and what stands beside it does not."""
+    fly = above(kilos=0.9, thing_mm=36, stands=True)
+    fly.ok("take", z=0.04, lean=30)
+    fly.ok("carry", y=0.2, z=0.3)
+    fly.arm.wall = Edge(fly.arm, 0.12, slides=True)
+    fly.ok("move_tool", z=0.213)
+    assert fly.ok("set_down").startswith("It was stopped from below with the tool point at (")
