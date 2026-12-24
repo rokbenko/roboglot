@@ -163,6 +163,7 @@ async def run(body: Body, p: Params) -> str:
         return False
 
     metres = p.speed * way.seconds
+    body.takes(way.seconds - way.stands, way.radius * abs(way.whole), p.speed)
     try:
         end = await body.way(
             way.pose, metres, way.radians, speed=p.speed, until=feel, most_n=p.most_n

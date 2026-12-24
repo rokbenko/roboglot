@@ -825,6 +825,8 @@ async def run(body: Body, p: Params) -> str:
         p = p.model_copy(update={"speed": min(p.speed, TRAILS_M_S)})
     # in a thread, so that a heartbeat need not wait for the sums
     plan = await asyncio.to_thread(planned, body, goal, looks, p)
+    metres = float(np.linalg.norm(np.diff(plan.way.at, axis=0), axis=1).sum())
+    body.takes(float(plan.times[-1]), metres, body.named)
     meets = _Meets()
     end = await body.way(*plan.lay(p.speed), speed=p.speed, until=meets)
     if end == THERE:

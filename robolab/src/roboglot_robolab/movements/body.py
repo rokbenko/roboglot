@@ -103,6 +103,9 @@ Way = tuple[Lay, float]
 SLOWER = (1.0, 2.0, 4.0)
 """So many times as slowly ways are tried on which a joint would have to turn too fast."""
 
+LATE, LATE_S = 1.5, 0.5
+"""A way takes markedly longer than its speed asks for: so many times as long, and so much more."""
+
 
 @dataclass(frozen=True)
 class Place:
@@ -129,6 +132,10 @@ class Body:
     """Whether its joints are what it is sent, so that what they are told is known."""
     done: list[str] = field(default_factory=list)
     """What has been done so far, in the words of the answer."""
+    named: float | None = None
+    """The speed that the call names, metres a second, if it does."""
+    slower: bool = False
+    """Whether a way at that speed took markedly longer, so that the arm could follow."""
     aside: np.ndarray = field(default_factory=lambda: np.zeros(3))
     """How far beside its way the tool point is sent, metres. The arm gives way by about 1 mm to a
     newton, so this is how a movement presses to a side while it goes: it sets it anew in `until`,
@@ -162,6 +169,12 @@ class Body:
     @property
     def took(self) -> float:
         return self.arm.t - self.began.t
+
+    def takes(self, seconds: float, metres: float, speed: float | None) -> None:
+        """Remember for the answer a way that takes markedly longer than the speed of the call."""
+        if speed is None or speed != self.named or metres <= v.ARRIVED_M:
+            return
+        self.slower = self.slower or seconds > LATE * metres / speed + LATE_S
 
     @property
     def _rest(self) -> np.ndarray:
@@ -431,6 +444,7 @@ class Body:
         """The same along any way: `where` says where the tool point is and how the hand is turned
         at each share of it, `metres` and `radians` how long it is."""
         leg = await asyncio.to_thread(self._laid, where, metres, radians, speed, on=on)
+        self.takes(len(leg.parts) * self.step_s, metres, speed)
         if most_n is not None:  # it is to press on something, and may move that
             v._touched(self.ctx)
         end = await self._go(leg, until, most_n)
@@ -703,6 +717,7 @@ class Body:
         point. Whether it got there."""
         start, memory = self.arm.leaves()[0], v._memory(self.ctx)
         leg = await asyncio.to_thread(self._up, metres, speed, turn, clear, out_m)
+        self.takes(len(leg.parts) * self.step_s, metres, speed)
         if turn is not None:
             memory.angles = v.angles_of(turn, memory.angles)
         self._forget()
@@ -925,7 +940,8 @@ def movement(
             body: Body | None = None
             try:
                 body = await Body.of(ctx)
-                said = await run(body, p)
+                body.named = p.speed if "speed" in getattr(p, "model_fields_set", ()) else None
+                said = f"{await run(body, p)}{_slowly(body)}"
                 return VerbResult.success(f"{said} {v._line(ctx, await transport.get_state())}")
             except Short as short:
                 return await v._failed(ctx, f"{short}{_so_far(body)}")
@@ -940,4 +956,10 @@ def movement(
 
 
 def _so_far(body: Body | None) -> str:
-    return "" if body is None else v._before(body.done)
+    return "" if body is None else f"{v._before(body.done)}{_slowly(body)}"
+
+
+def _slowly(body: Body) -> str:
+    if not body.slower:
+        return ""
+    return f" It went slower than speed {body.named:g}, so that the arm could follow."

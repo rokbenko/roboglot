@@ -278,3 +278,16 @@ def test_a_hand_that_leans_on_the_way_up_and_not_before_it_says_so(
     monkeypatch.setattr(body, "rolling", cannot)
     said = above(kilos=0.9, thing_mm=36, stands=True).ok("take", z=0.04, lean=30)
     assert ", leaned on the way up and not before it, lifted 5 cm, leaning 30 degrees " in said
+
+
+def test_a_way_that_takes_much_longer_than_the_speed_that_was_named_says_so() -> None:
+    """The hand turns no faster than the arm can follow, and nobody had asked for a slower way."""
+    fly, slower = holding(0.3), " It went slower than speed 0.5, so that the arm could follow."
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.3)
+    said = fly.ok("carry", x=0.5, y=0.0, z=0.35, yaw=180, speed=0.5)
+    assert f".{slower} Tool point (" in said, said
+    assert "slower" not in fly.ok("carry", x=0.5, y=0.2, z=0.45, speed=0.5)
+    assert "slower" not in fly.ok("carry", z=0.5, yaw=90, speed=0.5), "it turns on the spot"
+    assert "slower" not in fly.ok("carry", x=0.5, y=0.1, z=0.5, yaw=0), "it was told no speed"
+    said = fly.ok("swing", x=0.5, y=0.1, z=0.47, yaw=0, degrees=40, speed=0.4)
+    assert slower.replace("0.5", "0.4") in said, said
