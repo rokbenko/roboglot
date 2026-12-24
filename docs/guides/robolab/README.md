@@ -87,10 +87,16 @@ through `robot_observe`, which brings the pictures:
 | `stop` | ends the move under way, and the arm stands still | no |
 
 Each does one thing the pilot asked for, or refuses it and says why. A move that is refused is
-answered with one that goes. None tries again, corrects an aim or picks a grasp. A move that is
-blocked ends there, and the arm holds where it stands. A path ends there too, and at a waypoint
-where a grip closes on nothing or what the hand held is gone. One move may go on a curve: back to
-the pose the arm started in, where no straight line leads there.
+answered with one that goes. None that has failed starts again by itself, and none corrects an aim
+or picks a grasp. A move that is blocked ends there, and the arm holds where it stands. A path ends
+there too, and at a waypoint where a grip closes on nothing or what the hand held is gone. One move
+may go on a curve: back to the pose the arm started in, where no straight line leads there.
+
+Some follow a rule of ours beyond the call's own words, and the leaderboard's form is told of each.
+The four that go furthest: `hop` and `twist` may close the hand several times in one call. `take`
+puts back what weighs over 0.6 kg and opens the hand, unless the pilot has said how far the hand is
+to lean. `set_down` turns a leaning hand level before it opens, and where something stops that turn,
+once more from 1 cm higher.
 
 ### The movements
 
@@ -104,8 +110,8 @@ What is asked of each of them:
 
 - **The LLM decides and the movement carries out.** Where, which way, how far and how hard come from
   the call, or are a default that stands in the call as the LLM reads it. A movement picks no
-  target, changes no number it was given and never tries again. It may go slower than it was asked
-  to. It may stop early, and then says where and why.
+  target, changes no number it was given and never starts again by itself. It may go slower than it
+  was asked to. It may stop early, and then says where and why.
 - **It is general.** Nothing in it is about one job, one thing or one scene.
 - **It chains.** It starts from wherever the arm is, ends at rest, and its answer has what the next
   call needs.
