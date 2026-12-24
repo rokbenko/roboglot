@@ -14,8 +14,9 @@ within 10 cm of a place 25 cm on, and 16 of them within 4. A hand that leans bro
 4 cm of their place, and 32 by the hand that leans.
 
 Hops of 12 cm lose fewer of the flat things and more of the tall ones, which from above can only be
-gripped near their top, and swing. And every centimetre up and down again is time in the air: 6 cm
-high 12 of those 25 got there, and 10 cm high 5 of 24. So it is for ground of about one height."""
+gripped near their top, and swing. And every centimetre up and down again is time in the air. In
+one hop of 20 cm, 15 cm high, as it takes to get onto something or over a wall, 6 of 10 flat things
+from those places got there and none of 16 that are tall or round."""
 
 from __future__ import annotations
 
@@ -67,10 +68,10 @@ class Params(v._Params):
 
 CARD = (
     "Set something over that is too heavy to carry, from where the open hand stands round it: "
-    "straight to x, y in quick, low hops of about 3 s, each_cm at most, 8 if left out. Each "
-    "closes, goes over_cm up, 3 if left out, across, down until it stands, and opens. The hand "
-    "stays round it. z: the tool point's height there; left out, as it is now. For ground of about "
-    "one height. In the air it feels nothing: look whether it stands."
+    "straight to x, y in quick hops, each_cm at most, 8 if left out. Each closes, goes over_cm up, "
+    "3 if left out, across, down until it stands, and opens. The hand stays round it. z: the tool "
+    "point's height there; left out, as it is now. Onto something or over a wall: hop close, then "
+    "in one, each_cm 30. In the air it feels nothing: look whether it stands."
 )
 
 

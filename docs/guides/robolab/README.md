@@ -138,7 +138,7 @@ with what was tried and left out.
 |---|---|---|
 | `room` | a free place named at 125 of 133 pixels that had one, 2 of 304 places wrong | 69 of 133, 15 of 87 wrong |
 | `take`, `carry` and `set_down`, leaning | 16 of 20 things of 0.6 to 1.2 kg stood at their place, 15 where the lean was named only once `take` had weighed them | 7 of 20 by the same three, the hand leaning on the way alone |
-| `hop` | begun from 25 places where a pilot's grip on something of 0.5 to 1.5 kg had failed, 18 stood within 10 cm of a place 25 cm on. Of 60 made things 50 stood within 4 cm of theirs | 2 of 24, and 32 of 60, by `take`, `carry` and `set_down`, the hand leaning |
+| `hop` | begun from 25 places where a pilot's grip on something of 0.5 to 1.5 kg had failed, 18 stood within 10 cm of a place 25 cm on. Of 60 made things 50 stood within 4 cm of theirs. Up to 15 cm high in one hop 6 of 10 real things that are flat, and none of 16 that are tall or round | 2 of 24, and 32 of 60, by `take`, `carry` and `set_down`, the hand leaning |
 | `carry`, leaning | 3 of 15 things of 0.6 to 1.5 kg lost on the way, for one number | 11 of 15 with the hand straight down, 3 with three angles that the pilot reckons |
 | `lay_down` | 7 of 9 long things that hung with an end down laid within 4 cm of their place | 2 of 9 within 5 cm, by `set_down` |
 | `stand_up` | 19 of 19 things that lay | 7 of 12 by `take`, `carry` and `set_down`, 8 of 14 by a push with `swing` |
