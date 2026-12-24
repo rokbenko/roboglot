@@ -153,7 +153,10 @@ async def put(
     if end == LOST:
         raise Short(f"What the hand held is gone, {went:z.0f} cm further down.")
     if end == THERE:
-        raise Short(f"Not let go: it touched nothing on {went:z.0f} cm down.")
+        raise Short(
+            f"Not let go: it touched nothing on {went:z.0f} cm down. Something thin may have slid "
+            "up between the fingers, so look where its lower end is."
+        )
     await body.still()
     if wide and not body.arm.holds:  # what is pressed out as it touches goes by and by
         raise Short(f"What the hand held is gone, {went:z.0f} cm further down.")
