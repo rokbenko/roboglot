@@ -1246,9 +1246,9 @@ def _other_places(goal: _Goal) -> Iterator[dict[str, float]]:
     x, y, z = (float(v) for v in goal.at)
     away = goal.at[:2] / max(float(np.linalg.norm(goal.at[:2])), 1e-6)
     for by in OTHER_PLACES_M:
-        yield {"x": round(x - by * away[0], 2), "y": round(y - by * away[1], 2)}
+        yield {"x": round(x - by * away[0], 2) + 0.0, "y": round(y - by * away[1], 2) + 0.0}
         yield {"z": round(z + by, 2)}
-        yield {"x": round(x + by * away[0], 2), "y": round(y + by * away[1], 2)}
+        yield {"x": round(x + by * away[0], 2) + 0.0, "y": round(y + by * away[1], 2) + 0.0}
 
 
 def _way_round(

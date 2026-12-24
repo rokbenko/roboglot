@@ -63,6 +63,11 @@ MEETS_M, HIGHER_M, CLEAR_M = 0.005, 0.01, 0.03
 """What hangs from the hand meets a thing where a point of the one comes so near to one of the
 other, and that goes so much higher than the lower side of the first. And so far over it the hand
 is told to go."""
+GOES_ON_M = 0.02
+"""Points no farther apart than this, one over the other, are of one upright side. What goes
+straight up has come up beside such a side so far, and may go on. The map has a point for each
+centimetre: at the side of something round that one camera sees, they were 9 mm apart at the most.
+"""
 
 
 @dataclass(frozen=True)
@@ -251,13 +256,14 @@ def in_the_way(body: Body, way: Sequence[Pose]) -> str:
         if told is None:
             return ""
         hangs, stands = told
-    load = _Load(points[stands], arm, hangs, held)
+    load = _Load(points[stands], arm, hangs, held, points)
     if (met := load.meets(way)) is None:
         return ""
     what = "the lower side of what you hold" if len(load.radii) > load.hand else "the fingertips"
     if met.leg == 0 and float(np.linalg.norm((way[1][0] - way[0][0])[:2])) < WAY_M:
         return (
             f"on the way up the hand, or what it holds, would meet what is at {v._numbers(met.at)}."
+            " If that stands beside it and not over it, go up with `move_tool` first."
         )
     said = (
         f"what stands at ({met.at[0]:.2f}, {met.at[1]:.2f}) is {met.top:.2f} m high, "
@@ -294,9 +300,16 @@ class _Load:
     that the looks show but that."""
 
     def __init__(
-        self, points: np.ndarray, arm: v.Arm, hangs: np.ndarray, held: Sequence[Pose]
+        self,
+        points: np.ndarray,
+        arm: v.Arm,
+        hangs: np.ndarray,
+        held: Sequence[Pose],
+        seen: np.ndarray,
     ) -> None:
+        """`points`: what is for sure of something else, of all that was `seen`."""
         (at, turn, _), hand = arm.leaves(), s.Hand.of(arm.closure)
+        self.seen = seen
         self.points, self.at, self.radii, self.hand = points, hand.at, hand.radii, len(hand.radii)
         self.needs = hand.radii - TIPS_IN_M
         if len(hangs):
@@ -308,14 +321,33 @@ class _Load:
             self.radii = np.append(hand.radii, none)
             self.needs = np.append(self.needs, none + MEETS_M)
         # what is as near as that already is not met on the way
-        here = np.column_stack((at + self.at @ matrix(turn).T, self.needs))
+        now = at + self.at @ matrix(turn).T
+        here = np.column_stack((now, self.needs))
         self.points = self.points[~s.near_any(self.points, here, WAY_M)]
+        self.since = now[:, 2]
+        """From how low each point of the load has come straight up to where it is, if the hand did
+        nothing else since it closed or was seen."""
+        for place, turned in held:
+            was = place + self.at @ matrix(turned).T
+            under = np.linalg.norm((was - now)[:, :2], axis=1) < WAY_M
+            self.since = np.where(under, np.minimum(self.since, was[:, 2]), self.since)
+
+    def came_along(self, point: np.ndarray, i: int) -> bool:
+        """Whether what is at this point goes on down to where a point of the load began: then it
+        stands beside the load, which has come up along it, and does not hang over it."""
+        near = np.linalg.norm(self.seen[:, :2] - point[:2], axis=1) < WAY_M
+        heights = np.sort(self.seen[near, 2])
+        between = heights[(heights > self.since[i]) & (heights <= point[2])]
+        return bool(np.diff(between, prepend=self.since[i]).max(initial=0.0) <= GOES_ON_M)
 
     def meets(self, way: Sequence[Pose]) -> _Met | None:
         """What it meets first on the straight way by these poses."""
         poses: list[tuple[int, np.ndarray, np.ndarray]] = []
+        rises = set[int]()  # the parts of it that go straight up, with the hand as it is
         for leg, ((a, begin), (b, end)) in enumerate(pairwise(way)):
             far = float(np.linalg.norm(b - a))
+            if np.linalg.norm((b - a)[:2]) < WAY_M and angle_between(begin, end) < WAY_RAD:
+                rises.add(leg)
             many = 1 + math.ceil(max(far / WAY_M, angle_between(begin, end) / WAY_RAD))
             for share in np.linspace(0.0, 1.0, many):
                 turned = matrix(slerp(begin, end, float(share)))
@@ -331,7 +363,9 @@ class _Load:
                 beside = np.linalg.norm(self.points[:, :2] - point[:2], axis=1) < COLUMN_M
                 over = np.linalg.norm(spheres[:, :2] - point[:2], axis=1) < COLUMN_M
                 top = float(self.points[beside, 2].max())
-                if top > float(bottoms[over].min(initial=bottoms[i])) + HIGHER_M:
+                if top <= float(bottoms[over].min(initial=bottoms[i])) + HIGHER_M:
+                    continue
+                if leg not in rises or not self.came_along(point, i):
                     return _Met(point, top, float(bottoms.min()), leg)
         return None
 

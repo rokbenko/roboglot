@@ -260,6 +260,29 @@ def test_what_a_flat_thing_was_lifted_off_does_not_go_with_the_hand(
     assert over.in_the_way(carries(flat, under, beside, wide=0.03), across(0.36)) == ""
 
 
+def test_what_stands_right_beside_the_held_thing_does_not_stop_it_on_its_way_straight_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It has come up along that already, and may go on. What hangs over it is told, and that the
+    looks may be wrong there."""
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    flat: Box = (0.5, 0.25, 0.3), (0.03, 0.16, 0.01), 0.0
+    beside: Box = (0.5, 0.351, 0.3), (0.12, 0.04, 0.3), 0.0  # 1 mm from its end, and 14 cm higher
+    over_it: Box = (0.5, 0.351, 0.4), (0.12, 0.06, 0.02), 0.0
+    up = across(0.42)[:2]
+    assert over.in_the_way(carries(flat, beside, wide=0.03), up) == ""
+    said = over.in_the_way(carries(flat, over_it, wide=0.03), up)
+    assert re.fullmatch(
+        r"on the way up the hand, or what it holds, would meet what is at \(0\.\d+, 0\.3\d+, "
+        r"0\.4[01]\d\)\. If that stands beside it and not over it, go up with `move_tool` first\.",
+        said,
+    ), said
+    lay: Box = (0.5, 0.25, 0.27), *flat[1:]
+    after = carries(flat, wide=0.03, shown=carries(lay, beside, wide=0.0).ctx.shown)
+    after.ctx.touched, after.ctx.grip = True, (np.array(lay[0]), g.DOWN)
+    assert over.in_the_way(after, up) == "", "nor by the look before it closed"
+
+
 def test_what_the_held_thing_hangs_together_with_still_stands_there(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

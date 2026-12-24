@@ -799,6 +799,13 @@ def follow(poses: ArrayLike, seed: ArrayLike) -> Floats | Unreachable:
     return np.array(path)
 
 
+def along(poses: ArrayLike, seed: ArrayLike) -> Floats:
+    """`follow` as far as it goes: the joints for so many of the first of these poses."""
+    goals = [_goal(row) for row in np.asarray(poses, dtype=np.float64)]
+    start = [min(max(v, a), b) for v, a, b in zip(_seven(seed), _LOW, _HIGH, strict=True)]
+    return np.array(_find(goals, start)).reshape(-1, 7)
+
+
 def _straight(here: Floats, there: Floats, steps: int | None = None) -> list[_Goal]:
     """The goals of a straight move, in so many steps, or at 0.25 m and one radian a second."""
     if steps is None:

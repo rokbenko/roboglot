@@ -144,6 +144,19 @@ def test_which_turn_aside_it_takes(
     assert math.degrees(way.finds(body, 0.08)) == pytest.approx(takes)
 
 
+@pytest.mark.parametrize("lifted", [0.03, 0.09])
+def test_what_was_lifted_first_is_let_go_where_it_stands(lifted: float) -> None:
+    """`take` lifts what it closes on, and of that stays on top what a hand that goes round by less
+    than a quarter does not turn aside. The ground was looked for 4 cm under where it should be."""
+    fly, thing, foot = lying(180, 0.07, by_wall=True)
+    fly.ok("move_tool", z=float(fly.arm.point[2]) + lifted)
+    said = fly.ok("stand_up", **foot)
+    assert said.startswith("Went 60 degrees round its foot, it was stopped from below ")
+    assert thing.let_go is not None
+    at, out = thing.let_go
+    assert abs(at[2] + out[2] - GROUND) < 0.006, "it was let go in the air, or pressed"
+
+
 @pytest.mark.parametrize("near", [0.025, -0.02])
 def test_a_foot_that_was_named_beside_its_place_is_borne(near: float) -> None:
     """Too near, and the far end is in the ground by so much, though nothing slides in the hand;
