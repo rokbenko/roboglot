@@ -28,6 +28,7 @@ from roboglot_robolab import verbs as v
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import (
     base_for_point,
+    conjugate,
     matrix,
     multiply,
     pad_forward,
@@ -328,11 +329,17 @@ class Body:
 
     def level(self) -> tuple[np.ndarray, v.Angles] | None:
         """How a hand that leans for what is heavy is to be turned where it lets go of it, and which
-        name that goes by. None for a hand that does not, or has been turned since."""
-        level = v._memory(self.ctx).level
-        if level is None or v.angle_between(self.arm.leaves()[1], level[2]) > STILL_LEANS_RAD:
+        name that goes by. One that was turned about an upright line since leans as much, and what
+        is level for it went round with it. None for a hand that does not lean for that, or that has
+        been turned otherwise since."""
+        level, now = v._memory(self.ctx).level, self.arm.leaves()[1]
+        if level is None or v.angle_between(now, level[2]) <= STILL_LEANS_RAD:
+            return None if level is None else level[:2]
+        since = matrix(multiply(now, conjugate(level[2])))
+        if float(since[2, 2]) < math.cos(STILL_LEANS_RAD):
             return None
-        return level[0], level[1]
+        turn = multiply(turned(v._Z, math.atan2(since[1, 0], since[0, 0])), level[0])
+        return turn, v.angles_of(turn, level[1])
 
     def goes(self, at: np.ndarray, turn: np.ndarray | None = None) -> None:
         """Raises what the kinematics say where the arm cannot go straight there from here. Nothing

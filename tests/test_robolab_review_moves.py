@@ -17,7 +17,7 @@ from roboglot_robolab.farend import geometry as g
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.movements import body, carry, hop, space, travel
 from tests.test_robolab_hop import Heavy, round_it
-from tests.test_robolab_movements import Edge, above
+from tests.test_robolab_movements import Edge, above, tilts
 from tests.test_robolab_press import over
 from tests.test_robolab_stand_up import lying
 from tests.test_robolab_travel import LEFT, RIGHT, TALL, at, looked, pilot
@@ -291,3 +291,21 @@ def test_a_way_that_takes_much_longer_than_the_speed_that_was_named_says_so() ->
     assert "slower" not in fly.ok("carry", x=0.5, y=0.1, z=0.5, yaw=0), "it was told no speed"
     said = fly.ok("swing", x=0.5, y=0.1, z=0.47, yaw=0, degrees=40, speed=0.4)
     assert slower.replace("0.5", "0.4") in said, said
+
+
+@pytest.mark.parametrize("asks", [{"down_cm": 25}, {"z": 0.14}])
+def test_a_leaning_hand_that_was_turned_to_another_yaw_since_is_levelled_too(
+    asks: dict[str, float],
+) -> None:
+    """`carry` says of its lean that `set_down` levels it. Once `move_tool` had turned the hand
+    about an upright line, which leaves it leaning as much, nobody knew of that any more: the thing
+    was let go of 30 degrees aslant, without a word."""
+    fly = above(kilos=0.9, thing_mm=36, stands=True)
+    fly.ok("take", z=0.04, lean=30)
+    assert "leaning 30 degrees right, which `set_down` levels" in fly.ok("carry", y=0.1, z=0.25)
+    fly.ok("move_tool", yaw=45)
+    seen, fly.arm.wall = tilts(fly), Edge(fly.arm, slides=True)
+    fly.ok("set_down", **asks)
+    assert [lean for _, lean, shut in seen if shut][-1] < 5, "it leaned as it was let go"
+    # that turned it by 45 degrees, from the yaw of 90 by which the leaning hand goes
+    assert g.angle_between(fly.arm.tool[3:], verbs.rotation_of(-45, 90, 0)) < 0.1
