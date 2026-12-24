@@ -163,6 +163,16 @@ def test_what_slides_up_in_a_weak_grip_as_it_stands_is_let_go_of_all_the_same() 
     assert ", it was stopped from below with the tool point at " in said
 
 
+def test_the_hand_does_not_slide_down_along_what_stood_before_it_was_set_down() -> None:
+    """Its end was named too near, so it is on the ground before the way round is over, and pushes
+    on the hand from there on as hard as the grip bears. No push is new on the way down."""
+    fly, thing, foot = lying(90, 0.12, bears=4.0)
+    said = fly.ok("stand_up", **{**foot, "y": foot["y"] + 0.02})
+    told = re.search(r", it was stopped from below with the tool point at \(.*?\), (.*?) cm", said)
+    assert told and float(told[1]) < 2.5, said
+    assert thing.let_go is not None
+
+
 def test_what_cannot_be_stood_up_so_is_said_and_nothing_moves() -> None:
     fly, _, foot = lying(90, 0.1)
     steps = fly.arm.steps

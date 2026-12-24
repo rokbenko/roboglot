@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+from collections import deque
 from itertools import product
 
 import numpy as np
@@ -34,15 +35,22 @@ from roboglot_robolab.movements.body import (
     Where,
     movement,
     straight,
+    touch,
 )
 from roboglot_robolab.movements.swing import NEAR_DEG
 
 ROUND_M_S, MOST_N = 0.12, 40.0
 """How fast the hand goes round, and what push on it ends that."""
-RISES_M, STANDS_N = 0.01, 2.0
+RISES_M = 0.01
 """How much higher the whole of it is at the end of the way, so that an end named too near by as
-much is not pressed on the ground. Then it is set down, and so much push from below is the ground:
-what hangs only lightly in the hand slides up in it and never pushes with the 5 N of a touch."""
+much is not pressed on the ground. Then it is set down."""
+STANDS_N, STANDS_S = 2.0, 0.33
+"""So much push from below is the ground: what hangs only lightly in the hand slides up in it and
+never pushes with the 5 N of a touch. And it may stand before the way down begins, so that no push
+is new there: what hangs pulls the hand down, so one that is pushed up for so long holds something
+that stands. If that is wrong once, it is let go 1 cm over the ground. On our practice engine 11 of
+19 stood by then. With the touch alone the hand slid down along 6 of them by 2 to 5 cm, and at 5 it
+would have said that it touched nothing."""
 GROUND_N, GIVES_M = 8.0, 0.04
 """An end that was named too near is pressed on the ground on the way. From so much push up on the
 hand it gives way to that, by so far at the most."""
@@ -168,9 +176,15 @@ async def run(body: Body, p: Params) -> str:
         )
     aside = f", turning {abs(math.degrees(spin)):.0f} degrees aside" if spin else ""
     body.done.append(f"went {whole:.0f} degrees round its foot{aside}")
-    stands = float(way.pose(spin)(1.0)[0][2]) - RISES_M + up
-    down = set_down.Params.model_validate({"z": stands, "back_cm": p.back_cm})
-    return await set_down.put(body, down, newtons=STANDS_N)
+    stood = float(way.pose(spin)(1.0)[0][2]) - RISES_M + up
+    down = set_down.Params.model_validate({"z": stood, "back_cm": p.back_cm})
+    met, ups = touch(-v._Z, STANDS_N), deque[float](maxlen=round(STANDS_S / body.step_s))
+
+    def stands(body: Body) -> bool:
+        ups.append(float(body.felt[2]))
+        return met(body) or (len(ups) == ups.maxlen and float(np.median(ups)) > STANDS_N)
+
+    return await set_down.put(body, down, by=stands)
 
 
 stand_up = movement(run)

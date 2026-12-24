@@ -122,9 +122,11 @@ async def _levelled(body: Body, at: np.ndarray, turn: np.ndarray, named: v.Angle
     return TOUCHED if stands else THERE
 
 
-async def put(body: Body, p: Params, lays: Lays | None = None, *, newtons: float = TOUCH_N) -> str:
+async def put(
+    body: Body, p: Params, lays: Lays | None = None, *, by: Callable[[Body], bool] | None = None
+) -> str:
     """Down until something stops it, and let go of it there, or once `lays` has laid it down.
-    `newtons`: from how much push on that is, on the slow part of the way."""
+    `by`: the rule that tells it on the slow part of the way, where it is not a touch."""
     if body.arm.closed and not body.arm.holds:
         raise Short("Not moved: the hand is closed on nothing.")
     wide = body.arm.holds and not body.arm.thin
@@ -146,7 +148,7 @@ async def put(body: Body, p: Params, lays: Lays | None = None, *, newtons: float
         end = await _levelled(body, np.array([*start[:2], p.z]), turn, named, end)
     if end == THERE:
         here, _, _ = body.arm.leaves()
-        end = await body.seek(np.array([*here[:2], lowest]), speed=DOWN_M_S, newtons=newtons)
+        end = await body.seek(np.array([*here[:2], lowest]), speed=DOWN_M_S, by=by)
     went = max(0.0, 100 * float(start[2] - body.arm.at[2]))
     if end == LOST:
         raise Short(f"What the hand held is gone, {went:z.0f} cm further down.")
