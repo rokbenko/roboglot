@@ -204,6 +204,29 @@ def stands(looks: Sequence[Any], at: np.ndarray, turn: np.ndarray) -> str:
     return _words(grip, meets) if isinstance(meets, Meets) else ""
 
 
+def goes_beside(
+    looks: Sequence[Any], at: np.ndarray, turn: np.ndarray, gap: float
+) -> tuple[float, float]:
+    """How far what is between the open pads there goes beside the tool point by these looks, along
+    the level line on which they close, metres: to the side where the hand's own axis points, and to
+    the other. All counts that hangs together with it over what the fingers reach down to, since a
+    head may be higher or lower than its handle. Nothing where they show nothing."""
+    looks = [seen for seen in looks if seen is not None and seen.state.readable]
+    if not looks:
+        return 0.0, 0.0
+    now, axes = looks[0].state, matrix(turn)
+    own = s.body_of(now.q, now.tool, float(now.gripper), s.lens_of(looks[0]))
+    points = s.Space.seen(looks, own).points
+    under = max(0.0, -axes[2, 0]) * v.TIP_M + abs(axes[2, 1:]) @ [gap / 2, PAD_M]
+    off = (points[points[:, 2] > at[2] - under + MEETS_M] - at) @ axes
+    between = (np.abs(off) < np.array([BACK_M, gap / 2 + PAD_M, PAD_M])).all(axis=1)
+    if (its := _together(off, between, 0)) is None:
+        return 0.0, 0.0
+    level = axes[:, 1] * [1.0, 1.0, 0.0]
+    far = off[its[0]] @ axes.T @ (level / max(float(np.linalg.norm(level)), 1e-6))
+    return max(0.0, float(far.max())), max(0.0, -float(far.min()))
+
+
 Pose = tuple[np.ndarray, np.ndarray]
 """Where the tool point is, and how the hand is turned."""
 
@@ -369,11 +392,13 @@ def _shown(look: Any, some: np.ndarray) -> np.ndarray | None:
     return None
 
 
-def _together(points: np.ndarray, some: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+def _together(
+    points: np.ndarray, some: np.ndarray, hidden: int = HIDDEN
+) -> tuple[np.ndarray, np.ndarray] | None:
     """Which points hang together with some of them, from one cell to the next, and which are for
     sure of something else, or None where the first go on for farther from the middle than a thing
-    does. The fingers hide some of it, so what is near and hangs together with nothing that goes on
-    like that is of it too, if it is no larger. If it is, nobody knows."""
+    does. The fingers hide some of it, so many cells wide, so what is near and hangs together with
+    nothing that goes on like that is of it too, if it is no larger. If it is, nobody knows."""
     cells = [tuple(cell) for cell in np.rint(points / s.CELL_M).astype(int).tolist()]
     far = {cell for cell, off in zip(cells, points, strict=True) if off @ off > LONG_M**2}
     left = set(cells)
@@ -395,7 +420,7 @@ def _together(points: np.ndarray, some: np.ndarray) -> tuple[np.ndarray, np.ndar
         return None
     unsure = set[tuple[int, ...]]()
     while new:
-        near, new = {one for cell in new for one in _beside(cell, HIDDEN)} & left, set()
+        near, new = {one for cell in new for one in _beside(cell, hidden)} & left, set()
         for one in map(piece, ([cell] for cell in near)):
             if len(one) <= len(found):
                 new |= one

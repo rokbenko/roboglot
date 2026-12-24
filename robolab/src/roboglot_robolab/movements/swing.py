@@ -67,10 +67,10 @@ class Params(v._Params):
 
 CARD = (
     "Go round a line, the hand turning with it: open a lid, lay down or pour what you hold (pads "
-    "closing across the line: along it, it just hangs). Or tip up what you push at a side, low "
-    "down: turn_hand false, then only the tips go round, and press_n 5, towards the line. x, y, z: "
-    "a point on the line. yaw: its way, level; left out, straight up. degrees: looking along yaw, "
-    "over 0 is clockwise, what is above goes right. Gives up at most_n. Look after it."
+    "closing across the line, or it hangs). Or tip up what you push at a side: hand straight down, "
+    "feel the side first, turn_hand false (only tips go round), press_n 5; if it slides, "
+    "harder is no help. x, y, z: on the line. yaw: its way, level; left out, straight up. degrees: "
+    "looking along yaw, over 0 is clockwise: left goes up. Gives up at most_n. Look after."
 )
 
 
@@ -106,6 +106,11 @@ class _Round:
         spin = turned(self.axis, min(1.0, gone / most) * self.whole)
         at = self.on + matrix(spin) @ (self.at + self.tips - self.on) - self.tips
         return at, multiply(spin, self.turn) if self.radians else self.turn
+
+    def falls(self, at: np.ndarray) -> bool:
+        """Whether it goes down there, and not level or up."""
+        out = self.beside(at) / max(self.radius, 1e-6)
+        return bool(np.cross(self.axis, out)[2] * math.copysign(1.0, self.whole) < -0.2)
 
     def degrees(self, at: np.ndarray, turn: np.ndarray) -> float:
         """How far round it has got with the tool point there and the hand turned so."""
@@ -175,6 +180,7 @@ async def run(body: Body, p: Params) -> str:
         raise Short(f"What the hand held is gone, {far:.0f} degrees round, {took}.")
     if end == BLOCKED and abs(far) < abs(p.degrees) - NEAR_DEG:
         over = f"{hard:.0f} N, over most_n" if hard > p.most_n else f"{hard:.0f} N, no further"
+        over += ", on its way down" if way.falls(body.arm.at) else ""
         raise Short(f"Stopped {far:.0f} of {p.degrees:g} degrees round, {took}: {over}.")
     felt = f"felt nothing over {least:g} N"
     if most:

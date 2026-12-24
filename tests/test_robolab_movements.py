@@ -362,19 +362,64 @@ def test_what_is_left_behind_on_the_way_round_is_told_from_where_on() -> None:
     assert found is not None and 15 < float(found[1]) < 25, said
 
 
+@pytest.mark.parametrize(
+    ("hand", "line", "press_n"),
+    [
+        (
+            {"x": 0.45, "y": 0.0, "z": 0.15, "pitch": 45, "yaw": 0},
+            {"x": 0.6, "y": 0, "yaw": 90},
+            10,
+        ),
+        (
+            {"x": 0.45, "y": 0.08, "z": 0.03, "pitch": 45, "yaw": 10},
+            {"x": 0.643, "y": 0.115, "yaw": 100},
+            5,
+        ),
+    ],
+)
+def test_a_hand_that_goes_far_aside_for_its_push_still_goes_by_the_joints_of_its_way(
+    hand: dict[str, float], line: dict[str, float], press_n: float
+) -> None:
+    """With nothing to press on it goes up to 3 cm aside, and joints solved for that come out 2 mm
+    and more beside the pose that came with them. The transport takes no such ones: it laid its own,
+    and the arm that braked for them read 150 to 375 N where nothing pushed. The arm here refuses
+    them outright."""
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", **hand, roll=180)
+    said = fly.ok("swing", **line, z=0, degrees=85, turn_hand=False, press_n=press_n)
+    assert said.startswith("Went 8"), said
+
+
 def test_it_gives_up_at_the_push_that_was_named_and_says_how_far_round() -> None:
     fly = Pilot(SolvedArm("joint"))
     fly.ok("move_tool", x=0.5, y=0.0, z=0.3)
     fly.arm.wall = beside(-0.05)  # reached after 30 of the degrees
     said = fly.no("swing", **LINE, yaw=0, degrees=60, most_n=12)
     found = re.match(
-        r"Stopped (\d+) of 60 degrees round, took \d\.\d s: (\d+) N, over most_n\.", said
+        r"Stopped (\d+) of 60 degrees round, took \d\.\d s: (\d+) N, over most_n, "
+        r"on its way down\.",
+        said,
     )
     assert found is not None, said
     assert 25 < float(found[1]) < 45 and 12 <= float(found[2]) < 40
     stood = fly.arm.point.copy()
     fly.ok("wait", seconds=1)
     assert fly.arm.point == pytest.approx(stood, abs=0.003), "it had gone on pressing"
+
+
+@pytest.mark.parametrize(("degrees", "ends"), [(-85, "on its way down."), (85, "")])
+def test_the_wrong_sign_of_a_round_shows_in_which_way_the_hand_was_going(
+    degrees: float, ends: str
+) -> None:
+    """To tip something up it went down into the table, three times of twenty in a flight, and once
+    more the same way with a higher `most_n`: the answer did not say which way it had gone."""
+    fly = Pilot(SolvedArm("joint", wall=floor(0.02)))
+    fly.ok("move_tool", x=0.4, y=0.0, z=0.03)
+    line = {"x": 0.55, "y": 0, "z": 0, "yaw": 90, "press_n": 5, "turn_hand": False}
+    if ends:
+        assert f" N, over most_n, {ends}" in fly.no("swing", **line, degrees=degrees)
+    else:
+        assert fly.ok("swing", **line, degrees=degrees).startswith("Went ")
 
 
 def test_a_round_that_cannot_be_gone_says_how_far_it_would_go_and_nothing_moves() -> None:
@@ -698,7 +743,7 @@ def test_fingers_that_slide_on_something_that_stays_have_taken_nothing(
     said = fly.no("take", z=0.04, lean=0)
     assert re.match(why, said), said
     assert "Before that: closed on 16 mm at (" in said and "gripper closed at 16 mm" in said
-    assert "Do not carry it on: open here, look, and measure it anew. What lies on it " in said
+    assert "Do not carry it on. If it is long and its other end is still in something, go " in said
 
 
 def test_what_hardly_comes_up_is_heavy_or_held_down_and_the_answer_says_both() -> None:
@@ -1671,6 +1716,49 @@ def test_nobody_levels_a_hand_that_has_turned_or_let_go_since_it_leaned(since: s
         fly.ok("gripper", action="close")
         assert "leaning" not in fly.ok("carry", y=0.1, z=0.3)
         assert math.asin(abs(matrix(fly.arm.tool[3:])[2, 1])) == pytest.approx(0.52, abs=0.04)
+
+
+HANDLE = (0.5, -0.1, 0.014), (0.3, 0.03, 0.028), 0.0
+"""It lies along x where `above` has the hand, and that closes across it."""
+HEAD = (0.56, -0.1, 0.018), (0.03, 0.14, 0.036), 0.0
+
+
+@pytest.mark.parametrize("lift", [{}, {"lift_cm": 5}])
+def test_what_goes_on_beside_the_hand_is_not_pressed_down_as_that_leans(
+    lift: dict[str, float],
+) -> None:
+    """A tool with a wide head that lies there. The hand went up by what its own lower finger went
+    down, so one end of the head was pressed on the table and drew the handle out of the fingers: in
+    our practice flights each of three such takes failed, and none of three that did not lean."""
+    fly = above(kilos=0.9, thing_mm=30, stands=True)
+    fly.arm.cameras = scene(HANDLE, HEAD, eyes=(FRONT, ABOVE))
+    fly.ok("observe")
+    seen = tilts(fly)
+    said = fly.ok("take", z=0.02, lean=30, **lift)
+    assert "leaning 30 degrees" in said, said
+    ends = [
+        z - 0.02 * math.cos(math.radians(lean)) - 0.07 * math.sin(math.radians(lean))
+        for z, lean, shut in seen
+        if shut
+    ]
+    assert min(ends) > -0.007, "one end of the head went into the table"  # it was -0.025
+    assert max(ends[: len(ends) // 2]) < 0.012, "it hung in a hand that had hardly leaned"
+
+
+def test_a_lift_too_short_for_what_goes_on_beside_the_hand_is_refused_with_the_one_it_needs() -> (
+    None
+):
+    fly = above(kilos=0.9, thing_mm=30, stands=True)
+    fly.arm.cameras = scene(HANDLE, HEAD, eyes=(FRONT, ABOVE))
+    fly.ok("observe")
+    sent = len(fly.arm.sent)
+    said = fly.no("take", z=0.02, lean=45, lift_cm=3)
+    assert said.startswith(
+        "Not moved: what it closes on goes 7 cm beside the hand and down as that leans, so it "
+        "needs lift_cm 5. Lean it less, or not at all."
+    ), said
+    assert len(fly.arm.sent) == sent and not fly.arm.closed
+    assert "lifted 5 cm, leaning 45 degrees" in fly.ok("take", z=0.02, lean=45, lift_cm=5)
 
 
 def test_a_take_that_cannot_lean_so_far_moves_nothing(monkeypatch: pytest.MonkeyPatch) -> None:

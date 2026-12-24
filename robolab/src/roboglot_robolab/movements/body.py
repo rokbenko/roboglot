@@ -553,7 +553,10 @@ class Body:
             joints = np.clip(joints + beside, *kinematics.LIMITS_RAD.T)
         mount, load = leg.mount(leg.parts[row][0]), v._dropped(self.arm)
         mount = np.append(mount[:3] + self.aside, mount[3:])
-        if joints is not None and self.presses.any():
+        if joints is not None and beside.any():
+            # Where they come to, and not where they were to: the transport takes no joints that are
+            # 2 mm off, it lays its own without their lead, and the arm brakes. That read as a push
+            # of 150 to 375 N where 0 to 3 were.
             mount = kinematics.forward(joints[0])
         intent = v._pose_intent(mount, self.arm.closed, 1, joints, speeds, load)
         return await v._played(self.ctx, intent)
@@ -627,12 +630,14 @@ class Body:
         speed: float,
         turn: np.ndarray | None = None,
         clear: float | None = None,
+        out_m: float = 0.0,
     ) -> bool:
         """Go straight up with what the hand holds, until the arm bears it and knows its weight.
         Where it is to turn to `turn` meanwhile, it does so from `clear` metres on, as `turning`
-        does, or first of all, as `rolling` does. Whether it got there."""
+        does, or first of all, as `rolling` does with something that goes `out_m` beside the tool
+        point. Whether it got there."""
         start, memory = self.arm.leaves()[0], v._memory(self.ctx)
-        leg = await asyncio.to_thread(self._up, metres, speed, turn, clear)
+        leg = await asyncio.to_thread(self._up, metres, speed, turn, clear, out_m)
         if turn is not None:
             memory.angles = v.angles_of(turn, memory.angles)
         self._forget()
@@ -654,14 +659,20 @@ class Body:
         return there
 
     def _up(
-        self, metres: float, speed: float, turn: np.ndarray | None, clear: float | None
+        self,
+        metres: float,
+        speed: float,
+        turn: np.ndarray | None,
+        clear: float | None,
+        out_m: float,
     ) -> v._Leg:
         """The way of `lift`. Where the arm cannot lean first, it leans on the way up."""
         start, begun, _ = begin = self.arm.leaves()
         at = start + np.array([0.0, 0.0, metres])
         if turn is not None and clear is None:
             with suppress(v._No):
-                lay = rolling(at, turn, speed=speed, half_m=self.arm.gap_mm / 2000)
+                half_m = max(self.arm.gap_mm / 2000, out_m)
+                lay = rolling(at, turn, speed=speed, half_m=half_m)
                 return self._laid(*lay(begin), speed)
         lay = turning(at, begun if turn is None else turn, speed=speed, clear=clear or 0.0)
         return self._laid(*lay(begin), speed)
@@ -739,9 +750,9 @@ def turning(at: np.ndarray, turn: np.ndarray, *, speed: float, clear: float = 0.
 
 def rolling(at: np.ndarray, turn: np.ndarray, *, speed: float, half_m: float) -> Lay:
     """The straight way up to a point on which the hand first leans where it is, and rises meanwhile
-    by no more than its lower finger goes down, `half_m` from the middle between the pads. So what
-    it holds rolls over one of its own lower edges, and what it stands on bears it until the hand
-    leans."""
+    by no more than its lower finger goes down, or the lower side of what it holds, `half_m` from
+    the middle between the pads. So that rolls over one of its own lower edges, and what it stands
+    on bears it until the hand leans."""
 
     def lay(begin: Begin) -> tuple[Where, float, float]:
         start, begun, _ = begin
