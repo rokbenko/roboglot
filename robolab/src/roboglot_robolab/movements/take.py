@@ -138,18 +138,20 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     at = body.arm.at
     await body.close()
     closed = body.arm
+    grips.append(closed)
     onto = "on" if closed.holds else "to"
     wide = "something thin" if closed.thin else f"{closed.gap_mm:.0f} mm"
     body.done.append(f"closed {onto} {wide} at {v._numbers(at)}")
     memory.level = None
-    if p.lean is None and closed.holds and body.joint and not _leans(turn):
-        await _weigh(body)
+    weighs_first = p.lean is None and closed.holds and body.joint and not _leans(turn)
+    if weighs_first and (heavy := await _weigh(body)) is not None:
+        grips.clear()  # it held, and to lean it may close there once more
+        raise Short(heavy)
     rest = lift_cm / 100 + NOD_M - max(0.0, float(body.arm.leaves()[0][2] - closed.leaves()[0][2]))
     there = await body.lift(rest, speed=LIFT_M_S, turn=leant)
     if leant is not None:
         memory.level = turn, named, leant
     up = f"{100 * float(body.arm.at[2] - closed.at[2]):.0f} cm"
-    grips.append(closed)
     if (why := _empty(body)) is not None:
         raise Short(f"{why}, {up} further up, took {body.took:.1f} s.")
     if not there:
@@ -179,9 +181,9 @@ def _leans(turn: np.ndarray) -> bool:
     return abs(float(matrix(turn)[2, 1])) > v.SLIDE_LEAN
 
 
-async def _weigh(body: Body) -> None:
-    """Raises `Short` where what the hand has closed on is so heavy that it would slide out of a
-    hand that does not lean. It stands where it stood then, and the hand is open around it.
+async def _weigh(body: Body) -> str | None:
+    """What to say where the hand has closed on something so heavy that it would slide out of a hand
+    that does not lean, or None. It stands where it stood then, and the hand is open around it.
 
     The lift ends with the arm standing where it was sent, its drives holding the weight up. So the
     thing comes down where it was, and the arm lifts on without giving way. What hardly rose, since
@@ -190,10 +192,10 @@ async def _weigh(body: Body) -> None:
     await body.lift(WEIGHS_M, speed=NOD_M_S)
     newtons = (body.arm.load_n or 0.0) if memory.weight is None else memory.weight[1]
     if newtons < HEAVY_KG * v.G_M_S2:
-        return
+        return None
     await body.line(start, speed=NOD_M_S)
     await body.open()
-    raise Short(
+    return (
         f"Not lifted: it weighs about {newtons / v.G_M_S2:.1f} kg, if not more, or something holds "
         "it down, and it would slide out of a hand that does not lean. It stands where it stood, "
         "the hand open around it. If nothing holds it, take it with lean 30, the pads within 1 cm "

@@ -615,7 +615,12 @@ def test_what_slips_out_on_the_lift_was_not_taken() -> None:
     said = fly.no("take", lift_cm=10)
     assert re.match(r"Nothing hangs in the hand: its fingers ran shut [2-4] cm further up, ", said)
     assert "It slipped out, or they had stopped on nothing. Before that: closed on 36 mm" in said
-    assert "gripper closed at 2 mm" in said
+    assert "gripper closed at 2 mm" in said and "grips here" not in said
+    fly.ok("gripper", action="open")
+    fly.ok("move_tool", x=0.51, z=0.17)
+    fly.arm.kilos, fly.arm.thing_mm = 0.5, 36
+    said = fly.no("take", lift_cm=10)
+    assert "That makes 2 grips here, within 3 cm and turned alike, that brought nothing up" in said
 
 
 def test_something_thin_that_slips_out_on_the_lift_is_told_by_the_wrist() -> None:
