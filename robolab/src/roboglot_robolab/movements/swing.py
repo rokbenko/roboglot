@@ -67,10 +67,10 @@ class Params(v._Params):
 
 CARD = (
     "Go round a line, the hand turning with it: open a lid, lay down or pour what you hold (pads "
-    "closing across the line, or it hangs). Or tip up what you push at a side: hand straight down, "
-    "feel the side first, turn_hand false (only tips go round), press_n 5; if it slides, "
-    "harder is no help. x, y, z: on the line. yaw: its way, level; left out, straight up. degrees: "
-    "looking along yaw, over 0 is clockwise: left goes up. Gives up at most_n. Look after."
+    "closing across the line, or it hangs). x, y, z: on the line. yaw: its way, level; left out, "
+    "straight up. degrees: looking along yaw, over 0 is clockwise: left goes up. turn_hand false: "
+    "only the fingertips go round. press_n: how hard they press towards the line on the way, 0 if "
+    "left out. Gives up at most_n. Look after. To push something over: `tip_over`."
 )
 
 
@@ -146,14 +146,14 @@ async def run(body: Body, p: Params) -> str:
     if way.radius * abs(way.whole) < v.ARRIVED_M and way.radians < v.ARRIVED_RAD:
         raise Short("Not moved: what goes round is on the line, or degrees is 0.")
     least = PRESSED_N if p.press_n else FELT_N
-    closer, push, most, felt_at, feels = 0.0, 0.0, 0.0, 0.0, False
+    closer, push, most, felt_at, feels, began = 0.0, 0.0, 0.0, 0.0, False, body.took
 
     def feel(body: Body) -> bool:
         nonlocal closer, push, most, felt_at, feels
         out = way.beside(body.arm.at)
         inward = -out / max(float(np.linalg.norm(out)), 1e-6)
         push = float(-body.felt @ inward if p.press_n else np.linalg.norm(body.felt))
-        feels = push >= least and (feels or body.took < way.seconds - SLOWS_S)
+        feels = push >= least and (feels or body.took - began < way.seconds - SLOWS_S)
         if feels:
             most, felt_at = max(most, push), way.degrees(body.arm.at, body.arm.turn)
         if p.press_n:
@@ -177,22 +177,22 @@ async def run(body: Body, p: Params) -> str:
         await body.let_off()
     took = f"took {body.took:.1f} s"
     if end == LOST:
-        raise Short(f"What the hand held is gone, {far:.0f} degrees round, {took}.")
+        raise Short(f"What the hand held is gone, {far:z.0f} degrees round, {took}.")
     if end == BLOCKED and abs(far) < abs(p.degrees) - NEAR_DEG:
         over = f"{hard:.0f} N, over most_n" if hard > p.most_n else f"{hard:.0f} N, no further"
         over += ", on its way down" if way.falls(body.arm.at) else ""
-        raise Short(f"Stopped {far:.0f} of {p.degrees:g} degrees round, {took}: {over}.")
+        raise Short(f"Stopped {far:z.0f} of {p.degrees:g} degrees round, {took}: {over}.")
     felt = f"felt nothing over {least:g} N"
     if most:
         felt = f"{'pressed with' if p.press_n else 'felt'} up to {most:.0f} N, and "
         if feels:
             felt += f"{push:.0f} N at the end"
         elif p.press_n:
-            felt += f"under {least:g} N from {felt_at:.0f} degrees on: "
+            felt += f"under {least:g} N from {felt_at:z.0f} degrees on: "
             felt += "what it pushed slid, fell, stands or is light"
         else:
-            felt += f"nothing from {felt_at:.0f} degrees on"
-    return f"Went {far:.0f} degrees round, {took}: {felt}."
+            felt += f"nothing from {felt_at:z.0f} degrees on"
+    return f"Went {far:z.0f} degrees round, {took}: {felt}."
 
 
 swing = movement(run)

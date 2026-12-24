@@ -7,9 +7,9 @@ long one. This goes the whole way in low hops. Each closes, goes a few centimetr
 down until the thing stands, and opens. Between two of them nothing slides, and at the end the open
 hand stands round it still.
 
-On our practice engine, whose hand is as weak as in those recordings, it was begun from 25 places
+On our practice engine, whose hand is as weak as in those recordings, it was begun from 24 places
 in the practice scenes where a pilot's grip on something of 0.5 to 1.5 kg had failed. 18 stood
-within 10 cm of a place 25 cm on, and 16 of them within 4. A hand that leans brought 2 of 24 there
+within 10 cm of a place 25 cm on, and 16 of them within 4. A hand that leans brought 1 of 25 there
 (`take`, `carry`, `set_down`). Of 60 made things of 0.5 to 1.6 kg, 15 to 50 cm on, 50 stood within
 4 cm of their place, and 32 by the hand that leans.
 
@@ -19,9 +19,10 @@ one hop of 20 cm onto something 15 cm high 6 of 10 flat things from those places
 none of 16 that are tall or round.
 
 Into something it is easier, for there the thing may fall. A box of 1 kg came over a wall of 19 cm
-in 53 of 60 single hops that began 5 to 12 cm beside it and let go behind it, and in 19 of 30 from
-18 cm beside it. In a hand that leans it came over it in 9 of 15. A long tool of 0.9 kg with a
-heavy end and things of 1.5 and 2.5 kg slip out before they are over a wall."""
+in 22 of 24 single hops that began 7 cm beside it, and in 21 of 24 that let go behind it from up
+there, standing or on its side. A hand that leans brought it over in 11 of 12 on its side, held
+where it balances, and in none of 12 standing, held near its top (`tip_over`). A long tool of 0.9 kg
+with a heavy end and things of 1.5 and 2.5 kg slip out before they are over a wall."""
 
 from __future__ import annotations
 

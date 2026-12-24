@@ -450,6 +450,83 @@ def test_going_round_ends_where_what_was_held_is_gone() -> None:
     assert re.match(r"What the hand held is gone, -\d+ degrees round, took ", said), said
 
 
+# ── tip_over ─────────────────────────────────────────────────────────────────────────────────
+
+EDGE = np.array([0.5, 0.0, 0.0])
+"""The far lower edge of something 9 cm wide, wherever the hand comes from."""
+
+
+def tips_over(way: np.ndarray, high: float, wide: float = 0.09) -> Pilot:
+    """The hand 5 cm beside such a thing, which falls over once it has been pushed for half a
+    second."""
+    fly = Pilot(SolvedArm("joint"))
+    at = EDGE - (wide + 0.05) * way
+    fly.ok("move_tool", x=float(at[0]), y=float(at[1]), z=high)
+    pushed = []
+
+    def wall(point: np.ndarray) -> np.ndarray:
+        into = float((point - EDGE) @ way) + wide
+        if into <= 0 or len(pushed) > 7:
+            return point
+        pushed.append(into)
+        return np.asarray(point - into * way)
+
+    fly.arm.wall = wall
+    return fly
+
+
+@pytest.mark.parametrize("angle", [0, 90, 180, 215])
+def test_tipping_over_goes_up_and_over_the_far_edge_from_whatever_side_it_begins(
+    angle: int,
+) -> None:
+    """Round a line that nobody has named, and the right way round it."""
+    way = np.array([np.cos(np.radians(angle)), np.sin(np.radians(angle)), 0.0])
+    fly = tips_over(way, high=0.13)
+    said = fly.ok("tip_over", x=EDGE[0], y=EDGE[1], z=EDGE[2], degrees=60)
+    found = re.match(
+        r"Touched at \((.*?), (.*?), (.*?)\), went (\d+) degrees round, took \d\.\d s: .*\. "
+        r"Look what became of it\. Tool point ",
+        said,
+    )
+    assert found is not None, said
+    touched = np.array([float(found[n]) for n in (1, 2, 3)])
+    assert (touched - EDGE) @ way == pytest.approx(-0.09, abs=0.012)
+    assert float(found[4]) == pytest.approx(60, abs=3)
+    out, was = tips(fly.arm) - EDGE, touched - [0, 0, verbs.TIP_M] - EDGE
+    spin = matrix(turned(np.cross([0, 0, 1], way), np.radians(60)))
+    assert out == pytest.approx(spin @ was, abs=0.025), "a little nearer: it presses towards it"
+    assert out @ way > 0.03 and fly.arm.closed
+
+
+@pytest.mark.parametrize(("high", "wide"), [(0.13, 0.09), (0.04, 0.09), (0.13, 0.04)])
+def test_it_goes_as_far_round_as_what_is_so_wide_there_needs(high: float, wide: float) -> None:
+    """Until the place that it pushes is over the edge, and 10 degrees more."""
+    fly = tips_over(np.array([0.0, 1.0, 0.0]), high, wide)
+    said = fly.ok("tip_over", x=EDGE[0], y=EDGE[1], z=EDGE[2])
+    found = re.search(r"went (\d+) degrees round", said)
+    needs = np.degrees(np.arctan2(wide, high - verbs.TIP_M)) + 10
+    assert found is not None and float(found[1]) == pytest.approx(needs, abs=5), said
+
+
+def test_what_it_does_not_find_or_has_the_wrong_edge_of_is_not_gone_round() -> None:
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=-0.14, z=0.13)
+    said = fly.no("tip_over", x=0.5, y=0.0, z=0.0)
+    assert said.startswith("Felt no push of 2 N on 14 cm, up to over that edge. Look: what "), said
+    said = fly.no("tip_over", x=0.5, y=0.0, z=0.0)
+    assert said.startswith("Not moved: the hand is over that edge. Begin beside "), said
+    fly = tips_over(np.array([0.0, 1.0, 0.0]), high=0.13)
+    said = fly.no("tip_over", x=0.5, y=-0.09, z=0.0)
+    assert "that is its near edge. Name the one on its other side. Before that: touched" in said
+
+
+def test_a_hand_that_holds_something_tips_nothing_over() -> None:
+    fly = holding(0.3)
+    sent = len(fly.arm.sent)
+    assert fly.no("tip_over", x=0.5, y=0.1, z=0.0).startswith("Not moved: the hand holds something")
+    assert len(fly.arm.sent) == sent
+
+
 # ── take ─────────────────────────────────────────────────────────────────────────────────────
 
 

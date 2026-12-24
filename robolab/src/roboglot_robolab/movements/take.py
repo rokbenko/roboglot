@@ -213,7 +213,8 @@ async def _weigh(body: Body) -> str | None:
         "the hand open around it. If nothing holds it, go on from here with `hop`: in low hops on "
         "level ground, and in one high hop from close by onto something, or with drop over a "
         "wall. A leaning hand holds it only with the pads within 1 cm of where it balances, in "
-        "height too (lean 30). With lean 0 it is lifted as it is, for a short way. "
+        "height too (lean 30): what is too tall for that, lay on its side first with `tip_over`. "
+        "With lean 0 it is lifted as it is, for a short way. "
         f"Took {body.took:.1f} s."
     )
 
