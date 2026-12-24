@@ -20,7 +20,7 @@ from roboglot_robolab.farend.wirecodec import State
 from roboglot_robolab.movements import space, travel
 from roboglot_robolab.transport import Seen
 from tests.test_robolab_measure import Box, scene
-from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, floor, point_in
+from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, floor, point_in, slides
 
 __all__ = ["_loops_closed"]
 
@@ -287,6 +287,18 @@ def test_it_stops_at_the_first_touch_of_what_no_look_has_shown() -> None:
     assert found is not None and 8 <= int(found[1]) <= 13, said
     assert point_in(said)[2] == pytest.approx(0.25, abs=0.02)
     assert "Look first." in fly.no("travel", z=0.35)
+
+
+@pytest.mark.parametrize(("newtons", "told"), [(1.3, True), (0.7, False)])
+def test_something_light_that_slides_away_is_a_touch_too(newtons: float, told: bool) -> None:
+    """A push reads as about three times as hard as it begins. So 1.3 N are read as over 3, which is
+    a touch, though not one of 5 N, and 0.7 are not."""
+    fly = at(pilot(), x=0.45, y=0.0, z=0.35)
+    fly.arm.wall = slides(fly.arm, np.array([0.0, 0.0, -1.0]), -0.25, newtons)
+    if told:
+        assert fly.no("travel", z=0.12).startswith("Stopped at the first touch, 1")
+    else:
+        assert fly.ok("travel", z=0.12).startswith("Reached, took ")
 
 
 def turns(said: str) -> list[dict[str, float]]:
