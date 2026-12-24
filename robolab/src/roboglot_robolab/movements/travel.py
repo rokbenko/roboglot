@@ -27,7 +27,6 @@ from roboglot_robolab.movements.body import (
     BACK_STEPS,
     LOST,
     THERE,
-    TOUCH_N,
     TOUCHED,
     Body,
     Short,
@@ -75,6 +74,11 @@ AS_THERE_RAD = math.radians(2.0)
 """A hand turned by less than that from how it is at an end counts as turned as it is there."""
 ROUND_M = 0.10
 """How far before a corner a way begins to go round it, at the most."""
+TOUCHES_N = 3.0
+"""From how much push against its way the empty hand has touched something. In 1,042 free ways of an
+open hand that others recorded of RoboLab's own arm 5 N were read in 7, 3 N in 16 and 2 N in 27. On
+our practice engine such a hand met 26 things at 30 cm/s of which it had not been told, and told 13
+of them from 5 N on and 20 from 2 N on."""
 TRAILS_M_S = 0.2
 """And no faster with an arm that does not tell its joints: that one counts as held up where it is 2
 cm from where the way was a lag before, and it is so far ahead of that as it gathers more speed."""
@@ -758,7 +762,7 @@ class _Meets:
         full = len(self.before) == BACK_STEPS
         self.pushes = against - sorted(self.before)[BACK_STEPS // 2] if full else 0.0
         self.before.append(against)
-        return self.pushes > TOUCH_N and not gathers and body.even >= EVEN_STEPS
+        return self.pushes > TOUCHES_N and not gathers and body.even >= EVEN_STEPS
 
     def __str__(self) -> str:
         *before, now = self.felt

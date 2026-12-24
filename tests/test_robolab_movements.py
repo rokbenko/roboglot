@@ -35,6 +35,7 @@ from tests.test_robolab_verbs import (
     floor,
     holding,
     point_in,
+    slides,
     watched,
 )
 
@@ -1124,7 +1125,7 @@ def test_a_carry_ends_at_the_first_touch_and_says_which_way_it_was_pushed(speed:
         r"else\. Before that: 1[45] cm up\. Tool point \(",
         said,
     )
-    assert found and int(found[1]) >= 5, said
+    assert found and int(found[1]) >= 2, said
     met = fly.arm.point.copy()
     assert met[1] == pytest.approx(0.05, abs=0.002)
     fly.ok("wait", seconds=1)
@@ -1136,6 +1137,19 @@ def test_a_carry_ends_at_the_first_touch_and_says_which_way_it_was_pushed(speed:
     assert re.match(
         r"Stopped at the first touch, 12 cm up, .* pushed (forward and )?down with \d+ N\. ", said
     ), said
+
+
+@pytest.mark.parametrize(("newtons", "told"), [(1.2, True), (0.4, False)])
+def test_a_carry_is_stopped_by_something_light_that_slides_away(newtons: float, told: bool) -> None:
+    """A push reads as about three times as hard as it begins. So what never pushes back with more
+    than 1.2 N is told, though a touch of 5 N it is not."""
+    fly = holding(0.3)
+    fly.arm.wall = slides(fly.arm, np.array([0.0, 1.0, 0.0]), 0.05, newtons)
+    if not told:
+        assert "felt no touch" in fly.ok("carry", x=0.5, y=0.3, z=0.2)
+        return
+    said = fly.no("carry", x=0.5, y=0.3, z=0.2)
+    assert re.match(r"Stopped at the first touch, 1[4-7] cm across, .* pushed right with ", said)
 
 
 def beside_of_what_is_held(arm: SolvedArm, y: float) -> Any:

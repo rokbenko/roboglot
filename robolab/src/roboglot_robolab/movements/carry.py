@@ -58,6 +58,12 @@ from roboglot_robolab.movements.body import (
 from roboglot_robolab.movements.over import in_the_way
 
 SPEED_M_S = 0.2
+TOUCHES_N = 2.0
+"""From how much push against its way a carry has touched something. On our practice engine it met
+26 things at 20 cm/s of which it had not been told, 24 of 0.05 to 1 kg and 2 thin boards. From 5 N
+on it told 3 of them and from 2 N on 15, and of the 12 that weighed 0.25 to 0.6 kg it knocked over 5
+and not 9. Of 1,044 carries that others recorded of RoboLab's own arm, with nothing within 1 cm of
+what it held, 5 N would have stopped 5 and 2 N 11."""
 EVEN_STEPS = 3
 """A push counts as a touch where the arm was sent on evenly for so many steps before. At a bend or
 a change of speed the arm's own weight reads as much: in those recordings no bound under 30 N was
@@ -120,7 +126,7 @@ class _Meets:
     """The rule that ends a carry, and what it felt."""
 
     def __init__(self, way: np.ndarray) -> None:
-        self.way, self.rule = way, touch(way)
+        self.way, self.rule = way, touch(way, TOUCHES_N)
         self.felt: list[np.ndarray] = []
         """In every step what pushed against the way, and then along x, y and z, newtons."""
 

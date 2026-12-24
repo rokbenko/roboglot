@@ -456,6 +456,22 @@ class SolvedArm(FakeArm):
         pass
 
 
+def slides(arm: SolvedArm, way: np.ndarray, at: float, newtons: float) -> Any:
+    """Something light across this way of the tool point, `at` so far along it. It pushes back with
+    so many newtons and no more, and slides on before the hand."""
+    stands = arm.wall
+
+    def wall(point: np.ndarray) -> np.ndarray:
+        nonlocal at
+        point = stands(point)
+        moves = way @ arm.levers(arm.q)
+        yields = newtons * float(moves @ moves) / kinematics.STIFFNESS_NM
+        at = max(at, float(point @ way) - yields)
+        return np.asarray(point - max(0.0, float(point @ way) - at) * way)
+
+    return wall
+
+
 MINUS_ZERO = re.compile(r"-0(?:\.0*)?(?![.\d])")
 """What no answer may hold: a hand that was pushed back by a hair came on by 0.0 cm, not by -0.0."""
 
