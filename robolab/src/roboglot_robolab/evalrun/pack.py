@@ -1048,9 +1048,10 @@ def _settled() -> dict[str, str]:
         "the wrist has no way without that.",
         "hop": "`hop` may close the hand several times in one call, by our rule: it goes the way "
         "that the LLM named in short hops, and in each it closes, lifts, crosses, sets down and "
-        "opens. With the first hop that loses the thing it ends. Where the cameras' depth shows "
-        "something in the way, which it can tell once it has closed, it goes nowhere, and a hand "
-        "that was open before opens again.",
+        "opens. A hand that leans it turns level before the first, unless the LLM has said in the "
+        "call that it lets go up there. With the first hop that loses the thing it ends. Where the "
+        "cameras' depth shows something in the way, which it can tell once it has closed, it goes "
+        "nowhere, and a hand that was open before opens again.",
         "twist": "`twist` may close the hand several times in one call, by our rule: where the "
         "wrist runs out before the turn is done that the LLM asked for, it lets go, draws back, "
         "turns back and closes again. Where the thing stops turning it ends.",

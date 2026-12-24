@@ -17,7 +17,7 @@ from roboglot_robolab.farend import geometry as g
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.movements import body, carry, hop, space, travel
 from tests.test_robolab_hop import Heavy, round_it
-from tests.test_robolab_movements import Edge, above, tilts
+from tests.test_robolab_movements import Edge, Jams, above, tilts
 from tests.test_robolab_press import over
 from tests.test_robolab_stand_up import lying
 from tests.test_robolab_travel import LEFT, RIGHT, TALL, at, looked, pilot
@@ -309,3 +309,29 @@ def test_a_leaning_hand_that_was_turned_to_another_yaw_since_is_levelled_too(
     assert [lean for _, lean, shut in seen if shut][-1] < 5, "it leaned as it was let go"
     # that turned it by 45 degrees, from the yaw of 90 by which the leaning hand goes
     assert g.angle_between(fly.arm.tool[3:], verbs.rotation_of(-45, 90, 0)) < 0.1
+
+
+@pytest.mark.parametrize(
+    ("drop", "first", "leans"), [(False, "Levelled the hand, ", 0), (True, "Closed on 36 mm", 30)]
+)
+def test_a_hop_levels_a_hand_that_leans_before_it_sets_down_what_that_holds(
+    drop: bool, first: str, leans: float
+) -> None:
+    """`take` and `carry` lean the hand for what is heavy. A `hop` from there let go of it 30
+    degrees aslant and said that it stood. What it lets fall it holds leaning until then."""
+    fly = above(kilos=0.9, thing_mm=36, stands=True)
+    fly.ok("take", z=0.04, lean=30)
+    edge = Edge(fly.arm, slides=True)
+    edge.table, fly.arm.wall, seen = 0.0, edge, tilts(fly)
+    said = fly.ok("hop", y=0.1, z=0.045, each_cm=30, drop=drop)
+    assert said.startswith(first) and "losed on 36 mm, 20 cm on, " in said, said
+    at_last = [lean for _, lean, shut in seen if shut][-1]
+    assert at_last == pytest.approx(leans, abs=3), "so far it leaned as it was let go"
+
+
+def test_a_hand_that_something_keeps_from_levelling_does_not_hop() -> None:
+    fly = holding(0.3, Jams)
+    assert "The hand is leaning 30 degrees" in fly.no("carry", z=0.2, yaw=180, lean=30)
+    said = fly.no("hop", y=0.1, z=0.2)
+    assert said.startswith("Not set over: something kept the hand from levelling, "), said
+    assert fly.arm.closed and fly.arm.grips

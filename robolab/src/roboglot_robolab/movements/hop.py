@@ -112,6 +112,8 @@ def _way(at: np.ndarray, top: float, speed: float, drop: bool = False) -> Lay:
 
 
 async def run(body: Body, p: Params) -> str:
+    if body.arm.holds and not p.drop and (leans := body.level()) is not None:
+        await _levels(body, *leans)
     if body.arm.closed and not body.arm.holds:
         raise Short("Not moved: the hand is closed on nothing. Open it round the thing first.")
     (start, turn, _), memory = body.arm.leaves(), v._memory(body.ctx)
@@ -162,12 +164,13 @@ async def run(body: Body, p: Params) -> str:
                 raise Short(f"Not moved: {met}{stand}")
             wide = "something thin" if body.arm.thin else f"{body.arm.gap_mm:.0f} mm"
             body.done.append(f"closed on {wide}")
+            begun = len(body.done)
         if p.drop:
             return await _drops(body, at, lay, start, p.speed)
         stood = await _hop(body, at, turn, lay, start, to, p.speed)
         pushed = max(pushed, float(body.felt[2]))
         on = f"{100 * float(np.linalg.norm((stood - start)[:2])):.0f} cm on"
-        body.done[1:] = [on if len(stops) == 1 else f"{nth + 1} of {len(stops)} hops, {on}"]
+        body.done[begun:] = [on if len(stops) == 1 else f"{nth + 1} of {len(stops)} hops, {on}"]
     over_m = float(stood[2] - to[2])
     early = f", {1000 * over_m:.0f} mm over that height: it slid down so far, or stands higher"
     body.done += [
@@ -179,6 +182,23 @@ async def run(body: Body, p: Params) -> str:
     if pushed >= TOUCH_N:
         said += f", and was pushed up with {pushed:.0f} N as it went back down round it"
     return f"{said}: look whether it stands."
+
+
+async def _levels(body: Body, turn: np.ndarray, named: v.Angles) -> None:
+    """Level a hand that `take` or `carry` leaned, where it is, as `set_down` does: what is let go
+    of aslant falls over. What `drop` lets fall may do that, and the lean holds it until then."""
+    memory = v._memory(body.ctx)
+    end = await body.line(body.arm.leaves()[0], turn, speed=OVER_M_S)
+    if end == LOST:
+        raise Short("What the hand held is gone, as the hand levelled before the first hop.")
+    if end != THERE:
+        memory.level = turn, named, body.arm.leaves()[1]
+        raise Short(
+            "Not set over: something kept the hand from levelling, which it does before the first "
+            "hop. Go up and away from that with `carry` first."
+        )
+    memory.angles = named
+    body.done.append("levelled the hand")
 
 
 def _gone(here: np.ndarray, start: np.ndarray, to: np.ndarray) -> Short:
