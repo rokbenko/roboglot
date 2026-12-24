@@ -275,3 +275,27 @@ def test_what_the_held_thing_hangs_together_with_still_stands_there(
     assert len(hangs) == len(held) and not stands[: len(held)].any()
     assert stands[len(held) :][row[:, 1] > 0.13].all(), "what is farther off is not of it"
     assert not stands[len(held) :][row[:, 1] < 0.1].any(), "what is near it may be"
+
+
+def test_on_a_low_way_nothing_counts_that_hung_together_with_the_thing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A camera may part a head from its handle. So by the look before the grip the head of a pan
+    stood in the way of the pan itself, where it was to be set down 10 cm on from its place."""
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    handle: Box = (0.5, 0.27, 0.3), (0.03, 0.2, 0.03), 0.0
+    head: Box = (0.5, 0.11, 0.31), (0.16, 0.12, 0.05), 0.0
+    post: Box = (0.5, -0.1, 0.2), (0.05, 0.05, 0.4), 0.0
+    grip = np.array([0.5, 0.25, 0.3]), g.DOWN
+    way = [(np.array([0.5, y, z]), g.DOWN) for y, z in ((0.25, 0.3), (0.25, 0.33), (0.15, 0.33))]
+    way.append((np.array([0.5, 0.15, 0.3]), g.DOWN))
+
+    def after(*things: Box) -> Any:
+        before = carries(*things, wide=0.0).ctx.shown
+        return carries(*things, wide=0.03, shown=before, touched=True, grip=grip)
+
+    pan = after(handle, head)
+    assert " higher than the lower side of what you hold " in over.in_the_way(pan, way)
+    assert over.in_the_way(pan, way, low=True) == ""
+    beyond = [way[0], way[1], (np.array([0.5, -0.05, 0.33]), g.DOWN)]
+    assert " is 0.40 m high, " in over.in_the_way(after(handle, head, post), beyond, low=True)

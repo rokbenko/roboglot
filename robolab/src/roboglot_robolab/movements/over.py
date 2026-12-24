@@ -8,7 +8,7 @@ of `space.py`, which has all that was seen since something was last touched."""
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from itertools import pairwise, product
 from typing import Any
@@ -231,11 +231,19 @@ Pose = tuple[np.ndarray, np.ndarray]
 """Where the tool point is, and how the hand is turned."""
 
 
-def in_the_way(body: Body, way: Sequence[Pose]) -> str:
+def _from(z: float) -> str:
+    return f"from z {z:.2f}"
+
+
+def in_the_way(
+    body: Body, way: Sequence[Pose], over: Callable[[float], str] = _from, *, low: bool = False
+) -> str:
     """What stands, by the looks so far, in the way of the hand and of what hangs from it, straight
     from one of these poses to the next, the first of which is where it is: where, how high, and
-    from which height on the hand would go over it. Nothing where they show nothing there, nor
-    where more than this one grip was touched since: then nobody knows what stands where."""
+    from which height on the hand would go over it, in the words of `over`. Nothing where they show
+    nothing there, nor where more than this one grip was touched since: then nobody knows what
+    stands where. A `low` way leads past where the thing itself stood in them, so there nothing
+    counts that hung together with it."""
     memory, arm = v._memory(body.ctx), body.arm
     looks = [one for one in (memory.shown, *memory.looks) if one is not None and one.state.readable]
     if not looks or (memory.touched and memory.grip is None):
@@ -251,13 +259,17 @@ def in_the_way(body: Body, way: Sequence[Pose]) -> str:
         if told is None:
             return ""
         hangs, stands = told
+        if low and len(hangs):
+            stands &= ~_with(points, held[0][0] + hangs @ matrix(held[0][1]).T)
     load = _Load(points[stands], arm, hangs, held)
     if (met := load.meets(way)) is None:
         return ""
     what = "the lower side of what you hold" if len(load.radii) > load.hand else "the fingertips"
-    if met.leg == 0 and float(np.linalg.norm((way[1][0] - way[0][0])[:2])) < WAY_M:
+    goes = way[met.leg + 1][0] - way[met.leg][0]
+    if float(np.linalg.norm(goes[:2])) < WAY_M < abs(goes[2]):
         return (
-            f"on the way up the hand, or what it holds, would meet what is at {v._numbers(met.at)}."
+            f"on the way {'up' if goes[2] > 0 else 'down'} the hand, or what it holds, would meet "
+            f"what is at {v._numbers(met.at)}."
         )
     said = (
         f"what stands at ({met.at[0]:.2f}, {met.at[1]:.2f}) is {met.top:.2f} m high, "
@@ -272,9 +284,7 @@ def in_the_way(body: Body, way: Sequence[Pose]) -> str:
             turns = np.array([matrix(mount[3:]) for mount in mounts])
             if not kinematics._which_hold(turns, mounts[:, :3]).all():
                 return f"{said} The arm does not get over it like that: go round it."
-            return (
-                f"{said} Go over it from z {math.ceil(100 * up[1][0][2]) / 100:.2f}, or round it."
-            )
+            return f"{said} Go over it {over(math.ceil(100 * up[1][0][2]) / 100)}, or round it."
     return f"{said} Go round it."
 
 
@@ -367,6 +377,18 @@ def _hangs(
         if held and far > NEAR_M:
             sure = _apart(off, hangs)
     return (hangs, sure) if len(hangs) <= MOST else (off[between], _apart(off, hangs))
+
+
+def _with(points: np.ndarray, own: np.ndarray) -> np.ndarray:
+    """Which points hang together with these ones of a thing, over what it stands on: they may be of
+    it too. In a picture its head may be no part of its handle."""
+    over, middle = points[:, 2] > own[:, 2].min() + MEETS_M, own.mean(axis=0)
+    its = np.zeros(len(points), dtype=bool)
+    near = s.near_any(points[over], np.column_stack((own, np.full(len(own), s.CELL_M))))
+    if (both := _together(points[over] - middle, near, 0)) is not None:
+        its[over] = both[0]
+        return its
+    return ~_apart(points, own) & over
 
 
 def _apart(points: np.ndarray, some: np.ndarray) -> np.ndarray:
