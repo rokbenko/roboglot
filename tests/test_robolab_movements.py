@@ -1719,7 +1719,11 @@ def test_a_lean_jammed_as_the_hand_turns_round_is_levelled_from_where_it_is() ->
     said = fly.no("carry", z=0.2, yaw=180, lean=30)
     assert said.startswith("The arm got no further, as the hand turned, at "), said
     leant, fly.arm.wall = fly.arm.tool[3:].copy(), Edge(fly.arm, slides=True)
-    fly.ok("set_down")
+    said = fly.no("set_down")  # the wall still keeps it from the last degrees, up in the air
+    assert said.startswith("Not let go: something kept the hand from levelling"), said
+    assert fly.arm.closed and fly.arm.grips
+    fly.arm.most = math.inf  # and now what it met is gone
+    assert fly.ok("set_down").startswith("It was stopped from below with the tool point at (")
     assert angle_between(fly.arm.tool[3:], leant) < math.radians(50), "its other joints went on"
 
 

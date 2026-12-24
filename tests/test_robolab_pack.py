@@ -477,7 +477,8 @@ def test_what_only_a_person_can_say_is_marked_with_who_that_is(scored: SimpleNam
     # by the form's own words any planner makes an entry a system, so a person has to ask
     [asks] = left.pop("policy_type")
     assert asks.startswith("the submitter: what the organizers answered on `travel`. It has a path")
-    assert scored.told["answers"]["policy_type"].startswith("General Purpose Model (LM) [TO FILL")
+    track = f"General Purpose {pack.MODEL.title()} (LM) [TO FILL"
+    assert scored.told["answers"]["policy_type"].startswith(track)
     assert {name: said[0].partition(":")[0] for name, said in left.items()} == {
         "institution": "the submitter",
         "institution_website": "the submitter",
@@ -644,7 +645,7 @@ def test_a_path_planner_is_told_wherever_the_form_asks_for_it(tmp_path: Path) ->
         how, track = answers["lm_action_gen_name"], answers["policy_type"]
         assert (one in how, none in how) == (allows, not allows)
         assert ("`travel` has a path planner in it: the LLM names the pose" in how) is allows
-        assert track.startswith("General Purpose Model (LM)")
+        assert track.startswith(f"General Purpose {pack.MODEL.title()} (LM)")
         assert ("policy_type" in told["left_to_fill_in"]) is allows
         [other] = [tool for tool in answers["lm_tools"] if tool.startswith("Other: ")]
         assert other.endswith(
