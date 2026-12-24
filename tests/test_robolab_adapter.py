@@ -2128,7 +2128,7 @@ async def test_no_word_the_server_hands_the_pilot_names_the_benchmark() -> None:
         listed = (await client.call_tool("robot_list", {})).structured_content
         assert listed is not None
         [row] = listed["robots"]
-        assert row.pop("adapter") == "robolab"
+        assert (row.pop("adapter"), row["backend"]) == ("robolab", "sim")  # `pack` tells the form
         assert "opening it again failed" in row["health_reason"]
         said["robot_list"] = json.dumps(listed)
     assert not {what for what, words in said.items() if NAMED.search(words)}

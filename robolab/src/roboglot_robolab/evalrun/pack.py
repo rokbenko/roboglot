@@ -1590,17 +1590,22 @@ descriptions of the simulator, etc.`"""
 
 
 def _told_of_robolab(experiment: Experiment) -> str:
-    """What the prompt that was flown says of RoboLab or a simulator, word for word."""
+    """What the prompt that was flown says of RoboLab or a simulator, word for word, and what the
+    server's answers do (`test_no_word_the_server_hands_the_pilot_names_the_benchmark`)."""
     if not experiment.prompt.is_file():
         return ""
     sentences = re.split(r"(?<=[.:])\s+", experiment.prompt.read_text("utf-8"))
     found = [" ".join(one.split()) for one in sentences if OF_ROBOLAB.search(one)]
+    listed = (
+        " Of the server's answers `robot_list` alone names either, as the arm's adapter, "
+        "`robolab`, and its backend, `sim`."
+    )
     if not found:
-        return " The prompt has no word of RoboLab or of a simulator."
+        return f" The prompt has no word of RoboLab or of a simulator.{listed}"
     return (
         " The form's instructions want nothing of RoboLab's in a policy, a description of the "
         f"simulator among it, and the prompt has {many(len(found), 'sentence')} on it: "
-        f"{' '.join(found)}"
+        f"{' '.join(found)}{listed}"
     )
 
 
