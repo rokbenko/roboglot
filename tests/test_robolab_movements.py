@@ -1723,16 +1723,22 @@ HANDLE = (0.5, -0.1, 0.014), (0.3, 0.03, 0.028), 0.0
 HEAD = (0.56, -0.1, 0.018), (0.03, 0.14, 0.036), 0.0
 
 
+@pytest.mark.parametrize("weighed", [False, True])
 @pytest.mark.parametrize("lift", [{}, {"lift_cm": 5}])
 def test_what_goes_on_beside_the_hand_is_not_pressed_down_as_that_leans(
-    lift: dict[str, float],
+    lift: dict[str, float], weighed: bool
 ) -> None:
     """A tool with a wide head that lies there. The hand went up by what its own lower finger went
     down, so one end of the head was pressed on the table and drew the handle out of the fingers: in
-    our practice flights each of three such takes failed, and none of three that did not lean."""
+    our practice flights each of three such takes failed, and none of three that did not lean.
+
+    It was so again after a take that had only weighed it: to close and to open counted as a touch,
+    so nothing was known any more of what goes on beside the hand."""
     fly = above(kilos=0.9, thing_mm=30, stands=True)
     fly.arm.cameras = scene(HANDLE, HEAD, eyes=(FRONT, ABOVE))
     fly.ok("observe")
+    if weighed:
+        assert fly.no("take", z=0.02).startswith("Not lifted: it weighs about 0.9 kg")
     seen = tilts(fly)
     said = fly.ok("take", z=0.02, lean=30, **lift)
     assert "leaning 30 degrees" in said, said

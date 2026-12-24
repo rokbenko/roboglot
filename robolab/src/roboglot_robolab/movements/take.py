@@ -142,7 +142,7 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     far = float(np.linalg.norm(to - start)) > v.ARRIVED_M
     if far and await body.line(to, speed=p.speed) != THERE:
         body.done.append(await _stopped(body, start, to, turn, looks))
-    at = body.arm.at
+    at, known = body.arm.at, (memory.looks, memory.touched, memory.grip)
     await body.close()
     closed = body.arm
     grips.append(closed)
@@ -153,6 +153,7 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     weighs_first = p.lean is None and closed.holds and body.joint and not _leans(turn)
     if weighs_first and (heavy := await _weigh(body)) is not None:
         grips.clear()  # it held, and to lean it may close there once more
+        memory.looks, memory.touched, memory.grip = known  # it stands where they showed it
         raise Short(heavy)
     rest = lift_cm / 100 + NOD_M - max(0.0, float(body.arm.leaves()[0][2] - closed.leaves()[0][2]))
     there = await body.lift(rest, speed=LIFT_M_S, turn=leant, out_m=out_m)
