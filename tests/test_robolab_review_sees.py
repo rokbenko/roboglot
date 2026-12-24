@@ -10,7 +10,7 @@ pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab.movements import measure
 from roboglot_robolab.movements.own import Own
-from tests.test_robolab_earlier import FAR, before
+from tests.test_robolab_earlier import BOX, FAR, before
 from tests.test_robolab_measure import SHOULDER, scene, under
 from tests.test_robolab_verbs import pixel
 
@@ -50,3 +50,21 @@ def test_a_box_is_not_open_where_the_hand_stood_over_it_in_an_earlier_look() -> 
     assert isinstance(thing, measure.Thing) and thing.looks == 2 and not thing.moved
     assert thing.end is None and thing.grips
     assert "opening" not in measure.words(thing)
+
+
+# ── what is right beside a thing ─────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("deep", [0.06, 0.008])
+def test_what_only_another_camera_sees_begin_beside_a_thing_is_told_if_it_goes_on(
+    deep: float,
+) -> None:
+    """It lies behind the box for the camera whose pixel it is."""
+    low = (0.5, -0.025 - deep / 2, 0.01), (0.1, deep, 0.02), 0.0
+    thing = under(scene(BOX, low, eyes=(SHOULDER, FAR)), (0.5, 0.0, 0.1))
+    assert (thing.length, thing.width) == pytest.approx((0.12, 0.05), abs=0.003)
+    said = "something begins right beside it, another thing or more of it: with that"
+    assert (said in measure.words(thing)) == (deep > 0.01), "a little more is not worth a word"
+    if deep > 0.01:
+        assert thing.meets == pytest.approx([0.5, -0.025, 0.02], abs=0.06)
+        assert thing.both is not None and thing.both[:2] == pytest.approx((0.12, 0.11), abs=0.004)
