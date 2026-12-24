@@ -205,7 +205,9 @@ async def _weigh(body: Body) -> str | None:
     newtons = (body.arm.load_n or 0.0) if memory.weight is None else memory.weight[1]
     if newtons < HEAVY_KG * v.G_M_S2:
         return None
-    await body.line(start, speed=NOD_M_S)
+    if await body.line(start, speed=NOD_M_S) == LOST:
+        memory.weight = None
+        raise Short(f"It slipped out of the hand as it was weighed, took {body.took:.1f} s.")
     await body.open()
     return (
         f"Not lifted: it weighs about {newtons / v.G_M_S2:.1f} kg, if not more, or something holds "
