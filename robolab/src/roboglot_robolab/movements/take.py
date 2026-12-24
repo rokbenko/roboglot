@@ -5,7 +5,8 @@ a thing that stays where it is, and the arm feels a weight as they do. So after 
 weighs, and goes a centimetre down again: what hangs goes along, and what does not pushes up.
 What is heavy slides out all the while (`SLIDES` in `verbs.py`), and all but stops once the hand
 leans, as `carry` has it lean. So it can lean the hand first, where the thing still stands, and lift
-it then (`rolling`).
+it then (`rolling`). Where nobody says whether to lean it weighs before it lifts, and leaves what is
+heavy where it stands: a thing that has once slipped out is seldom held at the next try.
 
 Something in the way in is told, and is no reason not to close, unless it was far before the point
 (`EARLY_M`). Of 4,393 closings on a thing that others recorded of RoboLab's own hand 301 came after
@@ -44,6 +45,12 @@ LIFT_M_S = 0.1
 LIFT_CM, LEANS_CM = 3.0, 5.0
 """How far up it goes where nobody says, straight and leaning. Of the latter up to 2.6 cm go to the
 lower finger, which goes down as the hand leans."""
+WEIGHS_M, HEAVY_KG = 0.015, 0.6
+"""How far up it goes to weigh, where nobody says whether to lean, and from how much on it goes no
+further. The arm gives way by 1 mm to a newton, so that a kilogram hardly leaves the ground. Of 63
+things of more than this that others carried in RoboLab's own hand pointing straight down 17% came
+to their end, and in our practice flights 101 of 118 takes that failed were at things of 0.45 kg and
+more. After one that failed the next held in 19 of 98."""
 NOD_M, NOD_M_S, STAYS_N = 0.01, 0.05, 3.0
 """How far down it goes again after the lift, how fast, and what push up on the standing hand,
 before or after, says that the thing does not come along. On our practice engine what hung, of 0.05
@@ -72,15 +79,15 @@ class Params(v._Params):
     z: float | None = None
     lift_cm: float | None = Field(None, ge=3.0, le=20.0)
     speed: float = Field(0.1, ge=v.SPEED_MIN_M_S, le=0.2)
-    lean: float = Field(0.0, ge=0.0, le=45.0)
+    lean: float | None = Field(None, ge=0.0, le=45.0)
 
 
 CARD = (
-    "Take what is between the fingers with the tool point at x, y, z: straight in with the open "
-    "hand as it is turned, to there or until something stops it, close if under 5 cm short, and "
-    "lift_cm up, 3 to 20, 3 if left out. lean: 30 for over 0.5 kg held near its balance, in height "
-    "too, to slide less: it leans, then lifts 5 cm. Done only if something hangs free: it says how "
-    "wide and heavy. Look what it is. Not for a fixed handle: the hand slides off."
+    "Take what is between the fingers at tool point x, y, z: straight in with the open hand as it "
+    "is turned, to there or until something stops it, close if under 5 cm short, and lift_cm up, "
+    "3 to 20, 3 if left out. Over 0.6 kg stays down unless you name lean: 30 holds it if gripped "
+    "near its balance, in height too, 0 for a short way. Done only if something hangs free; says "
+    "how wide and heavy. Look what it is. Not for fixed handles: the hand slides off."
 )
 
 
@@ -135,7 +142,10 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     wide = "something thin" if closed.thin else f"{closed.gap_mm:.0f} mm"
     body.done.append(f"closed {onto} {wide} at {v._numbers(at)}")
     memory.level = None
-    there = await body.lift(lift_cm / 100 + NOD_M, speed=LIFT_M_S, turn=leant)
+    if p.lean is None and closed.holds and body.joint and not _leans(turn):
+        await _weigh(body)
+    rest = lift_cm / 100 + NOD_M - max(0.0, float(body.arm.leaves()[0][2] - closed.leaves()[0][2]))
+    there = await body.lift(rest, speed=LIFT_M_S, turn=leant)
     if leant is not None:
         memory.level = turn, named, leant
     up = f"{100 * float(body.arm.at[2] - closed.at[2]):.0f} cm"
@@ -163,6 +173,35 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     return v._capital(", ".join(filter(None, said))) + "."
 
 
+def _leans(turn: np.ndarray) -> bool:
+    """Whether a hand turned like this leans over one of its fingers, so that what it holds lies on
+    that one and does not slide out (`verbs.SLIDE_LEAN`)."""
+    return abs(float(matrix(turn)[2, 1])) > v.SLIDE_LEAN
+
+
+async def _weigh(body: Body) -> None:
+    """Raises `Short` where what the hand has closed on is so heavy that it would slide out of a
+    hand that does not lean. It stands where it stood then, and the hand is open around it.
+
+    The lift ends with the arm standing where it was sent, its drives holding the weight up. So the
+    thing comes down where it was, and the arm lifts on without giving way. What hardly rose, since
+    the pads slid up on it, reads as less than it weighs."""
+    start, memory = body.arm.leaves()[0], v._memory(body.ctx)
+    await body.lift(WEIGHS_M, speed=NOD_M_S)
+    newtons = (body.arm.load_n or 0.0) if memory.weight is None else memory.weight[1]
+    if newtons < HEAVY_KG * v.G_M_S2:
+        return
+    await body.line(start, speed=NOD_M_S)
+    await body.open()
+    raise Short(
+        f"Not lifted: it weighs about {newtons / v.G_M_S2:.1f} kg, if not more, or something holds "
+        "it down, and it would slide out of a hand that does not lean. It stands where it stood, "
+        "the hand open around it. If nothing holds it, take it with lean 30, the pads within 1 cm "
+        "of where it balances, in height too. With lean 0 it is lifted as it is, for a short way. "
+        f"Took {body.took:.1f} s."
+    )
+
+
 def _leant(body: Body, p: Params, to: np.ndarray, lift_cm: float) -> np.ndarray:
     """The hand as it leans at the top. Raises `Short` where the arm cannot, before it moves."""
     turn, over = body.arm.leaves()[1], to + np.array([0.0, 0.0, lift_cm / 100 + NOD_M])
@@ -173,7 +212,7 @@ def _leant(body: Body, p: Params, to: np.ndarray, lift_cm: float) -> np.ndarray:
         return [straight(to, turn), up]
 
     try:
-        return leaning(turn, body.leans_over(p.lean, lays, p.speed))
+        return leaning(turn, body.leans_over(p.lean or 0.0, lays, p.speed))
     except v._No as no:
         raise Short(f"Not moved: {no.wrong}. Lean it less, or not at all.") from None
 
