@@ -276,10 +276,10 @@ def in_the_way(
     what = "the lower side of what you hold" if len(load.radii) > load.hand else "the fingertips"
     goes = way[met.leg + 1][0] - way[met.leg][0]
     if float(np.linalg.norm(goes[:2])) < WAY_M < abs(goes[2]):
-        up = bool(goes[2] > 0)
-        said = f"on the way {'up' if up else 'down'} the hand, or what it holds, would meet what is"
+        rises = bool(goes[2] > 0)
+        said = f"on the way {'up' if rises else 'down'} the hand, or what it holds, would meet what"
         beside = " If that stands beside it and not over it, go up with `move_tool` first."
-        return f"{said} at {v._numbers(met.at)}.{beside * (up and not low)}"
+        return f"{said} is at {v._numbers(met.at)}.{beside * (rises and not low)}"
     said = (
         f"what stands at ({met.at[0]:.2f}, {met.at[1]:.2f}) is {met.top:.2f} m high, "
         f"{100 * (met.top - met.low):.0f} cm higher than {what} on this way."
@@ -381,7 +381,7 @@ class _Load:
                 top = float(self.points[beside, 2].max())
                 if top <= float(bottoms[over].min(initial=bottoms[i])) + HIGHER_M:
                     continue
-                was, now = (np.linalg.norm(at[i, :2] - point[:2]) for at in (begin, spheres))
+                was, now = (np.linalg.norm(one[i, :2] - point[:2]) for one in (begin, spheres))
                 # beside what it has come up along it may go on, and away from that
                 if (leg not in rises and now < was - 0.001) or not self.came_along(point, int(i)):
                     return _Met(point, top, float(bottoms.min()), leg)
