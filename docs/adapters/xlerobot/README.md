@@ -123,9 +123,13 @@ landed.
 * **The heartbeat fails at the same window.** Neither says the watchdog has stopped the wheels,
   since it runs in the host's one loop and a host stuck in a cycle runs none: both say `Its own
   watchdog stops the base once it has read no command for 500 ms, if its loop still runs.`
+* **An observation still on its way as the host hung** comes in after the stop all the same, and
+  nothing on the wire says when it was sent, so a stop in that moment takes the host for a live
+  one. On a link that keeps up, that is as long as a message travels. On one that camera frames
+  fill, it is as long as what is queued takes to come in.
 * **A late observation** that waited in the socket since the host went quiet still reads as fresh
   once to the heartbeat, and to the check a verb begins with, so either can take a host that has
-  just hung for a live one until the heartbeat after it.
+  just hung for a live one, for about a second at most.
 * **The close** sends a stop of its own. One that did not land, or is not known to have, is
   said by the run after the close, beginning `at the close,` (`close_note`).
 

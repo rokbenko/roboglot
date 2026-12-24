@@ -1197,12 +1197,14 @@ class _Timetable:
         self.clock, self.times = clock, sorted(times)
         self.sent: list[float] = []
         """When each word went out."""
+        self.said: list[dict[str, float]] = []
 
     def open(self, host: str, cmd_port: int, obs_port: int) -> None:
         return None
 
     def send(self, text: str) -> None:
         self.sent.append(self.clock.t)
+        self.said.append(json.loads(text))
 
     def recv(self, timeout_ms: int) -> str | None:
         until = self.clock.t + timeout_ms / 1000.0
@@ -1269,14 +1271,16 @@ async def test_a_stop_goes_by_an_observation_that_comes_in_after_it(
     one: its next observation is a cycle away at most, slow as the cycle may be.
 
     `times` is when the host's observations come in, `read` is when something else read them last,
-    and the stop is asked for at `asked`. It says what it found within `within_s` of its last word,
-    and a poll more: a host already quiet for its whole window is not waited for again."""
+    and the stop is asked for at `asked`. It goes out then, before any of the waiting, and says what
+    it found within `within_s` of that, and a poll more: a host already quiet for its whole window
+    is not waited for again."""
     link, host, began = await _on_the_clock(monkeypatch, times)
     if read is not None:
         host.clock.t = began + read
         await link.get_state()
     host.clock.t = began + asked
     await link.stop()
+    assert host.sent == [began + asked], "the wheels' zero, once and before it waits"
     waited = host.clock.t - host.sent[-1]
     assert link.stop_unconfirmed is says, link.stop_error
     assert waited <= within_s + zmq_host.HOLD_READ_POLL_MS / 1000.0 + 1e-6, waited
@@ -1292,17 +1296,73 @@ async def test_a_stop_that_held_an_arm_goes_by_its_last_word(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The stop's first word stops the wheels, the two readings that come in after it say where to
-    hold the elbow, and its last word holds it there. A host that hangs between the two has not read
-    the hold, and the elbow goes on to its goal: the stop said that it was held."""
-    host_hangs_at = 1.0 + 2.5 * CYCLE_S
-    link, host, began = await _on_the_clock(monkeypatch, _published(CYCLE_S, host_hangs_at))
+    hold the elbow, and its last word holds it there. A host that hangs just as that goes out has
+    not read the hold, and the elbow goes on to its goal: the stop said that it was held. Whatever
+    came in before the last word says nothing of whether the host read it."""
+    link, host, began = await _on_the_clock(monkeypatch, _published(CYCLE_S, 9.0))
     link._desired["left_arm_elbow_flex.pos"] = 80.0
     link._unheld.add("left_arm_elbow_flex.pos")
     host.clock.t = began + 1.0
+    send = host.send
+
+    def hangs_at_the_last(text: str) -> None:
+        send(text)
+        if len(host.sent) == 2:
+            host.times = [at for at in host.times if at <= host.clock.t]
+
+    monkeypatch.setattr(host, "send", hangs_at_the_last)
     await link.stop()
-    assert link.stop_left_going == (), "the test's own premise: it had a reading to hold it from"
+    held = link.stop_left_going == () and len(host.sent) == 2
+    assert held, "the test's own premise: two words, and a reading between them to hold it from"
     assert link.stop_unconfirmed, link.stop_error
     await link.close()
+
+
+async def test_a_stop_that_waits_to_hear_of_its_host_keeps_no_hold_for_another_stop_to_say(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stop holds the elbow at 10 and waits to hear of its host, which has stalled. Meanwhile a
+    verb sends the elbow to 60, and another stop comes. That one has no reading to hold the elbow
+    from, so its words leave the goal at 60. A stop's word names every hold of the stops that still
+    have one to say, and counted through its wait too, the first sent the elbow back to 10."""
+    joint, stall = "left_arm_elbow_flex", 1.0 + 2.5 * CYCLE_S
+    times = [at for at in _published(CYCLE_S, 9.0) if not stall < at < 1.4]
+    link, host, began = await _on_the_clock(monkeypatch, times)
+    link._connected = True
+    link._desired[f"{joint}.pos"] = 80.0
+    link._unheld.add(f"{joint}.pos")
+    later: list[asyncio.Future[Any]] = []
+
+    async def call(fn: Callable[..., Any], *args: Any) -> Any:
+        if fn == link._recv_locked and len(host.sent) == 2 and not later:
+            # the first stop's last word is out, and it is about to look for what comes in after it
+            later.append(asyncio.ensure_future(link.send_intent(Intent.joint({joint: 60.0}, 1.0))))
+            await later[0]
+            later.append(asyncio.ensure_future(link.stop()))
+        return await _in_order(fn, *args)
+
+    monkeypatch.setattr(link, "_call", call)
+    host.clock.t = began + 1.0
+    await link.stop()
+    await later[1]
+    goals = [word[f"{joint}.pos"] for word in host.said]
+    assert goals[:3] == [80.0, 10.0, 60.0], "the test's own premise: held, and then sent on"
+    assert len(goals) == 5 and goals[3:] == [60.0, 60.0], goals
+    assert link.stop_left_going == (joint,), link.stop_left_going
+    assert link.stop_error is None, link.stop_error
+
+
+async def test_a_stop_never_raises_whatever_it_reads_of_its_host() -> None:
+    """The executor calls stop exactly when things have gone wrong. An observation that parses and
+    cannot be read, here a number no float holds, ended the stop in an error of its own after its
+    word had gone out. What the stop knows is that it went out, and that it read nothing after."""
+    host = _Publishing()
+    link = XLerobotZmq(client=host)
+    host.waiting.append(json.dumps({"x.vel": 10**400}))
+    await link.stop()
+    assert host.sent, "it went out"
+    assert link.stop_unconfirmed and link.stop_error is not None, link.stop_error
+    assert "no observation could be read after it" in link.stop_error, link.stop_error
 
 
 async def test_a_stop_goes_by_an_observation_that_something_else_read(
@@ -1402,17 +1462,32 @@ async def test_a_machine_held_up_while_a_stop_waits_is_no_silent_host(
     await link.close()
 
 
-async def test_a_stop_over_wheels_that_turn_on_at_a_hung_host_says_so_at_once() -> None:
+class _Numbered(FakeXLerobotHost):
+    """The twin, each of its observations numbered, so a test can tell that its last one is read."""
+
+    made = 0
+
+    def observation(self) -> dict[str, Any]:
+        self.made += 1
+        return {**super().observation(), "made": self.made}
+
+
+async def test_a_stop_to_a_host_that_has_just_hung_does_not_say_that_the_wheels_stopped() -> None:
     """Over the real sockets, as in a run: the host hangs as it drives, a moment after it published,
-    and the pilot's `stop` comes right then. It answered `stopped (velocity zeroed)`. The watchdog's
-    time is long here, so that a slow machine leaves it none to stop the wheels in before the host
-    hangs, and after that it does not run."""
-    with FakeXLerobotHost(watchdog_s=HANG_S) as host:
+    and the pilot's `stop` comes right then. It answered `stopped (velocity zeroed)`. The host's
+    last observation is read first, since one still on its way would come in after the stop and
+    speak for the host. The watchdog's time is long here, so that a slow machine leaves it none to
+    stop the wheels in before the host hangs, and after that it does not run."""
+    with _Numbered(watchdog_s=HANG_S) as host:
         link = await _connected(host)
         try:
             assert (await link.send_intent(Intent.move(0.2, 0.0, 0.0))).accepted
             await _until(lambda: host.state["x.vel"] == 0.2)
             host.stop()  # it reads nothing and publishes nothing from here
+            deadline = time.monotonic() + READ_WITHIN_S
+            while link._state["made"] < host.made:
+                assert time.monotonic() < deadline, "the host's last observation never came"
+                await link.get_state()
             answer = await stop_verb(VerbContext(transport=XLerobotAdapter(link)), NoParams())
             assert host.state["x.vel"] == 0.2, "the test's own premise: the wheels turn on"
             assert not answer.ok, answer.summary

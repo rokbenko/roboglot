@@ -470,7 +470,8 @@ All figures are milliseconds:
 - **`to_start_ms`** runs from a line to its call going to the executor, by lane.
 - **`to_motion_ms`** runs to the first intent other than a stop that the body accepted for a
   call the session ran itself, by lane, since a goal's motion is in the goal's own record.
-- **`brake_ms`** runs from a brake to the stop it sent, over every brake.
+- **`brake_ms`** runs from a brake until the stop it sent has returned, over every brake. On an
+  XLeRobot that includes the wait to hear of its host, which comes after the stop went out.
 
 > [!WARNING]
 > **One session on record has driven a real robot**, an SO-101 from PowerShell, in

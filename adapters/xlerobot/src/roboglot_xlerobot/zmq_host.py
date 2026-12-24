@@ -31,7 +31,7 @@ import json
 import math
 import threading
 import time
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from io import BytesIO
 from typing import Any, Protocol
 from urllib.parse import parse_qs, urlsplit
@@ -274,10 +274,10 @@ class XLerobotZmq:
         """Which of those last sent each arm joint a goal, by that count (`_under_way`)."""
         self._stop_holds: dict[str, float] = {}
         """Where the stops under way have held joints, which every word of theirs names whatever
-        has been asked for since (`_stop_locked`). Made anew at each hold, and emptied as the last
-        of those stops ends (`_under_way`)."""
+        has been asked for since (`_stop_locked`). Made anew at each hold, and emptied once the last
+        of those stops has said its last word (`_under_way`)."""
         self._stops = 0
-        """How many stops are under way."""
+        """How many stops are under way that have a word still to say."""
         self.stop_left_going: tuple[str, ...] = ()
         """The joints the last stop could not hold, for want of a recent reading, and those sent a
         goal again while it went on: any of them may go on to its goal."""
@@ -608,9 +608,12 @@ class XLerobotZmq:
         return Ack()
 
     @contextlib.contextmanager
-    def _under_way(self) -> Iterator[None]:
+    def _under_way(self) -> Iterator[Callable[[], None]]:
         """A stop under way, for as long as this lasts. The holds of the stops under way are said by
-        each of their words until the last of them ends (`_stop_holds`), and as each ends it says
+        each of their words until the last of them has said its last word (`_stop_holds`), which a
+        stop tells by calling what this gives it. After that a stop only waits to hear of its host
+        (`_quiet_ms`). Kept through that wait too, its hold would be named by a stop that comes
+        meanwhile, and send an arm back from the goal a verb has sent it on to. As each ends it says
         which joints may go on (`stop_left_going`): those it could not hold, and those sent a goal
         again while it went on, which the verb's own word can still carry once the stops are over.
         Worked out only at the hold, it left those out, and a stop said such an arm was held. Those
@@ -622,19 +625,25 @@ class XLerobotZmq:
         stops left it out, and it goes on to whichever goal the host has."""
         self._stops += 1
         asks, tried = self._asks, self._holds_tried
+        holds: list[dict[str, float]] = []
+
+        def all_said() -> None:
+            if not holds:
+                self._stops -= 1
+                holds.append(self._stop_holds)
+                if not self._stops:
+                    self._stop_holds = {}
+
         try:
-            yield
+            yield all_said
         finally:
-            self._stops -= 1
-            holds = self._stop_holds
-            if not self._stops:
-                self._stop_holds = {}
+            all_said()
             self.stop_left_going = tuple(sorted(k.removesuffix(".pos") for k in self._unheld))
             asked, unread = self._asked_for, self._unread_in
             sent = [
                 key
                 for key in self._unheld
-                if asked.get(key, 0) > asks and (key in holds or unread.get(key, 0) <= tried)
+                if asked.get(key, 0) > asks and (key in holds[0] or unread.get(key, 0) <= tried)
             ]
             self.stop_sent_meanwhile = tuple(sorted(k.removesuffix(".pos") for k in sent))
 
@@ -762,13 +771,16 @@ class XLerobotZmq:
         left the other's failure standing in them. So is `stop_left_going`, which joints may go on
         (`_under_way`)."""
         began = dict(self._desired)
-        with self._under_way():
-            word = await self._stopped(began)
+        with self._under_way() as all_said:
+            word = await self._stopped(began, all_said)
         self.stop_error, self.stop_unconfirmed = word
 
-    async def _stopped(self, began: dict[str, float]) -> tuple[str | None, bool]:
+    async def _stopped(
+        self, began: dict[str, float], all_said: Callable[[], None]
+    ) -> tuple[str | None, bool]:
         """`stop`, and what it says of itself, its `stop_error` and its `stop_unconfirmed`,
-        `began` being what Roboglot wanted as it began (`_stop_locked`)."""
+        `began` being what Roboglot wanted as it began (`_stop_locked`), and `all_said` what it
+        calls once its last word is out (`_under_way`)."""
         await self._stopping(began)
         if self._link is None:
             return None, False
@@ -779,9 +791,10 @@ class XLerobotZmq:
             # Raising here would turn a stop into a failed verb and hide that the stop failed
             return f"the stop could not be sent ({e}). {self._watchdog()}", False
         # from here on it went out, and what is not known is only whether the host read it
+        all_said()
         try:
             quiet = await self._quiet_ms()
-        except TransportError as e:
+        except Exception as e:  # as broad: what a host sends can raise anything as it is read
             return (
                 f"the stop was sent and no observation could be read after it ({e}), so it is not "
                 f"known to have reached the host. {self._watchdog()}"
@@ -803,7 +816,9 @@ class XLerobotZmq:
         One that is waiting as this begins is taken, and says nothing of the host now. The socket
         keeps the newest however long it has sat there, and a host that hangs leaves its last one
         there as a rule. Read as new, it told a stop that the host was publishing, and `stop` said
-        `stopped (velocity zeroed)` over wheels that went on turning.
+        `stopped (velocity zeroed)` over wheels that went on turning. One still on its way as the
+        host hung comes in after this began all the same, and nothing on the wire says when it was
+        sent. That takes as long as a message travels, or as what a full link has queued.
 
         How long is counted from when the newest was read (`_arrived_at`). The window is looked at
         before the socket is, so what came in while a busy machine kept this waiting is read before

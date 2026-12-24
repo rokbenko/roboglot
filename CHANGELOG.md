@@ -181,13 +181,18 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
 - **A stop to an XLeRobot whose host has just hung no longer reads as stopped.** The command socket
   takes a stop whether anything reads it or not, so a stop goes by whether the host still publishes,
   and it took an observation that was waiting for a sign of that. A host that hangs leaves its last
-  one waiting as a rule, so for most of a second into the hang `stop` answered `stopped (velocity
-  zeroed)` in a run while the wheels turned on, and the close of a run could leave out that its own
-  stop may not have landed. A stop now waits for an observation that comes in after it went out, up
-  to a thirtieth of a second at the host's 30 Hz. Where none has come for the host's 500 ms watchdog
-  window, it says that it is not known to have reached the host. What a stop sends is unchanged and
-  goes out before it waits. A heartbeat still counts an observation from when it was read. None of
-  it has run on a robot.
+  one waiting as a rule, so for most of a second into a hang `stop` answered `stopped (velocity
+  zeroed)` while the wheels turned on, and the close of a run could leave out that its own stop may
+  not have landed. A stop now waits for an observation that comes in after it went out, up to a
+  thirtieth of a second at the host's 30 Hz. Where none has come for the host's 500 ms watchdog
+  window, it says that it is not known to have reached the host. One still on its way as the host
+  hung passes for a sign of life all the same, for as long as it travels. What a stop sends is
+  unchanged and goes out before it waits. None of it has run on a robot.
+- **A stop to an XLeRobot no longer calls a host silent that publishes, nor ends in an error over
+  what it reads.** The warning came needlessly where a stop with an arm to hold had thrown the
+  waiting observation away, or where a heartbeat was still parsing the one it had read. An
+  observation that cannot be read, such as one with a number too large for a float, ended the stop
+  in an error after its commands were out. The stop says now that it is not known to have arrived.
 - **A reset that `roboglot policy serve`'s policy refused no longer locks its arm out.** The
   session it made stayed live, and when that reset was the arm's first, the arm held no session
   to name, so its next reset was turned away as another client's until the session's lease ran
