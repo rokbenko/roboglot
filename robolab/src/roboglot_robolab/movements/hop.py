@@ -143,7 +143,7 @@ async def run(body: Body, p: Params) -> str:
     for a, b in pairwise([start, *stops]):
         way += [(np.array(at), turn) for at in ([*a[:2], top], [*b[:2], top], b)]
     way = way[:3] if p.drop else way
-    stood = start
+    stood, had = start, body.arm.closed
     for nth, (at, lay) in enumerate(zip(stops, lays, strict=True)):
         if not body.arm.closed:
             await body.close()
@@ -152,9 +152,10 @@ async def run(body: Body, p: Params) -> str:
             raise Short(f"{first}: the hand closed on nothing, to {body.arm.gap_mm:.0f} mm.")
         if not nth:
             if met := await asyncio.to_thread(in_the_way, body, way, over, low=True):
-                await body.open()
-                await body.line(start, turn, speed=OVER_M_S)  # the pads draw back as they open
-                memory.looks, memory.touched, memory.grip = known  # it stands where they showed it
+                if not had:  # what it had before may hang in the air
+                    await body.open()
+                    await body.line(start, turn, speed=OVER_M_S)  # the pads draw back as they open
+                    memory.looks, memory.touched, memory.grip = known  # it stands as they showed it
                 stand = "" if p.drop else " If it is to stand on that, name z for there."
                 raise Short(f"Not moved: {met}{stand}")
             wide = "something thin" if body.arm.thin else f"{body.arm.gap_mm:.0f} mm"
