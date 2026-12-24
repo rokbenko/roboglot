@@ -8,13 +8,15 @@ import pytest
 
 pytest.importorskip("roboglot_robolab")
 
+from roboglot_robolab import verbs
 from roboglot_robolab.farend import geometry as g
 from roboglot_robolab.farend import kinematics
-from roboglot_robolab.movements import hop
+from roboglot_robolab.movements import hop, space, travel
 from tests.test_robolab_hop import round_it
 from tests.test_robolab_movements import Edge, above
 from tests.test_robolab_press import over
 from tests.test_robolab_stand_up import lying
+from tests.test_robolab_travel import looked
 from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, floor
 
 __all__ = ["_loops_closed"]
@@ -134,3 +136,35 @@ def test_a_wipe_that_does_not_draw_back_presses_no_more_once_it_is_over() -> Non
     many = len(thing.pushes)
     fly.ok("wait", seconds=1)
     assert max(thing.pushes[many + 5 :]) < 5, "it presses on after the answer"
+
+
+HALF_TURNS = [
+    ((30, 75), (-150, 80)),
+    ((30, 90), (-150, 80)),
+    ((-150, 80), (30, 75)),
+    ((-105, 45), (75, 75)),
+]
+"""Yaw and pitch at the two ends of half a turn, as a pilot names them."""
+
+
+@pytest.mark.parametrize(("begins", "ends"), HALF_TURNS)
+def test_a_way_turns_half_round_by_the_side_that_was_held_against_the_looks(
+    begins: tuple[float, float], ends: tuple[float, float]
+) -> None:
+    """Both ways round are as long, so the last bit of a sum says which one it is. The search did
+    one sum and the flight another, and where they differed the hand turned through what nobody had
+    looked at: for its palm and its fingers nothing else asks."""
+    here, there = np.array([0.5, -0.1, 0.3]), np.array([0.5, 0.1, 0.3])
+    tool = g.base_for_point(np.array([0.45, 0.0, 0.4]), g.DOWN, 0.13)
+    look = looked(tool=tool)
+    room = space.Space.seen([look], space.body_of(look.state.q, tool, 0.0, None))
+    one, other = (verbs.rotation_of(*angles, 0) for angles in (begins, ends))
+    search = travel.Search(
+        room, space.Hand.of(0.0), travel._End(here, one), travel._End(there, other), 0.03
+    )
+    corners = np.array([[*here, 0.0], [*there, 1.0]])
+    way = travel.Way(corners[:, :3], corners[:, 3])
+    plan = travel._Plan(search, way, corners, np.array([0.0, 1.0]))
+    for share in (0.0, 0.25, 0.5, 0.75, 1.0):
+        flown = g.matrix(plan.where(share)[1])
+        assert flown == pytest.approx(search.turns(np.array([share]))[0], abs=1e-6), share
