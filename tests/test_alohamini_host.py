@@ -3572,6 +3572,9 @@ async def test_a_host_that_answers_late_is_not_taken_for_a_silent_one(
                 said[after, unheld] = link.stop_error
                 step.turn(beat - after)
         assert set(said.values()) == {None}, said
+        step.turn(round((link.stale_limit_ms / 1000.0 + 0.2) * host.loop_hz))
+        await link.heartbeat()  # late itself, it takes an answer that has waited as long as that
+        step.turn(beat)
         await link.heartbeat()
         await link.close()
         assert link.close_note is None, link.close_note

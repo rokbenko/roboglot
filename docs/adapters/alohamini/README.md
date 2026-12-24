@@ -329,13 +329,13 @@ that has gone, so a stop cannot know it landed.
 
 * **This wire answers only what is asked.** So what Roboglot can know is how old the newest answer
   is, the heartbeat's or the one a stop waited for to hold an arm, and from a newer host what that
-  answer says of the wheels, of the lift and of who has control. An answer can have waited in the
-  socket since Roboglot last looked there and found none, so a stop counts its age from then, or
-  from when it was asked for where that was later. A heartbeat counts it from when it was read, so a
-  host that is slow to answer does not fail one.
+  answer says of the wheels, of the lift and of who has control.
+* **An answer can have waited in the socket** since Roboglot last looked there and found none, so a
+  stop counts its age from then, or from when it was asked for where that was later. A heartbeat
+  counts it from when it was read, so a host that is slow to answer does not fail one.
 * **Where the answer is older than the host's 1000 ms watchdog window,** the stop asks the host once
   more after it is sent, since a host nothing asked for a while, as while a close waits out a pause,
-  is not a silent one. One that does not answer that either, within a fifth of a second, says
+  is not a silent one. One that does not answer that either, within 200 ms, says
   `so this stop is not known to have reached it`. `stop` and every verb that ends on a stop answer
   that as such (`stop went out but is not known to have reached the body`), and the heartbeat fails
   at the same window.
