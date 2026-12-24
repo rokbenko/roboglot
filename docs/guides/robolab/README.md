@@ -145,7 +145,7 @@ with what was tried and left out.
 | `wipe` | in touch all of the way on 9 of 10 tables, near its push on 80% of it | 6 of 10, 36% |
 | `twist` | 25 of 30 caps, knobs and taps, one call each, and it names the stop | 23 of 30, up to 17 calls, no stop named |
 | `give` | let go in 63 of 63 scenes as somebody took it, in none of 147 with nobody there | 42 of 42, and 21 of 147 |
-| `travel` | there with nothing touched in 38 of 45 tries, in one call and with no heights to read off | 44 of 45 by a path up, across and down that was told the true heights, 10 by a straight move |
+| `travel` | there in 53 of 60 tries and nothing touched in any, in one call and with no heights to read off | 57 of 60 by a path back, up, across and down that was told the true heights, 10 by a straight move |
 
 `feel`, `take`, `set_down`, `push` and `swing` do what no plain move does: that goes on until the arm
 gets no further, and does not say how hard it pushed. `measure` names the right grip first at 308
