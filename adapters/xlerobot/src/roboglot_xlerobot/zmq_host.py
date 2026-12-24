@@ -251,6 +251,13 @@ class XLerobotZmq:
         self._state: dict[str, float] = {}
         self._frame_b64: str | None = None
         self._rx_at: float | None = None
+        self._arrived = 0
+        """How many observations have been read off the socket, whoever read them and what for. A
+        stop waits for one more (`_quiet_ms`). Counted by the thread that reads each, under the
+        lock, so that one still being parsed counts, and one that a hold throws away."""
+        self._arrived_at = -math.inf
+        """When the newest of them was read, the latest it can have come. Set before it is counted,
+        so that whoever sees the count sees this as well."""
         self.camera_available = False
         self.camera_key: str | None = None
         self.holding: dict[str, bool] = dict.fromkeys(ARMS, False)
@@ -352,6 +359,9 @@ class XLerobotZmq:
         base64, and parsed on the event loop it held every other task for as long as that took."""
         with self._lock:
             raw = self._require_link().recv(timeout_ms)
+            if raw is not None:
+                self._arrived_at = time.monotonic()
+                self._arrived += 1
         if raw is None:
             return None
         try:
@@ -740,10 +750,10 @@ class XLerobotZmq:
         watchdog window, says so in `stop_error`.
 
         A PUSH socket takes a send whether anything reads it or not, and ZMQ says nothing of a
-        peer that has gone. What can be known is whether the host still publishes: the newest
-        observation waiting is taken, which sends nothing, and one older than the window says
-        the host has stopped reading too. One that waited in the socket since the host went
-        quiet reads as fresh once, as it does to the heartbeat.
+        peer that has gone. What can be known is whether the host still publishes, so the stop
+        waits for an observation that comes in after it went out, which sends nothing and takes a
+        cycle of the host's at most, and a host that has sent none for its whole window has stopped
+        reading too (`_quiet_ms`).
 
         It says so as it ends, in the step it returns in: `stop_error` and `stop_unconfirmed` are
         what the last stop to end found, set together then, so the caller of each stop reads its
@@ -770,21 +780,44 @@ class XLerobotZmq:
             return f"the stop could not be sent ({e}). {self._watchdog()}", False
         # from here on it went out, and what is not known is only whether the host read it
         try:
-            await self._pump(0)
+            quiet = await self._quiet_ms()
         except TransportError as e:
             return (
                 f"the stop was sent and no observation could be read after it ({e}), so it is not "
                 f"known to have reached the host. {self._watchdog()}"
             ), True
-        if (stale := self._stale_ms()) > self.stale_limit_ms:
-            heard = "since it connected" if self._rx_at is None else f"for {stale:.0f} ms"
-            why = "" if (refused := self._refused()) is None else f"{refused} "
-            return (
-                f"no observation has come from the host {heard}, past its "
-                f"{self.stale_limit_ms:.0f} ms watchdog window, so this stop is not known to have "
-                f"reached it. {why}{self._watchdog()}"
-            ), True
-        return None, False  # a host still publishing: nothing to say
+        if quiet is None:
+            return None, False  # a host still publishing: nothing to say
+        heard = "since it connected" if quiet == math.inf else f"for {quiet:.0f} ms"
+        why = "" if (refused := self._refused()) is None else f"{refused} "
+        return (
+            f"no observation has come from the host {heard}, past its "
+            f"{self.stale_limit_ms:.0f} ms watchdog window, so this stop is not known to have "
+            f"reached it. {why}{self._watchdog()}"
+        ), True
+
+    async def _quiet_ms(self) -> float | None:
+        """None as soon as an observation has come in after this began, or, once the host has sent
+        none for its whole watchdog window, how long that has been: `inf` where none ever came.
+
+        One that is waiting as this begins is taken, and says nothing of the host now. The socket
+        keeps the newest however long it has sat there, and a host that hangs leaves its last one
+        there as a rule. Read as new, it told a stop that the host was publishing, and `stop` said
+        `stopped (velocity zeroed)` over wheels that went on turning.
+
+        How long is counted from when the newest was read (`_arrived_at`). The window is looked at
+        before the socket is, so what came in while a busy machine kept this waiting is read before
+        the host is called quiet. A host already quiet for that long is not waited for again."""
+        await self._pump(0)
+        before = self._arrived
+        while True:
+            newest = self._arrived_at
+            over = (time.monotonic() - newest) * 1000.0 > self.stale_limit_ms
+            await self._pump(0 if over else HOLD_READ_POLL_MS)
+            if self._arrived != before:
+                return None
+            if over:
+                return (time.monotonic() - newest) * 1000.0
 
     def now(self) -> float:
         return time.monotonic()

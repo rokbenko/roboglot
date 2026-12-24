@@ -16,6 +16,7 @@ import asyncio
 import json
 import math
 import random
+import threading
 import time
 from collections.abc import Callable
 from functools import partial
@@ -713,17 +714,26 @@ async def test_a_joint_is_held_once_for_each_goal_it_is_sent() -> None:
 async def test_a_stop_with_no_reading_leaves_the_goal_says_so_and_holds_at_the_next_try(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The pilot is told which joint goes on, and a stop asked for again holds it after all."""
+    """The pilot is told which joint goes on, and a stop asked for again holds it after all. The
+    host stalls for longer than a hold waits and then goes on, so the stop is known to have reached
+    it. Its window is a minute, so that no slow machine reads as a silent host."""
     monkeypatch.setattr(zmq_host, "HOLD_READ_S", 0.1)
     with FakeXLerobotHost() as host:
-        link = await _connected(host)
+        link = await _connected(host, stale_limit_ms=A_MINUTE_MS)
         key = "left_arm_wrist_flex.pos"
         await link.send_intent(Intent.joint({"left_arm_wrist_flex": 60.0}, 1.0))
         await _until(lambda: host.state[key] == 60.0)
         host.slow = {key}
         host.state[key] = 15.0
         host.stop()  # it publishes nothing from here
+        hold = link._hold_the_arms
 
+        def then_it_goes_on(fresh: bool) -> None:
+            hold(fresh)
+            if not fresh:
+                host.start()  # too late for the hold
+
+        monkeypatch.setattr(link, "_hold_the_arms", then_it_goes_on)
         ctx = VerbContext(transport=XLerobotAdapter(link))
         answer = await stop_verb(ctx, NoParams())
         assert answer.ok
@@ -734,7 +744,6 @@ async def test_a_stop_with_no_reading_leaves_the_goal_says_so_and_holds_at_the_n
         assert all(link._desired[k] == 0.0 for k in ("x.vel", "y.vel", "theta.vel"))
 
         monkeypatch.setattr(zmq_host, "HOLD_READ_S", 30.0)
-        host.start()
         await link.stop()
         assert link.stop_left_going == ()
         assert link._desired[key] == pytest.approx(15.0)
@@ -774,15 +783,15 @@ async def test_a_stop_says_a_joint_was_sent_a_goal_while_it_went_on_and_not_that
 async def test_a_stop_that_never_read_a_joint_says_so_though_a_goal_came_meanwhile(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The wrist is on its way and the host publishes nothing once the stop begins, so the stop has
-    no reading to hold it from and holds nothing. Then a verb sends the wrist another goal while the
-    stop goes on. The pilot was told only that a goal came meanwhile, as of a joint the stop may
+    """The wrist is on its way and the host stalls as the stop begins, so the stop has no reading
+    to hold it from and holds nothing. Then a verb sends the wrist another goal while the stop goes
+    on, and the host goes on too. The pilot was told only that a goal came, as of a joint it may
     have read and held before it came, where no stop held the wrist and it goes on to whichever
     goal the host has. A joint the stop had no reading to hold is said to have had none, and the
     arm verbs read the same split (`_left_going`, `_goes_on`)."""
     monkeypatch.setattr(zmq_host, "HOLD_READ_S", 0.1)
     with FakeXLerobotHost() as host:
-        link = await _connected(host)
+        link = await _connected(host, stale_limit_ms=A_MINUTE_MS)
         joint = "left_arm_wrist_flex"
         key = f"{joint}.pos"
         await link.send_intent(Intent.joint({joint: 60.0}, 1.0))
@@ -797,6 +806,7 @@ async def test_a_stop_that_never_read_a_joint_says_so_though_a_goal_came_meanwhi
             if not fresh and not sent:  # nothing read, nothing held, and then a goal comes
                 goal = link.send_intent(Intent.joint({joint: 30.0}, 1.0))
                 sent.append(asyncio.ensure_future(goal))
+                host.start()  # it goes on, too late for the hold
 
         monkeypatch.setattr(link, "_hold_the_arms", then_a_goal)
         adapter = XLerobotAdapter(link)
@@ -817,10 +827,10 @@ async def test_a_stop_that_held_a_joint_says_it_was_sent_a_goal_though_a_later_s
     wrist from a reading taken after it began, and a verb sends the wrist another goal while it
     goes on. The host publishes nothing from then on, and a second stop, begun after the goal, has
     no reading to hold the wrist by, while the first's last word waits for its turn, as a thread
-    can. The first stop's words named the wrist at its hold until the goal came, so it was sent a
-    goal meanwhile. Were the want of a reading of the last stop to try taken for every stop's, the
-    first's pilot would be told it had no recent reading to hold the wrist from, and the arm verbs
-    the same (`_under_way`)."""
+    can. Then the host goes on, and reads that word. The first stop's words named the wrist at its
+    hold until the goal came, so it was sent a goal meanwhile. Were the want of a reading of the
+    last stop to try taken for every stop's, the first's pilot would be told it had no recent
+    reading to hold the wrist from, and the arm verbs the same (`_under_way`)."""
     monkeypatch.setattr(zmq_host, "HOLD_READ_S", 30.0)  # a slow test is no silent host
     with FakeXLerobotHost() as host:
         link = await _connected(host)
@@ -851,6 +861,8 @@ async def test_a_stop_that_held_a_joint_says_it_was_sent_a_goal_though_a_later_s
         adapter = XLerobotAdapter(link)
         first = asyncio.ensure_future(stop_verb(VerbContext(transport=adapter), NoParams()))
         await until_async(lambda: bool(later) and later[0].done(), HANG_S, every_s=0)
+        link.stale_limit_ms = A_MINUTE_MS  # a slow machine is no silent host
+        host.start()  # and it goes on, so the first stop is known to have reached it
         release.set()
         answer = await first
         assert (await sent[0]).accepted, "the test's own premise: the goal was taken"
@@ -1176,31 +1188,237 @@ class _MovedClock:
         return getattr(time, name)
 
 
-async def test_a_stop_reads_the_newest_observation_before_it_judges_the_host(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A PUSH socket says nothing of whether the host read a stop, so the stop judges by whether
-    the host still publishes. Judged by the last observation anybody had read, a host
-    publishing all along that nobody had read for longer than its watchdog window was said not
-    to have read the stop. The stop takes the newest observation waiting after its send
-    (`_pump(0)`): one the host published since says it is alive, and with none since the stop
-    is not known to have reached it."""
-    host = _Publishing()
-    host.publish()  # what the connect reads
-    link = XLerobotZmq(client=host)
-    await link.connect()
+class _Timetable:
+    """The host's socket pair on the test's own clock. An observation comes in at each of `times`,
+    the newest one waits until it is read, and a wait for one moves the clock on to when it comes,
+    or to the end of the wait."""
+
+    def __init__(self, clock: _MovedClock, *times: float) -> None:
+        self.clock, self.times = clock, sorted(times)
+        self.sent: list[float] = []
+        """When each word went out."""
+
+    def open(self, host: str, cmd_port: int, obs_port: int) -> None:
+        return None
+
+    def send(self, text: str) -> None:
+        self.sent.append(self.clock.t)
+
+    def recv(self, timeout_ms: int) -> str | None:
+        until = self.clock.t + timeout_ms / 1000.0
+        if not self.times or self.times[0] > until:
+            self.clock.t = until
+            return None
+        self.clock.t = max(self.clock.t, self.times[0])
+        self.times = [at for at in self.times if at > self.clock.t]
+        return json.dumps({"left_arm_elbow_flex.pos": 10.0, "x.vel": 0.0})
+
+    def close(self) -> None:
+        return None
+
+
+CYCLE_S = 1.0 / 30.0
+"""How often the host publishes."""
+WINDOW_S = zmq_host.STALE_LIMIT_MS / 1000.0
+
+
+def _published(cycle_s: float, until_s: float) -> list[float]:
+    """When a host's observations come in, one every `cycle_s` from 0 on, the last at `until_s` at
+    the latest."""
+    return [at * cycle_s for at in range(int(until_s / cycle_s) + 1)]
+
+
+async def _on_the_clock(
+    monkeypatch: pytest.MonkeyPatch, times: list[float]
+) -> tuple[XLerobotZmq, _Timetable, float]:
+    """A link connected to a host whose observations come in at `times`, on a clock the test moves,
+    and what that clock says at 0."""
     clock = _MovedClock()
     monkeypatch.setattr(zmq_host, "time", clock)
-    clock.t += link.stale_limit_ms / 1000.0 + 1.0  # nobody has read the host for a while
-    host.publish()  # and it went on publishing
+    began = clock.t
+    host = _Timetable(clock, *(began + at for at in times))
+    link = XLerobotZmq(client=host)
+    await link.connect()
+    return link, host, began
+
+
+@pytest.mark.parametrize(
+    ("times", "read", "asked", "says", "within_s"),
+    [
+        pytest.param(_published(CYCLE_S, 9.0), None, 2.01, False, CYCLE_S, id="publishing"),
+        pytest.param(_published(0.4, 9.0), None, 2.01, False, 0.4, id="publishing-slowly"),
+        pytest.param(_published(CYCLE_S, 1.0), None, 3.0, True, WINDOW_S, id="hung-for-long"),
+        pytest.param(_published(CYCLE_S, 1.0), 0.99, 1.01, True, WINDOW_S, id="hung-just-now"),
+        pytest.param(_published(CYCLE_S, 1.0), 1.1, 1.3, True, 0.3, id="hung-and-read-since"),
+        pytest.param(_published(CYCLE_S, 1.0), 1.1, 3.0, True, 0.0, id="known-to-be-quiet"),
+    ],
+)
+async def test_a_stop_goes_by_an_observation_that_comes_in_after_it(
+    times: list[float],
+    read: float | None,
+    asked: float,
+    says: bool,
+    within_s: float,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A PUSH socket says nothing of whether the host read a stop, so the stop goes by whether the
+    host still publishes. It took the newest observation waiting for a sign of that, and a host that
+    hangs leaves its last one waiting as a rule: `stop` said it had stopped the wheels, and they
+    went on turning. One that was waiting says nothing now, whether the host hung long ago or a
+    moment ago, and the stop waits for the next. A host nobody had read for a while is no silent
+    one: its next observation is a cycle away at most, slow as the cycle may be.
+
+    `times` is when the host's observations come in, `read` is when something else read them last,
+    and the stop is asked for at `asked`. It says what it found within `within_s` of its last word,
+    and a poll more: a host already quiet for its whole window is not waited for again."""
+    link, host, began = await _on_the_clock(monkeypatch, times)
+    if read is not None:
+        host.clock.t = began + read
+        await link.get_state()
+    host.clock.t = began + asked
     await link.stop()
-    assert host.sent, "the stop went out"
-    assert link.stop_error is None and not link.stop_unconfirmed, link.stop_error
-    clock.t += link.stale_limit_ms / 1000.0 + 1.0  # and now it has published nothing more
-    await link.stop()
-    assert link.stop_unconfirmed, "it went out, and only whether the host read it is not known"
-    assert link.stop_error is not None and "not known to have reached" in link.stop_error
+    waited = host.clock.t - host.sent[-1]
+    assert link.stop_unconfirmed is says, link.stop_error
+    assert waited <= within_s + zmq_host.HOLD_READ_POLL_MS / 1000.0 + 1e-6, waited
+    if says:
+        assert link.stop_error is not None
+        assert "not known to have reached it" in link.stop_error, link.stop_error
+    else:
+        assert link.stop_error is None
     await link.close()
+
+
+async def test_a_stop_that_held_an_arm_goes_by_its_last_word(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stop's first word stops the wheels, the two readings that come in after it say where to
+    hold the elbow, and its last word holds it there. A host that hangs between the two has not read
+    the hold, and the elbow goes on to its goal: the stop said that it was held."""
+    host_hangs_at = 1.0 + 2.5 * CYCLE_S
+    link, host, began = await _on_the_clock(monkeypatch, _published(CYCLE_S, host_hangs_at))
+    link._desired["left_arm_elbow_flex.pos"] = 80.0
+    link._unheld.add("left_arm_elbow_flex.pos")
+    host.clock.t = began + 1.0
+    await link.stop()
+    assert link.stop_left_going == (), "the test's own premise: it had a reading to hold it from"
+    assert link.stop_unconfirmed, link.stop_error
+    await link.close()
+
+
+async def test_a_stop_goes_by_an_observation_that_something_else_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The heartbeat reads the same socket, and one more observation is all that comes in after a
+    stop: whoever reads it, the host sent it after the stop went out, and the stop says nothing
+    against itself. Were each to wait for one of its own, a stop beside other readers would wait on
+    and then doubt a host that had answered."""
+    link, host, began = await _on_the_clock(monkeypatch, [0.0, 0.1])
+    host.clock.t = began + 0.09
+    beats: list[asyncio.Future[None]] = []
+
+    async def call(fn: Callable[..., Any], *args: Any) -> Any:
+        if fn == link._recv_locked and args[0] > 0 and not beats:
+            # the stop has found the socket empty, and the beat is the one that waits first
+            beats.append(asyncio.ensure_future(link.heartbeat()))
+            await beats[0]
+        return await _in_order(fn, *args)
+
+    monkeypatch.setattr(link, "_call", call)
+    await link.stop()
+    assert beats and beats[0].done() and not host.times, "the test's own premise: the beat read it"
+    assert link.stop_error is None, link.stop_error
+
+
+async def test_a_stop_counts_the_reading_that_a_hold_threw_away_as_one_that_came(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stop with an arm to hold throws away the reading that was waiting, which can be from before
+    it, and waits a fifth of a second for two more. A host whose cycle is longer than that sends it
+    none, so the elbow goes on. The one thrown away had come all the same, and with nobody having
+    read the host for a while the stop said that no observation had come in all that time."""
+    link, host, began = await _on_the_clock(monkeypatch, _published(0.4, 9.0))
+    link._desired["left_arm_elbow_flex.pos"] = 80.0
+    link._unheld.add("left_arm_elbow_flex.pos")
+    host.clock.t = began + 2.01
+    await link.stop()
+    assert link.stop_left_going == ("left_arm_elbow_flex",), "the test's own premise: no hold"
+    assert link.stop_error is None, link.stop_error
+    await link.close()
+
+
+async def test_a_stop_counts_an_observation_that_is_still_being_parsed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The heartbeat has just read an observation, and is parsing it, which takes as long as its
+    camera frames are large. A stop meanwhile finds the socket empty, and went by when the loop had
+    last been handed one, a beat ago: it said that a host publishing all along had gone silent."""
+    link, host, began = await _on_the_clock(monkeypatch, _published(CYCLE_S, 9.0))
+    host.clock.t = began + 2.001
+    parsing, go_on = threading.Event(), threading.Event()
+
+    class _Json:
+        def loads(self, text: str) -> Any:
+            if not parsing.is_set():  # the heartbeat's, and no other
+                parsing.set()
+                assert go_on.wait(HANG_S)
+            return json.loads(text)
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(json, name)
+
+    monkeypatch.setattr(zmq_host, "json", _Json())
+    beat = asyncio.ensure_future(link.heartbeat())
+    try:
+        await until_async(parsing.is_set, HANG_S, every_s=0.001)
+        await link.stop()
+        assert link.stop_error is None, link.stop_error
+    finally:
+        go_on.set()
+        await beat
+    await link.close()
+
+
+async def test_a_machine_held_up_while_a_stop_waits_is_no_silent_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A busy machine can keep the stop's thread from the socket for longer than the host's window,
+    with the host publishing all along. What came in meanwhile is read before the host is called
+    quiet."""
+    link, host, began = await _on_the_clock(monkeypatch, _published(CYCLE_S, 9.0))
+    host.clock.t = began + 2.001
+    recv, held_up = host.recv, []
+
+    def slowly(timeout_ms: int) -> str | None:
+        observation = recv(timeout_ms)
+        if timeout_ms > 0 and observation is None:  # its time is up, and its thread is not let on
+            host.clock.t += 2 * WINDOW_S
+            held_up.append(timeout_ms)
+        return observation
+
+    monkeypatch.setattr(host, "recv", slowly)
+    await link.stop()
+    assert held_up, "the test's own premise: the stop waited, and was held up"
+    assert link.stop_error is None, link.stop_error
+    await link.close()
+
+
+async def test_a_stop_over_wheels_that_turn_on_at_a_hung_host_says_so_at_once() -> None:
+    """Over the real sockets, as in a run: the host hangs as it drives, a moment after it published,
+    and the pilot's `stop` comes right then. It answered `stopped (velocity zeroed)`. The watchdog's
+    time is long here, so that a slow machine leaves it none to stop the wheels in before the host
+    hangs, and after that it does not run."""
+    with FakeXLerobotHost(watchdog_s=HANG_S) as host:
+        link = await _connected(host)
+        try:
+            assert (await link.send_intent(Intent.move(0.2, 0.0, 0.0))).accepted
+            await _until(lambda: host.state["x.vel"] == 0.2)
+            host.stop()  # it reads nothing and publishes nothing from here
+            answer = await stop_verb(VerbContext(transport=XLerobotAdapter(link)), NoParams())
+            assert host.state["x.vel"] == 0.2, "the test's own premise: the wheels turn on"
+            assert not answer.ok, answer.summary
+            assert "not known to have reached" in answer.summary, answer.summary
+        finally:
+            await link.close()
 
 
 def _on_a_loop() -> bool:

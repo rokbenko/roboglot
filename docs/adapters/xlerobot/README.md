@@ -113,16 +113,19 @@ it was. None of this has met a real arm.
 reads it or not, and ZeroMQ says nothing of a peer that has gone, so a stop cannot know it
 landed.
 
-* **What Roboglot can know** is whether the host still publishes. After a stop it takes the
-  newest observation waiting, which sends nothing. A stop to a host that has published nothing
-  within its 500 ms watchdog window says `so this stop is not known to have reached it`, which
-  `stop` and every verb that ends on a stop answer as such:
-  `stop went out but is not known to have reached the body`.
+* **What Roboglot can know** is whether the host still publishes. Once a stop is out it waits for
+  the next observation to come in, which sends nothing and takes up to a thirtieth of a second at
+  the host's 30 Hz. One that was waiting already says nothing of the host now, since a host that
+  hangs leaves its last one in the socket as a rule.
+* **A stop to a host that has published nothing** within its 500 ms watchdog window says
+  `so this stop is not known to have reached it`, which `stop` and every verb that ends on a stop
+  answer as such: `stop went out but is not known to have reached the body`.
 * **The heartbeat fails at the same window.** Neither says the watchdog has stopped the wheels,
   since it runs in the host's one loop and a host stuck in a cycle runs none: both say `Its own
   watchdog stops the base once it has read no command for 500 ms, if its loop still runs.`
-* **A late observation** that waited in the socket since the host went quiet reads as fresh
-  once, to the heartbeat as to a stop.
+* **A late observation** that waited in the socket since the host went quiet still reads as fresh
+  once to the heartbeat, and to the check a verb begins with, so either can take a host that has
+  just hung for a live one until the heartbeat after it.
 * **The close** sends a stop of its own. One that did not land, or is not known to have, is
   said by the run after the close, beginning `at the close,` (`close_note`).
 
