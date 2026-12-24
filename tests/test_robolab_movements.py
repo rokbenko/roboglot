@@ -810,7 +810,8 @@ def test_at_a_height_that_was_named_too_high_it_is_not_let_go() -> None:
     foot = float(fly.arm.point[2])
     fly.ok("move_tool", z=foot + 0.15)
     said = fly.no("set_down", z=foot + 0.06)
-    assert said.startswith("Not let go: it touched nothing on 13 cm down. Tool point (")
+    assert said.startswith("Not let go: it touched nothing on 13 cm down. Something thin may have ")
+    assert " slid up between the fingers, so look where its lower end is. Tool point (" in said
     said = fly.no("set_down", z=foot + 0.08)
     assert said.startswith("Not moved: the tool point is more than 4 cm under this z.")
     assert "gripper closed at 36 mm" in said
@@ -863,7 +864,7 @@ def test_what_touches_nothing_is_not_let_go() -> None:
     fly = holding(0.5)
     fly.ok("move_tool", z=0.25)
     said = fly.no("set_down", down_cm=6)
-    assert said.startswith("Not let go: it touched nothing on 6 cm down. Tool point (")
+    assert said.startswith("Not let go: it touched nothing on 6 cm down. Something thin may have ")
     assert "gripper closed at 36 mm" in said
 
 
