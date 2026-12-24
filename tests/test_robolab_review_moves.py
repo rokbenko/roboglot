@@ -100,3 +100,26 @@ def test_what_a_leaning_hand_holds_is_stood_up_all_the_way(lean: int) -> None:
     assert said.startswith("Went 90 degrees round its foot"), said
     assert thing.let_go is not None
     assert thing.let_go[1][2] == pytest.approx(-0.12, abs=0.006), "it leaned as it was let go"
+
+
+class Drops(SolvedArm):
+    """What it holds slips out of the pads as the hand goes down with it."""
+
+    highest = 0.0
+
+    def _step(self, target: np.ndarray) -> None:
+        super()._step(target)
+        self.highest = max(self.highest, float(self.point[2])) if self.grips else 0.0
+        if self.grips and self.point[2] < self.highest - 0.004:
+            self.kilos, self.thing_mm = 0.0, 0.0
+
+
+def test_what_slips_out_as_it_is_put_back_is_not_said_to_stand_where_it_stood() -> None:
+    """Something heavy that `take` has weighed goes down again to where it was, for 1.5 cm in a hand
+    that does not lean. Nobody asked whether it was still in it by then: it was said to stand there
+    in the open hand, and the looks from before went on counting."""
+    fly = Pilot(Drops("joint", kilos=1.0, thing_mm=36, stands=True))
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
+    said = fly.no("take", z=0.04)
+    assert "It stands where it stood" not in said, said
+    assert said.startswith("It slipped out of the hand as it was weighed"), said
