@@ -190,10 +190,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   second, the next stop read that answer, took the host to be answering, and left out that it was
   not known to have arrived. So did the close, and a run ended without its line that the arms may
   keep their last goal. A stop now counts an answer from the earliest it can have come: after it was
-  asked for, and after Roboglot last looked and found none. So it also says so of a host that needs
-  more than a fifth of a second to answer, where nothing asked for over a second, which an old
-  answer hid as well. A heartbeat still counts an answer from when it was read, so a slow host does
-  not fail one. The commands a stop sends are the same.
+  asked for, and after Roboglot last found none waiting. So it can also say so of a living host that
+  needs more than a fifth of a second to answer, which an old answer hid as well. A heartbeat still
+  counts an answer from when it was read, and the commands a stop sends to the same host are
+  unchanged.
 
 ### Documentation
 

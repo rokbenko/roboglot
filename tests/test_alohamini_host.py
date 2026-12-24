@@ -940,15 +940,19 @@ async def test_an_answer_left_unread_does_not_hide_that_the_host_has_gone_silent
     waited in the socket, and where the host then went silent and nothing asked for over a second,
     as while a close waits out a pause, the close's own stop read that answer, took the host to be
     answering, and left out that it was not known to have arrived. An answer counts from the
-    earliest it can have come, which is no later than when its link was last found empty."""
+    earliest it can have come, which is no earlier than when its link was last found empty."""
+    ms = round(READ_WITHIN_S * 1000)
     with FakeAlohaMiniHost() as host:
-        link = await _connected(host)
+        link = await _connected(host, **ANY_MACHINE)
         adapter = AlohaMiniAdapter(link)
         try:
-            await link.heartbeat()
+            while link._answered < link._token:  # what a busy machine has left behind
+                assert link._took(await link._call(link._answer_locked, ms)), "no answer came"
             host.stop()  # its loop has ended, and it does only what is pumped by hand
             assert not await link._pump(20), "the test's own premise: no answer within the poll"
+            assert host.obs.poll(ms), "the test's own premise: it was asked"
             host.pump()  # the answer goes out just after that, and nothing reads it
+            assert await link._call(link._link._obs.poll, ms), "the test's own premise: it came"
             await asyncio.sleep(link.stale_limit_ms / 1000.0 + 0.2)
             assert link._answered < link._token, "the test's own premise: it is still unread"
         finally:
@@ -3540,6 +3544,57 @@ async def test_a_look_at_a_link_that_refuses_does_not_count_as_one_that_found_it
         assert not step._answers, "the test's own premise: the close read it"
         note = adapter.close_note
         assert note is not None and "not known to have reached" in note, note
+
+
+async def test_answers_that_wait_behind_a_full_socket_are_not_taken_for_new_ones(
+    in_step: InStep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Five reads gave up, the host has answered them all and is stuck, and a second later the run
+    is torn down: a look at the state, and the close. The socket is sure to hold three of the
+    answers, and the others come in as those are read, a moment later. The look finds none in that
+    moment, which is not to have found the link empty, and the close that reads the others still
+    says that its stop may not have arrived."""
+    with FakeAlohaMiniOlderHost() as host:
+        link, step = await in_step(host, in_order=True)
+        adapter = AlohaMiniAdapter(link)
+        for _ in range(5):
+            assert await link._call(link._request_locked, 0) is None
+        step.lose_after(5)
+        step.turn(round((link.stale_limit_ms / 1000.0 + 0.2) * host.loop_hz))
+        assert len(step._answers) == 5, "the test's own premise: all five are unread"
+        answer, queued = step.answer, 3
+
+        def a_full_socket(timeout_ms: int) -> list[bytes] | None:
+            nonlocal queued
+            if not queued and not timeout_ms:
+                queued = 3  # by the next look
+                return None
+            queued -= 1
+            return answer(timeout_ms)
+
+        monkeypatch.setattr(step, "answer", a_full_socket)
+        await link.get_state()
+        assert len(step._answers) == 2, "the test's own premise: the look has left two of them"
+        await adapter.close()
+        assert not step._answers, "the test's own premise: the close read them"
+        note = adapter.close_note
+        assert note is not None and "not known to have reached" in note, note
+
+
+async def test_an_older_answer_taken_after_a_newer_one_does_not_make_the_host_silent(
+    in_step: InStep,
+) -> None:
+    """Two callers read at once, each in a thread of its own, and the loop can take what they read
+    in the other order. The newer answer came all the same."""
+    with FakeAlohaMiniOlderHost() as host:
+        link, step = await in_step(host, in_order=True)
+        assert link._request_locked(0) is None
+        step.turn(round((link.stale_limit_ms / 1000.0 + 0.2) * host.loop_hz))
+        older, newer = link._answer_locked(0), link._request_locked(zmq_host.POLL_MS)
+        assert older is not None and newer is not None
+        assert link._took(older) and link._unheard() is not None, "the test's own premise"
+        assert link._took(newer) and link._unheard() is None
+        assert link._took(older) and link._unheard() is None, link._unheard()
 
 
 @pytest.mark.parametrize("late_s", [0.0, 0.26, 0.4, 0.5])

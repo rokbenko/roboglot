@@ -135,6 +135,9 @@ REQUESTS_KEPT = 64
 """How many requests are remembered by when they went out, for the age of what answers one
 (`_height`): some seconds of them, and an answer to one from before that is as old as no height is
 held from."""
+ANSWERS_SURE_TO_FIT = 3
+"""How many answers nobody has read yet the observation socket is sure to hold
+(`_PyZmqLink.open`). More wait behind it, where a look does not see them (`_behind`)."""
 ARM_GOALS_KEPT_S = WATCHDOG_MS / 2000.0
 """How long an arm's goal goes on being said with whatever is said after it, from the first word
 that carries it (`_standing`). The host's command socket keeps the newest message alone, so
@@ -274,9 +277,11 @@ class _PyZmqLink:
         self._obs = self._ctx.socket(zmq.DEALER)
         self._obs.setsockopt(zmq.LINGER, 0)
         self._obs.setsockopt(zmq.SNDHWM, 3)  # upstream's observation_request_window
-        self._obs.setsockopt(zmq.RCVHWM, 3)
+        # libzmq takes what was read off its queue only with every second one, so one that is sure
+        # to hold three is four long (measured on 4.3.5)
+        self._obs.setsockopt(zmq.RCVHWM, ANSWERS_SURE_TO_FIT + 1)
         # Refused by libzmq from its header, before any of it is read. Without it each reply was
-        # taken whole however large, three of them at a time. libzmq holds each frame of a reply
+        # taken whole however large, as many at a time as fit. libzmq holds each frame of a reply
         # to it, and not their sum, which `answer` holds; it closes the link on such a frame and
         # never opens it again, and says so only to a monitor (`_watched`).
         self._obs.setsockopt(zmq.MAXMSGSIZE, OBSERVATION_MAX_BYTES)
@@ -534,8 +539,8 @@ class AlohaMiniZmq:
         self._frames: dict[str, bytes] = {}
         self._rx_at: float | None = None
         """When the newest answer was read, or None before the first: the latest it can have come. A
-        heartbeat fails by it (`_stale_ms`), so a host that is slow to answer is never taken for one
-        that has stopped."""
+        heartbeat goes by it (`_stale_ms`), so one that takes an answer that has waited does not
+        fail."""
         self._heard_at: float | None = None
         """The earliest it can have come (`_took`), which a stop goes by where it says whether it is
         known to have reached the host (`_silent_ms`). One that comes just after a read has given up
@@ -543,8 +548,12 @@ class AlohaMiniZmq:
         read, it made a host that had been stuck for over a second look alive to the close, which
         left out that its stop may not have landed and the arms may go on to their last goal."""
         self._empty_at = time.monotonic()
-        """When the observation link was last known to hold no answer: as it was opened, or as a
+        """When the observation link was last known to hold no answer: before it was opened, or as a
         read since gave up on one (`_emptied`). Noted by the thread that read."""
+        self._behind = 0
+        """The last request that went out while more than `ANSWERS_SURE_TO_FIT` had no answer yet.
+        Until it has been answered, answers can wait behind the socket's queue. They come in as the
+        ones before them are read, and a look can find none a moment too early (`_emptied`)."""
         self._answered = 0
         """The newest request the host has answered. A DEALER keeps a reply that came in behind
         its time, so the one read can be the answer to an earlier request, however old, and
@@ -853,6 +862,8 @@ class AlohaMiniZmq:
     def _request_locked(self, timeout_ms: int) -> _Reply | None:
         with self._lock:
             self._token += 1
+            if self._token - self._answered > ANSWERS_SURE_TO_FIT:
+                self._behind = self._token
             began = time.monotonic()
             self._asked.append((self._token, began))
             parts = self._require_link().request(str(self._token).encode("ascii"), timeout_ms)
@@ -870,16 +881,19 @@ class AlohaMiniZmq:
         """When the observation link was last known to hold no answer, once a read that `began` then
         and waited `timeout_ms` at most has brought `parts`. One that brought none found none until
         its time was up, or until now where it gave up sooner. A thread kept waiting between the two
-        would otherwise put that behind an answer that came meanwhile. Nor does a link that refuses
-        the host's answers say what it holds, and one the host has just dropped reads as such a link
-        until it is known to be tried again (`_PyZmqLink._watched`)."""
-        if parts is None and self._refused() is None:
+        would otherwise put that behind an answer that came meanwhile.
+
+        Two that brought none say nothing of what there is. One is a look while answers can wait
+        behind the socket's queue (`_behind`): of five left unread, as an outage leaves them, the
+        first few were read, the look after them found none, and the rest passed for new. The other
+        is at a link that refuses the host's answers, and one the host has just dropped reads as
+        such a link until it is known to be tried again (`_PyZmqLink._watched`)."""
+        if parts is None and self._answered >= self._behind and self._refused() is None:
             self._empty_at = min(time.monotonic(), began + timeout_ms / 1000.0)
         return self._empty_at
 
     def _open_locked(self) -> None:
         with self._lock:
-            self._empty_at = time.monotonic()
             self._require_link().open(self.host, self.cmd_port, self.obs_port)
 
     def _close_locked(self) -> None:
@@ -997,7 +1011,7 @@ class AlohaMiniZmq:
         return True
 
     def _stale_ms(self) -> float:
-        """How long ago the newest answer was read, which is the least the host has been silent."""
+        """How long ago the newest answer was read."""
         if self._rx_at is None:
             return float("inf")
         return (time.monotonic() - self._rx_at) * 1000.0
@@ -1787,17 +1801,13 @@ class AlohaMiniZmq:
     def _unheard(self) -> str | None:
         """What a stop that has just gone out says of itself where the host's newest answer is not
         known to have come within its watchdog window (`_silent_ms`), beside `stop_unconfirmed`, or
-        None where it is. One read within the window that can have come before it is not said to
-        have come then, which nothing here knows."""
+        None where it is."""
         if (silent := self._silent_ms()) <= self.stale_limit_ms:
             return None
-        came, quiet = "is known to have come", silent
-        if (stale := self._stale_ms()) > self.stale_limit_ms:
-            came, quiet = "has come", stale
-        heard = "since it connected" if self._rx_at is None else f"for {quiet:.0f} ms"
+        heard = "since it connected" if self._heard_at is None else f"for {silent:.0f} ms"
         why = "" if (refused := self._refused()) is None else f"{refused} "
         return (
-            f"no observation {came} from the host {heard}, past its "
+            f"no observation is known to have come from the host {heard}, past its "
             f"{self.stale_limit_ms:.0f} ms watchdog window, so this stop is not known to have "
             f"reached it. {why}{self._watchdog()}"
         )
