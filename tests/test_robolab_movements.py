@@ -698,7 +698,7 @@ def test_fingers_that_slide_on_something_that_stays_have_taken_nothing(
     said = fly.no("take", z=0.04, lean=0)
     assert re.match(why, said), said
     assert "Before that: closed on 16 mm at (" in said and "gripper closed at 16 mm" in said
-    assert "Do not carry it on: open here, look, and measure it anew. What lies on it " in said
+    assert "Do not carry it on. If it is long and its other end is still in something, go " in said
 
 
 def test_what_hardly_comes_up_is_heavy_or_held_down_and_the_answer_says_both() -> None:

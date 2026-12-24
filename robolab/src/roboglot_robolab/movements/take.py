@@ -298,10 +298,11 @@ def _stays(body: Body, closed: v.Arm) -> str:
             f"its wall with the hand leaning as that wall leans. {took}"
         )
     return (
-        "Do not carry it on: open here, look, and measure it anew. What lies on it or leans "
-        "against it goes first. If it had tipped, grip it nearer to the side that stayed down, "
-        "which is the heavier one, or something hollow by its wall. If nothing moved, it is fixed "
-        f"or too heavy, and the fingers slid on it. {took}"
+        "Do not carry it on. If it is long and its other end is still in something, go straight up "
+        "with it, 20 cm in all, until that is out. Else open here, look, and measure it anew. What "
+        "lies on it or leans against it goes first. If it had tipped, grip it nearer to the side "
+        "that stayed down, which is the heavier one, or something hollow by its wall. If nothing "
+        f"moved, it is fixed or too heavy, and the fingers slid on it. {took}"
     )
 
 
