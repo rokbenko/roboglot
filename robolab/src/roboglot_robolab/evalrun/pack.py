@@ -44,7 +44,7 @@ from .experiment import CHANGES, Code, Experiment, Refusal, groups_of, same_comm
 from .far import NOT_THE_PILOT, read_log
 from .figures import many, percentile, wilson
 from .ledger import CLOSED, HOW, ROW_LOST, Flight, LedgerError, fold, read
-from .pilot import BILLINGS, CHAIN_MAX, RESUME_PROMPT, ROBOT_TOOLS, SENT_IN_A_ROW
+from .pilot import BILLINGS, CHAIN_MAX, OFFERED, RESUME_PROMPT, ROBOT_TOOLS, SENT_IN_A_ROW
 from .rows import NAME, Row, RowError, rows
 from .stream import clean, is_ours
 
@@ -1804,8 +1804,9 @@ def _its_tools(frozen: Mapping[str, Any]) -> list[str]:
     )
     plain = "plain verb" if ones else "verb"
     return [
-        f"Its tools. The LLM has the {_word(len(ROBOT_TOOLS))} tools of Roboglot's MCP server and "
-        f"no other: {_listed([f'`{name}`' for name in ROBOT_TOOLS])}. Through `robot_run_verb` it "
+        f"Its tools. The LLM has {_word(len(OFFERED))} of the {_word(len(ROBOT_TOOLS))} tools of "
+        f"Roboglot's MCP server and no other: {_listed([f'`{name}`' for name in OFFERED])}. The "
+        "rest would repeat its prompt or do nothing here. Through `robot_run_verb` it "
         f"has the arm's {_word(len(allowed))} verbs, and through `robot_run_verbs` up to "
         f"{_word(CHAIN_MAX)} of them in one call. {_listed(look)} look, and cost no simulated "
         f"time. {_listed(move)} play control steps. `stop` ends one that is running.",

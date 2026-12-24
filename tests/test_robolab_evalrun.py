@@ -775,6 +775,10 @@ def test_the_robots_tools_are_the_servers() -> None:
     from roboglot_robolab.verbs import MOVE_TIMEOUT_S
 
     assert tuple(mcp_server.TOOL_NAMES) == pilot.ROBOT_TOOLS
+    assert set(pilot.KEPT_BACK) < set(pilot.ROBOT_TOOLS)
+    assert sorted((*pilot.OFFERED, *pilot.KEPT_BACK)) == sorted(pilot.ROBOT_TOOLS)
+    told = cli.default_prompt(cli.CONTRACT)
+    assert not [name for name in pilot.OFFERED if f"`{name}(" not in told]
     assert mcp_server.CHAIN_MAX == pilot.CHAIN_MAX
     longest = 1000 * MOVE_TIMEOUT_S * mcp_server.CHAIN_MAX
     assert longest <= pilot.TOOL_CALL_MS, "Claude Code would leave a chain while its robot moves"
@@ -803,6 +807,13 @@ def test_the_sessions_command_line(recipe: pilot.Recipe, tmp_path: Path) -> None
         str(air.robot_json),
         "--allowedTools",
         "mcp__robot__*",
+        "--disallowedTools",
+        "mcp__robot__robot_list",
+        "mcp__robot__robot_list_verbs",
+        "mcp__robot__robot_say",
+        "mcp__robot__robot_load_glotfile",
+        "mcp__robot__robot_recall",
+        "mcp__robot__robot_remember",
         "--permission-mode",
         "dontAsk",
         "--disable-slash-commands",
@@ -1560,7 +1571,7 @@ class SimSession:
         self.record = record
         self.events = Events(session, LLM)
         self.expected = Expected(
-            tools=tuple(f"mcp__robot__{name}" for name in pilot.ROBOT_TOOLS),
+            tools=tuple(f"mcp__robot__{name}" for name in pilot.OFFERED),
             server="robot",
             llm=LLM,
             claude_code=VERSION,
@@ -2383,8 +2394,9 @@ def test_an_outage_that_outlasts_the_wait_allowed_ends_the_episode_and_the_run(
 
 
 BAD_OPENINGS = {
-    "a built-in tool": {"tools": [f"mcp__robot__{n}" for n in pilot.ROBOT_TOOLS] + ["Bash"]},
-    "a tool of the robot's missing": {"tools": ["mcp__robot__robot_list"]},
+    "a built-in tool": {"tools": [f"mcp__robot__{n}" for n in pilot.OFFERED] + ["Bash"]},
+    "a tool that is kept back": {"tools": [f"mcp__robot__{n}" for n in pilot.ROBOT_TOOLS]},
+    "a tool of the robot's missing": {"tools": ["mcp__robot__robot_observe"]},
     "another server": {
         "mcp_servers": [
             {"name": "robot", "status": "connected"},
@@ -4014,7 +4026,7 @@ def test_probe_says_whether_a_session_may_fly(
 ) -> None:
     """And whether a pilot can be sent on in it: it is asked for its word twice, and the turns it
     took and what they opened with are told."""
-    tools = [f"mcp__robot__{name}" for name in pilot.ROBOT_TOOLS]
+    tools = [f"mcp__robot__{name}" for name in pilot.OFFERED]
     more = {"tools": [*tools, "Bash"]}
     well = "this session may fly"
     for plan, flags, code, words, asked in (

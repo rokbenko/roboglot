@@ -84,6 +84,9 @@ TOOLS = (
     "robot_recall",
     "robot_remember",
 )
+"""What the robot's server offers, and below it what a session has once the runner's flags have
+kept the others back."""
+OFFERED = ("robot_assess_task", "robot_run_verb", "robot_run_verbs", "robot_observe")
 BUILT_IN = ["Bash", "Edit", "Glob", "Grep", "Read", "Task", "WebFetch", "Write"]
 
 
@@ -126,7 +129,7 @@ class Events:
                 "type": "system",
                 "subtype": "init",
                 "cwd": self.cwd,
-                "tools": [f"mcp__robot__{name}" for name in TOOLS],
+                "tools": [f"mcp__robot__{name}" for name in OFFERED],
                 "mcp_servers": [{"name": "robot", "status": "connected", "source": "dynamic"}],
                 "model": self.llm,
                 "permissionMode": "dontAsk",
@@ -327,7 +330,7 @@ ONE = (
     "--session-id",
     "--resume",
 )
-MANY = ("--tools", "--allowedTools", "--mcp-config")
+MANY = ("--tools", "--allowedTools", "--disallowedTools", "--mcp-config")
 NONE = (
     "-p",
     "--restricted",
@@ -560,6 +563,7 @@ class Claude:
                     server.process.kill()
                     status = "failed"
                 servers.append({"name": name, "status": status, "source": "dynamic"})
+        tools = [name for name in tools if name not in self.said.get("--disallowedTools", [])]
         if self.said.get("--tools") != [""]:
             tools = [*BUILT_IN, *tools]
         if "--strict-mcp-config" not in self.said:

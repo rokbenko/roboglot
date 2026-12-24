@@ -221,8 +221,10 @@ uv run --no-sync roboglot serve-mcp --robot robolab:mock \
 
 Its tools are those of every Roboglot server: `robot_list`, `robot_list_verbs`,
 `robot_assess_task`, `robot_run_verb`, `robot_run_verbs`, `robot_observe`, `robot_say`,
-`robot_load_glotfile`, `robot_recall` and `robot_remember`. These are six calls and the words
-each was answered with. A picture from every camera comes with the first:
+`robot_load_glotfile`, `robot_recall` and `robot_remember`. The runner gives its pilot the four
+that it flies by, `robot_assess_task`, `robot_observe`, `robot_run_verb` and `robot_run_verbs`, since
+the others repeat the prompt or have no use there. These are six calls and the words each was
+answered with. A picture from every camera comes with the first:
 
 ```text
 robot_observe()

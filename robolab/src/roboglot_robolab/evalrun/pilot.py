@@ -59,6 +59,21 @@ ROBOT_TOOLS = (
 )
 """What `roboglot serve-mcp` offers. A test holds this to `roboglot.mcp_server.TOOL_NAMES`, which
 is not imported here because it brings the whole of the server with it."""
+KEPT_BACK = (
+    "robot_list",
+    "robot_list_verbs",
+    "robot_say",
+    "robot_load_glotfile",
+    "robot_recall",
+    "robot_remember",
+)
+"""Those of them that the pilot is not given. The first two answer with what its prompt says of the
+arm and its verbs, and the server's own words tell every pilot to begin with them. In 48 practice
+episodes the small LLM called the first in all and the second in 43, and their 29,000 characters
+went along in every request after that. The first also calls the robot by its adapter's name, which
+is the benchmark's. The other four do nothing here that a pilot alone at a table has a use for."""
+OFFERED = tuple(name for name in ROBOT_TOOLS if name not in KEPT_BACK)
+"""The tools that the pilot has. A real 2.1.354 told a session of no other (24 December 2026)."""
 CHAIN_MAX = 12
 """The most verbs that one `robot_run_verbs` takes, held to the server's own number likewise."""
 
@@ -215,6 +230,8 @@ class Recipe:
             mcp_config,
             "--allowedTools",
             f"mcp__{SERVER}__*",
+            "--disallowedTools",
+            *(f"mcp__{SERVER}__{name}" for name in KEPT_BACK),
             "--permission-mode",
             "dontAsk",
             "--disable-slash-commands",
@@ -227,7 +244,8 @@ class Recipe:
     def command(self, air: Air, words: str, session: str, *, resume: bool) -> list[str]:
         """The command line of a session whose first message is `words`. Where it is sent on, they
         come on its standard input (`message`). Where not, they stand right after `-p`, since
-        `--tools`, `--mcp-config` and `--allowedTools` each take as many words as follow them."""
+        `--tools`, `--mcp-config`, `--allowedTools` and `--disallowedTools` each take as many
+        words as follow them."""
         which = ["--resume", session] if resume else ["--session-id", session]
         prompt = [] if self.send_on else [words]
         return [*self.claude, "-p", *prompt, *which, *self.flags(str(air.robot_json))]
@@ -311,7 +329,7 @@ class Recipe:
 
     def expected(self, session: str) -> Expected:
         return Expected(
-            tools=tuple(f"mcp__{SERVER}__{name}" for name in ROBOT_TOOLS),
+            tools=tuple(f"mcp__{SERVER}__{name}" for name in OFFERED),
             server=SERVER,
             llm=self.llm,
             claude_code=self.claude_code,
@@ -563,6 +581,8 @@ __all__ = [
     "CHAIN_MAX",
     "COMPACT_WINDOW",
     "EFFORTS",
+    "KEPT_BACK",
+    "OFFERED",
     "RESUME_PROMPT",
     "ROBOGLOT",
     "ROBOT_TOOLS",

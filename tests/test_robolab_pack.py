@@ -26,7 +26,7 @@ from roboglot_robolab.evalrun import engine, far, pack
 from roboglot_robolab.evalrun.experiment import Experiment, Refusal, draw, text_hash
 from roboglot_robolab.evalrun.figures import wilson
 from roboglot_robolab.evalrun.ledger import HOW
-from roboglot_robolab.evalrun.pilot import ROBOT_TOOLS
+from roboglot_robolab.evalrun.pilot import KEPT_BACK, OFFERED
 from roboglot_robolab.evalrun.rows import NAME
 from roboglot_robolab.movements import MOVEMENTS
 
@@ -1095,10 +1095,11 @@ def test_a_long_list_is_cut_and_says_so(tmp_path: Path) -> None:
 
 def test_the_tools_are_told_with_what_they_do_by_themselves(scored: SimpleNamespace) -> None:
     said = told_of(scored.told, "Its tools.")
-    assert "The LLM has the ten tools of Roboglot's MCP server and no other: " in said
+    assert "The LLM has four of the ten tools of Roboglot's MCP server and no other: " in said
+    assert not [name for name in KEPT_BACK if f"`{name}`" in said]
     count = pack._word(len(verbs.robolab_verbs()) + 1)
     assert f"it has the arm's {count} verbs, and through `robot_run_verbs` up to twelve " in said
-    for name in (*ROBOT_TOOLS, *verbs.robolab_verbs(), "stop"):
+    for name in (*OFFERED, *verbs.robolab_verbs(), "stop"):
         assert f"`{name}`" in said
     looks = [f"`{name}`" for name, verb in verbs.robolab_verbs().items() if verb.read_only]
     assert looks[:4] == ["`observe`", "`locate`", "`zoom`", "`report_state`"]

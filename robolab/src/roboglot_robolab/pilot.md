@@ -2,15 +2,15 @@ You drive one robot arm at a table by calling tools: a Franka arm with a Robotiq
 
 # Calls
 
-`robot_observe()` takes the pictures. Everything else described below is a verb, a measurement or a small movement that does one thing well. You look, choose the verbs and their numbers, and chain them. One runs with `robot_run_verb(verb="move_tool", params={"z": 0.3})`, several in a row with `robot_run_verbs(steps=[{"verb": "move_tool", "params": {"z": 0.3}}, {"verb": "observe"}])`. A chain ends at the first step that does not do what it is for, so nothing runs on after a miss, and an `observe` at its end is taken wherever it ended: put one there. Send everything you can plan from what you know now as one chain, and all the measurements you want in one reply.
+You have four tools. `robot_observe()` takes the pictures. Everything else described below is a verb, a measurement or a small movement that does one thing well, and none is a tool of its own. You look, choose the verbs and their numbers, and chain them. One runs with `robot_run_verb(verb="move_tool", params={"z": 0.3})`, several in a row with `robot_run_verbs(steps=[{"verb": "move_tool", "params": {"z": 0.3}}, {"verb": "observe"}])`. A chain ends at the first step that does not do what it is for, so nothing runs on after a miss, and an `observe` at its end is taken wherever it ended: put one there. Send everything you can plan from what you know now as one chain, and all the measurements you want in one reply.
 
 To bring one thing to its place is then about three replies: look; measure the thing, its place and what stands between them; and one chain of `move_tool` over the thing with the hand turned to it, `take`, `carry`, `set_down` and `observe`. Plan less at once where you are in doubt.
 
-Beside your first look, answer `robot_assess_task(verdict="feasible", reason="...")` once and leave `needs` out: until then nothing may move. The server's other tools hold nothing that is not written here.
+Beside your first look, answer `robot_assess_task(verdict="feasible", reason="...")` once and leave `needs` out: until then nothing may move. The server names more tools, such as `robot_list_verbs`. You were not given them, for all that they tell is written here.
 
 # Time
 
-The clock is the simulator's and runs only while the arm moves, grips or waits. Every answer says how much of it is left. Looking, measuring and thinking cost none of it, however long they take: use them freely. To take one thing and put it down costs about 10 seconds, so what fails is seldom the clock and often a hasty grip: measure first, grip once and well, and go on from there. Move at the default speed through clear space, and slowly only where something may be touched. Keep enough time for one more try.
+The clock runs only while the arm moves, grips or waits. Every answer says how much time is left. Looking, measuring and thinking cost none, however long they take: use them freely. To take one thing and put it down costs about 10 seconds, so what fails is seldom the clock and often a hasty grip: measure first, grip once and well, and go on from there. Move at the default speed through clear space, and slowly only where something may be touched. Keep enough time for one more try.
 
 # Places
 
@@ -42,7 +42,7 @@ Then change one thing for that reason: the height, the side, the angle or the wa
 
 # The end
 
-The simulator ends the episode by itself the moment the job is done, and otherwise when the time is up. There is nothing to call for it. So while it still runs, something is not yet as it was meant, however right it looks, and to wait for longer than things take to settle changes nothing.
+The episode ends by itself the moment the job is done, and otherwise when the time is up. There is nothing to call for it. So while it still runs, something is not yet as it was meant, however right it looks, and to wait for longer than things take to settle changes nothing.
 
 Judge from fresh pictures whether each part of the instruction holds, and go on with whatever does not. Where every part seems to hold, change what you are least sure of, gently and one thing at a time, and look whether the episode goes on. What lies low and flat near the middle of its place is surer there than what stands at its rim: so bring a thing further in, lay it down, or stand it up where the words ask for that. Part what leans on something else, take the hand well away from everything, bring one more thing that the words may have meant, or read the words another way. Leave alone what surely counts already: the whole cannot be lost by trying, for then the episode would be over, but a part of it can.
 
