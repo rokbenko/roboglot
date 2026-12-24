@@ -145,8 +145,11 @@ def test_two_things_that_meet_in_a_crease_are_two_and_the_answer_has_both() -> N
     for one in (thing, low):
         assert one.meets is not None and one.both is not None
         assert one.meets[1] == pytest.approx(0.025, abs=0.004)
-        assert one.both == pytest.approx((0.12, 0.11, 0.06, 0.0), abs=0.004)
-        assert "with that 1" in measure.words(one)
+        size, middle, ends = one.both[:2], one.both[2], one.both[3:]
+        assert (*size, *ends) == pytest.approx((0.12, 0.11, 0.06, 0.0), abs=0.004)
+        assert middle == pytest.approx([0.5, 0.03], abs=0.004)  # and that of neither one
+        there = f"middle ({middle[0]:.3f}, {middle[1]:.3f}), z "
+        assert re.search(r"with that 1\d\d by 1\d\d mm, " + re.escape(there), measure.words(one))
 
 
 def test_two_things_that_touch_flush_are_one_as_the_card_says() -> None:

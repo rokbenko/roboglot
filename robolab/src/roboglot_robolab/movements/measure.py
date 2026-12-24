@@ -649,8 +649,9 @@ class Thing:
     """Whether earlier looks show something else here, and so count for nothing."""
     part: Piece | None = None
     meets: np.ndarray | None = None
-    both: tuple[float, float, float, float] | None = None
-    """Where something else begins right beside it, and both's length, width, top and lowest."""
+    both: tuple[float, float, np.ndarray, float, float] | None = None
+    """Where something else begins right beside it, and both's length, width, middle, top and
+    lowest."""
 
 
 def grow(
@@ -861,10 +862,11 @@ def _measured(
         ours |= {n for n in part.around(ours, steps=True) if n >= 0}
         some = np.concatenate((points, part.edged(part.mask(ours))))
         yaw, _ = _box(some)
-        way = np.array([math.cos(yaw), math.sin(yaw)])
-        long, wide = _along(some, way), _along(some, np.array([-way[1], way[0]]))
+        way = np.array([[math.cos(yaw), math.sin(yaw)], [-math.sin(yaw), math.cos(yaw)]])
+        long, wide = _along(some, way[0]), _along(some, way[1])
         top, low = float(some[:, 2].max()), float(some[:, 2].min())
-        out.both = (long[1] - long[0], wide[1] - wide[0], top, low)
+        middle = np.array([sum(long) / 2, sum(wide) / 2]) @ way
+        out.both = (long[1] - long[0], wide[1] - wide[0], middle, top, low)
         if abs(float((out.meets[:2] - out.middle) @ ahead)) > AT_END * out.length / 2:
             out.balance = 0.0  # what begins there may be more of it
             for grip in out.grips:
@@ -1906,9 +1908,10 @@ def words(thing: Thing) -> str:
     if thing.moved:
         lines.append("Something has moved here since an earlier look, which does not count.")
     if thing.meets is not None and thing.both is not None:
-        long, wide, top, low = thing.both
+        long, wide, middle, top, low = thing.both
         lines.append(
             f"At {v._numbers(thing.meets)} something begins right beside it, another thing or more "
-            f"of it: with that {mm(long)} by {mm(wide)} mm, z {m(low)} to {m(top)}."
+            f"of it: with that {mm(long)} by {mm(wide)} mm, middle {spot(middle)}, z {m(low)} to "
+            f"{m(top)}."
         )
     return "\n".join(lines)
