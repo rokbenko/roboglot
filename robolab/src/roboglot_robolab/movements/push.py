@@ -19,9 +19,10 @@ from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import matrix
 from roboglot_robolab.movements.body import BLOCKED, LOST, Body, Short, movement, touch
 
-MET_N, MET_STEPS = 1.0, 4
+MET_N, MET_STEPS, EVEN = 1.0, 4, 0.9
 """It has touched something too where it feels so much more than before in so many steps running:
-that is what a thing of 100 g needs to slide. In the first of them it did."""
+that is what a thing of 100 g needs to slide. In the first of them it did. That holds from where the
+arm goes by so much of the speed that was named."""
 RUBS_N, YIELDS, YIELDS_M = 2.0, 0.001 / 3, 0.02
 """From how much on it gives way up or down to what it feels there, how far in a step for a newton,
 metres, a third of what the arm itself gives, and how far at the most."""
@@ -31,10 +32,13 @@ harder in one. As it meets something it knocks on it for a step or two, stretche
 second with up to 90 N on what weighs a kilogram."""
 BEHIND_M = 0.04
 """How far beyond its point the way goes on, for an arm that is behind by what it pushes with."""
-GONE_STEPS, GONE_N = 3, 0.5
+GONE_STEPS, GONE_N, FREE_STEPS = 3, 0.5, 8
 """A thing that goes along pushes back all the way, one of 100 g with 1.3 N and more. Where nothing
 pushes by this much for so many steps running, it fell over, went ahead or was left behind, and to
-go on would push it about where it lies."""
+go on would push it about where it lies. That counts from what the hand read in free air, in the
+last so many steps before it touched: in what others recorded of RoboLab's own arm a shut hand read
+between 1.6 N too little and 1 too much there in 98 steps of 100. While the arm gathers speed it
+reads up to 5 N of its own, so what it touches sooner than that counts from nothing."""
 ALONG = 0.7
 """From how much of the way on that lies along the line on which the fingers close the hand meets a
 thing with its knuckles, which stand out to both sides and sit 6 cm and more above the tips."""
@@ -67,7 +71,7 @@ def _touches(way: np.ndarray, speed: float) -> Callable[[Body], np.ndarray | Non
         nonlocal even
         against, goes = body.against(way), body.speed(way)
         before = body.arm.at - goes * body.step_s * way
-        even = even or goes > 0.9 * speed  # until then what it trails by reads as a push
+        even = even or goes > EVEN * speed  # until then what it trails by reads as a push
         if hard(body):
             return over[0] if over else before
         if even and against - sorted(free)[1] > MET_N:
@@ -89,6 +93,7 @@ async def run(body: Body, p: Params) -> str:
     way, touches = (to - start) / far, _touches((to - start) / far, p.speed)
     up = np.array([0.0, 0.0, 1.0]) - way[2] * way
     met: np.ndarray | None = None
+    free, usual = deque[float](maxlen=FREE_STEPS), 0.0
     pushes: list[float] = []
     gave_up = False
 
@@ -96,12 +101,16 @@ async def run(body: Body, p: Params) -> str:
         return 0.0 if met is None else 100 * float((at - met) @ way)
 
     def enough(body: Body) -> bool:
-        nonlocal met, gave_up
-        gone = False
+        nonlocal met, usual, gave_up
+        gone, push = False, -float(body.felt @ way)
         if met is None:
             met = touches(body)
+            if met is None and body.speed(way) > EVEN * p.speed:
+                free.append(push)
+            elif met is not None and len(free) == FREE_STEPS:  # in the last of them it touched
+                usual = float(np.median(list(free)[: 1 - MET_STEPS]))
         else:
-            pushes.append(-float(body.felt @ way))
+            pushes.append(push - usual)
             gone = len(pushes) >= GONE_STEPS and max(pushes[-GONE_STEPS:]) < GONE_N
             gave_up = len(pushes) >= HARD_STEPS and min(pushes[-HARD_STEPS:]) > p.most_n
         if abs(rubs := float(body.felt @ up)) > RUBS_N:
@@ -121,12 +130,12 @@ async def run(body: Body, p: Params) -> str:
         ended = "Stopped at most_n: "
     if met is None:
         said = (
-            f"{ended}touched nothing on {100 * float((body.arm.at - start) @ way):.0f} cm, {took}."
+            f"{ended}touched nothing on {100 * float((body.arm.at - start) @ way):z.0f} cm, {took}."
         )
         if ended or body.joint:
             raise Short(_upper(said))
         return f"{_upper(said)} This arm does not feel what it pushes."
-    said = f"{ended}touched at {v._numbers(met)}, went {past(body.arm.at):.1f} cm on from there"
+    said = f"{ended}touched at {v._numbers(met)}, went {past(body.arm.at):z.1f} cm on from there"
     if pushes:
         said += f" with {round(np.median(pushes))} N, up to {round(max(pushes))}"
     said = f"{_upper(said)}, {took}."
@@ -138,7 +147,7 @@ async def run(body: Body, p: Params) -> str:
         why = "nothing pushes back any more, so it fell over, went ahead or was left behind"
         raise Short(f"Look: {why}. {said}")
     if p.by_cm is not None and (short := p.by_cm - past(body.arm.at)) > 100 * v.ARRIVED_M:
-        said += f" It ended at the point, {short:.0f} cm short of by_cm."
+        said += f" It ended at the point, {short:z.0f} cm short of by_cm."
     return said
 
 

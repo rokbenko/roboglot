@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import math
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any
@@ -25,6 +25,7 @@ from roboglot.verbs.registry import VerbContext, VerbResult
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import from_matrix, point_at
 from roboglot_robolab.farend.wirecodec import Camera
+from roboglot_robolab.movements.earlier import Earlier, before, same
 from roboglot_robolab.movements.own import Own
 
 SPANS_M, FINE = (0.1, 0.2, 0.4), 100
@@ -43,9 +44,9 @@ GRIP_M, UPPER_M, THIN_M, OPEN_M = 0.02, 0.03, 0.003, 0.085
 """From above the pads close about so far under the top of a thing, on the part of it that is no
 deeper under it than this, and only on what is thicker than next to nothing and goes between them
 when they are open."""
-PAD_M, OVER_M, ABOVE_M = 0.011, 0.01, 0.1
+PAD_M, OVER_M, ABOVE_M, FINER_M = 0.011, 0.01, 0.1, 0.0015
 """Half the width of a finger, how much higher than its tip or the ground something has to be to be
-in its way, and how high over the thing that is looked for."""
+in its way, how high over the thing that is looked for, and how close the points are."""
 NARROWER_M, WIDER_M = 0.008, 0.005
 """By how much the upper part is narrower than the whole to be worth a word, and by how much it is
 wider than what the pads close on, lower down."""
@@ -78,6 +79,9 @@ NEXT_M = 0.01
 """What is no farther off than this may touch it, or be a part of it."""
 SEEN_M = 0.005
 """What is hidden beyond an edge for less than this is not worth a word."""
+COARSE, NEW, NEW_M = 4, 0.01, 0.01
+"""Whether an earlier picture counts is seen at every so many pixels each way. It does if this share
+of what it shows is not in any later one, where something is in front of it by more than so far."""
 GROUND = -2
 
 
@@ -85,11 +89,20 @@ class Part:
     """One camera's picture round a point, thinned out, as points in the robot's frame, and cut into
     patches: surfaces that hang together without a step or a crease."""
 
-    def __init__(self, camera: Camera, u: float, w: float, deep: float, span: float) -> None:
+    def __init__(
+        self,
+        camera: Camera,
+        u: float,
+        w: float,
+        deep: float,
+        span: float,
+        fine: int = FINE,
+        earlier: Earlier | None = None,
+    ) -> None:
         k, (height, width) = camera.k, camera.depth.shape
         focal = float(k[0, 0])
-        half, self.every = span * focal / deep, max(1, int(span / FINE * focal / deep))
-        self.camera, self.pitch = camera, self.every * deep / focal
+        half, self.every = span * focal / deep, max(1, int(span / fine * focal / deep))
+        self.camera, self.pitch, self.earlier = camera, self.every * deep / focal, earlier
         self.rows = _grid(round(w), half, self.every, height)
         self.columns = _grid(round(u), half, self.every, width)
         self.empty = min(len(self.rows), len(self.columns)) < 3
@@ -98,7 +111,6 @@ class Part:
         depth = np.asarray(camera.depth[np.ix_(self.rows, self.columns)], dtype=np.float32)
         self.seen = np.isfinite(depth) & (depth > 0)
         depth = np.where(self.seen, depth, np.float32(1.0))
-        self.near = np.where(self.seen, 1.0 / depth, np.float32(0.0))  # linear over a plane
         x = ((self.columns - k[0, 2] + 0.5) / k[0, 0]).astype(np.float32)
         y = ((self.rows - k[1, 2] + 0.5) / k[1, 1]).astype(np.float32)[:, None]
         rays = [row[0] * x + row[1] * y + row[2] for row in camera.pose[:3, :3].astype(np.float32)]
@@ -106,11 +118,19 @@ class Part:
         self.at = np.stack(
             [ray * depth + at for ray, at in zip(rays, origin, strict=True)], axis=-1
         )
+        if earlier is not None:  # the arm stands there no more, nor does what it held
+            self.seen &= ~earlier.own.has(self.at)
+        self.near = np.where(self.seen, 1.0 / depth, np.float32(0.0))  # linear over a plane
         self.at[~self.seen] = np.nan
         ground = depth**2 * np.float32(self.every**2 / k[0, 0] / k[1, 1])
         self.area = np.where(self.seen, ground / np.maximum(np.abs(rays[2]), 0.05), 0.0)
         """How much of a level surface each pixel shows, m2."""
         self.on, self.below = self._goes_on(1), self._goes_on(0)
+
+    @property
+    def look(self) -> int:
+        """How many looks before the last it is of."""
+        return 0 if self.earlier is None else self.earlier.look
 
     def _goes_on(self, axis: int) -> np.ndarray:
         """Whether each pixel and the next along an axis are of one surface: from one side or the
@@ -210,17 +230,20 @@ class Part:
         at = self.at.reshape(-1, 3)
         return {int(n): at[pixel[ours & (other == n)]] for n in np.unique(other[ours])}
 
-    def ends(self, mask: np.ndarray) -> tuple[bool, bool]:
-        """Whether a patch goes to the end of what is looked at, and to the picture's own."""
+    def border(self, whole: bool, wide: int = 1) -> np.ndarray:
+        """The pixels along the sides where the whole picture ends, or along the others, where only
+        what is looked at does."""
         height, width = self.camera.depth.shape
-        sides = (
-            (mask[0], self.rows[0] < self.every),
-            (mask[-1], self.rows[-1] >= height - self.every),
-            (mask[:, 0], self.columns[0] < self.every),
-            (mask[:, -1], self.columns[-1] >= width - self.every),
-        )
-        met = [bool(own) for some, own in sides if some.any()]
-        return not all(met), any(met)
+        out = np.zeros(self.seen.shape, dtype=bool)
+        for side, ends in (
+            (np.s_[:wide], self.rows[0] < self.every),
+            (np.s_[-wide:], self.rows[-1] >= height - self.every),
+            (np.s_[:, :wide], self.columns[0] < self.every),
+            (np.s_[:, -wide:], self.columns[-1] >= width - self.every),
+        ):
+            if ends == whole:
+                out[side] = True
+        return out
 
     def edged(self, mask: np.ndarray) -> np.ndarray:
         """The points of a patch, and nearly half a pixel more to the side where it ends, since a
@@ -263,17 +286,45 @@ def _pixels(camera: Camera, points: np.ndarray) -> tuple[np.ndarray, np.ndarray,
     return u, k[1, 1] * p[..., 1] / z + k[1, 2] - 0.5, z
 
 
-def _in_view(cameras: Mapping[str, Camera], points: np.ndarray) -> np.ndarray:
-    """Which places a camera sees with nothing in front of them."""
+def _in_view(cameras: Iterable[Camera], points: np.ndarray, off: float = 0.003) -> np.ndarray:
+    """Which places a camera sees with nothing in front of them by more than `off`."""
     out = np.zeros(points.shape[:-1], dtype=bool)
-    for camera in cameras.values():
+    for camera in cameras:
         u, w, z = _pixels(camera, points)
         height, width = camera.depth.shape
         with np.errstate(invalid="ignore"):
             inside = (u >= 0) & (w >= 0) & (u <= width - 1) & (w <= height - 1)
         r, c = (np.rint(np.where(inside, x, 0)).astype(int) for x in (w, u))
-        out |= inside & (camera.depth[r, c] >= np.where(inside, z, np.inf) - 0.003)
+        out |= inside & (camera.depth[r, c] >= np.where(inside, z, np.inf) - off)
     return out
+
+
+def _shown(
+    eyes: Iterable[tuple[Camera, Own | None]],
+    box: np.ndarray,
+    fine: float,
+    some: Callable[[np.ndarray], np.ndarray],
+) -> np.ndarray:
+    """The points that the pictures show in a box, given by its corners, about so far apart, less
+    the arm as it stood in each: `some` says which of them are asked for."""
+    found = [np.empty((0, 3))]
+    for camera, own in eyes:
+        u, w, z = _pixels(camera, box)
+        if np.isnan(z).any():
+            continue
+        k, (height, width) = camera.k, camera.depth.shape
+        every = max(1, int(fine * float(k[0, 0]) / float(z.mean())))
+        columns = np.arange(max(0, int(u.min())), min(width, int(u.max()) + 1), every)
+        rows = np.arange(max(0, int(w.min())), min(height, int(w.max()) + 1), every)
+        c, r = (x.ravel() for x in np.meshgrid(columns, rows))
+        deep = camera.depth[r, c].astype(np.float64)
+        ok = np.isfinite(deep) & (deep > 0)
+        c, r, deep = c[ok], r[ok], deep[ok]
+        x, y = (c - k[0, 2] + 0.5) / k[0, 0] * deep, (r - k[1, 2] + 0.5) / k[1, 1] * deep
+        at = np.stack((x, y, deep), axis=1) @ camera.pose[:3, :3].T + camera.pose[:3, 3]
+        at = at[some(at)]
+        found.append(at if own is None or not len(at) else at[~own.has(at)])
+    return np.concatenate(found)
 
 
 def _patches(free: np.ndarray, on: np.ndarray, below: np.ndarray) -> np.ndarray:
@@ -294,16 +345,19 @@ def _patches(free: np.ndarray, on: np.ndarray, below: np.ndarray) -> np.ndarray:
     return np.where(free, root[run], -1)
 
 
-def _levels(parts: Iterable[Part]) -> list[float]:
+def _levels(parts: Collection[Part]) -> list[float]:
     """The heights of the level surfaces that the pictures show, from the lowest."""
     flat = [(p, p.level()) for p in parts]
     z = np.concatenate([p.at[..., 2][level] for p, level in flat])
-    area = np.concatenate([p.area[level] for p, level in flat]) / len(flat)
     if not len(z):
         return []
-    low, thick = float(z.min()), 0.0005
-    much = np.bincount(((z - low) / thick).astype(int) + 1, weights=area, minlength=3)
-    three = np.convolve(much, np.ones(3), mode="same")
+    low, thick, looks = float(z.min()), 0.0005, [p.look for p in parts]
+    much = np.zeros((max(looks) + 1, int((float(z.max()) - low) / thick) + 3))
+    for look, (part, level) in zip(looks, flat, strict=True):
+        cell = ((part.at[..., 2][level] - low) / thick).astype(int) + 1
+        much[look] += np.bincount(cell, weights=part.area[level], minlength=much.shape[1])
+    # over the cameras of a look, and the most that one look shows
+    three = np.convolve(much.max(axis=0) / looks.count(0), np.ones(3), mode="same")
     out: list[float] = []
     for i in np.argsort(-three):
         if three[i] < LEVEL_M2:
@@ -396,11 +450,13 @@ class Beside:
     """What stands beside a thing in the way of a finger."""
 
     off: float
-    """How far beside it."""
+    """How far beside it that begins."""
     top: float | None
     """How high it goes, or None where no camera sees whether something stands there."""
     between: bool = False
     """Whether it stands between the pads of the open hand, and not under a finger."""
+    ends: float = 0.0
+    """How far beside it what is there goes on without a gap."""
 
 
 @dataclass
@@ -435,6 +491,9 @@ class Grip:
     leans: Lean | None = None
     aside: float = 0.0
     """How far it is along a long thing from where that balances, for the fingers to have room."""
+    also: tuple[Beside | None, Beside | None] = (None, None)
+    """What stands beside the thing to its left and right and goes between the pads with it: it is
+    in `size` then, and `left` and `right` are what is beside that."""
 
     @property
     def place(self) -> tuple[float, np.ndarray, float]:
@@ -513,6 +572,10 @@ class Thing:
     """Whether it goes on outside a picture."""
     crease: bool = False
     """Whether the pixel was in a crease, and this is what is on the nearer side of it."""
+    looks: int = 1
+    """How many looks show it."""
+    moved: bool = False
+    """Whether earlier looks show something else here, and so count for nothing."""
     part: Piece | None = None
     meets: np.ndarray | None = None
     both: tuple[float, float, float, float] | None = None
@@ -520,18 +583,29 @@ class Thing:
 
 
 def grow(
-    cameras: Mapping[str, Camera], name: str, column: int, row: int, own: Own | None = None
+    cameras: Mapping[str, Camera],
+    name: str,
+    column: int,
+    row: int,
+    own: Own | None = None,
+    looks: Sequence[Earlier] = (),
 ) -> Thing | str:
-    """The thing that a pixel of a camera shows, or what is there instead. `own` is the arm."""
-    camera = cameras[name]
+    """The thing that a pixel of a camera of the last look shows, or what is there instead. `own` is
+    the arm in that look, and `looks` are the pictures of the looks before it."""
+    camera, moved = cameras[name], False
     deep = float(camera.depth[row, column])
     point = point_at(camera, column, row, deep)
     for span in SPANS_M:
         parts = {name: Part(camera, column, row, deep, span)}
-        for other, eye in cameras.items():
-            u, w, z = (float(x) for x in _pixels(eye, point))
-            if other != name and z > 0.05 and not (part := Part(eye, u, w, z, span)).empty:
-                parts[other] = part
+        parts |= {
+            n: p for n, eye in cameras.items() if n != name and (p := _part(eye, point, span))
+        }
+        more, gone = _still(list(parts.values()), own, looks, point, span)
+        if gone:
+            looks, moved = [one for one in looks if one.look < gone], True
+        for one in more:
+            if part := _part(one.camera, point, span, earlier=one):
+                parts[f"{one.camera.name}, {one.look} before"] = part
         heights, first = _levels(parts.values()), parts[name]
         r, c = np.searchsorted(first.rows, row), np.searchsorted(first.columns, column)
         lower = [h for h in heights if h < point[2] - LEVEL_M]
@@ -543,14 +617,15 @@ def grow(
             if other != name:
                 masks[other] = _same(first, masks[name], parts[other])
                 masks[name] = masks[name] | _same(parts[other], masks[other], first)
-        if not any(p.ends(masks[n])[0] for n, p in parts.items()):
+        if not any((masks[n] & p.border(whole=False)).any() for n, p in parts.items()):
             break
     else:
         if any(abs(h - point[2]) <= LEVEL_M for h in heights):
             height = f"{round(float(point[2]), 3) + 0.0:.3f}"
             return f"a level surface at z {height} that goes on for {100 * span:.0f} cm and more"
-    out = _measured(cameras, parts, masks, heights, own, point)
-    out.crease = crease
+    eyes = [*((eye, own) for eye in cameras.values()), *((one.camera, one.own) for one in more)]
+    out = _measured(eyes, parts, masks, heights, point)
+    out.crease, out.moved = crease, moved
     out.grips = [_named(grip, own) for grip in out.grips]
     if small or out.stands is None:
         mask = first.mask(small or ours)
@@ -559,12 +634,51 @@ def grow(
         ground = out.stands
         if ground is None:  # it hangs in the air: over the level surface that is seen under it
             ground = max((h for h in heights if h < out.low), default=-math.inf)
-        out.part = _piece(cameras, own, first, small or ours, np.concatenate(seen), ground)
+        out.part = _piece(eyes, own, first, small or ours, np.concatenate(seen), ground)
         if out.part is not None:
             out.part.alone = not small
             if len(out.part.holds) > 1 and (out.here or out.part.alone):  # among these is that grip
                 out.grips, out.here = [], False
     return out
+
+
+def _part(
+    camera: Camera,
+    point: np.ndarray,
+    span: float,
+    fine: int = FINE,
+    earlier: Earlier | None = None,
+) -> Part | None:
+    """The picture of a camera round a point, if that is in front of it and in its picture."""
+    u, w, z = (float(x) for x in _pixels(camera, point))
+    if not z > 0.05 or (part := Part(camera, u, w, z, span, fine, earlier)).empty:
+        return None
+    return part
+
+
+def _still(
+    now: Collection[Part],
+    own: Own | None,
+    looks: Sequence[Earlier],
+    point: np.ndarray,
+    span: float,
+) -> tuple[list[Earlier], int]:
+    """The earlier pictures that show something round a point which none after them does. And the
+    first look, if any, that does not go with the last: it and all before it are of another time."""
+    seen, eyes, out = [], [part.camera for part in now], list[Earlier]()
+    for part in now if looks else ():
+        at = part.at[::COARSE, ::COARSE][part.seen[::COARSE, ::COARSE]]
+        seen.append((part.camera, at if own is None else at[~own.has(at)]))
+    for one in looks:
+        if (rough := _part(one.camera, point, span, FINE // COARSE, one)) is None:
+            continue
+        at = rough.at[rough.seen]
+        if not same(one.camera, at, seen):
+            return [other for other in out if other.look < one.look], one.look
+        if (~_in_view(eyes, at, NEW_M)).sum() > NEW * len(at):
+            eyes.append(one.camera)
+            out.append(one)
+    return out, 0
 
 
 def _taken(
@@ -592,16 +706,16 @@ def _taken(
 
 
 def _measured(
-    cameras: Mapping[str, Camera],
+    eyes: Sequence[tuple[Camera, Own | None]],
     parts: dict[str, Part],
     masks: dict[str, np.ndarray],
     heights: list[float],
-    own: Own | None,
     point: np.ndarray,
 ) -> Thing:
     points = np.concatenate([p.edged(masks[n]) for n, p in parts.items()])
     out = Thing(points, [n for n in parts if masks[n].any()])
-    out.cut = any(p.ends(masks[n])[1] for n, p in parts.items())
+    out.looks = len({parts[n].look for n in out.cameras})
+    out.cut = any(_cut(n, parts, masks) for n in parts)
     out.top, out.low = float(points[:, 2].max()), float(points[:, 2].min())
     out.yaw, uneven = _box(points)
     out.round_ = uneven < 0.08
@@ -627,7 +741,9 @@ def _measured(
     ground = out.low if out.stands is None else out.stands
 
     for way in (ahead, -ahead, left, -left):
-        side = Side(math.atan2(way[1], way[0]), _hidden(cameras, points, way, ground))
+        side = Side(
+            math.atan2(way[1], way[0]), _hidden([eye for eye, _ in eyes], points, way, ground)
+        )
         if side.hidden > SEEN_M:
             side.added = min(_rounding(points, way, _down(parts, masks, way)), side.hidden)
         out.sides.append(side)
@@ -639,7 +755,7 @@ def _measured(
     name = out.cameras[0]
     part, ours = parts[name], set(np.unique(parts[name].label[masks[name]]).tolist())
     on = [p.at[p.mask(_on(p, masks[n], points))] for n, p in parts.items()]
-    beside_ = partial(_beside, cameras, own, part.pitch)
+    beside_ = partial(_beside, eyes, part.pitch)
     whole = points
     if len(over := np.concatenate(on)):
         out.on, whole = float(over[:, 2].max()), np.concatenate((points, over))
@@ -662,6 +778,17 @@ def _measured(
         top, low = float(some[:, 2].max()), float(some[:, 2].min())
         out.both = (long[1] - long[0], wide[1] - wide[0], top, low)
     return out
+
+
+def _cut(name: str, parts: Mapping[str, Part], masks: Mapping[str, np.ndarray]) -> bool:
+    """Whether the thing goes on outside a picture, and no other shows how."""
+    at = parts[name].at[masks[name] & parts[name].border(whole=True)]
+    shown = np.zeros(len(at), dtype=bool)
+    for other, part in parts.items():
+        if other != name:
+            pixel, ok = part.shows(at)
+            shown |= ok & ~part.border(whole=True, wide=3).ravel()[pixel]
+    return not shown.all()
 
 
 def _along(points: np.ndarray, way: np.ndarray) -> tuple[float, float]:
@@ -691,9 +818,7 @@ def _box(points: np.ndarray) -> tuple[float, float]:
     return yaw, float(np.ptp(every) / every.mean())
 
 
-def _hidden(
-    cameras: Mapping[str, Camera], points: np.ndarray, way: np.ndarray, ground: float
-) -> float:
+def _hidden(cameras: Iterable[Camera], points: np.ndarray, way: np.ndarray, ground: float) -> float:
     """How far past the last of a thing that is seen, along a way, it can go on unseen: up to where
     the ground is seen again behind it, wherever along that side this is farthest."""
     t, s = points[:, :2] @ way, points[:, :2] @ np.array([-way[1], way[0]])
@@ -796,8 +921,9 @@ def _gripped(
 
         if grip := across(off):
             out.grips, out.balance = [grip], off
-            if grip.free > 1 and (other := _farther(across, off, out.length / 2 - PAD_M)):
-                out.grips.append(other)
+            shut = grip.free > 1 or any(grip.also)
+            if shut and (other := _farther(across, off, out.length / 2 - PAD_M)):
+                out.grips.insert(0, other)
             return
     upper = points[points[:, 2] >= float(points[:, 2].max()) - UPPER_M]
     yaw, uneven = _box(upper)
@@ -833,15 +959,16 @@ def _farther(across: Callable[[float], Grip | None], on: float, most: float) -> 
             near, there = (on + way * float(far + by) for by in (0.0, THICKER_M))
             if max(abs(near), abs(there)) > most or (first := across(near)) is None or first.free:
                 continue
-            if (grip := across(there)) is not None and not grip.free:
+            if (grip := across(there)) is not None and not (grip.free or any(grip.also)):
                 return replace(grip, aside=float(far) + THICKER_M)
     return None
 
 
-def _worse(grip: Grip) -> tuple[bool, bool, int, float]:
-    """What puts one grip behind another: a finger that has no room, sides that the pads slide off,
-    a finger whose room nobody sees, and then its width."""
-    return grip.free > 1, grip.leans is not None, grip.free, round(grip.size, 2)
+def _worse(grip: Grip) -> tuple[bool, bool, bool, int, float]:
+    """What puts one grip behind another: a finger that has no room, something else that the pads
+    close on as well, sides that they slide off, a finger whose room nobody sees, and its width."""
+    size = round(grip.size, 2)
+    return grip.free > 1, any(grip.also), grip.leans is not None, grip.free, size
 
 
 def _grip(
@@ -909,31 +1036,44 @@ def _closed(
     deep: float = GRIP_M,
 ) -> Grip | None:
     """The hand closed on what goes from one to the other end to the left of a place, so deep under
-    its top, if it goes between the pads and is more than one side of something."""
-    left, size = np.array([-math.sin(yaw), math.cos(yaw)]), ends[1] - ends[0]
-    if not THIN_M <= size <= OPEN_M:
+    its top, if it goes between the pads and is more than one side of something. What begins right
+    beside it and goes between them too they close on as well."""
+    left = np.array([-math.sin(yaw), math.cos(yaw)])
+    if not THIN_M <= ends[1] - ends[0] <= OPEN_M:
         return None
     z = max(top - deep, ground + v.TIP_M)
     level = z - v.TIP_M + OVER_M, z + WIDE_M
 
-    def closed(to: float) -> Grip:
-        """The hand so far to the left of the middle."""
+    def closed(ends: tuple[float, float], to: float = 0.0) -> Grip:
+        """The hand so far to the left of the middle between two ends."""
+        size, middle = ends[1] - ends[0], at + left * sum(ends) / 2
         one = beside(at + left * ends[1], left, size / 2 - to, level)
         other = beside(at + left * ends[0], -left, size / 2 + to, level)
-        middle = at + left * sum(ends) / 2
         return Grip(yaw, size, middle, middle + left * to, top, z, one, other)
 
-    grip = closed(0.0)
-    met = [one is not None and one.top is not None for one in (grip.left, grip.right)]
-    if sum(met) == 1:  # one finger has no room: away from what is there, if that is enough
-        there, way = (grip.left, -1) if met[0] else (grip.right, 1)
-        assert there is not None and there.top is not None
-        across = v.HAND_ACROSS_CM if there.top > level[1] else v.TIPS_ACROSS_CM
-        lacks = across / 200 - size / 2 - there.off
-        to = lacks + SPARE_M
-        if lacks <= ASIDE_M and to <= OPEN_M / 2 - size / 2 - WITHIN_M:
-            other = closed(way * to)
-            return other if other.free < grip.free else grip
+    def placed(ends: tuple[float, float]) -> Grip:
+        """The hand over the middle, or as far beside it as a finger lacks for its room."""
+        grip, size = closed(ends), ends[1] - ends[0]
+        met = [one is not None and one.top is not None for one in (grip.left, grip.right)]
+        if sum(met) == 1:  # one finger has no room: away from what is there, if that is enough
+            there, way = (grip.left, -1) if met[0] else (grip.right, 1)
+            assert there is not None and there.top is not None
+            across = v.HAND_ACROSS_CM if there.top > level[1] else v.TIPS_ACROSS_CM
+            lacks = across / 200 - size / 2 - there.off
+            to = lacks + SPARE_M
+            if lacks <= ASIDE_M and to <= OPEN_M / 2 - size / 2 - WITHIN_M:
+                other = closed(ends, way * to)
+                return other if other.free < grip.free else grip
+        return grip
+
+    grip = placed(ends)
+    one, other = (
+        some if some is not None and some.top is not None and some.off <= NEXT_M else None
+        for some in (grip.left, grip.right)
+    )
+    both = ends[0] - (other.ends if other else 0.0), ends[1] + (one.ends if one else 0.0)
+    if (one or other) and both[1] - both[0] <= OPEN_M and (wider := placed(both)).free < 2:
+        return replace(wider, also=(one, other))
     return grip
 
 
@@ -950,7 +1090,8 @@ def _named(grip: Grip, own: Own | None) -> Grip:
     if own is not None and not own.nearer(_turn(down, left), _turn(down, -left)):
         yaw = math.radians(v._wrapped(yaw + math.pi))
     if math.cos(yaw - grip.yaw) < 0:
-        return replace(grip, yaw=yaw, left=grip.right, right=grip.left)
+        also = grip.also[::-1]
+        return replace(grip, yaw=yaw, left=grip.right, right=grip.left, also=also)
     return replace(grip, yaw=yaw)
 
 
@@ -992,7 +1133,7 @@ def _narrow(
 
 
 def _piece(
-    cameras: Mapping[str, Camera],
+    eyes: Sequence[tuple[Camera, Own | None]],
     own: Own | None,
     seen: Part,
     small: set[int],
@@ -1036,7 +1177,7 @@ def _piece(
     if abs(way[2]) <= 0.5 and out.off >= OUT_M:
         ways_in.append((way, face))
     for one, behind in ways_in:
-        if hold := _held(one, cameras, own, points, behind, seen.pitch):
+        if hold := _held(one, eyes, own, points, behind, seen.pitch):
             out.holds.append(hold)
     out.holds.sort(key=lambda one: one.grip.free)
     return out
@@ -1044,32 +1185,34 @@ def _piece(
 
 def _held(
     way: np.ndarray,
-    cameras: Mapping[str, Camera],
-    own: Own | None,
+    eyes: Sequence[tuple[Camera, Own | None]],
+    now: Own | None,
     points: np.ndarray,
     ground: float,
     pitch: float,
 ) -> Hold | None:
     """How a hand that points some way takes some points, in front of something that is so far back
     against that way. All of it is turned so that the hand comes from above."""
-    turn, now = np.eye(4), own
+    turn = np.eye(4)
     if abs(way[2]) < 0.9:
         left = np.array([-way[1], way[0], 0.0]) / math.hypot(way[0], way[1])
         turn[:3, :3] = np.stack((np.cross(left, -way), left, -way))
-        cameras = {n: replace(eye, pose=turn @ eye.pose) for n, eye in cameras.items()}
-        own = None if own is None else own.turned(turn)
+        eyes = [
+            (replace(eye, pose=turn @ eye.pose), None if arm is None else arm.turned(turn))
+            for eye, arm in eyes
+        ]
     its = points @ turn[:3, :3].T
     upper = its[its[:, 2] >= float(its[:, 2].max()) - UPPER_M]
     yaw, _ = _box(upper)
     a = np.array([math.cos(yaw), math.sin(yaw)])
     b = np.array([-a[1], a[0]])
     middle = a * sum(_along(upper, a)) / 2 + b * sum(_along(upper, b)) / 2
-    beside = partial(_beside, cameras, own, pitch)
+    beside = partial(_beside, eyes, pitch)
     turns = [yaw + math.radians(by) for by in (0, 90)]
     found = [_grip(upper, its, one, middle, beside, ground, hangs=True) for one in turns]
     if not (goes := [one for one in found if one is not None]):
         return None
-    grip = min(goes, key=lambda one: (one.free > 1, one.size))
+    grip = min(goes, key=lambda one: (one.free > 1, any(one.also), one.size))
     at = turn[:3, :3].T @ [*grip.at, max(grip.z, ground + v.TIP_M + 0.002)]
     shuts = turn[:3, :3].T @ [-math.sin(grip.yaw), math.cos(grip.yaw), 0.0]
     one, other = _turn(way, shuts), _turn(way, -shuts)
@@ -1087,8 +1230,7 @@ def _held(
 
 
 def _beside(
-    cameras: Mapping[str, Camera],
-    own: Own | None,
+    eyes: Sequence[tuple[Camera, Own | None]],
     pitch: float,
     edge: np.ndarray,
     way: np.ndarray,
@@ -1096,44 +1238,33 @@ def _beside(
     level: tuple[float, float],
 ) -> Beside | None:
     """What is in the way of an open finger beside an edge of a thing that is so wide from there to
-    the hand's middle, less the arm itself: `level` is how high its tip is, and the thing's top,
-    from which on the hand is wider."""
-    side, found, (low, top) = np.array([-way[1], way[0]]), [np.empty((0, 3))], level
+    the hand's middle, less the arm as it stood in each picture: `level` is how high its tip is, and
+    the thing's top, from which on the hand is wider."""
+    side, (low, top) = np.array([-way[1], way[0]]), level
     pad, tip, hand = (
         x / 2 - half for x in (OPEN_M, v.TIPS_ACROSS_CM / 100, v.HAND_ACROSS_CM / 100)
     )
     ends = [(t, s, z) for t in (0.0, hand) for s in (-PAD_M, PAD_M) for z in (low, top + ABOVE_M)]
     box = np.array([[*(edge + way * t + side * s), z] for t, s, z in ends])
-    for camera in cameras.values():
-        u, w, z = _pixels(camera, box)
-        if np.isnan(z).any():
-            continue
-        k, (height, width) = camera.k, camera.depth.shape
-        every = max(1, int(0.0015 * float(k[0, 0]) / float(z.mean())))
-        columns = np.arange(max(0, int(u.min())), min(width, int(u.max()) + 1), every)
-        rows = np.arange(max(0, int(w.min())), min(height, int(w.max()) + 1), every)
-        c, r = (x.ravel() for x in np.meshgrid(columns, rows))
-        deep = camera.depth[r, c].astype(np.float64)
-        ok = np.isfinite(deep) & (deep > 0)
-        c, r, deep = c[ok], r[ok], deep[ok]
-        x, y = (c - k[0, 2] + 0.5) / k[0, 0] * deep, (r - k[1, 2] + 0.5) / k[1, 1] * deep
-        found.append(np.stack((x, y, deep), axis=1) @ camera.pose[:3, :3].T + camera.pose[:3, 3])
-    at = np.concatenate(found)
+
+    def there(at: np.ndarray) -> np.ndarray:
+        off, z = (at[:, :2] - edge) @ way, at[:, 2]
+        near = (np.abs((at[:, :2] - edge) @ side) <= PAD_M) & (off > 0.001 + pitch) & (off < hand)
+        return near & (z > low) & (z < top + ABOVE_M)
+
+    at = _shown(eyes, box, FINER_M, there)
     off = (at[:, :2] - edge) @ way
-    there = (np.abs((at[:, :2] - edge) @ side) <= PAD_M) & (off > 0.001 + pitch) & (off < hand)
-    there &= (at[:, 2] > low) & (at[:, 2] < top + ABOVE_M)
-    at, off = at[there], off[there]
-    if own is not None and len(at):
-        at, off = (x[~own.has(at)] for x in (at, off))
     under = (off > pad - 0.003) & ((off < tip) | (at[:, 2] > top))
     for some in (under, off <= pad - 0.003):
         if some.any():
-            first = float(off[some].min())
+            first, its = float(off[some].min()), np.sort(off)
             high = float(at[some & (off < first + 0.02), 2].max())
-            return Beside(first, high, between=not bool(under.any()))
+            runs = np.split(its, np.flatnonzero(np.diff(its) > THIN_M + pitch) + 1)
+            its = next(run for run in runs if run[-1] >= first)
+            return Beside(float(its[0]), high, not under.any(), float(its[-1]))
     far = np.arange(max(0.003, pad), tip, 0.003)
     lane = np.column_stack((edge + far[:, None] * way, np.full(len(far), low)))
-    unseen = far[~_in_view(cameras, lane)]
+    unseen = far[~_in_view([eye for eye, _ in eyes], lane)]
     return Beside(float(unseen[0]), None) if len(unseen) else None
 
 
@@ -1148,10 +1279,10 @@ class Params(v._Params):
 
 CARD = (
     "How large the thing under one pixel of the last look is, from depth alone: length and width "
-    "from above, which way its length runs, middle, top, what it stands on, and with which yaw a "
-    "hand from above closes on its top 3 cm, how wide they are there and whether the open fingers "
-    "have room. Takes no time. A thing ends at a step or a crease, so two that touch flush are one "
-    "here, one with a deep crease two. It says what is hidden. camera as in locate."
+    "from above, which way its length runs, middle, top, what it stands on, and how a hand from "
+    "above grips its top 3 cm and has room there. Takes no time. A thing ends at a step or crease, "
+    "so two that touch flush are one here, one with a deep crease two. It says what is hidden: "
+    "looks from other sides add up until something is touched. camera as in locate."
 )
 
 
@@ -1171,7 +1302,7 @@ async def measure(ctx: VerbContext, p: Params) -> VerbResult:
         return VerbResult.fail(f"{here}: nothing within the camera's range.")
     cameras = {name: one for name, one in seen.cameras.items() if v._placed(one)}
     own = Own.of(seen.state)
-    thing = await asyncio.to_thread(grow, cameras, camera.name, column, row, own)
+    thing = await asyncio.to_thread(grow, cameras, camera.name, column, row, own, before(ctx))
     state = await transport.get_state()
     left = f"{v._capital(v._left(state))}."
     if isinstance(thing, str):
@@ -1184,23 +1315,30 @@ async def measure(ctx: VerbContext, p: Params) -> VerbResult:
 
 def _grip_words(grip: Grip, size: str, spot: str, m: Callable[[float], str]) -> str:
     """One grip from above, and whether the fingers of the open hand have room for it."""
-    yaw, sides = round(math.degrees(grip.yaw)), [("left", grip.left), ("right", grip.right)]
-    said = f"With the hand at yaw {yaw} the pads close on {size} mm at {spot}{_off(grip)}"
 
-    def where(between: bool) -> list[str]:
-        return [
+    def where(two: tuple[Beside | None, Beside | None], *between: bool) -> str:
+        return " and ".join(
             f"{1000 * one.off:.0f} mm to its {name}, up to z {m(one.top)}"
-            for name, one in sides
-            if one is not None and one.top is not None and one.between == between
-        ]
+            for name, one in zip(("left", "right"), two, strict=True)
+            if one is not None and one.top is not None and one.between in between
+        )
 
-    but = []
-    if under := where(between=False):
-        which = "a finger" if len(under) == 1 else "both fingers"
-        but.append(f"{which} would come down on what stands {' and '.join(under)}")
-    if between := where(between=True):
-        but.append(f"they would close on what stands {' and '.join(between)}, as well")
-    if unseen := [name for name, one in sides if one is not None and one.top is None]:
+    said = f"With the hand at yaw {round(math.degrees(grip.yaw))} the pads close on {size} mm at "
+    said += f"{spot}{_off(grip)}"
+    if also := where(grip.also, True, False):
+        said += f", with what stands {also}"
+    sides, but = (grip.left, grip.right), []
+    if under := where(sides, False):
+        which = "both fingers" if " and " in under else "a finger"
+        but.append(f"{which} would come down on what stands {under}")
+    if between := where(sides, True):
+        but.append(f"they would close on what stands {between}, as well")
+    unseen = [
+        name
+        for name, one in zip(("left", "right"), sides, strict=True)
+        if one is not None and one.top is None
+    ]
+    if unseen:
         but.append(f"no camera sees whether the finger to its {' and '.join(unseen)} has room")
     if but:
         return f"{said}, but {', and '.join(but)}."
@@ -1230,6 +1368,11 @@ def _piece_words(part: Piece, down: bool, mm: Callable[[float], str]) -> list[st
         if pitch == 90 and not down:
             continue
         unseen, met = [], []
+        also = [
+            f"{mm(one.off)} mm {name}"
+            for one, name in zip(hold.grip.also, hold.sides, strict=True)
+            if one is not None
+        ]
         for one, name in zip((hold.grip.left, hold.grip.right), hold.sides, strict=True):
             if one is not None and one.top is None:
                 unseen.append(name)
@@ -1241,7 +1384,8 @@ def _piece_words(part: Piece, down: bool, mm: Callable[[float], str]) -> list[st
         room = f"but {', and '.join(but)}" if but else "and both fingers have room"
         out.append(
             f"With the hand at pitch {pitch}, yaw {yaw}, roll {roll} the pads close on "
-            f"{mm(hold.grip.size)} mm at {v._numbers(hold.at)}{_off(hold.grip)}, {room}."
+            f"{mm(hold.grip.size)} mm at {v._numbers(hold.at)}{_off(hold.grip)}"
+            f"{f', with what is {" and ".join(also)} it' if also else ''}, {room}."
         )
     return out if len(out) > 1 else []
 
@@ -1331,6 +1475,10 @@ def words(thing: Thing) -> str:
         lines.append("The pixel is in a crease between two surfaces: this is the nearer one.")
     if thing.cut:
         lines.append("It goes on outside a picture: these sizes are the least.")
+    if thing.looks > 1:
+        lines.append(f"Seen in {thing.looks} looks.")
+    if thing.moved:
+        lines.append("Something has moved here since an earlier look, which does not count.")
     if thing.meets is not None and thing.both is not None:
         long, wide, top, low = thing.both
         lines.append(

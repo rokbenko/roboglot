@@ -11,6 +11,7 @@ free, and on our practice engine it jams what has corners."""
 from __future__ import annotations
 
 import math
+from collections.abc import Awaitable, Callable
 
 import numpy as np
 from pydantic import Field
@@ -56,7 +57,17 @@ CARD = (
 )
 
 
+Lays = Callable[[Body, np.ndarray, float], Awaitable[None]]
+"""Brings the rest of something down, once an end of it has touched: from where the hand came from,
+and to which height."""
+
+
 async def run(body: Body, p: Params) -> str:
+    return await put(body, p)
+
+
+async def put(body: Body, p: Params, lays: Lays | None = None) -> str:
+    """Down until something stops it, and let go of it there, or once `lays` has laid it down."""
     if body.arm.closed and not body.arm.holds:
         raise Short("Not moved: the hand is closed on nothing.")
     start, turn, _ = body.arm.leaves()
@@ -72,26 +83,29 @@ async def run(body: Body, p: Params) -> str:
         end = await body.seek(np.array([*here[:2], lowest]), speed=DOWN_M_S)
     went = max(0.0, 100 * float(start[2] - body.arm.at[2]))
     if end == LOST:
-        raise Short(f"What the hand held is gone, {went:.0f} cm further down.")
+        raise Short(f"What the hand held is gone, {went:z.0f} cm further down.")
     if end == THERE:
-        raise Short(f"Not let go: it touched nothing on {went:.0f} cm down.")
+        raise Short(f"Not let go: it touched nothing on {went:z.0f} cm down.")
     await body.still()
     stood, out, back = body.arm.at, matrix(turn)[:, 0], p.back_cm / 100
     at = f"with the tool point at {v._numbers(stood)}"
     over = 0.0 if p.z is None else float(stood[2] - p.z)
-    if over > HIGH_M:
+    if over > HIGH_M and lays is None:
         raise Short(
-            f"Not let go: something stopped it from below {at}, {went:.0f} cm down and still "
-            f"{100 * over:.0f} cm over that z. Go up and past that, or leave z out if it is to "
-            "stand there."
+            f"Not let go: something stopped it from below {at}, {went:z.0f} cm down and still "
+            f"{100 * over:z.0f} cm over that z. Go up and past that; or `lay_down`, if an end of "
+            "it hangs; or leave z out, if it is to stand there."
         )
-    early = f", {100 * over:.0f} cm over that z" if over >= OVER_M else ""
-    body.done.append(f"it was stopped from below {at}, {went:.1f} cm down{early}")
+    early = f", {100 * over:z.0f} cm over that z" if over >= OVER_M else ""
+    body.done.append(f"it was stopped from below {at}, {went:z.1f} cm down{early}")
+    if lays is not None and p.z is not None and over >= OVER_M:
+        await lays(body, start, p.z)
+        stood = body.arm.at
     spun = multiply(turned(out, math.radians(p.turn)), turn)
     body.goes(stood, spun)  # both before the thing is let go of
     body.goes(stood - back * out, spun)
     await body.open()
-    body.done.append(f"opened to {body.arm.gap_mm:.0f} mm")
+    body.done.append(f"opened to {body.arm.gap_mm:z.0f} mm")
     here, _, _ = body.arm.leaves()
     if p.turn:
         if await body.line(here, spun, speed=OUT_M_S) != THERE:
@@ -101,14 +115,15 @@ async def run(body: Body, p: Params) -> str:
     for far, speed in ways:  # a wall beside may hold a finger up at first: the end counts
         end = await body.line(here - far * out, speed=speed)
     came = 100 * float((here - body.arm.at) @ out)
-    said = v._capital(", ".join([*body.done, f"drew back {came:.0f} cm"]))
+    said = v._capital(", ".join([*body.done, f"drew back {came:z.0f} cm"]))
     hung = await body.bears_kg()
     if hung or end != THERE:
         body.done.clear()
         left = f"and about {hung:.1f} kg still hangs on the hand" if hung else "and got no further"
         raise Short(f"{said}, {left}.")
     light = f"Nothing of {1000 * BEARS_KG:.0f} g or more hangs on the hand"
-    return f"{said}, took {body.took:.1f} s. {light}: look whether it stands."
+    now = "whether it stands" if lays is None else "how it lies"
+    return f"{said}, took {body.took:.1f} s. {light}: look {now}."
 
 
 set_down = movement(run)

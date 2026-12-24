@@ -1,0 +1,110 @@
+"""The movement that lays down something long, through a real `Executor` over the arm of
+`test_robolab_verbs.py`, with something in its hand that hangs with an end down."""
+
+from __future__ import annotations
+
+import math
+import re
+
+import numpy as np
+import pytest
+
+pytest.importorskip("roboglot_robolab")
+
+from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, holding
+
+__all__ = ["_loops_closed"]
+
+FAR = 0.15
+"""How far from its end the hand holds it, in metres."""
+
+
+class Hangs:
+    """Something long that hangs with an end down, held so far from that end. The end stays where it
+    touched until all of it lies, and pushes on the hand along the thing: the hand goes round it."""
+
+    def __init__(self, arm: SolvedArm, end: list[float]) -> None:
+        self.arm, self.end, self.lies = arm, np.array(end), False
+
+    def __call__(self, point: np.ndarray) -> np.ndarray:
+        self.lies = self.lies or point[2] <= self.end[2] + 0.002
+        if not self.lies:
+            moves = self.arm.levers(self.arm.q)
+            for _ in range(8):  # the arm gives way to such a push until it is far enough
+                off = point - self.end
+                if (short := FAR - float(np.linalg.norm(off))) <= 1e-6:
+                    break
+                gives = moves @ moves.T @ off
+                point = point + gives * (short * FAR / float(gives @ off))
+        return np.array([point[0], point[1], max(point[2], self.end[2])])
+
+
+def hanging(
+    kilos: float, slant: float, side: int, arm: type[SolvedArm] = SolvedArm
+) -> tuple[Pilot, np.ndarray]:
+    """A pilot whose hand is 17 cm over the table with something that hangs so many degrees down to
+    one side of it, and where the tool point is when that lies under it."""
+    fly = holding(kilos, arm)
+    foot = float(fly.arm.point[2])
+    fly.ok("move_tool", z=foot + 0.17)
+    x, y, _ = (float(one) for one in fly.arm.point)
+    end = [x + side * FAR * math.cos(math.radians(slant)), y, foot]
+    fly.arm.wall = Hangs(fly.arm, end)
+    return fly, np.array([x, y, foot])
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+@pytest.mark.parametrize("slant", [30, 60, 75])
+@pytest.mark.parametrize("kilos", [0.15, 0.8])
+def test_what_hangs_with_an_end_down_is_laid_down_at_its_place(
+    kilos: float, slant: float, side: int
+) -> None:
+    fly, place = hanging(kilos, slant, side)
+    seen: list[tuple[bool, np.ndarray]] = []
+
+    async def beside() -> None:
+        seen.append((fly.arm.closed, fly.arm.point.copy()))
+
+    fly.arm.beside = beside
+    said = fly.ok("lay_down", z=float(place[2]))
+    assert re.search(r" cm down, \d+ cm over that z, laid down on \d+ cm more, ", said), said
+    assert " hangs on the hand: look how it lies. Tool point (" in said
+    let_go = next(point for closed, point in seen if not closed)
+    assert abs(let_go[2] - place[2]) < 0.004, "it was dropped"
+    assert np.linalg.norm((let_go - place)[:2]) < 0.012, "it lies beside its place"
+
+
+def test_set_down_keeps_it_and_names_this_way_out() -> None:
+    fly, place = hanging(0.3, 60, 1)
+    said = fly.no("set_down", z=float(place[2]))
+    assert said.startswith("Not let go: something stopped it from below with the tool point at (")
+    assert " cm over that z. Go up and past that; or `lay_down`, if an end of it hangs; " in said
+    assert "gripper closed at 36 mm" in said
+    assert ", laid down on " in fly.ok("lay_down", z=float(place[2]))
+
+
+def test_what_hangs_level_is_let_go_where_it_stands() -> None:
+    fly = holding(0.5)
+    foot = float(fly.arm.point[2])
+    fly.ok("move_tool", z=foot + 0.12)
+    said = fly.ok("lay_down", z=foot, back_cm=5)
+    assert said.startswith("It was stopped from below with the tool point at (")
+    assert "laid down" not in said and ", drew back 5 cm, took " in said
+
+
+class Slips(SolvedArm):
+    """One that has had it up, and out of whose hand it slips on the way down."""
+
+    up = False
+
+    def _step(self, target: np.ndarray) -> None:
+        super()._step(target)
+        self.up = self.grips and (self.up or self.point[2] > 0.2)
+        if self.grips and self.up and self.point[2] < 0.12:
+            self.kilos, self.thing_mm = 0.0, 0.0
+
+
+def test_what_slips_out_of_the_hand_as_it_is_laid_down_is_said() -> None:
+    fly, place = hanging(0.5, 60, 1, Slips)
+    said = fly.no("lay_down", z=float(place[2]))
+    assert said.startswith("What the hand held is gone as it was laid down. Before that: it was ")

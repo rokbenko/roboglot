@@ -169,6 +169,13 @@ LOAD_BESIDE = 0.5
 thing that drags on something, or hangs far off the pads, pulls aside too. In a flight on our own
 engine 2.3 kg did so by a third of how far it took the hand down."""
 G_M_S2 = 9.81
+TELLS = 4
+"""How many joints, from the first on, tell what pushes on a hand whose fingers press on something.
+The wrist's three read a turn of their own then, which nothing on the hand makes and the first four
+do not feel. In 497 carries that others recorded of RoboLab's own arm joint 5 read 1.5 N m of it in
+the middle and 3.2 in one of ten, and 33 in the middle of 165 more, whose fingers had run wholly
+shut on something thin. In RoboLab's one recording on Isaac Sim 5.0 it was 2.0. An open hand has
+none of it, and there seven read what pushes with little more than half the noise of four."""
 SLIDES, SLIDE_LEAN = ((2.45, 0.0007), (4.9, 0.002)), 0.3
 """RoboLab's own hand lets what it holds slide out while it moves and not while it rests: for each
 newton over the first number of a pair by the second one a second, both pairs added up, and in the
@@ -320,6 +327,10 @@ BESIDE_CM = 7
 """How far from the place below it the tool point's pixel shows a table that is 10 cm further down,
 the fingers pointing straight down: 67 mm in RoboLab's wrist camera, and 130 in the one that looks
 over the arm's left shoulder."""
+
+LOOKS = 6
+"""So many looks before the last are kept at the most (`_Memory.looks`), of 7 MB each for two
+cameras of 1280 by 720."""
 
 LOOK_TIMEOUT_S = 60.0
 """Wall time for a look: a simulator renders every camera for it."""
@@ -526,6 +537,11 @@ class Arm:
         return self.closed and self.gap_mm > NOTHING_MM
 
     @property
+    def tells(self) -> int:
+        """How many of its joints, from the first on, tell what pushes on the hand (`TELLS`)."""
+        return TELLS if self.closed else 7
+
+    @property
     def bend(self) -> np.ndarray:
         """Where every newton of a weight in the hand takes the tool point, metres: down, and a
         little back."""
@@ -627,6 +643,11 @@ class _Memory:
     """Whether every camera answered in it."""
     close_up: Window | None = None
     """The part of a picture that came enlarged with it, if one did."""
+    looks: tuple[Any, ...] = ()
+    """The looks before that one since which nothing was touched, the newest first, without their
+    colours: what stands somewhere in them still stands there."""
+    touched: bool = False
+    """Whether something was touched since the last look, or may have been."""
     weight: tuple[float, float] | None = None
     """When what hangs from the hand was weighed, by the simulated time, and how many newtons that
     are. None from when the hand closes until the arm has come to rest with it, and for a hand that
@@ -643,6 +664,13 @@ def _memory(ctx: VerbContext) -> _Memory:
         return _Memory()
     transport: Any = ctx.transport
     return _MEMORIES.setdefault(transport.move_lock, _Memory())
+
+
+def _touched(ctx: VerbContext) -> None:
+    """What stands where is, or may be, no longer as the looks so far show it: the hand closed or
+    opened, or the arm met something on its way."""
+    memory = _memory(ctx)
+    memory.looks, memory.touched = (), True
 
 
 def _line(ctx: VerbContext, state: RobotState) -> str:
@@ -1367,11 +1395,16 @@ def _sags(last: Arm, arm: Arm, goal: _Goal, step: float) -> tuple[float, bool]:
     share of what is left, so they say where the arm will come to rest. A weight leaves it below its
     place: along `bend` once the thing hangs, and straight down while it stands on something that
     holds it fast, for the drives pull at it then with less than it weighs. What stops the hand
-    from in front or beside leaves it another way."""
+    from in front or beside leaves it another way. While the fingers press only the joints count
+    that tell it (`TELLS`)."""
     share = 1.0 - math.exp(-step / kinematics.LAG_S)
-    rest = last.at + (arm.at - last.at) / share - goal.at
-    more = float(rest[2] / arm.bend[2])
-    beside = float(np.linalg.norm(_without(rest[:2], more * arm.bend[:2])))
+    rest, bend = last.at + (arm.at - last.at) / share - goal.at, arm.bend
+    if arm.tells < 7 and arm.q_sent is not None:  # as if the wrist were stiff
+        moves = kinematics.levers(arm.q, pad_forward(arm.closure))[:, : arm.tells]
+        off = last.q + np.subtract(arm.q, last.q) / share - np.asarray(arm.q_sent)
+        rest, bend = moves @ off[: arm.tells], -(moves @ moves[2]) / kinematics.STIFFNESS_NM
+    more = float(rest[2] / bend[2])
+    beside = float(np.linalg.norm(_without(rest[:2], more * bend[:2])))
     return more, beside <= max(ARRIVED_M, LOAD_BESIDE * abs(float(rest[2])))
 
 
@@ -1419,6 +1452,7 @@ async def _let_off(ctx: VerbContext) -> Arm:
     stopped short presses no more, and one that is still on its way does not run on. The drives hold
     up no weight that the hand has lost: the arm would rise by it."""
     transport: Any = ctx.transport
+    _touched(ctx)
     arm = Arm.of(await transport.get_state())
     transport.let_off(None if arm is None else _dropped(arm))
     return await _read(ctx)
@@ -1861,6 +1895,7 @@ async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
     if arm.closed is not opened and (arm.closed or arm.gap_mm > OPEN_MM):
         return arm
     _memory(ctx).weight = None
+    _touched(ctx)
     half_a_step = _step_s(ctx) / 2  # so that no bound turns on a rounding
     first, still, hand = arm, 0, None if opened else _Drawn(arm)
     while True:
@@ -2082,11 +2117,19 @@ async def observe(ctx: VerbContext, _: NoParams) -> VerbResult:
         words = _picture_words(seen, [frame.name for frame in frames], window)
         said = f"{_line(ctx, state)} {words}" + (f" {_capital(missing)}." if missing else "")
         result = _shown(ctx, frames, said)
-        memory.shown, memory.whole = seen, not missing
+        if before is not None and not still and not memory.touched:
+            memory.looks = (_bare(before), *memory.looks)[:LOOKS]
+        memory.shown, memory.whole, memory.touched = seen, not missing, False
         memory.close_up = window if closer else None
         if closer:  # it comes with one look
             transport.set_window(None)
         return result
+
+
+def _bare(seen: Any) -> Any:
+    """A look without its colours, which take up nearly half of it."""
+    none = np.empty((0, 0, 3), np.uint8)
+    return replace(seen, cameras={n: replace(c, rgb=none) for n, c in seen.cameras.items()})
 
 
 def _shown(ctx: VerbContext, frames: Sequence[CameraFrame], words: str) -> VerbResult:

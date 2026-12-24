@@ -599,10 +599,13 @@ def test_the_way_of_control_is_the_one_that_was_flown(
 
 
 def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> None:
-    """The contract is what the pilot is allowed, so the verbs that are told are those it names."""
+    """The contract is what the pilot is allowed, so the verbs that are told are those it names. It
+    leaves `give` out: that waits for somebody to take a thing, nobody stands at RoboLab's table,
+    and each card costs the LLM attention in every episode."""
     contract = Path(roboglot_robolab.__file__).parent / "tasks" / "tabletop.glot"
     [allowed] = re.findall(r"^  allow: \[(.*)\]$", contract.read_text("utf-8"), re.MULTILINE)
-    assert allowed.split(", ") == [*verbs.robolab_verbs(), "stop"]
+    ours = [name for name in verbs.robolab_verbs() if name != "give"]
+    assert allowed.split(", ") == [*ours, "stop"]
     count = pack._word(len(verbs.robolab_verbs()) + 1)
     assert "by default there is" not in scored.told["answers"]["obs_changes"]
     assert "and the pose of the exterior one. " in scored.told["answers"]["obs_changes"]
@@ -1153,9 +1156,9 @@ def test_no_credential_is_in_what_is_published(
     shaped, borne = "sk-ant-" + "looks-like-one", "abcdefgh.ijkl"
     monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", signed)
     engine = {
-        "command": ["C:/Users/somebody/venv/python.exe", "/home/somebody/run.py", "--headless"],
+        "command": ["C:/Users/that-user/venv/python.exe", "/home/that-user/run.py", "--headless"],
         "env": {"DOWNLOAD_TOKEN": given, "KEYS": "1", "ACCEPT_EULA": "Y"},
-        "cwd": "/home/somebody",
+        "cwd": "/home/that-user",
     }
     [task] = TASKS[:1]
     flown = Flown(tmp_path / "run", tasks=[task], episodes=3, engine=engine)
@@ -1168,7 +1171,7 @@ def test_no_credential_is_in_what_is_published(
     assert len(written) > 5
     for path in written:
         data = path.read_bytes()
-        for secret in (signed, given, json.dumps(given)[1:-1], shaped, borne, "somebody"):
+        for secret in (signed, given, json.dumps(given)[1:-1], shaped, borne, "that-user"):
             assert secret.encode() not in data, path
     first, second, third = (
         json.loads(line) for line in (out / "episodes.jsonl").read_text("utf-8").splitlines()

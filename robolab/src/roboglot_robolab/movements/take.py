@@ -94,8 +94,9 @@ def _empty(body: Body) -> str | None:
 def _stays(body: Body) -> str:
     return (
         "The fingers slide on something that stays where it is, or what they hold is too heavy, "
-        "stands on something, is caught or rubs on its neighbours. A few cm further up what comes "
-        f"along hangs free, and from what stays the fingers run off. Took {body.took:.1f} s."
+        "stands on something, is caught or rubs on its neighbours. If it has tipped, its heavier "
+        "side is the one still down, and it lies elsewhere now: measure it again, and grip nearer "
+        f"to that side. Took {body.took:.1f} s."
     )
 
 
