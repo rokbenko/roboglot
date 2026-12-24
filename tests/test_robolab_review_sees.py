@@ -3,16 +3,21 @@ these answers was once a wrong one."""
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 pytest.importorskip("roboglot_robolab")
 
-from roboglot_robolab.movements import measure
+from roboglot_robolab.farend.geometry import DOWN, base_for_point, pad_forward
+from roboglot_robolab.movements import measure, space
 from roboglot_robolab.movements.own import Own
 from tests.test_robolab_earlier import BOX, FAR, before
-from tests.test_robolab_measure import SHOULDER, scene, under
-from tests.test_robolab_verbs import pixel
+from tests.test_robolab_measure import SHOULDER, Ball, scene, under
+from tests.test_robolab_verbs import FakeArm, Pilot, _loops_closed, pixel
+
+__all__ = ["_loops_closed"]
 
 HIGH_M = 0.09
 STANDS = (
@@ -68,3 +73,30 @@ def test_what_only_another_camera_sees_begin_beside_a_thing_is_told_if_it_goes_o
     if deep > 0.01:
         assert thing.meets == pytest.approx([0.5, -0.025, 0.02], abs=0.06)
         assert thing.both is not None and thing.both[:2] == pytest.approx((0.12, 0.11), abs=0.004)
+
+
+# ── the robot's own hand in the picture ──────────────────────────────────────────────────────
+
+
+def test_the_robots_own_hand_round_a_thing_is_told_and_is_no_thing_itself() -> None:
+    """`take` leaves the open hand round what is too heavy to lift. In the picture a finger hangs
+    together with the box there, and the answer named grips on that finger."""
+    tool = base_for_point((0.5, 0.0, 0.06), DOWN, pad_forward(0.0))
+    hand: list[Ball] = [
+        ((x, y, z), size) for x, y, z, size in space.body_of(None, tool, 0.0, None).tolist()
+    ]
+    (x, y, z), size = max(hand, key=lambda ball: ball[0][1] - ball[0][2])  # of its left fingertip
+    now, alone = (scene(BOX, *some, eyes=(SHOULDER,))["eye0"] for some in (hand, ()))
+    on_box, on_finger = pixel(now, (0.45, 0.0, 0.1)), pixel(now, (x, y + size, z))
+    fly = Pilot(FakeArm())
+    fly.ok("move_tool", x=0.5, y=0.0, z=0.06)
+    fly.arm.cameras = {"top": replace(now, name="top")}
+    fly.ok("observe")
+    said = fly.ok("measure", camera="top", u=on_box[0], v=on_box[1])
+    assert "by 50 mm" not in said and "The robot's own hand is right at it" in said, said
+    said = fly.no("measure", camera="top", u=on_finger[0], v=on_finger[1])
+    assert "mostly the robot's own hand" in said, said
+    fly.ok("move_tool", z=0.2)
+    fly.arm.cameras = {"top": replace(alone, name="top")}
+    fly.ok("observe")
+    assert "own hand" not in fly.ok("measure", camera="top", u=on_box[0], v=on_box[1])
