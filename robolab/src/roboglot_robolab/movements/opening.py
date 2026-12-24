@@ -216,6 +216,8 @@ def _taken_by(
     if goes * step < HOLD_M + step:
         return None  # not as far as the pads: it is a handle
     pads = (np.abs(along - HOLD_M) < step) & (np.abs(high - at[2]) < HIGH_M)
+    if not pads.any():
+        return None  # it falls or rises too far on the way there
     place = np.array([*(at[:2] - HOLD_M * out), float(np.median(high[pads]))])
     its, by = inward(points)
     far = max(far, float(its[by < max(half, LEAST_M)].max(initial=0.0)))
