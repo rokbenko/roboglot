@@ -83,9 +83,10 @@ TOUCHES_N = 3.0
 open hand that others recorded of RoboLab's own arm 5 N were read in 7, 3 N in 16 and 2 N in 27. On
 our practice engine such a hand met 26 things at 30 cm/s of which it had not been told, and told 13
 of them from 5 N on and 20 from 2 N on."""
-TRAILS_M_S = 0.2
+TRAILS_M_S = 0.3
 """And no faster with an arm that does not tell its joints: that one counts as held up where it is 2
-cm from where the way was a lag before, and it is so far ahead of that as it gathers more speed."""
+cm from where the way was a lag before, and it is so far ahead of that as it gathers more speed. At
+this one 15 ways on our practice engine ended as at 0.2 m/s, and none was tried faster."""
 
 
 class Params(v._Params):
