@@ -285,11 +285,19 @@ class Body:
         except v._No:
             return await self.line(at, speed=speed, until=until, most_n=most_n)
 
-    async def seek(self, at: np.ndarray, *, speed: float, newtons: float = TOUCH_N) -> str:
-        """Go straight towards a point until something is touched: `THERE` where nothing was."""
+    async def seek(
+        self,
+        at: np.ndarray,
+        *,
+        speed: float,
+        newtons: float = TOUCH_N,
+        by: Callable[[Body], bool] | None = None,
+    ) -> str:
+        """Go straight towards a point until something is touched: `THERE` where nothing was. `by`:
+        the rule that tells it, if it is not a touch of so many newtons."""
         start, _, _ = self.arm.leaves()
         way, met = at - start, False
-        rule = touch(way, newtons)
+        rule = by or touch(way, newtons)
 
         def until(body: Body) -> bool:
             nonlocal met
