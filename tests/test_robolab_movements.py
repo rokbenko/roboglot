@@ -362,19 +362,64 @@ def test_what_is_left_behind_on_the_way_round_is_told_from_where_on() -> None:
     assert found is not None and 15 < float(found[1]) < 25, said
 
 
+@pytest.mark.parametrize(
+    ("hand", "line", "press_n"),
+    [
+        (
+            {"x": 0.45, "y": 0.0, "z": 0.15, "pitch": 45, "yaw": 0},
+            {"x": 0.6, "y": 0, "yaw": 90},
+            10,
+        ),
+        (
+            {"x": 0.45, "y": 0.08, "z": 0.03, "pitch": 45, "yaw": 10},
+            {"x": 0.643, "y": 0.115, "yaw": 100},
+            5,
+        ),
+    ],
+)
+def test_a_hand_that_goes_far_aside_for_its_push_still_goes_by_the_joints_of_its_way(
+    hand: dict[str, float], line: dict[str, float], press_n: float
+) -> None:
+    """With nothing to press on it goes up to 3 cm aside, and joints solved for that come out 2 mm
+    and more beside the pose that came with them. The transport takes no such ones: it laid its own,
+    and the arm that braked for them read 150 to 375 N where nothing pushed. The arm here refuses
+    them outright."""
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", **hand, roll=180)
+    said = fly.ok("swing", **line, z=0, degrees=85, turn_hand=False, press_n=press_n)
+    assert said.startswith("Went 8"), said
+
+
 def test_it_gives_up_at_the_push_that_was_named_and_says_how_far_round() -> None:
     fly = Pilot(SolvedArm("joint"))
     fly.ok("move_tool", x=0.5, y=0.0, z=0.3)
     fly.arm.wall = beside(-0.05)  # reached after 30 of the degrees
     said = fly.no("swing", **LINE, yaw=0, degrees=60, most_n=12)
     found = re.match(
-        r"Stopped (\d+) of 60 degrees round, took \d\.\d s: (\d+) N, over most_n\.", said
+        r"Stopped (\d+) of 60 degrees round, took \d\.\d s: (\d+) N, over most_n, "
+        r"on its way down\.",
+        said,
     )
     assert found is not None, said
     assert 25 < float(found[1]) < 45 and 12 <= float(found[2]) < 40
     stood = fly.arm.point.copy()
     fly.ok("wait", seconds=1)
     assert fly.arm.point == pytest.approx(stood, abs=0.003), "it had gone on pressing"
+
+
+@pytest.mark.parametrize(("degrees", "ends"), [(-85, "on its way down."), (85, "")])
+def test_the_wrong_sign_of_a_round_shows_in_which_way_the_hand_was_going(
+    degrees: float, ends: str
+) -> None:
+    """To tip something up it went down into the table, three times of twenty in a flight, and once
+    more the same way with a higher `most_n`: the answer did not say which way it had gone."""
+    fly = Pilot(SolvedArm("joint", wall=floor(0.02)))
+    fly.ok("move_tool", x=0.4, y=0.0, z=0.03)
+    line = {"x": 0.55, "y": 0, "z": 0, "yaw": 90, "press_n": 5, "turn_hand": False}
+    if ends:
+        assert f" N, over most_n, {ends}" in fly.no("swing", **line, degrees=degrees)
+    else:
+        assert fly.ok("swing", **line, degrees=degrees).startswith("Went ")
 
 
 def test_a_round_that_cannot_be_gone_says_how_far_it_would_go_and_nothing_moves() -> None:

@@ -553,7 +553,10 @@ class Body:
             joints = np.clip(joints + beside, *kinematics.LIMITS_RAD.T)
         mount, load = leg.mount(leg.parts[row][0]), v._dropped(self.arm)
         mount = np.append(mount[:3] + self.aside, mount[3:])
-        if joints is not None and self.presses.any():
+        if joints is not None and beside.any():
+            # Where they come to, and not where they were to: the transport takes no joints that are
+            # 2 mm off, it lays its own without their lead, and the arm brakes. That read as a push
+            # of 150 to 375 N where 0 to 3 were.
             mount = kinematics.forward(joints[0])
         intent = v._pose_intent(mount, self.arm.closed, 1, joints, speeds, load)
         return await v._played(self.ctx, intent)
