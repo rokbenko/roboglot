@@ -15,7 +15,7 @@ import pytest
 pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab.farend.wirecodec import Camera
-from roboglot_robolab.movements import measure
+from roboglot_robolab.movements import measure, opening
 from roboglot_robolab.movements.own import Own
 from tests.test_robolab_verbs import Pilot, _loops_closed, looking, pixel
 
@@ -442,6 +442,110 @@ def test_where_a_long_thing_should_balance_is_told_only_far_from_its_middle(
     assert ("it should balance at" in measure.words(thing)) == bool(told)
 
 
+SHAFT: Box = ((0.5, 0.0, 0.01), (0.2, 0.025, 0.02), 0.0)
+
+
+@pytest.mark.parametrize("on_head", [False, True])
+@pytest.mark.parametrize("step", [-0.009, -0.004, 0.004, 0.009])
+def test_a_wider_end_across_a_step_is_counted_in_whichever_of_the_two_is_pointed_at(
+    step: float, on_head: bool
+) -> None:
+    high = 0.02 + step
+    head = (0.62, 0.01, high / 2), (0.04, 0.12, high), 0.0
+    point = (0.62, 0.04, high) if on_head else (0.45, 0.0, 0.02)
+    thing = under(scene(SHAFT, head, eyes=(SHOULDER, ABOVE)), point)
+    assert (thing.length, thing.width) == pytest.approx((0.24, 0.12), abs=0.003)
+    assert thing.middle == pytest.approx([0.52, 0.01], abs=0.003) and yaw_off(thing, 0.0) < 1.0
+    assert (thing.stands, thing.top) == pytest.approx((0.0, max(0.02, high)), abs=0.001)
+    # by its width all along it balances at 0.583, and the shaft alone at 0.5
+    ahead = math.cos(thing.yaw)
+    assert thing.middle[0] + ahead * thing.balance == pytest.approx(0.583, abs=0.005)
+    assert (thing.grips[0].size, thing.grips[0].at[0]) == pytest.approx((0.025, 0.583), abs=0.005)
+    assert thing.head is not None
+    assert (thing.head[0][2], *thing.head[1:]) == pytest.approx((high, 0.04, 0.12), abs=0.005)
+    assert thing.head[0][0] == pytest.approx(0.6, abs=0.004)
+    said = measure.words(thing)
+    assert re.search(
+        r"Its wider end, \d\d by 1[12]\d mm from \(0\.(59|60)\d, \S+ 0\.0\d\d\) on, lies across "
+        r"a step and is counted in\.",
+        said,
+    )
+    assert "something begins right beside it" not in said
+
+
+@pytest.mark.parametrize(
+    "others",
+    [
+        pytest.param(
+            [
+                ((0.62, 0.02, 0.012), (0.04, 0.12, 0.024), 0.0),
+                ((0.56, 0.05, 0.012), (0.1, 0.06, 0.024), 0.0),
+            ],
+            id="round its end and along its side",
+        ),
+        pytest.param([((0.64, 0.0, 0.012), (0.06, 0.1, 0.024), 0.0)], id="with a gap between"),
+        pytest.param([((0.625, 0.0, 0.012), (0.05, 0.26, 0.024), 0.0)], id="longer than it is"),
+        pytest.param([((0.62, 0.035, 0.012), (0.04, 0.08, 0.024), 0.0)], id="not all over its end"),
+        pytest.param([((0.65, 0.0, 0.012), (0.1, 0.03, 0.024), 0.0)], id="hardly any wider"),
+        pytest.param([((0.62, 0.0, 0.03), (0.04, 0.12, 0.06), 0.0)], id="much higher"),
+    ],
+)
+def test_what_lies_beside_a_long_thing_is_none_of_it(others: list[Box]) -> None:
+    thing = under(scene(SHAFT, *others, eyes=(SHOULDER, ABOVE)), (0.45, 0.0, 0.02))
+    assert (thing.length, thing.width) == pytest.approx((0.2, 0.025), abs=0.007)
+    assert "counted in" not in measure.words(thing)
+
+
+def test_a_step_of_5_mm_parts_two_things_though_a_wider_look_would_not_see_it() -> None:
+    shaft, wide = (
+        ((0.5, 0.0, 0.01), (0.2, 0.02, 0.02), 0.0),
+        ((0.42, 0.0, 0.01), (0.04, 0.06, 0.02), 0.0),
+    )
+    # it goes on out of what is looked at first, as the stick of a wider end would, and is none
+    other = (0.65, 0.0, 0.0125), (0.1, 0.03, 0.025), 0.0
+    thing = under(scene(shaft, wide, other, eyes=(SHOULDER, ABOVE)), (0.5, 0.0, 0.02))
+    assert (thing.length, thing.width) == pytest.approx((0.2, 0.06), abs=0.004)
+    assert thing.meets is not None and thing.balance == 0.0
+
+
+def test_two_walls_that_meet_are_no_stick_with_a_wider_end() -> None:
+    wall = (0.5, 0.0, 0.05), (0.2, 0.014, 0.1), 0.0
+    across = (0.61, 0.0, 0.053), (0.02, 0.15, 0.106), 0.0
+    thing = under(scene(wall, across, eyes=(SHOULDER, ABOVE)), (0.45, 0.0, 0.1))
+    assert (thing.length, thing.width) == pytest.approx((0.2, 0.014), abs=0.006)
+    assert "counted in" not in measure.words(thing)
+
+
+def test_what_is_no_wider_than_the_other_end_of_a_long_thing_is_no_wider_end() -> None:
+    grip = (0.43, 0.0, 0.01), (0.06, 0.05, 0.02), 0.0
+    neck = (0.53, 0.0, 0.01), (0.14, 0.02, 0.02), 0.0
+    cube = (0.62, 0.0, 0.013), (0.04, 0.044, 0.026), 0.0  # over twice as wide as the neck
+    thing = under(scene(grip, neck, cube, eyes=(SHOULDER, ABOVE)), (0.5, 0.0, 0.02))
+    assert (thing.length, thing.width) == pytest.approx((0.2, 0.05), abs=0.004)
+    assert "counted in" not in measure.words(thing)
+
+
+@pytest.mark.parametrize("step", [0.0, -0.006, 0.006])
+def test_what_balances_in_its_wide_end_is_gripped_right_beside_that_and_told_so(
+    step: float,
+) -> None:
+    high = 0.02 + step
+    plate = (0.67, 0.0, high / 2), (0.14, 0.14, high), 0.0
+    thing = under(scene(SHAFT, plate, eyes=(SHOULDER, ABOVE)), (0.45, 0.0, 0.02))
+    assert (thing.length, thing.width) == pytest.approx((0.34, 0.14), abs=0.005)
+    # by its width all along it balances 5 cm within the plate, which no hand closes on
+    at = thing.middle[0] + math.cos(thing.yaw) * thing.balance
+    assert at == pytest.approx(0.655, abs=0.005)
+    (grip,) = thing.grips
+    assert grip.size == pytest.approx(0.025, abs=0.003) and grip.free == 0
+    assert 0.57 < grip.at[0] < 0.59 and grip.aside == pytest.approx(at - grip.at[0], abs=0.001)
+    assert re.search(
+        r"both fingers have room, [78]\d mm beside where it balances, since it is too wide for the "
+        r"hand there\.",
+        measure.words(thing),
+    )
+
+
 def test_where_something_begins_at_the_end_of_a_long_thing_no_balance_is_told() -> None:
     shaft = (0.5, 0.0, 0.01), (0.2, 0.02, 0.02), 0.0
     wide = (0.42, 0.0, 0.01), (0.04, 0.06, 0.02), 0.0
@@ -458,6 +562,14 @@ def test_where_something_begins_at_the_end_of_a_long_thing_no_balance_is_told() 
     other = (0.52, 0.04, 0.03), (0.06, 0.06, 0.06), 0.0
     beside = under(scene(shaft, wide, other, eyes=(SHOULDER, ABOVE)), point)
     assert beside.meets is not None and beside.balance < -0.015
+    # but where something goes on beyond the other end too, it may balance over there
+    along = (0.52, -0.03, 0.0125), (0.1, 0.04, 0.025), 0.0
+    on = (0.65, 0.0, 0.007), (0.1, 0.03, 0.014), 0.0
+    longer = under(scene(shaft, wide, along, on, eyes=(SHOULDER, ABOVE)), point)
+    assert longer.meets is not None and longer.meets[0] < 0.56
+    assert longer.balance == 0.0 and "balance" not in measure.words(longer)
+    # it is gripped as near to the middle of its box as a finger has room beside the other
+    assert longer.grips[0].at[0] == pytest.approx(0.457, abs=0.004)
     # and of a grip that is beside that point, since the sides widen there, that is not said either
     handle = (0.5, 0.0, 0.01), (0.16, 0.012, 0.02), 0.0
     wedge = (0.6, 0.0, 0.01), (0.05, 0.05, 0.02), 45.0
@@ -776,6 +888,18 @@ def test_an_open_end_that_no_camera_sees_is_told_as_one_that_may_be() -> None:
         r"pads\.",
         measure.words(thing),
     )
+
+
+def test_the_edge_of_a_closed_box_is_no_round_one_though_a_circle_goes_near_it() -> None:
+    across = np.linspace(-0.021, 0.021, 29)
+    # as level as the upper edge of a box whose corners are a little worn, over 42 mm
+    edge = 0.2 - 0.0009 * (np.abs(across) > 0.018)
+    top, high, arched = opening._top(across, edge)
+    assert not arched and (top, high) == pytest.approx((0.0, 0.2), abs=1e-6)
+    # and one of a round that lies, 9 cm wide, of which less is seen, with as much noise
+    round_ = 0.155 + np.sqrt(0.045**2 - across**2) + 0.0004 * np.sin(1000 * across)
+    top, high, arched = opening._top(across, round_)
+    assert arched and (top, high) == pytest.approx((0.0, 0.2), abs=0.0015)
 
 
 def test_what_lies_and_goes_well_between_the_pads_is_taken_from_above() -> None:

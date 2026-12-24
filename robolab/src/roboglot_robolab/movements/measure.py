@@ -77,10 +77,11 @@ LONG_M, LONG, BALANCE_M = 0.1, 1.7, 0.02
 """A thing this long, and by so much longer than wide, is gripped where it should balance, if that
 is farther than this from the middle of its box. Up to there the middle was as near to the true
 middle of mass or nearer at 7 of 8 places, and beyond it the point was nearer at 23 of 30."""
-AT_END = 0.8
+AT_END, BEYOND_M = 0.8, 0.01
 """Where something begins beside it from this part of the way from its middle to its end on, it may
 go on there, and where it balances is not told: at 6 such places the point was 91 mm off, once
-within 2 cm, and the middle of its box was nearer at 5."""
+within 2 cm, and the middle of its box was nearer at 5. Nor is it if that goes so far beyond the
+end that it would balance away from."""
 SLICE_M, HEAVIER = 0.005, 1.5
 """Where it should balance goes by its width, slice by slice along its length: each is taken to
 weigh as its width to this power, between something flat, as thick everywhere, and something round,
@@ -122,6 +123,14 @@ INTO_DEG = (55.0, 45.0, 30.0, 15.0)
 others held such a thing in 19 of 20 tries, and any other way in 8 of 30. From 55 on `stand_up` set
 those two on their foot in 24 of 24 tries, and from 45 on in 20 of 24. At 70 they came up in 9 of 12
 tries and stood in 3."""
+STICK, HEAD, HEAD_M, END_M, MEETS = 3.0, 1.6, 0.02, 0.015, 0.6
+"""A head follows on at the end of a stick that is so much longer than wide, across a step, if it is
+so much wider than that, no longer than it is, no more than so far over or under its top and beside
+its end, and begins no farther beyond that than this, over so much of its width."""
+REACH_M, CELL_M, OFF_M = 0.035, 0.005, 0.003
+"""So far down the fingers reach beside its top, and what lies lower is none of it. How near one
+place has to be to the next to hang together with it, and what is no higher than this over what is
+seen beside a stick is that."""
 ON_M = 0.015
 """What meets a thing no farther under its top than this and goes up from there stands on it."""
 NEXT_M = 0.01
@@ -251,6 +260,18 @@ class Part:
             left = left[new < 0]
         label[ground.ravel()] = GROUND
         self.label = label.reshape(self.seen.shape)
+        self.meet()
+
+    def join(self, new: np.ndarray) -> None:
+        """Make of these pixels, where they have no number, one patch more: they are no ground."""
+        if (none := new & (self.label < 0)).any():
+            self.label[none] = self.label.max() + 1
+            self.meet()
+
+    def meet(self) -> None:
+        on, below, wide = self.on.ravel(), self.below.ravel(), self.seen.shape[1]
+        ways = ((1, on, 0), (-1, on, -1), (wide, below, 0), (-wide, below, -wide))
+        label = self.label.ravel()
         meets, ours, at = [], np.flatnonzero(label >= 0), self.at.reshape(-1, 3)
         for step, joined, noted in ways:
             there = (ours + step) % len(label)
@@ -452,6 +473,193 @@ def _whole(part: Part, number: int) -> tuple[set[int], set[int]]:
     return out | _scraps(part, out), small
 
 
+def _leaves(parts: Mapping[str, Part], masks: Mapping[str, np.ndarray]) -> bool:
+    """Whether a thing goes on outside what is looked at."""
+    return any((mask & parts[n].border(whole=False)).any() for n, mask in masks.items())
+
+
+def _with_head(
+    parts: Mapping[str, Part], masks: dict[str, np.ndarray], own: Own | None
+) -> tuple[tuple[np.ndarray, float, float] | None, bool]:
+    """Add to a stick the head that follows on at its end, and to a head its stick: one is thicker
+    than the other, so a step parts them in every picture. Where it begins, how long it is and how
+    wide. Or, with nothing added, whether they may go on outside what is looked at."""
+    names = [n for n, p in parts.items() if p.seen.any()]
+    at = np.concatenate([parts[n].at[parts[n].seen] for n in names])
+    ours = np.concatenate([masks[n][parts[n].seen] for n in names])
+    if ours.sum() < 12:
+        return None, False
+    itself = False
+    if (new := _follows(at, ours, own)) is None:  # or does it follow on at the end of one itself?
+        edge = np.concatenate([parts[n].border(whole=False)[parts[n].seen] for n in names])
+        for stick in _beside_it(at, ours):
+            if edge[stick].any():
+                if _narrower(at[stick], at[ours]):
+                    return None, True
+            elif (new := _follows(at, stick, own)) is not None:
+                if new[0][ours].mean() > MEETS and ours[new[0]].mean() > MEETS:
+                    new, itself = (new[0] | stick, *new[1:]), True
+                    break
+                new = None
+    if new is None:
+        return None, False
+    way, start = new[1], 0
+    end = at[ours if itself else new[0] & (at[:, :2] @ way >= new[2])]
+    (near, far), (one, two) = _along(end, way), _along(end, np.array([-way[1], way[0]]))
+    first = end[end[:, :2] @ way < near + CELL_M]
+    begins = np.array([*np.median(first[:, :2], axis=0), first[:, 2].max()])
+    more = {n: np.zeros(masks[n].shape, dtype=bool) for n in names}
+    for n in names:
+        many = int(parts[n].seen.sum())
+        more[n][parts[n].seen] = new[0][start : start + many]
+        start += many
+    if _leaves(parts, more):
+        return None, True
+    for n in names:
+        parts[n].join(more[n])
+        masks[n] = masks[n] | more[n]
+    return (begins, far - near, two - one), False
+
+
+def _narrower(stick: np.ndarray, head: np.ndarray) -> bool:
+    """Whether a head is as much wider as one is than what may be the near part of its stick, which
+    does not go past all of it."""
+    if abs(float(stick[:, 2].max() - head[:, 2].max())) > HEAD_M:
+        return False
+    yaw, _ = _box(stick)
+    a, side = np.array([math.cos(yaw), math.sin(yaw)]), np.array([-math.sin(yaw), math.cos(yaw)])
+    (r, most), (one, two) = _along(stick, side), _along(head, side)
+    (low, high), (near, far) = _along(stick, a), _along(head, a)
+    if high - low < 1.5 * (most - r) or (low < near + HEAD_M and high > far - HEAD_M):
+        return False
+    return two - one > HEAD * (most - r) and one < r + STEP_M and two > most - STEP_M
+
+
+def _beside_it(at: np.ndarray, ours: np.ndarray) -> Iterable[np.ndarray]:
+    """What begins right beside something, over what is seen round it: the points of each that hang
+    together, seen from above."""
+    low, high = at[ours].min(axis=0), at[ours].max(axis=0)
+    x, y, z = at.T
+    near = (x > low[0] - BESIDE_M) & (x < high[0] + BESIDE_M) & ~ours
+    near &= (y > low[1] - BESIDE_M) & (y < high[1] + BESIDE_M)
+    if near.sum() < 12:
+        return
+    floor, far = float(np.median(z[near])) + OFF_M, SPANS_M[-1]
+    some = ~ours & (z > max(floor, high[2] - REACH_M))
+    some &= (np.abs(at[:, :2] - (low + high)[:2] / 2) < far).all(axis=1)
+    where, cells = np.flatnonzero(some), np.zeros((len(at), 2), dtype=int)
+    if not len(where):
+        return
+    cells[some | ours] = _cells(at[some | ours])
+    its, other = (np.zeros(cells.max(axis=0) + 1, dtype=bool) for _ in range(2))
+    its[tuple(cells[ours].T)] = True
+    other[tuple(cells[where].T)] = True
+    other &= ~_wider(its, 1)  # its own walls, that another camera sees
+    label = _together(other)
+    begin = np.unique(label[other & _wider(its, round(END_M / CELL_M))])
+    of = np.where(other, label, -1)[tuple(cells[where].T)]
+    for number in begin.tolist():
+        if len(one := where[of == number]) >= 12:
+            out = np.zeros(len(at), dtype=bool)
+            out[one] = True
+            yield out
+
+
+def _cells(at: np.ndarray) -> np.ndarray:
+    """Which cell each point is in, seen from above."""
+    out: np.ndarray = ((at[:, :2] - at[:, :2].min(axis=0)) / CELL_M).astype(int)
+    return out
+
+
+def _wider(some: np.ndarray, by: int) -> np.ndarray:
+    """Some cells and those up to so many beside them."""
+    out = some.copy()
+    for axis in (0, 1):
+        for _ in range(by):
+            here = np.moveaxis(out, axis, 0)
+            more = here.copy()
+            more[1:] |= here[:-1]
+            more[:-1] |= here[1:]
+            out = np.moveaxis(more, 0, axis)
+    return out
+
+
+def _together(some: np.ndarray) -> np.ndarray:
+    """A number for each set of cells that hang together, at their corners too."""
+    full = some.copy()
+    full[1:, :-1] |= some[:-1, :-1] & some[1:, 1:]
+    full[:-1, :-1] |= some[1:, :-1] & some[:-1, 1:]
+    free = np.ones(some.shape, dtype=bool)
+    return _patches(full, free, free)
+
+
+def _follows(
+    at: np.ndarray, stick: np.ndarray, own: Own | None
+) -> tuple[np.ndarray, np.ndarray, float] | None:
+    """Which of these points are a head at one end of a stick, if that has one: all that hang
+    together from its end on, seen from above, and are nothing larger than it and nothing that lies
+    along it. And which way from the stick it is, and how far that way it gets wider."""
+    its = at[stick]
+    if len(its) < 12 or np.hypot(*np.ptp(its[:, :2], axis=0)) < LONG_M:
+        return None
+    if len(its) > 2000:  # by some of them first, for most things are no stick
+        yaw, _ = _box(some := its[:: len(its) // 1000])
+        long, wide = (
+            np.ptp(some[:, :2] @ [math.cos(by), math.sin(by)]) for by in (yaw, yaw + math.pi / 2)
+        )
+        if long < 0.8 * STICK * wide:
+            return None
+    yaw, _ = _box(its)
+    a = np.array([math.cos(yaw), math.sin(yaw)])
+    side = np.array([-a[1], a[0]])
+    (low, high), (right, left) = _along(its, a), _along(its, side)
+    long, wide = high - low, left - right
+    if long < max(LONG_M, STICK * wide):
+        return None
+    s, t, z = at[:, :2] @ a, at[:, :2] @ side, at[:, 2]
+    beside = ~stick & ((t < right - CELL_M) | (t > left + CELL_M))
+    flank = beside & (t > right - BESIDE_M) & (t < left + BESIDE_M)
+    flank &= (s > low + 2 * HEAD_M) & (s < high - 2 * HEAD_M)
+    if flank.sum() < 12:
+        return None
+    floor = float(np.median(z[flank])) + OFF_M
+    if float(z[stick].max()) > floor + 2 * REACH_M:
+        return None  # it does not lie: it is the wall of something
+    rest = ~stick & (t > right - long) & (t < left + long)
+    for way, end in ((1.0, high), (-1.0, -low)):
+        on = way * s - end
+        last = stick & (on > -END_M)
+        (r, most), top = _along(at[last], side), float(z[last].max())
+        some = rest & (on > -3 * HEAD_M) & (on < long) & (z > max(floor, top - REACH_M))
+        some &= beside | (on > -END_M)
+        starts = some & (on < END_M) & (t > r) & (t < most)
+        if not starts.any() or np.ptp(t[starts]) < MEETS * (most - r):
+            continue
+        near = float(on[starts].min())
+        gap = rest & ~some & (on > STEP_M) & (on < near) & (t > r + STEP_M) & (t < most - STEP_M)
+        if gap.sum() > 2:
+            continue  # what is under them is seen between the two
+        where = np.flatnonzero(some)
+        cells = tuple(_cells(at[where]).T)
+        full = np.zeros([int(one.max()) + 1 for one in cells], dtype=bool)
+        full[cells] = True
+        of, head = _together(full)[cells], np.zeros(len(at), dtype=bool)
+        head[where[np.isin(of, np.unique(of[starts[where]]))]] = True
+        back, far = float(on[head].min()), float(on[head].max())
+        one, two = _along(at[head], side)
+        if (
+            back > -HEAD_M
+            and max(far, two - one) < long
+            and two - one > max(HEAD * (most - r), wide + 2 * CELL_M)
+            and one < r + STEP_M
+            and two > most - STEP_M
+            and abs(float(z[head].max()) - top) < HEAD_M
+            and (own is None or own.has(at[head]).mean() < 1 - MEETS)
+        ):
+            return head, way * a, end + float(on[head & beside].min())
+    return None
+
+
 def _scraps(part: Part, some: set[int]) -> set[int]:
     """What is too small to be a thing of its own beside a patch: where a round one turns out of
     sight its depth goes so fast that its last pixels hang together no more."""
@@ -648,10 +856,17 @@ class Thing:
     moved: bool = False
     """Whether earlier looks show something else here, and so count for nothing."""
     part: Piece | None = None
+    head: tuple[np.ndarray, float, float] | None = None
+    """Where, at one end of it, a wider part of it begins across a step, and that one's length and
+    width."""
     meets: np.ndarray | None = None
     both: tuple[float, float, np.ndarray, float, float] | None = None
     """Where something else begins right beside it, and both's length, width, middle, top and
     lowest."""
+    beyond: tuple[float, float] = 0.0, 0.0
+    """How much farther than it by itself both go at the end ahead, and at the other."""
+    unsure: bool = False
+    """Whether it goes on, if both are one, beyond the end that it would balance away from."""
 
 
 def grow(
@@ -664,7 +879,7 @@ def grow(
 ) -> Thing | str:
     """The thing that a pixel of a camera of the last look shows, or what is there instead. `own` is
     the arm in that look, and `looks` are the pictures of the looks before it."""
-    camera, moved = cameras[name], False
+    camera, moved, whole = cameras[name], False, None
     deep = float(camera.depth[row, column])
     point = point_at(camera, column, row, deep)
     for span in SPANS_M:
@@ -682,6 +897,8 @@ def grow(
         r, c = np.searchsorted(first.rows, row), np.searchsorted(first.columns, column)
         lower = [h for h in heights if h < point[2] - LEVEL_M]
         if (taken := _taken(parts, first, (int(r), int(c)), lower)) is None:
+            if whole is not None:
+                break
             return "in a crease between surfaces too small to tell apart"
         ours, small, crease = taken
         masks = {name: first.mask(ours)}
@@ -689,15 +906,23 @@ def grow(
             if other != name:
                 masks[other] = _same(first, masks[name], parts[other])
                 masks[name] = masks[name] | _same(parts[other], masks[other], first)
-        if not any((masks[n] & p.border(whole=False)).any() for n, p in parts.items()):
+        head, goes_on, leaves = None, False, _leaves(parts, masks)
+        if not (small or leaves):
+            head, goes_on = _with_head(parts, masks, own)
+        now = parts, heights, first, masks, more, taken, moved, head
+        if not leaves and (whole is None or head is not None):
+            whole = now  # else the narrower look, for in a wider one small steps are none
+        if whole is not None and not goes_on:
             break
-    else:
+    if whole is None:
+        whole = now
         if any(abs(h - point[2]) <= LEVEL_M for h in heights):
             height = f"{round(float(point[2]), 3) + 0.0:.3f}"
             return f"a level surface at z {height} that goes on for {100 * span:.0f} cm and more"
+    parts, heights, first, masks, more, (ours, small, crease), moved, head = whole
     eyes = [*((eye, own) for eye in cameras.values()), *((one.camera, one.own) for one in more)]
     out = _measured(eyes, parts, masks, heights, point)
-    out.crease, out.moved = crease, moved
+    out.crease, out.moved, out.head = crease, moved, head
     out.grips = [_named(grip, own) for grip in out.grips if not _slides(grip, out)]
     low = out.low if out.stands is None else out.stands
     sure = [g for g in out.grips if g.free < 2 and _widest(g, out.points) <= SURE_M]
@@ -849,13 +1074,6 @@ def _measured(
     if len(over := np.concatenate(on)):
         out.on, whole = float(over[:, 2].max()), np.concatenate((points, over))
         out.of_that = min(out.length, out.width) > OPEN_M
-    _gripped(out, whole if out.of_that else points, whole, beside_, ground)
-    if out.of_that and not out.grips:  # what stands on it is lower than the pads are deep
-        _gripped(out, over, whole, beside_, ground)
-    if not out.grips:
-        most = min(OPEN_M, out.width - NARROWER_M)
-        if here := _narrow(points, point, part.pitch, most, beside_, ground):
-            out.grips, out.here, out.of_that, out.upper = [here], True, False, None
     met = [where for n, where in part.around(ours, steps=True).items() if n >= 0]
     if sum(map(len, met)) >= 4 and out.on is None:
         out.meets = np.median(np.concatenate(met), axis=0)
@@ -867,10 +1085,20 @@ def _measured(
         top, low = float(some[:, 2].max()), float(some[:, 2].min())
         middle = np.array([sum(long) / 2, sum(wide) / 2]) @ way
         out.both = (long[1] - long[0], wide[1] - wide[0], middle, top, low)
-        if abs(float((out.meets[:2] - out.middle) @ ahead)) > AT_END * out.length / 2:
-            out.balance = 0.0  # what begins there may be more of it
-            for grip in out.grips:
-                grip.aside = 0.0
+        (low, high), (one, two) = _along(some, ahead), _along(points, ahead)
+        out.beyond = high - two, one - low
+    _gripped(out, whole if out.of_that else points, whole, beside_, ground)
+    if out.of_that and not out.grips:  # what stands on it is lower than the pads are deep
+        _gripped(out, over, whole, beside_, ground)
+    if not out.grips:
+        most = min(OPEN_M, out.width - NARROWER_M)
+        if here := _narrow(points, point, part.pitch, most, beside_, ground):
+            out.grips, out.here, out.of_that, out.upper = [here], True, False, None
+    begins = 0.0 if out.meets is None else abs(float((out.meets[:2] - out.middle) @ ahead))
+    if out.unsure or begins > AT_END * out.length / 2:
+        out.balance = 0.0  # what begins there may be more of it
+        for grip in out.grips:
+            grip.aside = 0.0
     return out
 
 
@@ -1000,10 +1228,14 @@ def _gripped(
 ) -> None:
     """How the hand closes from above on some points, which are of a whole: across a long thing
     about where it balances, else on the upper part."""
+    a, off = np.array([math.cos(out.yaw), math.sin(out.yaw)]), 0.0
+    nearest: Grip | None = None
     if out.length >= max(LONG_M, LONG * out.width) and not out.of_that:
-        a = np.array([math.cos(out.yaw), math.sin(out.yaw)])
         off = _balance(points, a) - float(out.middle @ a)
-        off = off if abs(off) > BALANCE_M else 0.0
+        if abs(off) <= BALANCE_M:
+            off = 0.0
+        elif out.beyond[off > 0] > BEYOND_M:  # with that it would balance on the other side
+            off, out.unsure = 0.0, True
         more = out.sides[3].added, out.sides[2].added
         s, t = ((points[:, :2] - out.middle) @ way for way in (a, np.array([-a[1], a[0]])))
 
@@ -1035,27 +1267,32 @@ def _gripped(
             far, most = np.arange(STRIDE_M, FARTHER_M, STRIDE_M), max(out.length / 4, abs(off))
             places = off + np.outer(far, np.array([-1.0, 1.0]) * math.copysign(1.0, by)).ravel()
             on = next((x for x in places.tolist() if abs(x) <= most and not widens(x)), off)
+        last = out.length / 2 - PAD_M
         if grip := across(on) or across(off):
             higher = _higher(grip, partial(across, on))
             out.grips, out.balance = [higher or grip], off
             shut = grip.free > 1 or any(grip.also)
-            if shut and (other := _farther(across, on, out.length / 2 - PAD_M)):
+            if shut and (other := _farther(across, on, last)):
                 other.since = "since they have none there"
                 if grip.free < 2:
                     other.since = "since more than it goes between them there"
                 out.grips.insert(1 if higher else 0, other)
             return
+        at, wide_ = _slices(points, a)  # it balances in its wide end: right beside that
+        goes = at[wide_ < OPEN_M] - float(out.middle @ a)
+        if len(goes):
+            nearest = _farther(across, float(goes[np.argmin(np.abs(goes - off))]), last)
     upper = points[points[:, 2] >= float(points[:, 2].max()) - UPPER_M]
     yaw, uneven = _box(upper)
-    a = np.array([math.cos(yaw), math.sin(yaw)])
-    b = np.array([-a[1], a[0]])
-    ends = _along(upper, a), _along(upper, b)
+    b = np.array([math.cos(yaw), math.sin(yaw)])
+    c = np.array([-b[1], b[0]])
+    ends = _along(upper, b), _along(upper, c)
     long, wide = (high - low for low, high in ends)
     if wide < THIN_M:  # one side of something, as a wall shows it whose other side is hidden
         return
     less = long < out.length - NARROWER_M or wide < out.width - NARROWER_M
     if less:
-        middle, side, round_ = a * sum(ends[0]) / 2 + b * sum(ends[1]) / 2, [0.0] * 4, uneven < 0.08
+        middle, side, round_ = b * sum(ends[0]) / 2 + c * sum(ends[1]) / 2, [0.0] * 4, uneven < 0.08
     else:
         yaw, middle, round_ = out.yaw, out.middle, out.round_
         side = [one.added for one in out.sides]  # what is counted in beyond an edge that is seen
@@ -1065,6 +1302,12 @@ def _gripped(
         if grip := turned():
             out.grips.append(_higher(grip, turned) or grip)
     out.grips = sorted(out.grips, key=_worse)[:2]
+    if nearest is not None and not any(
+        grip.free < 2 and abs(float((grip.at - out.middle) @ a) - off) < nearest.aside
+        for grip in out.grips
+    ):
+        nearest.since = "since it is too wide for the hand there"
+        out.grips, out.balance = [nearest], off
     if less:  # and from which height down it is wider than what the pads close on
         size, at, turn = (wide, middle, yaw) if not out.grips else out.grips[0].place
         off_ = (whole[:, :2] - at) @ np.array([-math.sin(turn), math.cos(turn)])
@@ -1072,15 +1315,21 @@ def _gripped(
         out.upper = long, wide, float(lower.max()) if len(lower) else None
 
 
-def _balance(points: np.ndarray, way: np.ndarray) -> float:
-    """How far along its length a long thing should balance."""
+def _slices(points: np.ndarray, way: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """How wide something is from place to place along its length."""
     along, across = points[:, :2] @ way, points[:, :2] @ np.array([-way[1], way[0]])
     n = ((along - along.min()) / SLICE_M).astype(int)
     low, high = np.full(n.max() + 1, np.inf), np.full(n.max() + 1, -np.inf)
     np.minimum.at(low, n, across)
     np.maximum.at(high, n, across)
     at, seen = along.min() + SLICE_M * (np.arange(len(low)) + 0.5), np.isfinite(low)
-    weighs = np.interp(at, at[seen], (high - low)[seen]) ** HEAVIER
+    return at, np.interp(at, at[seen], (high - low)[seen])
+
+
+def _balance(points: np.ndarray, way: np.ndarray) -> float:
+    """How far along its length a long thing should balance."""
+    at, wide = _slices(points, way)
+    weighs = wide**HEAVIER
     return float((at * weighs).sum() / weighs.sum())
 
 
@@ -1806,6 +2055,12 @@ def words(thing: Thing) -> str:
         f"{mm(thing.length)} by {mm(thing.width)} mm from above, {way}; middle "
         f"{spot(thing.middle)}, top z {m(thing.top)}, {under}."
     ]
+    if thing.head is not None:
+        begins, long, wide = thing.head
+        lines.append(
+            f"Its wider end, {mm(long)} by {mm(wide)} mm from {v._numbers(begins)} on, lies across "
+            "a step and is counted in."
+        )
     if thing.on is not None:
         lines.append(
             f"Something stands on it, a part of it or another thing, up to z {m(thing.on)}."
