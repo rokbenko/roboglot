@@ -348,14 +348,16 @@ class _PyZmqLink:
 @dataclass(frozen=True)
 class _Reply:
     """A reply as the worker that received it read it: the token it answers, its state parsed, the
-    cameras it names that Roboglot repeats, each one's JPEG by that name, and how many names it left
-    out (`CAMERA_NAME`)."""
+    cameras it names that Roboglot repeats, each one's JPEG by that name, how many names it left out
+    (`CAMERA_NAME`), and when the link was last known to hold no reply before this one was read, so
+    that it came after that (`AlohaMiniZmq._emptied`)."""
 
     token: bytes
     observation: dict[str, Any]
     frames: dict[str, bytes]
     cameras: tuple[str, ...]
     left_out: int
+    after: float
 
 
 _Word = tuple[str | None, bool]
@@ -425,11 +427,11 @@ class _Goals(dict[str, float]):
         """Each goal's stamp, by its key. One without goes by 0."""
 
 
-def _read(parts: list[bytes] | None) -> _Reply | None:
-    """What a reply says, read in the worker that received it, or None for no reply or one that
-    does not decode: the state is JSON as long as a host makes it, and parsed on the event loop it
-    held every other task for as long as that took. Nothing here keeps anything, which the loop
-    does (`AlohaMiniZmq._took`).
+def _read(parts: list[bytes] | None, after: float) -> _Reply | None:
+    """What a reply that came `after` a time says, read in the worker that received it, or None for
+    no reply or one that does not decode: the state is JSON as long as a host makes it, and parsed
+    on the event loop it held every other task for as long as that took. Nothing here keeps
+    anything, which the loop does (`AlohaMiniZmq._took`).
 
     The cameras are the host's `_images` list, or with none the names of the frames it sent, as
     they always were, of which only those `CAMERA_NAME` takes are kept, `CAMERAS_AT_MOST` at most:
@@ -454,7 +456,8 @@ def _read(parts: list[bytes] | None) -> _Reply | None:
     cameras = [n for n in named if isinstance(n, str) and CAMERA_NAME.fullmatch(n)]
     cameras = cameras[:CAMERAS_AT_MOST]
     frames = {name: sent[name] for name in cameras if name in sent}
-    return _Reply(parts[0], observation, frames, tuple(cameras), len(named) - len(cameras))
+    left_out = len(named) - len(cameras)
+    return _Reply(parts[0], observation, frames, tuple(cameras), left_out, after)
 
 
 def _taken_ago(safety: dict[str, Any]) -> float | None:
@@ -530,6 +533,18 @@ class AlohaMiniZmq:
         self._state: dict[str, float] = {}
         self._frames: dict[str, bytes] = {}
         self._rx_at: float | None = None
+        """When the newest answer was read, or None before the first: the latest it can have come. A
+        heartbeat fails by it (`_stale_ms`), so a host that is slow to answer is never taken for one
+        that has stopped."""
+        self._heard_at: float | None = None
+        """The earliest it can have come (`_took`), which a stop goes by where it says whether it is
+        known to have reached the host (`_silent_ms`). One that comes just after a read has given up
+        waits in the socket for the next, however long nothing asks. Counted as new when it was
+        read, it made a host that had been stuck for over a second look alive to the close, which
+        left out that its stop may not have landed and the arms may go on to their last goal."""
+        self._empty_at = time.monotonic()
+        """When the observation link was last known to hold no answer: as it was opened, or as a
+        read since gave up on one (`_emptied`). Noted by the thread that read."""
         self._answered = 0
         """The newest request the host has answered. A DEALER keeps a reply that came in behind
         its time, so the one read can be the answer to an earlier request, however old, and
@@ -567,8 +582,9 @@ class AlohaMiniZmq:
         """The last requests, each by its token and when it went out."""
         self._read_at: float | None = None
         """When the request that the newest answer is to went out, which is how old what it says may
-        be, or None where that is not known. `_rx_at` is when it came, and says whether the host is
-        silent: an answer that waited out an outage came just now and is of before it."""
+        be, or None where that is not known. When it came is another thing, and says whether the
+        host is silent (`_rx_at`, `_heard_at`): an answer that waited out an outage came just now
+        and is of before it."""
         self._unheld: set[str] = set()
         """The arm joints sent a goal that no stop has held since (`_hold_the_arms`)."""
         self._holds_tried = 0
@@ -837,17 +853,33 @@ class AlohaMiniZmq:
     def _request_locked(self, timeout_ms: int) -> _Reply | None:
         with self._lock:
             self._token += 1
-            self._asked.append((self._token, time.monotonic()))
+            began = time.monotonic()
+            self._asked.append((self._token, began))
             parts = self._require_link().request(str(self._token).encode("ascii"), timeout_ms)
-        return _read(parts)
+            after = self._emptied(parts, began, timeout_ms)
+        return _read(parts, after)
 
     def _answer_locked(self, timeout_ms: int) -> _Reply | None:
         with self._lock:
+            began = time.monotonic()
             parts = self._require_link().answer(timeout_ms)
-        return _read(parts)
+            after = self._emptied(parts, began, timeout_ms)
+        return _read(parts, after)
+
+    def _emptied(self, parts: list[bytes] | None, began: float, timeout_ms: int) -> float:
+        """When the observation link was last known to hold no answer, once a read that `began` then
+        and waited `timeout_ms` at most has brought `parts`. One that brought none found none until
+        its time was up, or until now where it gave up sooner. A thread kept waiting between the two
+        would otherwise put that behind an answer that came meanwhile. Nor does a link that refuses
+        the host's answers say what it holds, and one the host has just dropped reads as such a link
+        until it is known to be tried again (`_PyZmqLink._watched`)."""
+        if parts is None and self._refused() is None:
+            self._empty_at = min(time.monotonic(), began + timeout_ms / 1000.0)
+        return self._empty_at
 
     def _open_locked(self) -> None:
         with self._lock:
+            self._empty_at = time.monotonic()
             self._require_link().open(self.host, self.cmd_port, self.obs_port)
 
     def _close_locked(self) -> None:
@@ -957,13 +989,25 @@ class AlohaMiniZmq:
         token = int(reply.token) if reply.token.isdigit() else 0
         self._answered = max(self._answered, token)
         self._read_at = dict(list(self._asked)).get(token)
+        # no earlier than its request went out, nor than the link was last found with none in it.
+        # The latest of all stands, since the loop can take two that came in the other order
+        no_earlier = (self._heard_at, self._read_at, reply.after)
+        self._heard_at = max(at for at in no_earlier if at is not None)
         self.sequence += 1
         return True
 
     def _stale_ms(self) -> float:
+        """How long ago the newest answer was read, which is the least the host has been silent."""
         if self._rx_at is None:
             return float("inf")
         return (time.monotonic() - self._rx_at) * 1000.0
+
+    def _silent_ms(self) -> float:
+        """The longest the host can have been silent: since the earliest its newest answer can have
+        come (`_heard_at`)."""
+        if self._heard_at is None:
+            return float("inf")
+        return (time.monotonic() - self._heard_at) * 1000.0
 
     def _is_anothers(self) -> bool:
         """Whether the host's newest answer says that another client has control."""
@@ -1681,10 +1725,11 @@ class AlohaMiniZmq:
         A PUSH socket takes a send whether anything reads it or not, and ZMQ says nothing of a
         peer that has gone. This wire answers only what is asked, so what can be known is how old
         the newest answer is: the heartbeat's, or the one the stop waited for to hold the arms
-        (`_reading_from_now_on`). Where that is older than the window and the stop asked nothing
-        of its own, it asks the host after its sends, the same way, since a host that nothing
-        asked for a while, as while a close waits out a pause, is not a silent one: one that
-        still has not answered has stopped answering, and it may have stopped reading too.
+        (`_reading_from_now_on`), each counted from the earliest it can have come (`_silent_ms`).
+        Where that is older than the window and the stop asked nothing of its own, it asks the
+        host after its sends, the same way, since a host that nothing asked for a while, as while
+        a close waits out a pause, is not a silent one: one that still has not answered has
+        stopped answering, and it may have stopped reading too.
 
         A newer host (`guarded`) is asked every time, since there a stop is over only once the lift
         is still, and its answers say whether it took the stop at all: where another client has
@@ -1730,7 +1775,7 @@ class AlohaMiniZmq:
                     return f"the stop could not be sent ({e}). {self._watchdog()}", False
                 break
             at = self.now()
-        if not asked and self._stale_ms() > self.stale_limit_ms:
+        if not asked and self._silent_ms() > self.stale_limit_ms:
             await self._reading_from_now_on()  # asked after the stop went: what does it say now
         if self.guarded:
             # what answered is a newer host, which refused that stop whole for the lift's zero
@@ -1740,14 +1785,19 @@ class AlohaMiniZmq:
         return unheard, unheard is not None
 
     def _unheard(self) -> str | None:
-        """What a stop that has just gone out says of itself where the host's newest answer is older
-        than its watchdog window, beside `stop_unconfirmed`, or None where it is not."""
-        if (stale := self._stale_ms()) <= self.stale_limit_ms:
+        """What a stop that has just gone out says of itself where the host's newest answer is not
+        known to have come within its watchdog window (`_silent_ms`), beside `stop_unconfirmed`, or
+        None where it is. One read within the window that can have come before it is not said to
+        have come then, which nothing here knows."""
+        if (silent := self._silent_ms()) <= self.stale_limit_ms:
             return None
-        heard = "since it connected" if self._rx_at is None else f"for {stale:.0f} ms"
+        came, quiet = "is known to have come", silent
+        if (stale := self._stale_ms()) > self.stale_limit_ms:
+            came, quiet = "has come", stale
+        heard = "since it connected" if self._rx_at is None else f"for {quiet:.0f} ms"
         why = "" if (refused := self._refused()) is None else f"{refused} "
         return (
-            f"no observation has come from the host {heard}, past its "
+            f"no observation {came} from the host {heard}, past its "
             f"{self.stale_limit_ms:.0f} ms watchdog window, so this stop is not known to have "
             f"reached it. {why}{self._watchdog()}"
         )
