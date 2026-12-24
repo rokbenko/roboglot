@@ -2645,6 +2645,24 @@ def test_the_newest_word_on_a_limit_counts_whoever_is_asked_last() -> None:
     assert limits.objection(0.9, 50.0) == ("", 0.0)
 
 
+def test_a_clock_that_was_set_back_hides_no_newer_word_on_a_limit() -> None:
+    """The computer's clock was an hour ahead as the first session spoke, and was then set right.
+    For the next hour no newer word counted, so sessions were begun beyond the mark."""
+    events, now = Events("s", LLM), time.time()
+
+    def said(at: float, share: float) -> dict[str, Any]:
+        event = events.limits({"seven_day": share}, resets=int(now) + 90_000)
+        return stream.limits_of({**event, "received": at})
+
+    ahead, new = said(now + 3600, 0.2), said(now, 0.95)
+    limits = runner.Limits()
+    limits.note(ahead)
+    assert limits.objection(0.1, now)[0].startswith("20% of the seven_day limit is used")
+    for word in (new, ahead):  # the first session is still in the air, and is asked again
+        limits.note(word)
+        assert limits.objection(0.9, now)[0].startswith("95% of the seven_day limit is used")
+
+
 def test_a_run_may_wait_for_the_limit_to_reset(
     sims: Callable[..., Sim], monkeypatch: pytest.MonkeyPatch, looks: list[str]
 ) -> None:

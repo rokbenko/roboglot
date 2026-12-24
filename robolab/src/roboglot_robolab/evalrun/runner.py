@@ -198,7 +198,8 @@ class Limits:
 
     Sessions side by side speak of one account, each about once and as it begins, and each is asked
     for its word again at every look. So a word counts by when it was said: one that is read again
-    never takes the place of a newer one."""
+    never takes the place of a newer one. One from a time to come was said before the clock was set
+    back, and any other takes its place."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -212,9 +213,11 @@ class Limits:
         told = {name: (w["used"], w["resets"]) for name, w in (said.get("windows") or {}).items()}
         # no share of the plan excuses this, and it ends as the window does that is used up
         told[CREDITS] = (math.inf if said.get("overage") else 0.0, resets)
+        now = time.time() + 1.0  # the times are rounded
         with self._lock:
             for name, (used, ends) in told.items():
-                if at >= self._said.get(name, (0.0, 0.0, 0.0))[0]:
+                before = self._said.get(name, (math.inf, 0.0, 0.0))[0]
+                if before > now or before <= at <= now:
                     self._said[name] = (at, used, ends)
 
     def forget_endless(self) -> None:
