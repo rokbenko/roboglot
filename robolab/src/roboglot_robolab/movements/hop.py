@@ -9,9 +9,9 @@ hand stands round it still.
 
 On our practice engine, whose hand is as weak as in those recordings, it was begun from 24 places
 in the practice scenes where a pilot's grip on something of 0.5 to 1.5 kg had failed. 18 stood
-within 10 cm of a place 25 cm on, and 16 of them within 4. A hand that leans brought 1 of 25 there
-(`take`, `carry`, `set_down`). Of 60 made things of 0.5 to 1.6 kg, 15 to 50 cm on, 50 stood within
-4 cm of their place, and 32 by the hand that leans.
+within 10 cm of a place 25 cm on, and 16 of them within 4. A hand that leans brought 1 of 26 there
+(`take`, `carry`, `set_down`). Of 60 made things of 0.5 to 1.6 kg, 15 to 50 cm on, 41 stood within
+4 cm of their place, and 28 by the hand that leans.
 
 Hops of 12 cm lose fewer of the flat things and more of the tall ones, which from above can only be
 gripped near their top, and swing. And every centimetre up and down again is time in the air. In
