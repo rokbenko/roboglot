@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+from itertools import pairwise
+from typing import Any
+
 import numpy as np
 import pytest
 
@@ -11,13 +14,20 @@ pytest.importorskip("roboglot_robolab")
 from roboglot_robolab import verbs
 from roboglot_robolab.farend import geometry as g
 from roboglot_robolab.farend import kinematics
-from roboglot_robolab.movements import hop, space, travel
+from roboglot_robolab.movements import carry, hop, space, travel
 from tests.test_robolab_hop import round_it
 from tests.test_robolab_movements import Edge, above
 from tests.test_robolab_press import over
 from tests.test_robolab_stand_up import lying
 from tests.test_robolab_travel import looked
-from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, floor
+from tests.test_robolab_verbs import (
+    Pilot,
+    SolvedArm,
+    _loops_closed,
+    floor,
+    holding,
+    watched,
+)
 
 __all__ = ["_loops_closed"]
 
@@ -168,3 +178,33 @@ def test_a_way_turns_half_round_by_the_side_that_was_held_against_the_looks(
     for share in (0.0, 0.25, 0.5, 0.75, 1.0):
         flown = g.matrix(plan.where(share)[1])
         assert flown == pytest.approx(search.turns(np.array([share]))[0], abs=1e-6), share
+
+
+@pytest.mark.parametrize(
+    ("at", "begins", "asks"),
+    [
+        ((0.45, 0.09), {"pitch": 0, "yaw": -90}, {"roll": 180}),
+        ((0.65, -0.01), {"pitch": 0, "yaw": -77}, {"roll": 180}),
+        ((0.45, 0.09), {"yaw": 150}, {"yaw": -30, "lean": 30}),
+    ],
+)
+def test_a_carry_asks_the_looks_about_the_side_by_which_it_turns_half_round(
+    at: tuple[float, float],
+    begins: dict[str, float],
+    asks: dict[str, float],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The arm can go round by one side only here. What stands in the way was looked for on the
+    other, up to 90 degrees from where the hand and what hangs from it went."""
+    fly, asked = holding(0.3), list[Any]()
+
+    def in_the_way(_: Any, way: Any) -> str:
+        asked.extend(way)
+        return ""
+
+    monkeypatch.setattr(carry, "in_the_way", in_the_way)
+    fly.ok("move_tool", x=at[0], y=at[1], z=0.3, **begins)
+    turns = watched(fly.arm)
+    assert "turned there by way of" in fly.ok("carry", z=0.4, **asks)
+    held = [g.slerp(a, b, s) for (_, a), (_, b) in pairwise(asked) for s in np.linspace(0, 1, 61)]
+    assert max(min(g.angle_between(turn, one) for one in held) for turn in turns) < 0.2
