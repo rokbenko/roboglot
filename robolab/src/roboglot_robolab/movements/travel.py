@@ -22,7 +22,14 @@ from pydantic import Field
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend import kinematics
-from roboglot_robolab.farend.geometry import base_for_point, matrix, pad_forward, slerp
+from roboglot_robolab.farend.geometry import (
+    base_for_point,
+    matrix,
+    multiply,
+    pad_forward,
+    slerp,
+    turned,
+)
 from roboglot_robolab.movements import space as s
 from roboglot_robolab.movements.body import (
     BACK_STEPS,
@@ -541,8 +548,12 @@ class _Plan:
         return np.array([np.interp(share * self.times[-1], self.times, row) for row in rows])
 
     def where(self, share: float) -> tuple[np.ndarray, np.ndarray]:
-        *at, done = self.place(share)
-        return np.array(at), slerp(self.search.start.turn, self.search.goal.turn, float(done))
+        (*at, done), search = self.place(share), self.search
+        if search.layers == 1:
+            return np.array(at), slerp(search.start.turn, search.goal.turn, float(done))
+        # half a turn goes by the side that was held against the looks, and slerp may take the other
+        by = turned(search.about, float(done) * search.angle)
+        return np.array(at), multiply(by, search.start.turn)
 
     def slow(self, joints: np.ndarray) -> None:
         """Take more time there where these joints, one row for each of as many even parts of the
