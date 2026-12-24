@@ -1673,6 +1673,49 @@ def test_nobody_levels_a_hand_that_has_turned_or_let_go_since_it_leaned(since: s
         assert math.asin(abs(matrix(fly.arm.tool[3:])[2, 1])) == pytest.approx(0.52, abs=0.04)
 
 
+HANDLE = (0.5, -0.1, 0.014), (0.3, 0.03, 0.028), 0.0
+"""It lies along x where `above` has the hand, and that closes across it."""
+HEAD = (0.56, -0.1, 0.018), (0.03, 0.14, 0.036), 0.0
+
+
+@pytest.mark.parametrize("lift", [{}, {"lift_cm": 5}])
+def test_what_goes_on_beside_the_hand_is_not_pressed_down_as_that_leans(
+    lift: dict[str, float],
+) -> None:
+    """A tool with a wide head that lies there. The hand went up by what its own lower finger went
+    down, so one end of the head was pressed on the table and drew the handle out of the fingers: in
+    our practice flights each of three such takes failed, and none of three that did not lean."""
+    fly = above(kilos=0.9, thing_mm=30, stands=True)
+    fly.arm.cameras = scene(HANDLE, HEAD, eyes=(FRONT, ABOVE))
+    fly.ok("observe")
+    seen = tilts(fly)
+    said = fly.ok("take", z=0.02, lean=30, **lift)
+    assert "leaning 30 degrees" in said, said
+    ends = [
+        z - 0.02 * math.cos(math.radians(lean)) - 0.07 * math.sin(math.radians(lean))
+        for z, lean, shut in seen
+        if shut
+    ]
+    assert min(ends) > -0.007, "one end of the head went into the table"  # it was -0.025
+    assert max(ends[: len(ends) // 2]) < 0.012, "it hung in a hand that had hardly leaned"
+
+
+def test_a_lift_too_short_for_what_goes_on_beside_the_hand_is_refused_with_the_one_it_needs() -> (
+    None
+):
+    fly = above(kilos=0.9, thing_mm=30, stands=True)
+    fly.arm.cameras = scene(HANDLE, HEAD, eyes=(FRONT, ABOVE))
+    fly.ok("observe")
+    sent = len(fly.arm.sent)
+    said = fly.no("take", z=0.02, lean=45, lift_cm=3)
+    assert said.startswith(
+        "Not moved: what it closes on goes 7 cm beside the hand and down as that leans, so it "
+        "needs lift_cm 5. Lean it less, or not at all."
+    ), said
+    assert len(fly.arm.sent) == sent and not fly.arm.closed
+    assert "lifted 5 cm, leaning 45 degrees" in fly.ok("take", z=0.02, lean=45, lift_cm=5)
+
+
 def test_a_take_that_cannot_lean_so_far_moves_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     """The simulated arm can nearly everywhere, so here one that tilts the fingers by 40 at most."""
     follow, why = kinematics.follow, "the arm cannot tilt the fingers that far at this point"
