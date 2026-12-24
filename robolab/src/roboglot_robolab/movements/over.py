@@ -375,7 +375,7 @@ class _Load:
                 top = float(self.points[beside, 2].max())
                 if top <= float(bottoms[over].min(initial=bottoms[i])) + HIGHER_M:
                     continue
-                if leg not in rises or not self.came_along(point, i):
+                if leg not in rises or not self.came_along(point, int(i)):
                     return _Met(point, top, float(bottoms.min()), leg)
         return None
 
