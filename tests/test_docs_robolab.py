@@ -136,7 +136,7 @@ def test_the_session_in_the_guide_is_one_the_mock_answers(tmp_path: Path) -> Non
         tools, verbs, answers = asyncio.run(_held(server, log, lines))
     unnamed = [name for name in tools if f"`{name}`" not in _guide()]
     assert not unnamed, f"the guide leaves out {unnamed} of the server's tools"
-    table = _guide().split("## What the pilot can do\n", 1)[1].split("\n## ", 1)[0]
+    table = _guide().split("## What the pilot can do\n", 1)[1].split("\n#", 1)[0]
     assert re.findall(r"^\| `(\w+)` \|", table, flags=re.MULTILINE) == verbs
     said = [textwrap.fill(words, WIDTH, break_on_hyphens=False) for words in answers]
     _hold(session, "\n".join(f"{line}\n{words}\n" for line, words in zip(lines, said, strict=True)))
