@@ -145,8 +145,11 @@ def test_two_things_that_meet_in_a_crease_are_two_and_the_answer_has_both() -> N
     for one in (thing, low):
         assert one.meets is not None and one.both is not None
         assert one.meets[1] == pytest.approx(0.025, abs=0.004)
-        assert one.both == pytest.approx((0.12, 0.11, 0.06, 0.0), abs=0.004)
-        assert "with that 1" in measure.words(one)
+        size, middle, ends = one.both[:2], one.both[2], one.both[3:]
+        assert (*size, *ends) == pytest.approx((0.12, 0.11, 0.06, 0.0), abs=0.004)
+        assert middle == pytest.approx([0.5, 0.03], abs=0.004)  # and that of neither one
+        there = f"middle ({middle[0]:.3f}, {middle[1]:.3f}), z "
+        assert re.search(r"with that 1\d\d by 1\d\d mm, " + re.escape(there), measure.words(one))
 
 
 def test_two_things_that_touch_flush_are_one_as_the_card_says() -> None:
@@ -365,12 +368,13 @@ def test_what_goes_between_the_pads_itself_is_gripped_itself_whatever_stands_on_
 
 
 def test_what_sticks_out_over_the_edge_of_a_wide_thing_is_gripped_out_there() -> None:
-    body, stick = (0.2, 0.2, 0.06), (0.23, 0.02, 0.008)
-    both = ((0.5, 0.0, 0.03), body, 0.0), ((0.5475, 0.0, 0.103), stick, 0.0, 20.0)
+    body, stick = (0.2, 0.2, 0.06), (0.23, 0.02, 0.012)
+    both = ((0.5, 0.0, 0.03), body, 0.0), ((0.555, 0.0, 0.103), stick, 0.0, 20.0)
     thing = under(scene(*both, eyes=(SHOULDER, ABOVE)), (0.45, 0.05, 0.06))
-    assert thing.of_that and thing.on == pytest.approx(0.146, abs=0.003)
-    grip = thing.grips[0]  # between the pads is nothing of the wide one
-    assert float(grip.at[0]) > 0.6 + measure.PAD_M and grip.size == pytest.approx(0.02, abs=0.003)
+    grip = thing.grips[0]
+    assert thing.of_that and (grip.size, *grip.at) == pytest.approx((0.02, 0.62, 0.0), abs=0.003)
+    # between those pads is nothing of the wide one
+    assert np.abs(thing.points[:, 0] - grip.at[0]).min() > measure.PAD_M
     thing.slides = math.radians(41)
     said = measure.words(thing)
     assert "Left out: a grip from above on sides that lean in by 41 degrees" in said
