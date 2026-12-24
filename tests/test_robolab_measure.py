@@ -155,7 +155,7 @@ def test_two_things_that_touch_flush_are_one_as_the_card_says() -> None:
     )
     thing = under(cameras, (0.5, 0.0, 0.06))
     assert (thing.length, thing.width) == pytest.approx((0.1, 0.06), abs=0.002)
-    assert "two that touch flush are one here" in measure.CARD
+    assert "two that touch flush are one" in measure.CARD
 
 
 def test_a_thing_on_another_ends_where_it_stands() -> None:
@@ -677,7 +677,7 @@ def test_a_hand_leans_along_a_wall_and_goes_less_deep_where_that_gives_it_room(
 
 def lying(yaw: float, tilt: float, far: float, long: float, sides: int = 16) -> list[Box]:
     """A tube on its side, 4 mm thick, so far from its axis to its outer side and so long, whose
-    axis is so far off level, as that of a cup that lies on its handle."""
+    axis is so far off level, as that of one that lies on its handle."""
     (c, s), (up, down) = ((math.cos(a), math.sin(a)) for a in map(math.radians, (yaw, tilt)))
     wide, middle = 2 * far * math.tan(math.pi / sides), far * up + long / 2 * down
     walls = []
@@ -689,13 +689,81 @@ def lying(yaw: float, tilt: float, far: float, long: float, sides: int = 16) -> 
     return walls
 
 
+def end(yaw: float, tilt: float, far: float, long: float, by: int, sides: int = 16) -> list[Box]:
+    """What closes that tube at its one end or the other, by 1 or -1."""
+    (c, s), (up, down) = ((math.cos(a), math.sin(a)) for a in map(math.radians, (yaw, tilt)))
+    off = by * (long / 2 - 0.002)
+    at = 0.5 + off * up * c, off * up * s, far * up + (long / 2 + off) * down
+    size = 0.004, 2 * far - 0.002, 2 * far * math.tan(math.pi / sides)
+    return [(at, size, yaw, tilt, 360.0 * i / sides) for i in range(sides // 2)]
+
+
 @pytest.mark.parametrize("yaw", [-30, 40, 110])
 def test_what_is_round_and_lies_is_gripped_from_above_and_not_as_a_wall(yaw: int) -> None:
     # its top slants, and of a thin wall that leans so the pads would close on 3 mm
-    thing = under(scene(*lying(yaw, 17.0, 0.05, 0.072)), (0.5, 0.0, 0.11))
-    assert not thing.along and not thing.here
-    assert any(0.065 < grip.size < 0.085 and grip.free < 2 for grip in thing.grips)
+    can = [
+        *lying(yaw, 17.0, 0.05, 0.072),
+        *(b for by in (-1, 1) for b in end(yaw, 17.0, 0.05, 0.072, by)),
+    ]
+    thing = under(scene(*can), (0.5, 0.0, 0.11))
+    assert not thing.here and (thing.end is not None or not thing.along)
+    assert thing.end is None or not thing.end.seen  # its lower end leans in under its edge
+    assert thing.slides or any(0.065 < one.size < 0.085 and one.free < 2 for one in thing.grips)
     assert "off upright" not in measure.words(thing)
+
+
+def hollow(yaw: float, far: float = 0.046, long: float = 0.09) -> list[Box]:
+    """One that lies with its open end towards a yaw, 8 degrees up, and its foot the other way."""
+    return [*lying(yaw, 8.0, far, long), *end(yaw, 8.0, far, long, -1)]
+
+
+@pytest.mark.parametrize(("yaw", "inside"), [(143, False), (100, False), (175, True)])
+def test_what_lies_hollow_is_taken_by_the_upper_wall_at_its_open_end(
+    yaw: int, inside: bool
+) -> None:
+    c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+    point = (0.5 + 0.02 * c, 0.02 * s, 0.012) if inside else (0.5, 0.0, 0.0975)
+    thing = under(scene(*hollow(yaw), eyes=(SHOULDER, ABOVE)), point)
+    assert thing.end is not None and thing.end.seen and not thing.grips
+    assert float(thing.end.out @ [c, s]) > math.cos(math.radians(4))
+    # 22 mm in from the rim, in the middle of the wall's thickness
+    up, down = math.cos(math.radians(8)), math.sin(math.radians(8))
+    rim = 0.045 * up - 0.046 * down
+    deep, high = rim - 0.022, 2 * 0.046 * up + 0.09 * down - 0.022 * down / up - 0.002
+    assert thing.along[0].at == pytest.approx([0.5 + deep * c, deep * s, high], abs=0.003)
+    turned, pitch, roll = thing.along[0].angles
+    assert (pitch, abs(roll)) == pytest.approx((55, 90), abs=0.1) and thing.along[0].grip.free == 0
+    assert math.cos(math.radians(turned - yaw)) < -math.cos(math.radians(4))  # into it
+    foot = thing.end.foot - [0.5 - rim * c, -rim * s]  # its lower edge, and rather too far out
+    assert -0.015 < float(foot @ [c, s]) < 0.0 and abs(float(foot @ [-s, c])) < 0.004
+    looks = round(math.degrees(math.atan2(*thing.end.out[::-1])))
+    said = measure.words(thing)
+    assert (
+        f"It lies with an open end towards yaw {looks}: hold it by the upper wall there, one "
+        f"finger in the opening. The foot, at its other end: ({thing.end.foot[0]:.3f}, "
+    ) in said
+    assert "z 0.000.\nWith the hand at pitch 55, yaw " in said and "too wide" not in said
+
+
+def test_an_open_end_that_no_camera_sees_is_told_as_one_that_may_be() -> None:
+    thing = under(scene(*hollow(-37), eyes=(SHOULDER,)), (0.5, 0.0, 0.0975))
+    assert thing.end is not None and not thing.end.seen and thing.along
+    said = measure.words(thing)
+    assert re.search(r"If its end towards yaw -3\d is open, which no camera sees, hold it by", said)
+    # where the other end is not seen to be closed either, nobody knows which one it may be
+    thing = under(scene(*hollow(-37), eyes=(ABOVE,)), (0.5, 0.0, 0.0975))
+    assert thing.end is None and not thing.along
+    assert re.search(
+        r"From above the pads would only meet sides that lean in by 3\d degrees, and slide off "
+        r"them\.\nIf it is hollow, look into its open end: the upper wall there goes between the "
+        r"pads\.",
+        measure.words(thing),
+    )
+
+
+def test_what_lies_and_goes_well_between_the_pads_is_taken_from_above() -> None:
+    thing = under(scene(*hollow(143, 0.03), eyes=(SHOULDER, ABOVE)), (0.5, 0.0, 0.066))
+    assert thing.end is None and thing.grips and thing.slides is None
 
 
 def test_no_last_bit_decides_whether_a_hand_leans_along_a_wall_or_the_pads_may_slide() -> None:

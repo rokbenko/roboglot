@@ -23,9 +23,11 @@ import numpy as np
 
 from roboglot.verbs.registry import VerbContext, VerbResult
 from roboglot_robolab import verbs as v
-from roboglot_robolab.farend.geometry import from_matrix, point_at
+from roboglot_robolab.farend import kinematics
+from roboglot_robolab.farend.geometry import base_for_point, from_matrix, pad_forward, point_at
 from roboglot_robolab.farend.wirecodec import Camera
 from roboglot_robolab.movements.earlier import Earlier, before, same
+from roboglot_robolab.movements.opening import End, open_end
 from roboglot_robolab.movements.over import whole_hand
 from roboglot_robolab.movements.own import Own
 
@@ -110,6 +112,16 @@ slides what gets wider there: of things of 0.5 kg that did by 4, 8 or 12 mm over
 ROOT_M, OUT_M = 0.03, 0.015
 """How near to where a part hangs on something the surface is looked at that it hangs on, and how
 far it has to stick out of that to go between the pads of a hand that points at it."""
+SLIDES_DEG, ROUND_M, SURE_M = 30.0, 0.08, 0.075
+"""Off sides that lean in by more than this the pads slid in 8 of 8 tries, where lower down they are
+farther apart than this: too far for the open hand to go round them. Where they are nowhere farther
+apart than the last of these a grip from above is as good as any. Two hollow rounds that lay, 82 and
+92 mm thick, came up from above in 4 of 60 tries, and by the wall at their open end in 56 of 56."""
+INTO_DEG = (55.0, 45.0, 30.0, 15.0)
+"""How far down a hand points that takes the upper wall at an open end, the best first: at 28 to 55
+others held such a thing in 19 of 20 tries, and any other way in 8 of 30. From 55 on `stand_up` set
+those two on their foot in 24 of 24 tries, and from 45 on in 20 of 24. At 70 they came up in 9 of 12
+tries and stood in 3."""
 ON_M = 0.015
 """What meets a thing no farther under its top than this and goes up from there stands on it."""
 NEXT_M = 0.01
@@ -618,6 +630,10 @@ class Thing:
     at the most."""
     slope: float | None = 0.0
     """And how far off upright that leans, radians, or None where it is not seen."""
+    slides: float | None = None
+    """How far the sides lean in, radians, that the pads would only slide off from above."""
+    end: End | None = None
+    """The open end of what lies on its side, if one is seen and `along` is the hand in there."""
     balance: float = 0.0
     """How far along its length from the middle of its box it should balance, if the grip across it
     is there."""
@@ -681,9 +697,16 @@ def grow(
     eyes = [*((eye, own) for eye in cameras.values()), *((one.camera, one.own) for one in more)]
     out = _measured(eyes, parts, masks, heights, point)
     out.crease, out.moved = crease, moved
-    out.grips = [_named(grip, own) for grip in out.grips]
-    if out.grips and not out.of_that:
-        low = out.low if out.stands is None else out.stands
+    out.grips = [_named(grip, own) for grip in out.grips if not _slides(grip, out)]
+    low = out.low if out.stands is None else out.stands
+    sure = [g for g in out.grips if g.free < 2 and _widest(g, out.points) <= SURE_M]
+    if not (sure or out.here or out.of_that):  # is it hollow, and does it lie?
+        end = open_end(parts, masks, out.points)
+        if end and (hold := _into(end, eyes, own, low, first.pitch)):
+            out.end, out.along = end, [hold]
+            if end.seen:
+                out.grips = []
+    if out.grips and not out.of_that and out.end is None:
         round_ = out.middle if out.here and out.round_ else None
         slope, along = _leaned(out.grips[0], eyes, own, out.points, round_, low, first.pitch)
         out.along = [] if along is None else [along]
@@ -702,7 +725,7 @@ def grow(
         if out.part is not None:
             out.part.alone = not small
             if len(out.part.holds) > 1 and (out.here or out.part.alone):  # among these is that grip
-                out.grips, out.here, out.along = [], False, []
+                out.grips, out.here, out.along, out.end = [], False, [], None
     return out
 
 
@@ -1133,6 +1156,22 @@ def _grip(
     return grip
 
 
+def _widest(grip: Grip, points: np.ndarray) -> float:
+    """How wide a thing is between the pads, all the way down."""
+    a, off = np.array([math.cos(grip.yaw), math.sin(grip.yaw)]), points[:, :2] - grip.at
+    return float(np.ptp(off[np.abs(off @ a) <= PAD_M] @ [-a[1], a[0]]))
+
+
+def _slides(grip: Grip, thing: Thing) -> bool:
+    """Whether the pads would only slide off what they meet there, which the thing then notes."""
+    if (lean := grip.leans) is None or math.degrees(lean.by) <= SLIDES_DEG:
+        return False
+    if lean.upright is not None and max(lean.size, _widest(grip, thing.points)) <= ROUND_M:
+        return False
+    thing.slides = max(lean.by, thing.slides or 0.0)
+    return True
+
+
 def _leaning(strip: np.ndarray, left: np.ndarray, top: float) -> Lean | None:
     """Whether the sides of what is between the pads lean in where these close 2 cm under its top:
     whether it gets wider all the way down there, and not by one step."""
@@ -1399,6 +1438,50 @@ def _leaned(
     return lean, _posed(one, way, turn, now, -math.inf, (ahead, 90.0 - math.degrees(by), 90.0))
 
 
+def _into(
+    end: End,
+    eyes: Sequence[tuple[Camera, Own | None]],
+    now: Own | None,
+    ground: float,
+    pitch: float,
+) -> Hold | None:
+    """How a hand takes the upper wall at an open end, with one finger in the opening: the first way
+    down in there that the arm reaches and where both fingers have room, or else the one with the
+    most room."""
+    at, holds = end.wall - np.array([0.0, 0.0, THIN_M / 2]), []
+    for down in INTO_DEG:
+        a = math.radians(down)
+        way = np.array([*(-math.cos(a) * end.out), -math.sin(a)])
+        if at[2] - v.TIP_M * math.sin(a) - OPEN_M / 2 * math.cos(a) < ground + CLEAR_M:
+            continue
+        turn, turned = _upended(way, eyes)
+        off, spot = (end.near - at) @ turn.T, turn @ at
+        # what the open fingers pass on both sides of the wall that runs aslant between them
+        its = (np.abs(off[:, 1]) <= PAD_M) & (np.abs(off[:, 2]) <= v.TIP_M)
+        wide = (-float(off[its, 0].max()), -float(off[its, 0].min())) if its.any() else (0.0, 0.0)
+        wide = min(wide[0], -THIN_M), max(wide[1], THIN_M)
+        beside, top = partial(_beside, turned, pitch), float(spot[2]) + GRIP_M
+        one = _closed(math.pi / 2, spot[:2], wide, top, beside, -math.inf)
+        if one is None or any(one.also):
+            continue
+        one = replace(one, middle=spot[:2], at=spot[:2] + one.at - one.middle)
+        ahead = math.degrees(math.atan2(way[1], way[0]))
+        holds.append(_posed(one, way, turn, now, -math.inf, (ahead, down, 90.0)))
+        if one.free == 0 and _reached(holds[-1]):
+            return holds[-1]
+    return min(holds, key=lambda one: (one.grip.free, not _reached(one)), default=None)
+
+
+def _reached(hold: Hold) -> bool:
+    """Whether the arm holds its open hand there from where it begins, or with the pads changed."""
+    yaw, pitch, roll = hold.angles
+    for by in (0.0, 180.0):
+        mount = base_for_point(hold.at, v.rotation_of(yaw, pitch, roll + by), pad_forward(0.0))
+        if isinstance(kinematics.inverse(mount, kinematics.START_RAD), kinematics.Solved):
+            return True
+    return False
+
+
 def _piece(
     eyes: Sequence[tuple[Camera, Own | None]],
     own: Own | None,
@@ -1568,10 +1651,10 @@ class Params(v._Params):
 
 
 CARD = (
-    "How large the thing under one pixel of the last look is, from depth alone: length and width "
-    "from above, the yaw of its length, middle, top, what it stands on, and how a hand from above, "
-    "or along a wall that leans, grips it and has room there. Takes no time. A thing ends at a "
-    "step or crease, so two that touch flush are one here, one with a deep crease two. It says "
+    "The size of the thing under one pixel of the last look, from depth alone: length and width "
+    "from above, the yaw of its length, middle, top, what it stands on, and how a hand grips it "
+    "with room: from above, along a leaning wall, or at the open end of what lies. Takes no time. "
+    "A thing ends at a step or crease: two that touch flush are one, a deep crease makes two. Says "
     "what is hidden: looks from other sides add up until a touch. camera as in locate."
 )
 
@@ -1741,7 +1824,22 @@ def words(thing: Thing) -> str:
     less = off - 90 + thing.along[0].angles[1] if thing.along else 0.0
     if less > FLUSH_DEG + STEP_DEG / 2:  # it comes in steps, and no last bit decides
         along = f"the hand, for its room, {less + 0.01:.0f} degrees less, so the pads may slide off"
-    if thing.here:
+    if thing.slides is not None:
+        lines.append(
+            f"From above the pads would only meet sides that lean in by "
+            f"{math.degrees(thing.slides):.0f} degrees, and slide off them."
+        )
+    if thing.end is not None:
+        looks = round(math.degrees(math.atan2(thing.end.out[1], thing.end.out[0])))
+        ground = thing.low if thing.stands is None else thing.stands
+        way = f"It lies with an open end towards yaw {looks}: hold"
+        if not thing.end.seen:
+            way = f"If its end towards yaw {looks} is open, which no camera sees, hold"
+        lines.append(
+            f"{way} it by the upper wall there, one finger in the opening. The foot, at its other "
+            f"end: {spot(thing.end.foot)}, z {m(ground)}."
+        )
+    elif thing.here:
         rim, how = "but not where the pixel is, on a rim, a wall or a handle", ":"
         if thing.slope is None:
             how = ". Whether that leans is not seen, and the pads slide off what does:"
@@ -1769,6 +1867,10 @@ def words(thing: Thing) -> str:
             )
     if (thing.here or thing.along) and not thing.grips:
         pass
+    elif thing.slides is not None and not thing.grips:
+        lines.append(
+            "If it is hollow, look into its open end: the upper wall there goes between the pads."
+        )
     elif not thing.grips and thing.width < THIN_M:
         lines.append("One side of it is seen, or it is too thin for the hand to feel it.")
     elif not thing.grips and (thing.part is None or len(thing.part.holds) < 2):
