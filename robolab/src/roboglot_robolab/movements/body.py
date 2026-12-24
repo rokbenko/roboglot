@@ -676,15 +676,33 @@ class Body:
         return v._Goal(at, turn, v.angles_of(turn), v.SPEED_MIN_M_S)
 
 
-def straight(at: np.ndarray, turn: np.ndarray) -> Lay:
-    """The straight way to a point on which the hand turns evenly, if at all."""
+def straight(at: np.ndarray, turn: np.ndarray, about: np.ndarray | None = None) -> Lay:
+    """The straight way to a point on which the hand turns evenly, if at all: the shorter way round,
+    or the one that goes `about` a line, by the right hand."""
 
     def lay(begin: Begin) -> tuple[Where, float, float]:
         start, begun, _ = begin
         far, askew = float(np.linalg.norm(at - start)), v.angle_between(begun, turn)
-        return lambda s: (start + s * (at - start), slerp(begun, turn, s)), far, askew
+        if about is None or (short := shorter(begun, turn)) @ about >= 0:
+            return lambda s: (start + s * (at - start), slerp(begun, turn, s)), far, askew
+        rest = math.tau - askew
+
+        def where(s: float) -> tuple[np.ndarray, np.ndarray]:
+            return start + s * (at - start), multiply(turned(-short, s * rest), begun)
+
+        return where, far, rest
 
     return lay
+
+
+def shorter(begun: np.ndarray, turn: np.ndarray) -> np.ndarray:
+    """The line that a hand turns about from one turn to another, the shorter way round."""
+    return v._turn(begun, slerp(begun, turn, 0.5))
+
+
+def half_round(begun: np.ndarray, turn: np.ndarray) -> bool:
+    """Whether it is so near half a turn from one to the other that both ways round are as long."""
+    return bool(math.pi - v.angle_between(begun, turn) <= v.HALF_TURN_RAD)
 
 
 def turning(at: np.ndarray, turn: np.ndarray, *, speed: float, clear: float = 0.0) -> Lay:
