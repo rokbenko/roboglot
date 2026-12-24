@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # Takes a rented Ubuntu machine with an NVIDIA RTX card from its first login to a RoboLab episode.
 #
-#   bash setup_box.sh all --accept-isaac-licence    everything, in this order:
+#   bash setup_box.sh all --commit HASH --movements N --accept-isaac-licence
+#                 everything, in this order:
 #     check       card, driver, disk and memory. Refuses a machine that cannot do it.
 #     driver      the driver's graphics libraries where the image has none, and no upgrades
 #     docker      Docker and NVIDIA's container toolkit, and whether a container can draw
 #     robolab     RoboLab's code, its 7 GB of assets and its image
-#     roboglot    uv, this repository at --branch NAME (robolab/sprint), its Python 3.12.
-#                 NAME may be a tag.
+#     roboglot    uv, this repository at the commit HASH, its Python 3.12
 #     claude      Claude Code at the pinned version, with its updates off
 #     smoke       RoboLab's own smallest episode, then a list of what is ready
+#   bash setup_box.sh version      which Roboglot flies here: its commit, how many movements it has
+#                                  and where it is published. Refuses any but the one that was
+#                                  named. With --scored it has to be on main or at a tag as well.
 #   bash setup_box.sh token        the owner of the Claude subscription saves its token, unseen
 #   bash setup_box.sh measure N    N simulator processes at once: card memory, RAM and speed.
 #                                  Also --steps M, --views wrist,left,right, --colour-only and
@@ -20,10 +23,16 @@
 # Each word of the list is a subcommand too. What is done already is skipped, so after a failure
 # the same line goes on where it stopped. README.md says which machine and image to rent.
 #
+# Which Roboglot flies is named by all 40 digits of its commit and by the number of its movements,
+# and never by a branch: that moves, and stood 145 commits behind once. Both are kept on the
+# machine, so a later line may leave them out, and the machine counts the movements itself.
+#
 # What has been run, on 22 December 2026. On GitHub's Ubuntu 22.04 and 24.04: check, which refused
 # them, claude, roboglot, docker up to where a card is needed, and python with a small image in the
 # place of RoboLab's. The whole order has run on a Windows PC alone, against stand-ins for the
-# commands it calls. Nothing here has met a card, a driver, NVIDIA's image or an episode yet.
+# commands it calls. Since then roboglot takes a commit and no branch, and version is new: both run
+# in tests/test_robolab_setup_box.py, with a small repository in the place of GitHub's. Nothing here
+# has met a card, a driver, NVIDIA's image or an episode yet.
 #
 # Why RoboLab's own Docker image, and not Isaac Sim installed with pip: it is what RoboLab ships for
 # the stack both top entries on its board ran (Isaac Lab 2.2.0 with Isaac Sim 5.0), and one image id
@@ -59,6 +68,7 @@ BOX=$HOME/robolab-run
 ROBOLAB=$BOX/RoboLab
 ROBOGLOT=$BOX/roboglot
 LOGS=$BOX/logs
+NAMED=$BOX/roboglot-named.txt
 CLAUDE_ENV=$HOME/.config/robolab-run/claude.env
 PROGRAMS=$HOME/.local/bin
 OS_RELEASE=${OS_RELEASE:-/etc/os-release}
@@ -294,19 +304,73 @@ build_robolab() {
   ok "$ROBOLAB_IMAGE, $(docker image inspect --format '{{.Id}}' "$ROBOLAB_IMAGE")"
 }
 
+# Which Roboglot is to fly: as this line names it, or as an earlier one did.
+need_named() {
+  if [ -z "$COMMIT$MOVEMENTS" ] && [ -s "$NAMED" ]; then
+    read -r COMMIT MOVEMENTS < "$NAMED"
+  fi
+  [[ $COMMIT =~ ^[0-9a-f]{40}$ && $MOVEMENTS =~ ^[1-9][0-9]*$ ]] || die "say which Roboglot flies:
+  --commit and all 40 digits of its commit, and --movements and how many movements it has. The
+  runbook names both. A branch is not taken, since it moves."
+}
+
 get_roboglot() {
+  need_named
   fetch "$UV_URL" "$UV_SHA256" "$BOX/uv.tar.gz"
   mkdir -p "$PROGRAMS"
   tar -xzf "$BOX/uv.tar.gz" -C "$PROGRAMS" --strip-components 1
   [ -d "$ROBOGLOT" ] || git clone "$ROBOGLOT_URL" "$ROBOGLOT"
-  # Where somebody has worked on the machine itself, git refuses here and nothing is lost.
+  # A tag that somebody moved is refused by the fetch.
   git -C "$ROBOGLOT" fetch --tags origin
-  git -C "$ROBOGLOT" checkout "$BRANCH"
-  # A branch is brought up to date. A tag stays where it is, and one that somebody moved is
-  # refused by the fetch.
-  [ -n "$(git -C "$ROBOGLOT" tag --list "$BRANCH")" ] \
-    || git -C "$ROBOGLOT" merge --ff-only "origin/$BRANCH"
+  git -C "$ROBOGLOT" cat-file -e "$COMMIT^{commit}" 2> /dev/null \
+    || die "GitHub has no commit $COMMIT. Was it pushed, and are these all of its digits?"
+  # Where somebody has worked on the machine itself, git refuses here and nothing is lost.
+  git -C "$ROBOGLOT" checkout --quiet --detach "$COMMIT"
   (cd "$ROBOGLOT" && "$PROGRAMS/uv" sync --locked)
+  do_version
+  echo "$COMMIT $MOVEMENTS" > "$NAMED"
+}
+
+# How many movements the package has, and the names of those that the task contract leaves out.
+COUNTS='
+import pathlib, re, roboglot_robolab
+from roboglot_robolab.movements import MOVEMENTS
+contract = pathlib.Path(roboglot_robolab.__file__).parent / "tasks" / "tabletop.glot"
+allowed = re.search(r"^  allow: \[(.*)\]$", contract.read_text("utf-8"), re.M)[1].split(", ")
+print(len(MOVEMENTS), *[one.name for one in MOVEMENTS if one.name not in allowed])
+'
+
+# Which Roboglot flies here. It is read off the checkout and counted in the package itself, and
+# held against what was named: a wrong version flies as well as the right one, and nothing else
+# would tell before the results do.
+do_version() {
+  local here count without tag
+  need_named
+  [ -x "$ROBOGLOT/.venv/bin/python" ] || die "Roboglot is not here: bash setup_box.sh roboglot"
+  here=$(git -C "$ROBOGLOT" rev-parse HEAD)
+  [ "$here" = "$COMMIT" ] || die "Roboglot is at $here here, and $COMMIT was named. This brings it:
+    bash setup_box.sh roboglot --commit $COMMIT --movements $MOVEMENTS"
+  count=$("$ROBOGLOT/.venv/bin/python" -c "$COUNTS")
+  read -r count without <<< "$count"
+  ok "$("$ROBOGLOT/.venv/bin/roboglot" --version) at $here, with $count movements"
+  ok "of these the LLM does not get: ${without:-none, it gets them all}"
+  [ "$count" = "$MOVEMENTS" ] || die "$MOVEMENTS movements were named, and that commit has $count.
+  One of the two is of another version: look into the runbook again before anything flies."
+  [ -z "$(git -C "$ROBOGLOT" status --porcelain)" ] \
+    || die "files here are not as that commit has them: git -C $ROBOGLOT status"
+  cmp -s "$SELF" "$ROBOGLOT/bridge/robolab/setup_box.sh" \
+    || warn "this script is not the one of that commit. This makes it so:
+          ln -sf $ROBOGLOT/bridge/robolab/setup_box.sh ~/setup_box.sh"
+  [ "$SCORED" = 0 ] || git -C "$ROBOGLOT" fetch --quiet --tags origin
+  tag=$(git -C "$ROBOGLOT" tag --points-at HEAD | sed -n 1p)
+  if [ -n "$tag" ]; then ok "published, as the tag $tag"
+  elif git -C "$ROBOGLOT" merge-base --is-ancestor HEAD origin/main; then ok "published, on main"
+  elif [ "$SCORED" = 0 ]; then
+    warn "it is neither on main nor at a tag: good for practice, and not for the scored run"
+  else
+    die "the scored run flies a commit that is on main or at a tag, and this one is at neither. The
+  form links to it, and a branch can be moved or deleted under that link."
+  fi
 }
 
 get_claude() {
@@ -364,6 +428,7 @@ need_robolab() {
 
 do_smoke() {
   local log=$LOGS/$STAMP-episode.log
+  need_named
   need_robolab
   CONTAINERS=(robolab-smoke)
   docker rm -f robolab-smoke > /dev/null 2>&1 || true
@@ -378,7 +443,7 @@ do_smoke() {
   sed -n '/::test_run_empty_episode/,$p' "$log" | grep PASSED > /dev/null \
     || die "the episode did not pass: $log"
   ok "RoboLab played its empty episode"
-  ok "$("$ROBOGLOT/.venv/bin/roboglot" --version) at $(git -C "$ROBOGLOT" rev-parse --short HEAD)"
+  do_version
   [[ $("$PROGRAMS/claude" --version) == "$CLAUDE_VERSION "* ]] || die "claude is another version."
   ok "Claude Code $CLAUDE_VERSION"
   if [ -s "$CLAUDE_ENV" ]; then ok "Claude Code's token is in its place"
@@ -547,11 +612,14 @@ do_python() {
 
 COMMAND=${1:-help}
 [ $# -eq 0 ] || shift
-ACCEPTED=0 BRANCH=robolab/sprint REST=()
+ACCEPTED=0 COMMIT='' MOVEMENTS='' SCORED=0 REST=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --accept-isaac-licence | --accept-isaac-license) ACCEPTED=1 ;;
-    --branch) BRANCH=${2:?--branch wants a name} && shift ;;
+    --commit) COMMIT=${2:?--commit wants the 40 digits of a commit} && shift ;;
+    --movements) MOVEMENTS=${2:?--movements wants a number} && shift ;;
+    --scored) SCORED=1 ;;
+    --branch) die "a branch moves, so none is taken: name what flies by --commit and --movements" ;;
     *) REST+=("$1") ;;
   esac
   shift
@@ -559,7 +627,7 @@ done
 [[ ${#REST[@]} -eq 0 || $COMMAND == measure || $COMMAND == python ]] \
   || die "$COMMAND does not know ${REST[*]}. See: bash setup_box.sh help"
 
-if [[ $COMMAND =~ ^(check|driver|docker|robolab|roboglot|claude|smoke|all|measure)$ ]]; then
+if [[ $COMMAND =~ ^(check|driver|docker|robolab|roboglot|claude|smoke|version|all|measure)$ ]]; then
   mkdir -p "$LOGS"
   if [ -z "${SETUP_BOX_LOG:-}" ]; then
     # What it says is kept as well. -i: Ctrl-C does not cut the log short.
@@ -569,7 +637,7 @@ if [[ $COMMAND =~ ^(check|driver|docker|robolab|roboglot|claude|smoke|all|measur
 fi
 
 case "$COMMAND" in
-  check | driver | docker | smoke) step "$COMMAND" "do_$COMMAND" ;;
+  check | driver | docker | smoke | version) step "$COMMAND" "do_$COMMAND" ;;
   roboglot | claude) step "$COMMAND" "get_$COMMAND" ;;
   robolab)
     need_licence
@@ -578,6 +646,7 @@ case "$COMMAND" in
     step "RoboLab's image, by RoboLab's own script" build_robolab
     ;;
   all)
+    need_named
     need_licence
     for part in check driver docker; do step "$part" "do_$part"; done
     step "downloads" beside pull_isaac get_robolab get_roboglot get_claude

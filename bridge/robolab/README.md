@@ -60,22 +60,38 @@ download until the owner of the machine has read it and passes the flag. Nobody 
 
 ```bash
 # not run yet on a machine with a card
-bash setup_box.sh all --accept-isaac-licence
+bash setup_box.sh all --commit <all 40 digits> --movements <how many> --accept-isaac-licence
 ```
 
 That sets up the driver's graphics libraries, Docker and NVIDIA's container toolkit, RoboLab at its
-pinned commit with its assets and its image, Roboglot, and Claude Code. Then it plays RoboLab's own
-smallest episode, which has no pilot and takes five steps.
+pinned commit with its assets and its image, Roboglot at the commit you name, and Claude Code. Then
+it plays RoboLab's own smallest episode, which has no pilot and takes five steps.
 
 * **After a failure, run the same line again.** What is done is skipped.
 * **Run it inside `tmux`**, because it dies with your connection otherwise. `tmux new -A -s setup`
   opens the same window again after you sign in anew.
 * **One step at a time** works as well: `check`, `driver`, `docker`, `robolab`, `roboglot`, `claude`
   and `smoke` are subcommands of their own, and `help` lists them.
-* **`bash setup_box.sh roboglot`** brings the checkout on the machine up to date. With
-  `--branch NAME` behind it, it brings it to another branch, or to a tag.
+* **`bash setup_box.sh roboglot --commit HASH --movements N`** brings the machine to another
+  commit. It has to be on GitHub by then.
 * **Ubuntu's upgrades by night go off**, because a new driver or a new Docker ends every episode
   that is running. `sudo systemctl enable --now apt-daily-upgrade.timer` switches them on again.
+
+**Which Roboglot flies** is named by its whole commit and by the number of its movements, never by a
+branch, because a branch moves. The machine keeps both and says them again, before a flight as well:
+
+```bash
+# not run yet on a machine with a card
+bash setup_box.sh version            # which commit, how many movements, where it is published
+bash setup_box.sh version --scored   # and refuses a commit that is neither on main nor at a tag
+```
+
+* **It refuses** another commit than the one that was named, another number of movements, and files
+  that somebody has changed on the machine.
+* **It names the movements that the LLM does not get.** The package has them, and the task contract
+  leaves them out.
+* **Why a tag or main for the scored run:** whoever reads the result finds that commit by its link,
+  and a branch can be moved or deleted under it.
 
 The owner of the Claude subscription then saves its token, in a terminal of their own. It comes from
 `claude setup-token` on their own computer. It is not shown, not logged and in no command line, and
