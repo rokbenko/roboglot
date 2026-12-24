@@ -35,6 +35,10 @@ FACE_M, FACE_DEEP_M = 0.015, (0.035, 0.07)
 ROUND_M = (0.02, 0.15)
 """The edge of a round is an arc of a circle of such a radius, and its middle is under the top of
 that, no farther than so beside what is seen of it."""
+BENDS = 2.0
+"""And it bends: a straight line goes past its points at so many times the distance that the circle
+does, or farther. At four that lay it was 6 to 20 times, at the edges of a box that stood 0.2 to
+1.3 times."""
 HOLD_M, HIGH_M, STEP_M = 0.022, 0.012, 0.006
 """So far in from the edge the pads take the wall, no more than so far under or over that. It goes
 on where it is no higher or lower than this from one quarter of a finger's width to the next."""
@@ -181,7 +185,10 @@ def _top(across: np.ndarray, high: np.ndarray) -> tuple[float, float, bool]:
     radius = math.sqrt(max(float(more + at**2 + up**2), 0.0))
     least, most = float(across.min()) - LEAST_M / 2, float(across.max()) + LEAST_M / 2
     if ROUND_M[0] <= radius <= ROUND_M[1] and least <= at <= most and high.max() > up:
-        return float(at), float(up) + radius, True
+        off = np.hypot(across - at, high - up) - radius
+        straight = high - np.polyval(np.polyfit(across, high, 1), across)
+        if straight.std() > BENDS * off.std():
+            return float(at), float(up) + radius, True
     return float(across.min() + across.max()) / 2, float(high.max()), False
 
 
