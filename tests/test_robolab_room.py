@@ -190,10 +190,21 @@ def test_a_round_thing_has_no_length_and_the_yaw_is_the_hands() -> None:
     assert first.rooms[0][0] == pytest.approx(0.03, abs=0.01)
 
 
-def test_a_surface_that_is_not_level_is_none() -> None:
-    cameras = scene(((0.5, 0.0, 0.0), 0.1))
-    ok, found, said = ask(cameras, (0.45, 0.04, math.sqrt(0.01 - 0.05**2 - 0.04**2)), length_cm=3)
-    assert not ok and not found and said == "the surface there is not level."
+def test_a_surface_that_is_not_level_is_none_and_the_nearest_that_is_gets_named() -> None:
+    cameras = scene(((0.5, 0.0, 0.0), 0.1), ((0.5, 0.2, 0.05), (0.06, 0.06, 0.1), 0.0))
+    ok, found, said = ask(cameras, (0.5, 0.08, 0.06), length_cm=3)
+    assert not ok and not found
+    told = re.fullmatch(
+        r"the surface there is not level, but (\d+) cm from it one is, "
+        r"at \[(\d+), (\d+)\] of eye0, z (\S+)\.",
+        said,
+    )
+    assert told, said
+    assert float(told[4]) == pytest.approx(0.0, abs=0.001), "the table, and not the box farther off"
+    assert 6 <= int(told[1]) <= 9, "6 cm up from the table"
+    p = room.Params(camera="eye0", u=int(told[2]), v=int(told[3]), length_cm=3)
+    there = room.find(cameras, "eye0", int(told[2]), int(told[3]), p)
+    assert not isinstance(there, str) and there.goes
 
 
 # ── the verb ─────────────────────────────────────────────────────────────────────────────────
