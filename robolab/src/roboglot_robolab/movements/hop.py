@@ -152,6 +152,7 @@ async def run(body: Body, p: Params) -> str:
         if not nth:
             if met := await asyncio.to_thread(in_the_way, body, way, over, low=True):
                 await body.open()
+                await body.line(start, turn, speed=OVER_M_S)  # the pads draw back as they open
                 memory.looks, memory.touched, memory.grip = known  # it stands where they showed it
                 stand = "" if p.drop else " If it is to stand on that, name z for there."
                 raise Short(f"Not moved: {met}{stand}")

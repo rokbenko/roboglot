@@ -31,6 +31,7 @@ from roboglot_robolab.movements.body import (
     FINGER_M,
     LOST,
     THERE,
+    Begin,
     Body,
     Lay,
     Short,
@@ -40,7 +41,7 @@ from roboglot_robolab.movements.body import (
     rolling,
     straight,
 )
-from roboglot_robolab.movements.over import goes_beside, stands
+from roboglot_robolab.movements.over import Between, stands
 
 LIFT_M_S = 0.1
 LIFT_CM, LEANS_CM = 3.0, 5.0
@@ -136,9 +137,9 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     looks = () if memory.touched else (memory.shown, *memory.looks)  # a touch on the way ends them
     to = np.array([a if b is None else b for a, b in zip(start, (p.x, p.y, p.z), strict=True)])
     lift_cm = p.lift_cm or (LEANS_CM if p.lean else LIFT_CM)
-    leant, out_m = None, 0.0
+    leant, out_m, beside = None, 0.0, ""
     if p.lean:
-        leant, out_m, lift_cm = await asyncio.to_thread(_leant, body, p, to, lift_cm, looks)
+        leant, out_m, lift_cm, beside = await asyncio.to_thread(_leant, body, p, to, lift_cm, looks)
     far = float(np.linalg.norm(to - start)) > v.ARRIVED_M
     if far and await body.line(to, speed=p.speed) != THERE:
         body.done.append(await _stopped(body, start, to, turn, looks))
@@ -175,6 +176,9 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
         raise Short(f"It slipped out of the hand after the lift, took {body.took:.1f} s.")
     if ends != THERE or pushed > STAYS_N:
         up = f"up to {pushed:.0f} N push up on the hand after the lift and 1 cm down again"
+        if beside:
+            took = f"Open here, clear that first, or lean it less. Took {body.took:.1f} s."
+            raise Short(f"It does not hang free: {up}. By the looks so far {beside}. {took}")
         raise Short(f"It does not hang free: {up}. {_stays(body, closed)}")
     weighs = body.bears() or ("weighs under 200 g" if body.joint else None)
     took = f"took {body.took:.1f} s"
@@ -216,35 +220,46 @@ async def _weigh(body: Body) -> str | None:
 
 def _leant(
     body: Body, p: Params, to: np.ndarray, lift_cm: float, looks: Sequence[Any]
-) -> tuple[np.ndarray, float, float]:
+) -> tuple[np.ndarray, float, float, str]:
     """The hand as it leans at the top, how far what it takes goes beside it on the side that goes
-    down, and how high it is lifted: as far as that needs where nobody says. Raises `Short` where
-    the arm cannot, before it moves."""
+    down, how high it is lifted: as far as that needs where nobody says. And what the hand would
+    stand in as it leans, where by the looks it has room to neither side. Raises `Short` where the
+    arm cannot, before it moves."""
     turn, half_m = body.arm.leaves()[1], body.arm.gap_mm / 2000  # of the open hand
-    goes = goes_beside(looks, to, turn, 2 * half_m)
+    its = Between(looks, to, turn, 2 * half_m)
+    met = dict[float, str]()
 
-    def out(tilt: float) -> tuple[float, float]:
-        goes_m = goes[int(tilt > 0)]
+    def out(tilt: float) -> tuple[float, float, float]:
+        goes_m = its.goes[int(tilt > 0)]
         far = 0.0 if goes_m > WIDE_M else max(0.0, goes_m + BESIDE_M - FINGER_M)
-        needs = 100 * ((max(half_m, far) + FINGER_M) * math.sin(abs(tilt)) - NOD_M)
+        rolls = (max(half_m, far) + FINGER_M) * math.sin(abs(tilt))
+        needs = 100 * (rolls - NOD_M)
         if p.lift_cm is not None and p.lift_cm < needs and far > half_m:
             raise v._No(
                 f"what it closes on goes {100 * goes_m:.0f} cm beside the hand and down as that "
                 f"leans, so it needs lift_cm {math.ceil(needs)}"
             )
-        return far, max(lift_cm, needs) if p.lift_cm is None else lift_cm
+        return far, max(lift_cm, needs) if p.lift_cm is None else lift_cm, rolls
 
     def lays(tilt: float) -> list[Lay]:
-        far, high = out(tilt)
+        far, high, _ = out(tilt)
         over = to + np.array([0.0, 0.0, high / 100 + NOD_M])
         up = rolling(over, leaning(turn, tilt), speed=LIFT_M_S, half_m=max(half_m, far))
         return [straight(to, turn), up]
 
+    def meets(tilt: float, end: Begin) -> str:
+        """Up there, and as it has just leaned."""
+        at, leant, q = end
+        rolled = np.array([*to[:2], min(at[2], to[2] + out(tilt)[2])])
+        met[tilt] = its.meets(at, leant, q) or its.meets(rolled, leant)
+        return met[tilt]
+
     try:
-        side = body.leans_over(p.lean or 0.0, lays, p.speed)
+        side = body.leans_over(p.lean or 0.0, lays, p.speed, meets)
     except v._No as no:
         raise Short(f"Not moved: {no.wrong}. Lean it less, or not at all.") from None
-    return leaning(turn, side), *out(side)
+    far, high, _ = out(side)
+    return leaning(turn, side), far, high, met[side]
 
 
 async def _stopped(

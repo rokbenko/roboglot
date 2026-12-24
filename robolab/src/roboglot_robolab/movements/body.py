@@ -387,23 +387,29 @@ class Body:
         return begin
 
     def leans_over(
-        self, degrees: float, lays: Callable[[float], Sequence[Lay]], speed: float
+        self,
+        degrees: float,
+        lays: Callable[[float], Sequence[Lay]],
+        speed: float,
+        meets: Callable[[float, Begin], str] = lambda tilt, end: "",
     ) -> float:
         """By which `tilt` the hand leans so far on ways that `lays` names for one: over the finger
-        that is lower already, if either is and the arm can go them so, and else over the one for
-        which its joints turn less. Raises what the kinematics say where it can over neither."""
+        that is lower already, if either is and the arm can go them so, and else over the one where
+        it `meets` nothing at their end, and then for which its joints turn less. Raises what the
+        kinematics say where it can over neither."""
         _, turn, q = self.arm.leaves()
         now, lean = tilt(turn), math.radians(degrees)
-        lower, ends = math.copysign(1.0, now), dict[float, float]()
+        lower, ends = math.copysign(1.0, now), dict[float, tuple[bool, float]]()
         refused: v._No | None = None
         for side in (lower, -lower) if abs(now) < lean + LEANS_RAD else (lower,):
             try:
-                _, _, end = self.goes_by(lays(side * lean), speed)
+                end = self.goes_by(lays(side * lean), speed)
             except v._No as no:
                 refused = refused or no
                 continue
-            turns = 0.0 if q is None or end is None else float(np.linalg.norm(np.subtract(end, q)))
-            ends[side * lean] = turns
+            known = q is not None and end[2] is not None
+            turns = float(np.linalg.norm(np.subtract(end[2], q))) if known else 0.0
+            ends[side * lean] = bool(meets(side * lean, end)), turns
             if abs(now) >= STILL_LEANS_RAD:
                 break
         if ends:

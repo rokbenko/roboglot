@@ -302,6 +302,7 @@ def test_it_does_not_set_out_where_the_looks_show_something_on_its_way(
         "`carry`. If it is to stand on that, name z for there. Tool point (0.500, 0.100, "
     ), said
     assert not fly.arm.closed and memory.shown is shown and not memory.touched
+    assert fly.arm.point == pytest.approx([0.5, 0.1, GRIP], abs=0.006), "to grip it as deep again"
     [[here, up, across, down]] = asked
     assert here == pytest.approx([0.5, 0.1, GRIP], abs=0.004)
     assert up == pytest.approx([0.5, 0.1, 0.09], abs=0.004)

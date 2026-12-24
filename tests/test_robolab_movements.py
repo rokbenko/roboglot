@@ -1790,6 +1790,39 @@ def test_nobody_levels_a_hand_that_has_turned_or_let_go_since_it_leaned(since: s
         assert math.asin(abs(matrix(fly.arm.tool[3:])[2, 1])) == pytest.approx(0.52, abs=0.04)
 
 
+STANDS = (0.5, -0.1, 0.05), (0.09, 0.036, 0.1), 0.0
+"""It stands where `above` has the hand, which closes on it along y."""
+
+
+def tall(side: int, beside: float = 0.12) -> Any:
+    """Something 25 cm high beside that: the open hand has room between the two."""
+    return (0.5, -0.1 + side * beside, 0.125), (0.15, 0.05, 0.25), 0.0
+
+
+@pytest.mark.parametrize(("side", "away"), [(1, "right"), (-1, "left")])
+def test_a_take_leans_to_the_side_where_the_hand_has_room(side: int, away: str) -> None:
+    """The palm goes to the side of the lower finger. It went by its joints alone: beside something
+    tall it leaned over that, pressed on it, and the answer said that nothing hangs free."""
+    fly = above(kilos=0.9, thing_mm=36, stands=True)
+    fly.arm.cameras = scene(STANDS, tall(side), eyes=(FRONT, ABOVE))
+    fly.ok("observe")
+    assert f"leaning 30 degrees {away}," in fly.ok("take", z=0.05, lean=30)
+
+
+def test_a_take_with_room_to_neither_side_says_what_it_leaned_on() -> None:
+    fly = Pilot(Stays("joint", thing_mm=36))  # here it is the palm that does not go down again
+    fly.arm.rubs = 0.006
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
+    fly.arm.cameras = scene(STANDS, tall(1), tall(-1), eyes=(FRONT, ABOVE))
+    fly.ok("observe")
+    said = fly.no("take", z=0.05, lean=30)
+    assert re.search(
+        r"does not hang free: up to \d+ N push up .* By the looks so far the (palm|wrist) would "
+        r"stand in what is \d+ cm .*, up to z 0\.2\d+\. Open here, clear that first, or lean it ",
+        said,
+    ), said
+
+
 HANDLE = (0.5, -0.1, 0.014), (0.3, 0.03, 0.028), 0.0
 """It lies along x where `above` has the hand, and that closes across it."""
 HEAD = (0.56, -0.1, 0.018), (0.03, 0.14, 0.036), 0.0

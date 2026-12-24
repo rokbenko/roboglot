@@ -18,6 +18,8 @@ import numpy as np
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import (
+    PAD_CLOSURE,
+    PAD_GAP_M,
     angle_between,
     as_pose,
     base_for_point,
@@ -59,6 +61,9 @@ there, since one shows a part only, or, where none shows any, if all of it is so
 thing hangs together with all the rest, what is so near to it may be of it too. A thing of more
 points than the last is no longer one that a hand lifts, but what it was lifted off is in it: then
 only what is between the pads is held for sure."""
+STANDING = 1200
+"""What goes a low way stands by itself. A box of 9 x 5 x 18 cm has 600 points where two cameras see
+all of its sides, and few larger things fit into the hand."""
 MEETS_M, HIGHER_M, CLEAR_M = 0.005, 0.01, 0.03
 """What hangs from the hand meets a thing where a point of the one comes so near to one of the
 other, and that goes so much higher than the lower side of the first. And so far over it the hand
@@ -66,6 +71,11 @@ is told to go."""
 TALLER_M = 0.05
 """What stands right beside a thing hangs together with it in the looks. Where that goes so much
 higher than the thing it is taken for another: a head is seldom so much higher than its handle."""
+FOOT_M, LEVEL = 0.03, 3
+"""What of a thing goes down to so little over the lowest that is seen of it goes on down to what it
+stands on, where nobody sees that it does not. It stands on the highest level round it that shows a
+third of the points or more that the fullest one shows: a table and a lid do, and the tops of what
+stands on them do not."""
 GOES_ON_M = 0.02
 """Points no farther apart than this, one over the other, are of one upright side. What goes
 straight up has come up beside such a side so far, and may go on. The map has a point for each
@@ -212,27 +222,55 @@ def stands(looks: Sequence[Any], at: np.ndarray, turn: np.ndarray) -> str:
     return _words(grip, meets) if isinstance(meets, Meets) else ""
 
 
-def goes_beside(
-    looks: Sequence[Any], at: np.ndarray, turn: np.ndarray, gap: float
-) -> tuple[float, float]:
-    """How far what is between the open pads there goes beside the tool point by these looks, along
-    the level line on which they close, metres: to the side where the hand's own axis points, and to
-    the other. All counts that hangs together with it over what the fingers reach down to, since a
-    head may be higher or lower than its handle. Nothing where they show nothing."""
-    looks = [seen for seen in looks if seen is not None and seen.state.readable]
-    if not looks:
-        return 0.0, 0.0
-    now, axes = looks[0].state, matrix(turn)
-    own = s.body_of(now.q, now.tool, float(now.gripper), s.lens_of(looks[0]))
-    points = s.Space.seen(looks, own).points
-    under = max(0.0, -axes[2, 0]) * v.TIP_M + abs(axes[2, 1:]) @ [gap / 2, PAD_M]
-    off = (points[points[:, 2] > at[2] - under + MEETS_M] - at) @ axes
-    between = (np.abs(off) < np.array([BACK_M, gap / 2 + PAD_M, PAD_M])).all(axis=1)
-    if (its := _together(off, between, 0)) is None:
-        return 0.0, 0.0
-    level = axes[:, 1] * [1.0, 1.0, 0.0]
-    far = off[its[0]] @ axes.T @ (level / max(float(np.linalg.norm(level)), 1e-6))
-    return max(0.0, float(far.max())), max(0.0, -float(far.min()))
+class Between:
+    """What is between the open pads at a grip, by these looks, and all else that they show over
+    what the fingers reach down to: a hand that takes it goes up from there and not down."""
+
+    def __init__(self, looks: Sequence[Any], at: np.ndarray, turn: np.ndarray, gap: float) -> None:
+        self.goes = 0.0, 0.0
+        """How far it goes beside the tool point, along the level line on which the pads close,
+        metres: to the side where the hand's own axis points, and to the other. All counts that
+        hangs together with it, since a head may be higher or lower than its handle."""
+        self.over: Over | None = None
+        looks = [seen for seen in looks if seen is not None and seen.state.readable]
+        if not looks:
+            return
+        self.over, axes, half = Over(looks), matrix(turn), gap / 2 + PAD_M
+        points = self.over.points
+        under = max(0.0, -axes[2, 0]) * v.TIP_M + abs(axes[2, 1:]) @ [gap / 2, PAD_M]
+        self.over.points = points = points[points[:, 2] > at[2] - under + MEETS_M]
+        off = (points - at) @ axes
+        between = (np.abs(off) < np.array([BACK_M, half, PAD_M])).all(axis=1)
+        inside = np.flatnonzero(np.abs(off[:, 1]) < half)  # the two fingers stand beside it
+        if (own := _together(off[inside], between[inside], 0)) is None:
+            return
+        own = inside[own[0]]
+        goes_along = np.zeros(len(points), dtype=bool)
+        if (its := _together(off, between, 0)) is not None:
+            level = axes[:, 1] * [1.0, 1.0, 0.0]
+            far = off[its[0]] @ axes.T @ (level / max(float(np.linalg.norm(level)), 1e-6))
+            self.goes = max(0.0, float(far.max())), max(0.0, -float(far.min()))
+            goes_along = its[0] & (points[:, 2] <= points[own, 2].max() + TALLER_M)
+        goes_along[own] = True
+        self.over.points = points[~goes_along]
+        wide = float(np.ptp(off[between, 1]))
+        self.over.hand = s.Hand.of(float(np.interp(wide, PAD_GAP_M[::-1], PAD_CLOSURE[::-1])))
+
+    def meets(self, at: np.ndarray, turn: np.ndarray, q: Any = None) -> str:
+        """What the hand would stand in there, closed on what was between its pads and turned like
+        this, or the arm behind it at these joints; nothing where the looks show nothing."""
+        over = self.over
+        if over is None or not len(over.points):
+            return ""
+        spheres = over.hand.stands(at[None], matrix(turn)[None])[0]
+        far, which = s.nearest(over.points, spheres, 0.1)
+        spare = far - over.hand.radii - over.least
+        worst = int(spare.argmin())
+        into, point = (-math.inf, 0) if q is None else arm_in(over.points, q)
+        if spare[worst] >= 0 and into <= ARM_IN_M:
+            return ""
+        part, point = (over.hand.parts[worst], which[worst]) if spare[worst] < 0 else ("arm", point)
+        return _words(Grip(at, v.angles_of(turn), float(at[2])), over._told(part, point))
 
 
 Pose = tuple[np.ndarray, np.ndarray]
@@ -249,29 +287,9 @@ def in_the_way(
     """What stands, by the looks so far, in the way of the hand and of what hangs from it, straight
     from one of these poses to the next, the first of which is where it is: where, how high, and
     from which height on the hand would go over it, in the words of `over`. Nothing where they show
-    nothing there, nor where more than this one grip was touched since: then nobody knows what
-    stands where. A `low` way leads past where the thing itself stood in them, so there nothing
-    counts that hung together with it, but for what is much taller."""
-    memory, arm = v._memory(body.ctx), body.arm
-    looks = [one for one in (memory.shown, *memory.looks) if one is not None and one.state.readable]
-    if not looks or (memory.touched and memory.grip is None):
-        return ""
-    at, turn, q = arm.leaves()
-    mount = base_for_point(at, turn, pad_forward(arm.closure))
-    points = s.Space.seen(looks, s.body_of(q, mount, arm.closure, s.lens_of(looks[0]))).points
-    # where the hand had what it holds in each look, or came to take it
-    held = [memory.grip] if memory.touched and memory.grip else [_stood(look) for look in looks]
-    hangs, stands = np.empty((0, 3)), np.ones(len(points), dtype=bool)
-    if arm.holds:
-        told = _hangs(looks[0], points, *held[0], arm.gap_mm / 1000, not memory.touched)
-        if told is None:
-            return ""
-        hangs, stands = told
-        if low and len(hangs):
-            own = held[0][0] + hangs @ matrix(held[0][1]).T
-            stands &= ~_with(points, own) | (points[:, 2] > own[:, 2].max() + TALLER_M)
-    load = _Load(points[stands], arm, hangs, held, points)
-    if (met := load.meets(way)) is None:
+    nothing there, nor where nobody knows what stands where. `low`: what `loaded` says of one."""
+    arm, load = body.arm, loaded(body, low=low)
+    if load is None or (met := load.meets(way)) is None:
         return ""
     what = "the lower side of what you hold" if len(load.radii) > load.hand else "the fingertips"
     goes = way[met.leg + 1][0] - way[met.leg][0]
@@ -320,8 +338,10 @@ class _Load:
         hangs: np.ndarray,
         held: Sequence[Pose],
         seen: np.ndarray,
+        hidden: np.ndarray,
     ) -> None:
-        """`points`: what is for sure of something else, of all that was `seen`."""
+        """`points`: what is for sure of something else, of all that was `seen`. `hidden`: how far
+        each point of what hangs there is under the lowest that is seen of it there."""
         (at, turn, _), hand = arm.leaves(), s.Hand.of(arm.closure)
         self.seen = seen
         self.points, self.at, self.radii, self.hand = points, hand.at, hand.radii, len(hand.radii)
@@ -345,6 +365,7 @@ class _Load:
             was = place + self.at @ matrix(turned).T
             under = np.linalg.norm((was - now)[:, :2], axis=1) < WAY_M
             self.since = np.where(under, np.minimum(self.since, was[:, 2]), self.since)
+        self.since[self.hand :] += hidden  # and what hides that hides the foot of others too
 
     def came_along(self, point: np.ndarray, i: int) -> bool:
         """Whether what is at this point goes on down to where a point of the load began: then it
@@ -355,8 +376,9 @@ class _Load:
         return bool(np.diff(between, prepend=self.since[i]).max(initial=0.0) <= GOES_ON_M)
 
     def meets(self, way: Sequence[Pose]) -> _Met | None:
-        """What it meets first on the straight way by these poses."""
-        poses: list[tuple[int, np.ndarray, np.ndarray]] = []
+        """What it meets first on the straight way by these poses. What is no higher than its lower
+        side at the lowest of them is ground, and that it may touch right beside something too."""
+        poses: list[tuple[int, np.ndarray]] = []
         rises = set[int]()  # the parts of it that go straight up, with the hand as it is
         for leg, ((a, begin), (b, end)) in enumerate(pairwise(way)):
             far = float(np.linalg.norm(b - a))
@@ -365,20 +387,21 @@ class _Load:
             many = 1 + math.ceil(max(far / WAY_M, angle_between(begin, end) / WAY_RAD))
             for share in np.linspace(0.0, 1.0, many):
                 turned = matrix(slerp(begin, end, float(share)))
-                poses.append((leg, a + share * (b - a), turned))
-        if not len(self.points):
+                poses.append((leg, a + share * (b - a) + self.at @ turned.T))
+        lowest = min(float((spheres[:, 2] - self.radii).min()) for _, spheres in poses)
+        points = self.points[self.points[:, 2] > lowest + HIGHER_M]
+        if not len(points):
             return None
         begins = dict[int, np.ndarray]()  # where the load is as each part of it begins
-        for leg, at, turned in poses:
-            spheres = at + self.at @ turned.T
+        for leg, spheres in poses:
             begin = begins.setdefault(leg, spheres)
-            far_, which = s.nearest(self.points, spheres, 0.1)
+            far_, which = s.nearest(points, spheres, float(self.needs.max()))
             bottoms = spheres[:, 2] - self.radii
             for i in np.flatnonzero(far_ < self.needs):
-                point = self.points[which[i]]
-                beside = np.linalg.norm(self.points[:, :2] - point[:2], axis=1) < COLUMN_M
+                point = points[which[i]]
+                beside = np.linalg.norm(points[:, :2] - point[:2], axis=1) < COLUMN_M
                 over = np.linalg.norm(spheres[:, :2] - point[:2], axis=1) < COLUMN_M
-                top = float(self.points[beside, 2].max())
+                top = float(points[beside, 2].max())
                 if top <= float(bottoms[over].min(initial=bottoms[i])) + HIGHER_M:
                     continue
                 was, now = (np.linalg.norm(one[i, :2] - point[:2]) for one in (begin, spheres))
@@ -388,6 +411,67 @@ class _Load:
         return None
 
 
+def loaded(body: Body, *, low: bool = False) -> _Load | None:
+    """The hand and what hangs from it, held against all else that the looks so far show. None where
+    they show nothing, where nobody knows what the hand holds, and where more than this one grip was
+    touched since: then nobody knows what stands where. A `low` way leads past where the thing
+    itself stood in them, so there nothing counts that hung together with it, but for what is much
+    taller. And where the hand has only just taken it, it reaches down to what it stands on."""
+    memory, arm = v._memory(body.ctx), body.arm
+    looks = [one for one in (memory.shown, *memory.looks) if one is not None and one.state.readable]
+    if not looks or (memory.touched and memory.grip is None):
+        return None
+    at, turn, q = arm.leaves()
+    mount = base_for_point(at, turn, pad_forward(arm.closure))
+    space = s.Space.seen(looks, s.body_of(q, mount, arm.closure, s.lens_of(looks[0])))
+    points = space.points
+    # where the hand had what it holds in each look, or came to take it
+    held = [memory.grip] if memory.touched and memory.grip else [_stood(look) for look in looks]
+    hangs, stands = np.empty((0, 3)), np.ones(len(points), dtype=bool)
+    hidden: np.ndarray = np.empty(0)
+    if arm.holds:
+        gap, most = arm.gap_mm / 1000, STANDING if low else MOST
+        told = _hangs(looks[0], points, *held[0], gap, not memory.touched, most)
+        if told is None:
+            return None
+        hangs, stands = told
+        hidden = np.zeros(len(hangs))
+        if low and len(hangs):
+            own = held[0][0] + hangs @ matrix(held[0][1]).T
+            stands &= ~_with(points, own) | (points[:, 2] > own[:, 2].max() + TALLER_M)
+            if memory.touched:
+                foot, below = _foot(space, own)
+                hangs = np.vstack((hangs, (foot - held[0][0]) @ matrix(held[0][1])))
+                hidden = np.append(hidden, below)
+    return _Load(points[stands], arm, hangs, held, points, hidden)
+
+
+def _foot(space: s.Space, own: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """What others hide of a thing that stands, of which the points in `own` are seen: straight down
+    from the lowest of them, to what it stands on or to where a look went through. And how far under
+    the lowest of its column each of these is."""
+    points, lowest = space.points, float(own[:, 2].min())
+    near = np.linalg.norm(points[:, :2] - own[:, :2].mean(axis=0), axis=1) < NEAR_M
+    under = points[near & (points[:, 2] < lowest + HIGHER_M), 2]
+    if not len(under):
+        return own[:0], np.empty(0)
+    levels = np.rint(under / s.CELL_M).astype(int)
+    which, many = np.unique(levels, return_counts=True)
+    ground = float(under[levels == which[LEVEL * many >= many.max()].max()].mean())
+    columns, of = np.unique(np.rint(own[:, :2] / s.CELL_M).astype(int), axis=0, return_inverse=True)
+    ends = np.full(len(columns), math.inf)
+    np.minimum.at(ends, of.reshape(-1), own[:, 2])
+    foot, below = [own[:0]], [np.empty(0)]
+    for column, end in zip(columns, ends, strict=True):
+        down = np.arange(end - s.CELL_M, ground - s.CELL_M / 2, -s.CELL_M)
+        if end < lowest + FOOT_M and len(down):
+            its = np.column_stack((np.tile(column * s.CELL_M, (len(down), 1)), down))
+            its = its[~np.logical_or.accumulate(space.known(its))]
+            foot.append(its)
+            below.append(end - its[:, 2])
+    return np.vstack(foot), np.concatenate(below)
+
+
 def _stood(look: Any) -> Pose:
     """Where the tool point was in a look."""
     pose, ahead = as_pose(look.state.tool), pad_forward(float(look.state.gripper))
@@ -395,7 +479,13 @@ def _stood(look: Any) -> Pose:
 
 
 def _hangs(
-    look: Any, points: np.ndarray, at: np.ndarray, turn: np.ndarray, gap: float, held: bool
+    look: Any,
+    points: np.ndarray,
+    at: np.ndarray,
+    turn: np.ndarray,
+    gap: float,
+    held: bool,
+    most: int = MOST,
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """The points of what is between the pads there, as a look shows it, from the tool point and as
     the hand is turned, none where that shows nothing of what was `held` by then; and which of all
@@ -418,7 +508,7 @@ def _hangs(
         hangs = (thing - at) @ matrix(turn)
         if held and far > NEAR_M:
             sure = _apart(off, hangs)
-    return (hangs, sure) if len(hangs) <= MOST else (off[between], _apart(off, hangs))
+    return (hangs, sure) if len(hangs) <= most else (off[between], _apart(off, hangs))
 
 
 def _with(points: np.ndarray, own: np.ndarray) -> np.ndarray:

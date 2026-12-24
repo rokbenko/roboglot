@@ -185,11 +185,11 @@ HELD: Box = (0.5, 0.25, 0.26), (0.05, 0.05, 0.12), 0.0
 """What the hand holds at z 0.30, 2 cm under its upper side, so that it reaches down 10 cm."""
 
 
-def carries(*things: Any, wide: float = 0.05, **memory: Any) -> Any:
+def carries(*things: Any, wide: float = 0.05, z: float = 0.3, **memory: Any) -> Any:
     """The hand straight down at (0.5, 0.25, 0.30), closed on what is so wide, and what the last
     look showed; without a width it is open."""
     closure = float(np.interp(-wide, -np.array(g.PAD_GAP_M), g.PAD_CLOSURE)) if wide else 0.0
-    at, ahead = np.array([0.5, 0.25, 0.3]), g.pad_forward(closure)
+    at, ahead = np.array([0.5, 0.25, z]), g.pad_forward(closure)
     tool = g.base_for_point(at, g.DOWN, ahead)
     q = kinematics.inverse(tool, kinematics.START_RAD)
     assert isinstance(q, kinematics.Solved)
@@ -300,6 +300,10 @@ def test_what_the_held_thing_hangs_together_with_still_stands_there(
     assert not stands[len(held) :][row[:, 1] < 0.1].any(), "what is near it may be"
 
 
+BOARD: Box = (0.5, 0.0, 0.14), (1.2, 1.6, 0.28), 0.0
+"""For what is held at z 0.30 to have stood on something before."""
+
+
 def test_on_a_low_way_nothing_counts_that_hung_together_with_the_thing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -314,8 +318,8 @@ def test_on_a_low_way_nothing_counts_that_hung_together_with_the_thing(
     way.append((np.array([0.5, 0.15, 0.3]), g.DOWN))
 
     def after(*things: Box) -> Any:
-        before = carries(*things, wide=0.0).ctx.shown
-        return carries(*things, wide=0.03, shown=before, touched=True, grip=grip)
+        before = carries(*things, BOARD, wide=0.0).ctx.shown
+        return carries(wide=0.03, shown=before, touched=True, grip=grip)
 
     pan = after(handle, head)
     assert " higher than the lower side of what you hold " in over.in_the_way(pan, way)
@@ -335,8 +339,8 @@ def test_on_a_low_way_what_stands_right_beside_the_thing_and_is_taller_counts(
     grip = np.array([0.5, 0.25, 0.3]), g.DOWN
     ways = ((0.25, 0.3), (0.25, 0.4), (0.05, 0.4), (0.05, 0.3))
     way = [(np.array([0.5, y, z]), g.DOWN) for y, z in ways]
-    before = look(tool, beside, eyes=SIDES)
-    held = carries(tool, beside, wide=0.03, shown=before, touched=True, grip=grip)
+    before = look(tool, beside, BOARD, eyes=SIDES)
+    held = carries(wide=0.03, shown=before, touched=True, grip=grip)
     said = over.in_the_way(held, way, low=True)
     assert re.search(r" is 0\.4[45] m high, \d cm higher than the lower side ", said), said
     high = [(at + 0.12 * (0 < nth < 3) * verbs._Z, turn) for nth, (at, turn) in enumerate(way)]
@@ -344,3 +348,51 @@ def test_on_a_low_way_what_stands_right_beside_the_thing_and_is_taller_counts(
     assert said.startswith("on the way down the hand, or what it holds, would meet what is "), said
     aside = [(np.array([0.5, 0.5 - y, z]), g.DOWN) for y, z in ways]
     assert over.in_the_way(held, aside, low=True) == "", "away from it the way is free"
+
+
+@pytest.mark.parametrize("up", [0.0, 0.2])
+def test_a_thing_that_stands_reaches_down_to_the_ground_though_others_hide_its_foot(
+    monkeypatch: pytest.MonkeyPatch, up: float
+) -> None:
+    """In practice something heavy stood among others, and of its lower half no camera saw a thing.
+    So by the looks it went over what is 10 cm high, and in truth would have swept it along. What
+    it stands on may be a board, too, with the table round it."""
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    sizes = {
+        (0.5, 0.25, 0.088): (0.094, 0.05, 0.176),
+        (0.52, 0.10, 0.05): (0.10, 0.08, 0.10),
+        (0.40, 0.06, 0.07): (0.07, 0.07, 0.14),
+        (0.62, 0.02, 0.04): (0.08, 0.08, 0.08),
+    }
+    things: list[Box] = [((x, y, z + up), size, 0.0) for (x, y, z), size in sizes.items()]
+    if up:
+        things.append(((0.45, 0.05, up / 2), (0.5, 0.8, up), 0.0))
+    grip = np.array([0.5, 0.25, 0.14 + up]), g.DOWN
+    held = carries(*things, z=0.14 + up, touched=True, grip=grip)
+    load = over.loaded(held, low=True)
+    assert load is not None
+    lowest = 0.14 + up + float((g.matrix(g.DOWN) @ load.at[load.hand :].T)[2].min())
+    assert lowest == pytest.approx(up, abs=0.012)
+    ways = ((0.25, 0.14), (0.25, 0.17), (-0.12, 0.17), (-0.12, 0.14))
+    way = [(np.array([0.5, y, z + up]), g.DOWN) for y, z in ways]
+    said = over.in_the_way(held, way, low=True)
+    assert re.match(
+        rf"what stands at \(0\.\d\d, 0\.1\d\) is {0.1 + up:.2f} m high, [67] cm higher than the "
+        r"lower side of what you hold on this way\. Go over it from z 0\.\d\d, or round it\.$",
+        said,
+    ), said
+
+
+def test_what_sticks_out_over_what_a_camera_sees_reaches_no_lower(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Something that lies on a block goes on beyond it, and past the block there is room."""
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    bar: Box = (0.5, 0.25, 0.115), (0.03, 0.24, 0.03), 0.0
+    block: Box = (0.5, 0.25, 0.05), (0.08, 0.08, 0.10), 0.0
+    grip = np.array([0.5, 0.25, 0.115]), g.DOWN
+    load = over.loaded(carries(bar, block, wide=0.03, z=0.115, touched=True, grip=grip), low=True)
+    assert load is not None
+    own = grip[0] + load.at[load.hand :] @ g.matrix(g.DOWN).T
+    beyond = own[np.abs(own[:, 1] - 0.25) > 0.07]
+    assert len(beyond) and beyond[:, 2].min() > 0.07, "a camera sees through right under it"
