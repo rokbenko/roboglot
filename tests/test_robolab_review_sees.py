@@ -3,7 +3,9 @@ these answers was once a wrong one."""
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -11,10 +13,11 @@ import pytest
 pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab.farend.geometry import DOWN, base_for_point, pad_forward
-from roboglot_robolab.movements import measure, space
+from roboglot_robolab.movements import measure, over, space
 from roboglot_robolab.movements.own import Own
 from tests.test_robolab_earlier import BOX, FAR, before
-from tests.test_robolab_measure import SHOULDER, Ball, scene, under
+from tests.test_robolab_measure import SHOULDER, Ball, Box, scene, under
+from tests.test_robolab_over import ABOVE, LOW, TABLE, found, look, room
 from tests.test_robolab_verbs import FakeArm, Pilot, _loops_closed, pixel
 
 __all__ = ["_loops_closed"]
@@ -100,3 +103,59 @@ def test_the_robots_own_hand_round_a_thing_is_told_and_is_no_thing_itself() -> N
     fly.arm.cameras = {"top": replace(alone, name="top")}
     fly.ok("observe")
     assert "own hand" not in fly.ok("measure", camera="top", u=on_box[0], v=on_box[1])
+
+
+# ── a grip that has no room for all of the hand ──────────────────────────────────────────────
+
+
+NONE = r"Straight down at yaw 0 there is no room: the [a-z ]+ would stand in what is .*, up to z "
+"""How such a grip is told, after the others: what is in its way and how high that is, and neither
+its place nor how wide the thing is there."""
+
+
+def told(thing: measure.Thing, *things: Box, eyes: Any = None) -> list[str]:
+    """What the pilot reads of the small box, line by line, with these things round it."""
+    seen = look(LOW, *things) if eyes is None else look(LOW, *things, eyes=eyes)
+    thing.sides = [measure.Side(0.0, 0.0)] * 4  # nothing of it is hidden
+    more = over.whole_hand([seen], thing)
+    return [*measure.words(thing).split("\n"), *more]
+
+
+def test_a_grip_with_room_for_all_of_the_hand_is_named_first_and_in_full() -> None:
+    """The answer named one that has none, as wide as the thing is there and at its place, and took
+    it back two lines on. Of 26 grips that came next 17 were the one that was taken back."""
+    roof: Box = (0.65, 0.0, 0.26), (0.24, 0.4, 0.02), 0.0
+    _, first, second = told(found(0), roof)
+    said = re.fullmatch(
+        r"With the hand at pitch (\d+), yaw (-?\d+), roll 0 the pads close on 50 mm at \((.*)\), "
+        r"straight in from \((.*)\), and all of the hand has room\.",
+        first,
+    )
+    assert said is not None, first
+    pitch, yaw = float(said[1]), float(said[2])
+    at, before_ = ([float(x) for x in said[i].split(",")] for i in (3, 4))
+    assert at[:2] == pytest.approx([0.6, 0.0], abs=0.001)
+    for place in (before_, at):
+        assert room(yaw, pitch, place, roof, TABLE) > -0.005
+    assert re.fullmatch(NONE + r"0\.270, and turned by 180 degrees too\.", second), second
+
+
+def test_a_grip_without_room_comes_after_one_that_has_it() -> None:
+    near: Box = (0.6, -0.11, 0.12), (0.3, 0.1, 0.24), 0.0  # 6 cm to the right at yaw 0
+    _, first, second = told(found(0, 90), near)
+    assert first.startswith("With the hand at yaw 90 the pads close on 50 mm at (0.600, 0.000), ")
+    assert re.fullmatch(NONE + r"0\.24\d, and turned by 180 degrees too\.", second), second
+
+
+def test_where_no_grip_has_room_the_answer_begins_with_that_and_with_what_would_help() -> None:
+    walls: list[Box] = [((0.6, y, 0.2), (0.4, 0.1, 0.4), 0.0) for y in (-0.11, 0.11)]
+    walls += [((x, 0.0, 0.2), (0.1, 0.3, 0.4), 0.0) for x in (0.49, 0.71)]
+    eyes = ((0.55, 0.05, 1.0), (0.6, 0.0, 0.0)), ABOVE
+    first, second, *others = told(found(0), *walls, eyes=eyes)
+    assert re.fullmatch(
+        r"no grip found here has room for all of the hand: straight down at yaw 0 the [a-z ]+ "
+        r"would stand in what is .*, up to z 0\.40\d, and turned by 180 degrees too\. If that is "
+        r"another thing, it has to go first, or `push` this one out from beside it\.",
+        first,
+    ), first
+    assert second.startswith("0 by 0 mm from above, ") and not others, "and no grip is offered"
