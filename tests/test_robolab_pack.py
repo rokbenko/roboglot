@@ -621,7 +621,7 @@ def test_the_way_of_control_is_the_one_that_was_flown(
             ("lm_action_gen_name", "whats_new", "lm_context"), weight[of], strict=True
         ):
             assert (told in answers[name]) is (of == space), (of, name)
-    for told in ("Such a move avoids no obstacle", "Nothing retries"):
+    for told in ("Such a move avoids no obstacle", "Nothing that has failed is tried again"):
         assert told in answers["lm_action_gen_name"]
     # the one way that no LLM chose is told wherever the straight ones are
     for name in ("lm_action_gen_name", "whats_new"):
@@ -646,6 +646,12 @@ def test_a_path_planner_is_told_wherever_the_form_asks_for_it(tmp_path: Path) ->
         assert ("`travel` has a path planner in it: the LLM names the pose" in how) is allows
         assert track.startswith("General Purpose Model (LM)")
         assert ("policy_type" in told["left_to_fill_in"]) is allows
+        [other] = [tool for tool in answers["lm_tools"] if tool.startswith("Other: ")]
+        assert other.endswith(
+            "it has both: inverse kinematics, and in `travel` a path planner"
+            if allows
+            else "it has inverse kinematics alone, and no planner"
+        )
         [box] = [b for b in told["boxes"] if b["box"].startswith("No scripted actions")]
         assert ("the way that `travel` found by its path planner" in box["what_there_is"]) is allows
         assert ("travel" in json.dumps(told)) is allows
@@ -667,13 +673,48 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
         assert said in how
         for other in re.findall(r"`(\w+)`", said):
             assert other == name, f"{name} is told by another's name, which may be left out"
-    assert "From 0.6 kg on it leaves it standing and opens again" in settled["take"]
+    assert "From 0.6 kg on it puts it back and opens the hand, by our rule" in settled["take"]
     assert "names up to three places" in settled["room"]
     few = settings(verbs=["observe", "take", "stop"])
     assert pack._settles(few).endswith(f"LLM of it: {settled['take']}")
     assert pack._settles(settings(verbs=["observe", "move_tool", "press", "stop"])) == ""
     # the same is told of the tools
     assert pack._settles(settings()) in told_of(scored.told, "What the tools do by themselves.")
+
+
+def test_a_movement_that_grips_more_than_once_says_so(tmp_path: Path) -> None:
+    """The form takes no retry that a hand-written rule sets off. None of ours tries again what has
+    failed, but `hop` and `twist` close the hand anew on their way, and whoever judges the entry
+    reads it from us: of each that the contract allows, and of no other."""
+    again = "may close the hand several times in one call, by our rule"
+    said = {name for name, words in pack._settled().items() if again in words}
+    assert said == {"hop", "twist"}
+    own = Path(roboglot_robolab.__file__).parent / "movements"
+    closes = {
+        path.stem: len(re.findall(r"^( *)await body\.close\(\)$", path.read_text("utf-8"), re.M))
+        for path in own.glob("*.py")
+        if path.stem != "body"
+    }
+    # `hop` does it in its loop over the hops, `twist` in a place of its own after the first one
+    loop = re.search(
+        r"^    for .+:\n(?:(?:     .*)?\n)*?        +await body\.close\(\)$",
+        (own / "hop.py").read_text("utf-8"),
+        re.M,
+    )
+    assert loop and {name for name, count in closes.items() if count > 1} == {"twist"}
+    for number, allows in enumerate((["hop"], ["twist"], ["hop", "twist"], [])):
+        verbs_ = ["observe", "move_tool", "take", *allows, "stop"]
+        told = pack.pack(
+            Flown(tmp_path / f"run{number}", tasks=TASKS[:1], episodes=1, verbs=verbs_).land(),
+            tmp_path / f"out{number}",
+            {},
+        )
+        how = told["answers"]["lm_action_gen_name"]
+        for name in ("hop", "twist"):
+            assert (f"`{name}` {again}" in how) == (name in allows)
+        assert "and none tries it again" in how
+        assert "Nothing that has failed is tried again by our code" in how
+        assert "puts it back and opens the hand, by our rule, unless the LLM has said" in how
 
 
 def test_what_the_prompt_says_of_the_simulator_is_held_up(tmp_path: Path) -> None:
@@ -762,7 +803,7 @@ def test_every_movement_is_told_by_its_own_card(scored: SimpleNamespace) -> None
     assert pack.NEVER in new and pack.NEVER in how
     looks = pack._listed([f"`{one.name}`" for one in MOVEMENTS if one.looks])
     assert f"Nothing moves in {looks}: there the code only looks." in how
-    assert answers["lm_tools"][-1].endswith(f"and sizes and places worked out from it, by {looks}")
+    assert f"and sizes and places worked out from it, by {looks}. Of " in answers["lm_tools"][-1]
     assert "of a movement also where something stopped or touched it" in answers["lm_context"]
     assert "a library of small movements in code, with no learned robot" in answers["description"]
     [box] = [one for one in scored.told["boxes"] if one["box"].startswith("No scripted actions")]

@@ -1005,9 +1005,9 @@ ENDS = re.compile(r"\b(?:stops?|until|gives up|only if|not let go|straight line)
 
 
 NEVER = (
-    "None picks an object, a grasp or a place by itself, changes a number that it was given, or "
-    "tries again what has failed: there it ends, and says why. A movement may go slower than the "
-    "speed it was given, as where it lifts what was just gripped."
+    "None picks an object, a grasp or a place by itself, or changes a number that it was given. "
+    "Where something fails, the movement ends there and says why, and none tries it again. A "
+    "movement may go slower than the speed it was given, as where it lifts what was just gripped."
 )
 """What holds of each of them. How slowly it lifts that is `OFF_M_S` in `movements/body.py`."""
 PLANNER = "travel"
@@ -1028,17 +1028,21 @@ def _settled() -> dict[str, str]:
         PLANNER: f"`{PLANNER}` has a path planner in it: the LLM names the pose, and a search over "
         "what the cameras' depth has shown lays the way there for the empty hand and the arm. If "
         "it finds none, nothing moves.",
-        "take": f"`take` weighs what it has gripped. From {take.HEAVY_KG:g} kg on it leaves it "
-        "standing and opens again, unless the LLM has said in the call how far the hand is to "
-        "lean, and it leans the hand to the side where there is room.",
+        "take": f"`take` weighs what it has gripped. From {take.HEAVY_KG:g} kg on it puts it "
+        "back and opens the hand, by our rule, unless the LLM has said in the call how far the "
+        "hand is to lean. The LLM is told the weight and decides what comes next. And `take` leans "
+        "the hand to the side where there is room.",
         "carry": "`carry` leans the hand, where the LLM asks for that, over the finger with which "
         "the arm has a way.",
         "set_down": "`set_down` turns a hand that leans level before it opens.",
         "stand_up": "`stand_up` turns the hand aside on its way, by as little as it needs, where "
         "the wrist has no way without that.",
-        "hop": "`hop` closes, lifts, crosses, sets down and opens again in every hop of one way.",
-        "twist": "`twist` lets go, draws back, turns back and grips again where the wrist runs "
-        "out.",
+        "hop": "`hop` may close the hand several times in one call, by our rule: it goes the way "
+        "that the LLM named in short hops, and in each it closes, lifts, crosses, sets down and "
+        "opens. With the first hop that loses the thing it ends.",
+        "twist": "`twist` may close the hand several times in one call, by our rule: where the "
+        "wrist runs out before the turn is done that the LLM asked for, it lets go, draws back, "
+        "turns back and closes again. Where the thing stops turning it ends.",
     }
 
 
@@ -1205,7 +1209,13 @@ def _pilot(
             "Image tools (crop, zoom)",
             "Motion planner or IK",
             "Other: depth of the pixels the LLM picks, as 3D points"
-            + (f", and sizes and places worked out from it, by {_listed(looks)}" if looks else ""),
+            + (f", and sizes and places worked out from it, by {_listed(looks)}" if looks else "")
+            + (
+                f". Of motion planner or IK it has both: inverse kinematics, and in `{PLANNER}` a "
+                "path planner"
+                if _plans(frozen)
+                else ". Of motion planner or IK it has inverse kinematics alone, and no planner"
+            ),
         ],
     }
 
@@ -1302,7 +1312,8 @@ def _how_it_moves(frozen: Mapping[str, Any]) -> str:
         f"{_skills(frozen)} One call can also carry a chain of up to "
         f"{_word(CHAIN_MAX)} of these, each with targets that the LLM chose before the first was "
         "played. It ends at the first that is refused or not done, and no move after that one is "
-        "tried. Nothing retries, and the next move starts from where the arm measurably stands."
+        "tried. Nothing that has failed is tried again by our code, and the next move starts from "
+        "where the arm measurably stands."
     )
 
 
