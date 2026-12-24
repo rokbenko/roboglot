@@ -236,7 +236,11 @@ async def run(body: Body, p: Params) -> str:
         instead = await asyncio.to_thread(_instead, body, p)
         raise Short(f"Not moved: {no.wrong}. {instead}") from None
     at, turn, _ = body.arm.leaves()
-    way = [(at, turn), *((part.at, part.turn) for part in parts)]
+    way = [(at, turn)]
+    for part in parts:
+        if half_round(way[-1][1], part.turn):  # by the side on which it will be flown
+            way.append(part.lay((*way[-1], None))[0](0.5))
+        way.append((part.at, part.turn))
     if met := await asyncio.to_thread(in_the_way, body, way):
         raise Short(f"Not moved: {met}")
     first, last = (lower_side(part.turn) for part in parts)
