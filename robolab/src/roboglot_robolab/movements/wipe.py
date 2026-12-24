@@ -171,6 +171,8 @@ async def run(body: Body, p: Params) -> str:
     if end == LOST:
         raise Short(f"What the hand held is gone, took {body.took:.1f} s.")
     here = body.arm.at
+    if end == THERE and not p.back_cm:
+        await body.let_off()  # nothing comes after this, and it would press on
     if p.back_cm and await body.line(here - p.back_cm / 100 * into, turn, speed=BACK_M_S) != THERE:
         raise Short("The hand got no further on its way back.")
     body.done.append(f"drew back {p.back_cm:g} cm, took {body.took:.1f} s")
