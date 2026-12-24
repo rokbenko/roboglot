@@ -90,6 +90,8 @@ def open_end(
         top, high, arched = _top(across, line[:, 2])
         at = np.array([*(way * (middle @ way) + side * top), high])
         half = float(np.ptp(across)) / 2
+        # at the corners of a closed end the wall ends in the air too, where its sides fall away
+        its = its[np.abs(across - top) < MID * half]
         ends = np.bincount(its, minlength=len(shown)).tolist()
         looks = [(part, n) for (part, _), n in zip(shown, ends, strict=True) if n >= SOME / 2]
         pixels = sum(_looks_in(part, at, way, half, n) for part, n in looks)
