@@ -1,23 +1,21 @@
 """The two times the leaderboard's form asks for, from the far end's log.
 
-The form's own words, from `questionnaire.json` of the space `nvidia/robolab-leaderboard`, as read
-on 21 December 2026. Inference time (`latency`):
+The form's own words, from `questionnaire.json` of the space `nvidia/robolab-leaderboard` at
+b3792fc3, as read on 24 December 2026. Inference time (`latency`):
 
     `How long your model takes to produce an action, from receiving an observation to returning`
-    `the action, for a single episode. Include model inference and any reasoning time. This is a`
-    `measurement of your model's inference time from observation to action.`
-    `Report the median (P50) and 90th percentile (P90) of those per-episode values across all`
-    `episodes in the submitted evaluation, in seconds or milliseconds.`
+    `the action, for a single episode. Include model inference and any reasoning time.`
 
 Replan delay (`replanning`):
 
     `How long the robot waits on your model between finishing one action chunk or motion plan and`
-    `starting the first action of the next, for a single episode. If your execution is blocking,`
-    `then this will include model inference time, including network latency and data processing.`
-    `[...] This is a measurement between the observation being generated to when an action is`
-    `received by the robot.`
-    `Exclude any simulator specific timing (simulator stepping, rendering, and other evaluation`
-    `overhead).`
+    `starting the first action of the next, for a single episode.`
+    `Blocking execution: this will include model inference time, including network latency (see`
+    `below) and data processing.`
+
+And of both: `Report the median (P50) and 90th percentile (P90) of those per-episode values`. The
+revision before it, of 21 December, also said to leave out what the simulator itself takes to step
+and to render, and that is still how it is reckoned here.
 
 **How that reads here.** The simulator stands still while the pilot decides, so one clock, the
 engine's, measures both: `stood_s` on an `act` is how long the simulation had stood when the move

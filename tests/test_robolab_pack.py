@@ -235,7 +235,7 @@ def test_a_run_of_the_whole_benchmark_is_one_for_the_form(changes: dict[str, Any
         ({"tasks": TASKS[:40]}, "it flies 40 tasks, and the benchmark has 120"),
         ({"tasks": [*TASKS, "One"]}, "it flies 121 tasks, and the benchmark has 120"),
         ({"tasks": [*TASKS[1:], "One"]}, "its 120 tasks are not the 120 that RoboLab lists"),
-        ({"episodes": 3}, "it flies 3 runs of each task, and an entry has 10"),
+        ({"episodes": 3}, "it flies 3 runs of each task, and an entry needs 10"),
         ({"init_pose_noise": [0.1]}, "moved, by --init-pose-noise 0.1"),
         ({"init_pose_noise": [0.05, 10.0]}, "moved, by --init-pose-noise 0.05 10"),
         ({"seed": 7}, "seed is 7, and RoboLab's own runs take 0"),
@@ -450,9 +450,9 @@ def answers_of(tmp_path: Path, flown: Flown | None = None, **changes: Any) -> di
 
 
 def test_no_question_of_the_form_is_passed_over(scored: SimpleNamespace) -> None:
-    """The table was held to the form's own `questionnaire.json` by a script, on 22 December 2026:
-    50 questions, 40 of which have to be answered."""
-    assert len(IDS) == len(set(IDS)) == 50
+    """The table was held to the form's own `questionnaire.json` by a script, on 24 December 2026:
+    52 questions, 41 of which have to be answered."""
+    assert len(IDS) == len(set(IDS)) == 52
     answers = scored.told["answers"]
     assert list(answers) == IDS
     assert all(answers.values())
@@ -465,13 +465,19 @@ def test_no_question_of_the_form_is_passed_over(scored: SimpleNamespace) -> None
     for said in answers.values():
         assert all(line in scored.form for line in ([said] if isinstance(said, str) else said))
     # the form has a single line for each of these, which may not keep a break in what is pasted
-    for name in ("name", "robot", "action_horizon", "control_rate", "lm_model", "lm_harness_name"):
+    for name in ("name", "version", "robot", "obs_resolution", "action_horizon", "control_rate"):
         assert "\n" not in answers[name]
-    assert "\n" not in answers["lm_action_gen_name"]
+    for name in ("lm_model", "lm_harness_name", "lm_action_gen_name"):
+        assert "\n" not in answers[name]
 
 
 def test_what_only_a_person_can_say_is_marked_with_who_that_is(scored: SimpleNamespace) -> None:
     left = scored.told["left_to_fill_in"]
+    assert pack.PLANNER in settings()["verbs"]
+    # by the form's own words any planner makes an entry a system, so a person has to ask
+    [asks] = left.pop("policy_type")
+    assert asks.startswith("the submitter: what the organizers answered on `travel`. It has a path")
+    assert scored.told["answers"]["policy_type"].startswith("General Purpose Model (LM) [TO FILL")
     assert {name: said[0].partition(":")[0] for name, said in left.items()} == {
         "institution": "the submitter",
         "institution_website": "the submitter",
@@ -496,7 +502,7 @@ def test_what_only_a_person_can_say_is_marked_with_who_that_is(scored: SimpleNam
     ]
     # what is best left empty says so, and nothing the form requires does
     empty = [name for name, said in scored.told["answers"].items() if "LEAVE EMPTY" in said]
-    assert empty == ["model_link", "model_access_private", "citation"]
+    assert empty == ["version", "model_link", "model_access_private", "citation"]
 
 
 def test_what_the_command_was_told_is_no_longer_asked_for(tmp_path: Path) -> None:
@@ -525,6 +531,10 @@ def test_the_answers_come_from_what_was_frozen_and_flown(scored: SimpleNamespace
         "Depth from any camera (name it)",
         "Other: depth of over_shoulder_left_camera and wrist_cam",
     ]
+    assert answers["obs_resolution"].startswith(
+        "over_shoulder_left_camera and wrist_cam: 1280x720, as they are rendered. Our code does "
+        "not resize, crop or pad them. A close-up, "
+    )
     assert answers["lm_model"] == (
         "Anthropic's Claude Opus 5.6 (claude-opus-5-6) at effort high, hosted by Anthropic and "
         "reached through Claude Code, signed in with a Claude subscription"
@@ -532,6 +542,26 @@ def test_the_answers_come_from_what_was_frozen_and_flown(scored: SimpleNamespace
     assert "Claude Code 2.1.354, headless" in answers["lm_harness_name"]
     assert "Roboglot 0.37.0, over MCP" in answers["lm_harness_name"]
     assert "Up to three simulators ran at a time." in answers["timing_notes"]
+
+
+def test_each_camera_has_the_size_that_the_engine_said(tmp_path: Path) -> None:
+    cameras = [CAMERAS[0], {"name": "wrist_cam", "width": 640, "height": 360}]
+    flown = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1, cameras=cameras)
+    said = answers_of(tmp_path, flown)["obs_resolution"]
+    assert said.startswith("over_shoulder_left_camera: 1280x720; wrist_cam: 640x360, as they are ")
+
+
+def test_a_close_up_is_as_large_as_is_told(scored: SimpleNamespace) -> None:
+    """The factor is `zoom`'s to refuse, and the window that it cuts is the picture's size divided
+    by it, rounded down."""
+    said = scored.told["answers"]["obs_resolution"]
+    assert said.endswith("made 2 to 8 times larger, and then no larger than the whole")
+    at = {"camera": "wrist_cam", "u": 5, "v": 5}
+    for factor in (2, 8):
+        verbs.ZoomParams(**at, factor=factor)
+    for factor in (1.9, 8.1):
+        with pytest.raises(ValueError, match="factor"):
+            verbs.ZoomParams(**at, factor=factor)
 
 
 def test_how_the_llm_was_paid_for_and_named_is_told_as_it_was(tmp_path: Path) -> None:
@@ -591,11 +621,79 @@ def test_the_way_of_control_is_the_one_that_was_flown(
             ("lm_action_gen_name", "whats_new", "lm_context"), weight[of], strict=True
         ):
             assert (told in answers[name]) is (of == space), (of, name)
-    for told in ("There is no planner", "nothing avoids an obstacle", "Nothing retries"):
+    for told in ("Such a move avoids no obstacle", "Nothing retries"):
         assert told in answers["lm_action_gen_name"]
     # the one way that no LLM chose is told wherever the straight ones are
     for name in ("lm_action_gen_name", "whats_new"):
         assert "every joint turns back to where it began" in answers[name]
+
+
+def test_a_path_planner_is_told_wherever_the_form_asks_for_it(tmp_path: Path) -> None:
+    """The form counts any planner for a track of its own. `travel` has one and no other tool has,
+    so what is told turns with the contract: neither text may stand where the other is true."""
+    none = "There is no path planner in any of its tools."
+    one = "One movement, `travel`, has a path planner in it, as is told below."
+    for allows in (True, False):
+        verbs_ = [name for name in settings()["verbs"] if allows or name != "travel"]
+        told = pack.pack(
+            Flown(tmp_path / f"run{allows}", tasks=TASKS[:1], episodes=1, verbs=verbs_).land(),
+            tmp_path / f"out{allows}",
+            {},
+        )
+        answers = told["answers"]
+        how, track = answers["lm_action_gen_name"], answers["policy_type"]
+        assert (one in how, none in how) == (allows, not allows)
+        assert ("`travel` has a path planner in it: the LLM names the pose" in how) is allows
+        assert track.startswith("General Purpose Model (LM)")
+        assert ("policy_type" in told["left_to_fill_in"]) is allows
+        [box] = [b for b in told["boxes"] if b["box"].startswith("No scripted actions")]
+        assert ("the way that `travel` found by its path planner" in box["what_there_is"]) is allows
+        assert ("travel" in json.dumps(told)) is allows
+    # and it is the only one of the movements that looks for a way
+    own = Path(roboglot_robolab.__file__).parent / "movements"
+    searches = [
+        path.stem for path in own.glob("*.py") if "def ways(self" in path.read_text("utf-8")
+    ]
+    assert searches == [pack.PLANNER]
+
+
+def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> None:
+    """A strict reader asks what the code decides that the LLM did not. Each of these is a rule of
+    the movement that it is told of, and one that the contract leaves out is not told."""
+    settled = pack._settled()
+    assert set(settled) <= {one.name for one in MOVEMENTS}
+    how = scored.told["answers"]["lm_action_gen_name"]
+    for name, said in settled.items():
+        assert said in how
+        for other in re.findall(r"`(\w+)`", said):
+            assert other == name, f"{name} is told by another's name, which may be left out"
+    assert "From 0.6 kg on it leaves it standing and opens again" in settled["take"]
+    assert "names up to three places" in settled["room"]
+    few = settings(verbs=["observe", "take", "stop"])
+    assert pack._settles(few).endswith(f"LLM of it: {settled['take']}")
+    assert pack._settles(settings(verbs=["observe", "move_tool", "press", "stop"])) == ""
+    # the same is told of the tools
+    assert pack._settles(settings()) in told_of(scored.told, "What the tools do by themselves.")
+
+
+def test_what_the_prompt_says_of_the_simulator_is_held_up(tmp_path: Path) -> None:
+    """The form wants nothing of RoboLab's in a policy, a description of the simulator among it."""
+    for number, (prompt, words) in enumerate(
+        (
+            ("Fly it.\n", " The prompt has no word of RoboLab or of a simulator."),
+            (
+                "Fly it. The clock is the\nsimulator's. Go.\n",
+                "and the prompt has 1 sentence on it: The clock is the simulator's.",
+            ),
+        )
+    ):
+        changes = {"prompt_sha256": text_hash(prompt), "glotfile_sha256": text_hash("glot: 1\n")}
+        flown = Flown(tmp_path / f"run{number}", tasks=TASKS[:1], episodes=1, **changes)
+        experiment = flown.land()
+        experiment.keep(prompt, "glot: 1\n")
+        told = pack.pack(experiment, tmp_path / f"out{number}", {})
+        [box] = [one for one in told["boxes"] if one["box"].startswith("No task-specific")]
+        assert box["what_there_is"].endswith(words)
 
 
 def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> None:
@@ -685,7 +783,7 @@ def test_where_the_movements_come_from_is_the_protocols_log(scored: SimpleNamesp
     for words in (
         "over the episodes that another entry has published, all of them together",
         "They are of the same 120 tasks.",
-        "a practice engine of our own, on MuJoCo",
+        "the practice engine of our own, on MuJoCo, at the practice tasks and at tables of our own",
     ):
         assert words in said
 
@@ -1009,7 +1107,7 @@ def test_the_tools_are_told_with_what_they_do_by_themselves(scored: SimpleNamesp
     for words in (
         "Nothing moves before the LLM has given a verdict on the task.",
         "is refused before the start, with the reason",
-        "No verb picks a target, corrects one or tries anything twice.",
+        "No plain verb picks a target, corrects one or tries anything twice.",
         "ends at the first that is refused or not done, and leaves out every move after it. A look "
         "at its end is taken all the same.",
         "every joint turns back to where it began",
@@ -1050,6 +1148,7 @@ def test_the_practice_that_is_told_is_the_protocols(scored: SimpleNamespace) -> 
     for one in (pack.PRACTICE, pack.READ):
         assert one in notes and one in disclosed
     for words in (
+        "RoboLab's public files and MuJoCo for the physics and the pictures",
         f"The seed {seed} draws 40 of the 120 tasks to practise on, 24 for one check",
         "56 that no pilot of ours flies before the scored run",
         "the 40 are among the 120 that are scored",
