@@ -484,7 +484,8 @@ def test_tipping_over_goes_up_and_over_the_far_edge_from_whatever_side_it_begins
     fly = tips_over(way, high=0.13)
     said = fly.ok("tip_over", x=EDGE[0], y=EDGE[1], z=EDGE[2], degrees=60)
     found = re.match(
-        r"Touched at \((.*?), (.*?), (.*?)\), went (\d+) degrees round, took \d\.\d s: .*\. "
+        r"Touched at \((.*?), (.*?), (.*?)\), 9 cm before that edge, went (\d+) degrees round, "
+        r"took \d\.\d s: .*\. "
         r"Look what became of it\. Tool point ",
         said,
     )
@@ -516,7 +517,10 @@ def test_what_it_does_not_find_or_has_the_wrong_edge_of_is_not_gone_round() -> N
     said = fly.no("tip_over", x=0.5, y=0.0, z=0.0)
     assert said.startswith("Not moved: the hand is over that edge. Begin beside "), said
     fly = tips_over(np.array([0.0, 1.0, 0.0]), high=0.13)
-    said = fly.no("tip_over", x=0.5, y=-0.09, z=0.0)
+    said = fly.no("tip_over", x=0.5, y=-0.1, z=0.0)
+    assert said.startswith("Felt no push of 2 N on 4 cm, up to over that edge. Look: what "), said
+    assert "may lie there all the same, or that is its near edge. " in said
+    said = fly.no("tip_over", x=0.5, y=-0.08, z=0.0)
     assert "that is its near edge. Name the one on its other side. Before that: touched" in said
 
 

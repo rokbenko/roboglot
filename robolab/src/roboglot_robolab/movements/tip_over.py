@@ -26,12 +26,15 @@ from pydantic import Field
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.movements import swing
-from roboglot_robolab.movements.body import THERE, Body, Short, movement
+from roboglot_robolab.movements.body import FINGER_M, THERE, Body, Short, movement
 
 FEELS_M_S, FEELS_N = 0.05, 2.0
 """How it comes up to the side. What stands is moved by little more than that, high up."""
-THIN_M = 0.005
-"""An edge so near behind the touch is on the side that was touched, and not on the other one."""
+THIN_M = FINGER_M + 0.005
+"""An edge so near behind the tool point at the touch is on the side that was touched, and not on
+the other one: the shut hand reaches a finger's thickness ahead of its tool point. What stands as
+high as the palm meets that first, 3 to 4 cm ahead. So the answer says how far it was, for a pilot
+who knows how wide the thing is."""
 MOST_N = 25.0
 """At this push it gives up, or at twice what it is to press with, where that is more."""
 PAST_DEG = 10.0
@@ -77,10 +80,10 @@ async def run(body: Body, p: Params) -> str:
         went = 100 * float(np.linalg.norm(at - start))
         raise Short(
             f"Felt no push of {FEELS_N:g} N on {went:.0f} cm, up to over that edge. Look: what is "
-            "light may lie there all the same."
+            "light may lie there all the same, or that is its near edge."
         )
-    body.done.append(f"touched at {v._numbers(at)}")
     wide, high = float((edge - at) @ way), float(at[2] - v.TIP_M - p.z)
+    body.done.append(f"touched at {v._numbers(at)}, {100 * wide:.0f} cm before that edge")
     if wide < THIN_M:
         raise Short("Not gone round: that is its near edge. Name the one on its other side.")
     needs = min(120, round(math.degrees(math.atan2(wide, high)) + PAST_DEG))
