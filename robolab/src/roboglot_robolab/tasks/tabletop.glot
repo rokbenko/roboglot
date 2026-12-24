@@ -7,6 +7,10 @@
 # most a task file may allow, three for every second of the longest episode.
 #
 # The instruction is not here. It is the session's first message, and `report_state` repeats it.
+#
+# Two movements of the package are not allowed here. `give` is for a person's hand, and there is
+# none. `travel` looks for its way with a path planner, and an entry with any planner is another
+# kind of entry to the leaderboard: here the LLM chooses every way itself.
 ---
 glot: 1
 name: tabletop
@@ -15,7 +19,7 @@ author: rok
 robots: robolab:mock
 requires: [observe, move_tool, gripper]
 verbs:
-  allow: [observe, locate, zoom, report_state, measure, room, move_tool, move_tool_path, gripper, wait, look_at, travel, feel, take, carry, set_down, lay_down, stand_up, hop, swing, tip_over, push, press, wipe, pull, twist, stop]
+  allow: [observe, locate, zoom, report_state, measure, room, move_tool, move_tool_path, gripper, wait, look_at, feel, take, carry, set_down, lay_down, stand_up, hop, swing, tip_over, push, press, wipe, pull, twist, stop]
   confirm: []
 budgets:
   max_steps: 1000
