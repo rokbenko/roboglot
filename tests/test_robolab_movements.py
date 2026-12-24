@@ -22,7 +22,7 @@ from roboglot_robolab.farend.geometry import (
     turned,
 )
 from roboglot_robolab.movements import MOVEMENTS
-from roboglot_robolab.movements.body import Body, movement
+from roboglot_robolab.movements.body import Body, movement, straight
 from tests.test_robolab_measure import scene
 from tests.test_robolab_over import ABOVE, FRONT
 from tests.test_robolab_verbs import (
@@ -35,6 +35,7 @@ from tests.test_robolab_verbs import (
     floor,
     holding,
     point_in,
+    watched,
 )
 
 __all__ = ["_loops_closed"]
@@ -1336,6 +1337,65 @@ def test_a_carry_with_no_way_across_turns_the_hand_at_the_top() -> None:
     assert fly.no("carry", yaw=0).startswith("Not moved: the tool point is there already. `move_t")
 
 
+def half_round_by(said: str) -> np.ndarray:
+    """The turn that an answer says half a turn led through."""
+    found = re.search(r" by way of pitch (-?\d+), yaw (-?\d+)(?:, roll (-?\d+))?", said)
+    assert found is not None, said
+    pitch, yaw, roll = (int(named or 0) for named in found.groups())
+    return verbs.rotation_of(yaw, pitch, roll)
+
+
+@pytest.mark.parametrize(
+    ("at", "begins", "asks"),
+    [
+        ((0.45, 0.09), {"pitch": 0, "yaw": -90}, {"roll": 180}),
+        ((0.65, -0.01), {"pitch": 0, "yaw": -77}, {"roll": 180}),
+        ((0.45, 0.09), {"yaw": 150}, {"yaw": -30, "lean": 30}),
+    ],
+)
+def test_a_carry_turns_half_round_by_the_side_on_which_the_arm_can(
+    at: tuple[float, float], begins: dict[str, float], asks: dict[str, float]
+) -> None:
+    """Both ways round are as long, and the wrist runs out on the one that a rounding picks."""
+    fly = holding(0.3)
+    fly.ok("move_tool", x=at[0], y=at[1], z=0.3, **begins)
+    began, turns = fly.arm.tool[3:].copy(), watched(fly.arm)
+    said = fly.ok("carry", z=0.4, **asks)
+    assert re.match(r"\d+ cm up, turned there by way of [^.]*, where nothing is felt, ", said), said
+    assert min(angle_between(turn, half_round_by(said)) for turn in turns) < 0.3
+    assert angle_between(began, fly.arm.tool[3:]) > math.pi - verbs.HALF_TURN_RAD
+
+
+def test_a_carry_never_turns_the_plainly_longer_way_round() -> None:
+    """The arm could go it, and the thing in the hand would swing where nobody thinks of it."""
+    fly = holding(0.3)
+    fly.ok("move_tool", x=0.65, y=-0.01, z=0.3, pitch=0, yaw=-77)
+    assert fly.no("carry", z=0.4, roll=165).startswith("Not moved: ")
+    assert "by way of" in fly.ok("carry", z=0.4, roll=175), "and this is as good as half a turn"
+
+
+@pytest.mark.parametrize("lean", [0, 30])
+def test_a_carry_across_turns_half_round_and_says_by_which_side(lean: int) -> None:
+    fly = holding(0.3)
+    turns = watched(fly.arm)
+    said = fly.ok("carry", x=0.5, y=0.1, z=0.3, yaw=180, lean=lean)
+    assert " cm across, the hand turned by way of pitch " in said, said
+    assert min(angle_between(turn, half_round_by(said)) for turn in turns) < 0.3
+
+
+def test_half_a_turn_goes_by_the_side_that_was_laid_out_wherever_the_hand_begins_it() -> None:
+    """The arm stands a little off where it was sent, so by then the other way may be shorter."""
+    about, to = np.array([-1.0, 0.0, 0.0]), verbs.rotation_of(0, 0, 180)
+    for off in (-3, 0, 3):
+        begin = np.zeros(3), verbs.rotation_of(0, 0, off), None
+        for sign in (1, -1):
+            where, _, radians = straight(np.zeros(3), to, sign * about)(begin)
+            middle = verbs.rotation_of(0, 0, -90 * sign)
+            assert angle_between(where(0.5)[1], middle) == pytest.approx(0, abs=0.03)
+            assert angle_between(where(1.0)[1], to) == pytest.approx(0, abs=1e-6)
+            assert radians == pytest.approx(math.pi, abs=0.06)
+
+
 @pytest.mark.parametrize(
     ("to", "goes"),
     [
@@ -1369,6 +1429,43 @@ def test_a_carry_that_met_something_says_that_the_hand_still_leans() -> None:
     fly.arm.wall = Edge(fly.arm, slides=True)
     fly.ok("set_down")
     assert angle_between(fly.arm.tool[3:], verbs.rotation_of(0, 90, 0)) < verbs.ARRIVED_RAD
+
+
+@pytest.mark.parametrize(("x", "yaw"), [(0.5, 0), (0.5, 60), (0.45, 150)])
+def test_a_lean_stopped_within_half_a_turn_is_levelled_from_where_it_is(x: float, yaw: int) -> None:
+    """Both ways round are as long for the hand as it would stand level too. By the other one what
+    is heavy would be swung half round before it is let go of."""
+    fly = holding(0.3)
+    fly.ok("move_tool", x=x, y=-0.1, z=0.2, yaw=yaw)
+    fly.arm.wall = beside_of_what_is_held(fly.arm, 0.0)
+    said = fly.no("carry", y=0.1, yaw=yaw - 180, lean=30)
+    assert said.startswith("Stopped at the first touch, "), said
+    leant, fly.arm.wall = fly.arm.tool[3:].copy(), Edge(fly.arm, slides=True)
+    fly.ok("set_down")
+    assert angle_between(fly.arm.tool[3:], leant) < math.radians(35)
+
+
+class Jams(SolvedArm):
+    """What it holds meets a wall as the hand turns round, which lets its last joint go no further
+    than so many radians from where it began."""
+
+    def __init__(self, space: str, **options: Any) -> None:
+        super().__init__(space, **options)
+        self.begins, self.most = float(self.q[6]), 1.2
+
+    def _step(self, target: np.ndarray) -> None:
+        super()._step(target)
+        self.q[6] = np.clip(self.q[6], self.begins - self.most, self.begins + self.most)
+        self.tool = kinematics.forward(self.q)
+
+
+def test_a_lean_jammed_as_the_hand_turns_round_is_levelled_from_where_it_is() -> None:
+    fly = holding(0.3, Jams)
+    said = fly.no("carry", z=0.2, yaw=180, lean=30)
+    assert said.startswith("The arm got no further, as the hand turned, at "), said
+    leant, fly.arm.wall = fly.arm.tool[3:].copy(), Edge(fly.arm, slides=True)
+    fly.ok("set_down")
+    assert angle_between(fly.arm.tool[3:], leant) < math.radians(50), "its other joints went on"
 
 
 def tilts(fly: Pilot) -> list[tuple[float, float, bool]]:

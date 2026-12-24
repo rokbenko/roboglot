@@ -20,6 +20,7 @@ import asyncio
 import contextlib
 import math
 from collections.abc import Iterable, Sequence
+from functools import partial
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -32,7 +33,6 @@ from roboglot_robolab.farend.geometry import (
     base_for_point,
     matrix,
     pad_forward,
-    slerp,
 )
 from roboglot_robolab.movements.body import (
     BLOCKED,
@@ -44,9 +44,11 @@ from roboglot_robolab.movements.body import (
     Body,
     Lay,
     Short,
+    half_round,
     leaning,
     lower_side,
     movement,
+    shorter,
     straight,
     tilt,
     touch,
@@ -110,6 +112,8 @@ class _Part(NamedTuple):
     at: np.ndarray
     turn: np.ndarray
     lay: Lay
+    level: Lay
+    """The same way for a hand that does not lean: to what it is levelled where it is stopped."""
 
 
 class _Meets:
@@ -148,21 +152,34 @@ def _goal(body: Body, p: Params) -> v._Goal:
 def _planned(body: Body, p: Params) -> list[_Part]:
     """The parts of the way, each as it will be flown, or what the kinematics say where the arm
     cannot go there. The hand leans over the finger that is lower already, if either is and the arm
-    can, else over the other, and over the same one all the way."""
+    can, else over the other, and over the same one all the way. Half a turn goes the other way
+    round where the arm cannot the shorter, as in `move_tool`."""
     goal, (here, turn, _) = _goal(body, p), body.arm.leaves()
-    over = np.array([*here[:2], goal.at[2]])
+    over, upright = np.array([*here[:2], goal.at[2]]), (body.level() or (turn, None))[0]
     unknown = body.arm.holds and v._memory(body.ctx).weight is None
 
-    def parts(to: float) -> list[_Part]:
+    def parts(side: float, to: float) -> list[_Part]:
         there, then = leaning(turn, to), leaning(goal.turn, to)
         up = turning(over, there, speed=p.speed, clear=OFF_M if unknown else 0.0)
+        about = side * shorter(there, then)
+        across = straight(goal.at, then, about if half_round(there, then) else None)
+        level = straight(goal.at, goal.turn, about if half_round(upright, goal.turn) else None)
         return [
-            _Part("up", over, there, up),
-            _Part("across", goal.at, then, straight(goal.at, then)),
+            _Part("up", over, there, up, straight(over, upright)),
+            _Part("across", goal.at, then, across, level),
         ]
 
-    lean = p.lean or 0.0
-    return parts(body.leans_over(lean, lambda to: [part.lay for part in parts(to)], p.speed))
+    def lays(side: float, to: float) -> list[Lay]:
+        return [part.lay for part in parts(side, to)]
+
+    refused: v._No | None = None
+    for side in (1.0, -1.0) if half_round(upright, goal.turn) else (1.0,):
+        try:
+            return parts(side, body.leans_over(p.lean or 0.0, partial(lays, side), p.speed))
+        except v._No as no:
+            refused = refused or no
+    assert refused is not None
+    raise refused
 
 
 def _met(push: np.ndarray, newtons: float) -> str:
@@ -232,7 +249,7 @@ async def run(body: Body, p: Params) -> str:
     askew += " Go straight up before anything else."
     began, _ = body.level() or (body.arm.leaves()[1], None)
     usual: np.ndarray = np.zeros(2)
-    for name, at, turn, lay in parts:
+    for name, at, turn, lay, level in parts:
         here, now, _ = body.arm.leaves()
         far, end = _far(at - here), THERE
         if not far and angle_between(now, turn) <= v.ARRIVED_RAD:
@@ -246,8 +263,9 @@ async def run(body: Body, p: Params) -> str:
             end, lay = THERE if await lifted else BLOCKED, straight(at, turn)
         left = at - body.arm.leaves()[0]
         meets = _Meets(left) if _far(left) else None
+        where, metres, radians = lay(body.arm.leaves())
         if end == THERE:
-            end = await body.way(*lay(body.arm.leaves()), speed=p.speed, until=meets)
+            end = await body.way(where, metres, radians, speed=p.speed, until=meets)
             # where the last part only turns the hand it stays that of the one before, or none: the
             # least of the two counts, so it can only take back what the bound alone would tell
             usual = body.usual()[:2] if meets else usual
@@ -256,10 +274,12 @@ async def run(body: Body, p: Params) -> str:
         if end == LOST:
             raise Short(f"What the hand held is gone, {went}.")
         if end == THERE:
+            half = name == "across" and radians >= math.pi - v.HALF_TURN_RAD
+            by = f" by way of {v._facing(where(0.5)[1], goal.angles)}" if half else ""
             if far:
-                body.done.append(went)
+                body.done += [went, f"the hand turned{by}"] if by else [went]
             elif name == "across":
-                body.done.append("turned there, where nothing is felt")
+                body.done.append(f"turned there{by}, where nothing is felt")
             continue
         if end == TOUCHED:
             why = f"Stopped at the first touch, {went}, at {v._numbers(body.arm.at)}: {meets}."
@@ -270,8 +290,10 @@ async def run(body: Body, p: Params) -> str:
             why += f"{met}."
         if p.lean:
             gone, whole = (float(np.linalg.norm(to - here)) for to in (body.arm.at, at))
-            level = slerp(began, goal.turn, gone / max(gone, whole) if name == "across" else 0.0)
-            memory.level = level, v.angles_of(level, goal.angles), body.arm.leaves()[1]
+            if not far:  # the hand turned on the spot
+                gone, whole = max(0.0, radians - angle_between(body.arm.leaves()[1], turn)), radians
+            _, so_far = level((here, began, None))[0](gone / max(gone, whole))
+            memory.level = so_far, v.angles_of(so_far, goal.angles), body.arm.leaves()[1]
             askew += f" The hand is leaning {p.lean:g} degrees {lower_side(body.arm.turn)}."
         raise Short(f"{why}{askew}")
     turn, memory.level = parts[-1].turn, None
