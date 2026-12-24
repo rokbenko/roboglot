@@ -78,9 +78,9 @@ class Params(v._Params):
 CARD = (
     "Take what is between the fingers with the tool point at x, y, z: straight in with the open "
     "hand as it is turned, to there or until something stops it, close if under 5 cm short, and "
-    "lift_cm up, 3 to 20, 3 if left out. lean: 30 for over 0.5 kg, which else slides out: the hand "
-    "leans, then lifts, by 5 cm. Done only if something hangs free in the hand: it says how wide "
-    "and heavy. Look what it is. Not for a fixed handle: the lift draws the hand off."
+    "lift_cm up, 3 to 20, 3 if left out. lean: 30 for over 0.5 kg held near its balance, in height "
+    "too, to slide less: it leans, then lifts 5 cm. Done only if something hangs free: it says how "
+    "wide and heavy. Look what it is. Not for a fixed handle: the hand slides off."
 )
 
 

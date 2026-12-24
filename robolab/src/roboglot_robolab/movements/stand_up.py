@@ -75,10 +75,10 @@ class Params(v._Params):
 
 CARD = (
     "Stand up what lies. Close on it first, near the end that is to be up: across it from straight "
-    "above, or on the upper wall of something hollow, one pad in the opening. x, y, z: its other "
-    "end, low, where it lies: the foot. The hand goes round that, turning with it, sets it down, "
-    "opens and goes back by back_cm, 8 if left out. From above it ends level, beyond the foot: "
-    "leave room there, and hold it 4 cm or more from the foot. Look whether it stands."
+    "above, or on the upper wall of something hollow, one pad in the opening. x, y, z: the foot, "
+    "its other end, low, 4 cm or more off. The hand goes round that, turning with it, sets it "
+    "down, opens and goes back by back_cm, 8 if left out. It stops at 40 N, still holding. From "
+    "above it ends level, beyond the foot: leave room there. Look whether it stands."
 )
 
 

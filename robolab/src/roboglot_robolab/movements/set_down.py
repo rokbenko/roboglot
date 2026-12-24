@@ -127,6 +127,7 @@ async def put(body: Body, p: Params, lays: Lays | None = None, *, newtons: float
     `newtons`: from how much push on that is, on the slow part of the way."""
     if body.arm.closed and not body.arm.holds:
         raise Short("Not moved: the hand is closed on nothing.")
+    wide = body.arm.holds and not body.arm.thin
     (start, turn, _), leans = body.arm.leaves(), body.level()
     lowest = start[2] - p.down_cm / 100 if p.z is None else p.z - UNDER_M
     if lowest >= start[2]:
@@ -152,6 +153,8 @@ async def put(body: Body, p: Params, lays: Lays | None = None, *, newtons: float
     if end == THERE:
         raise Short(f"Not let go: it touched nothing on {went:z.0f} cm down.")
     await body.still()
+    if wide and not body.arm.holds:  # what is pressed out as it touches goes by and by
+        raise Short(f"What the hand held is gone, {went:z.0f} cm further down.")
     stood, out, back = body.arm.at, matrix(turn)[:, 0], p.back_cm / 100
     at = f"with the tool point at {v._numbers(stood)}"
     over = 0.0 if p.z is None else float(stood[2] - p.z)

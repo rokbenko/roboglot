@@ -786,6 +786,35 @@ def test_what_something_stops_far_over_the_height_that_was_named_is_not_let_go()
     assert ", opened to 85 mm, drew back 8 cm, took " in fly.ok("set_down")
 
 
+class Presses(SolvedArm):
+    """One whose pads lose what they hold by and by, once it has come to stand on something."""
+
+    lowered = touched = False
+
+    def _stands(self, point: np.ndarray) -> np.ndarray:
+        there = super()._stands(point)
+        self.touched |= self.lowered and bool(np.any(there != point))
+        return there
+
+    def _step(self, target: np.ndarray) -> None:
+        super()._step(target)
+        if self.touched and self.grips:
+            self.thing_mm = max(0.0, self.thing_mm - 3.0)
+            self.closure = self.held
+
+
+@pytest.mark.parametrize("under", [0.0, 0.07])
+def test_what_is_pressed_out_by_and_by_as_it_touches_is_gone(under: float) -> None:
+    """The answer said of an empty hand that it had not let go, or that it had."""
+    fly = holding(0.5, Presses)
+    foot = float(fly.arm.point[2])
+    fly.ok("move_tool", z=foot + 0.15)
+    fly.arm.lowered = True  # type: ignore[attr-defined]
+    said = fly.no("set_down", z=foot - under)
+    assert re.match(r"What the hand held is gone, 1[45] cm further down\. Tool", said), said
+    assert "gripper closed at 2 mm" in said
+
+
 def test_what_touches_nothing_is_not_let_go() -> None:
     fly = holding(0.5)
     fly.ok("move_tool", z=0.25)
@@ -1034,6 +1063,31 @@ def test_a_push_at_nothing_says_so() -> None:
 
 
 # ── carry ────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_it_does_not_set_out_where_the_looks_show_something_on_its_way(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`over.in_the_way` has it from the pictures. It is asked about all of the way, up and then
+    across, with the hand as it is to be turned there."""
+    asked: list[Any] = []
+
+    def shows(_: Any, way: Any) -> str:
+        asked.append(way)
+        return "what stands at (0.55, 0.10) is 0.30 m high."
+
+    monkeypatch.setattr("roboglot_robolab.movements.carry.in_the_way", shows)
+    fly = holding(0.3)
+    stood = fly.arm.point.copy()
+    said = fly.no("carry", x=0.6, y=0.2, z=0.25, yaw=30)
+    assert said.startswith("Not moved: what stands at (0.55, 0.10) is 0.30 m high.")
+    assert fly.arm.point == pytest.approx(stood, abs=1e-6)
+    [(here, up, across)] = asked
+    assert here[0] == pytest.approx(stood, abs=0.003)
+    assert up[0] == pytest.approx([*stood[:2], 0.25], abs=0.003)
+    assert across[0] == pytest.approx([0.6, 0.2, 0.25])
+    turned = verbs.angle_between(here[1], across[1])
+    assert math.degrees(turned) == pytest.approx(30, abs=1)
 
 
 @pytest.mark.parametrize("kilos", [0.3, 1.5])

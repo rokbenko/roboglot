@@ -71,7 +71,7 @@ through `robot_observe`, which brings the pictures:
 | `travel` | brings the empty hand to a pose by a way round everything the pictures have shown since something was last touched, keeping off it by as much as the pilot says, and stops at the first touch. It says which way it went, how near it came to what, and how much of the way no picture has shown. Where no way goes it does not move and says what is in the way | yes |
 | `feel` | goes straight towards a point and stops at the first touch, and says where that was and how hard | yes |
 | `take` | goes straight in with the open hand, to its point or until something stops it, closes, lifts a little, and says how wide and heavy what hangs in the hand is. If asked to, the hand leans over one finger before it lifts, so that something heavy does not slide out. Where something stops it 5 cm or more before its point it does not close, and says where that was, how hard, and what the pictures show there. It has failed where nothing hangs free after the lift, so it is not for what is fixed, such as a handle | yes |
-| `carry` | takes what the hand holds straight up to a height and then level to a place, turning it on the way across if asked to, and stops at the first touch: it says where that was, how hard, and which way it was pushed. A hand that `take` has leaned goes on leaning, and one that has not leans if asked to | yes |
+| `carry` | takes what the hand holds straight up to a height and then level to a place, turning it on the way across if asked to, and stops at the first touch: it says where that was, how hard, and which way it was pushed. Where the pictures show something on that way it does not set out, and says how high that is and from which height on the hand goes over it. A hand that `take` has leaned goes on leaning, and one that has not leans if asked to | yes |
 | `set_down` | goes straight down until what the hand holds stands on something, quickly to 3 cm over a height that is given and slowly from there, levels a hand that leans for something heavy, stands still, opens and draws back, turning on the way out if asked to, and says whether something still hangs on the hand. What something stops over 5 cm above that height it does not let go | yes |
 | `lay_down` | lays down something long that hangs from the hand with an end down: goes down until that end touches, then round it, the thing turning between the fingers, until it lies, draws it back over its place, lets go and draws back | yes |
 | `stand_up` | stands up what lies, once the hand has closed on it near the end that is to be up: goes round the lower edge of its other end, which the pilot names and which stays where it is, turning with the thing until it is upright, then sets it down, lets go and draws back. Where the wrist runs out on that way the hand turns aside too, and the answer says by how much | yes |
@@ -125,6 +125,37 @@ To write one, start from a copy of `feel.py`, the shortest. In `robolab/src/robo
 Nothing in the prompt, the verbs or the task file was written for one of RoboLab's tasks. But counts
 over what other entries published of the same 120 tasks have shaped the prompt's advice on gripping
 and some defaults of the verbs ([What cannot be claimed](protocol.md#what-cannot-be-claimed)).
+
+### What each has earned
+
+Counted in our own programs and in recordings that others published of RoboLab's own arm, never in
+RoboLab's simulator. "Without it" is the best chain of plain moves that we could write for the same
+scenes, or of other movements where they are named. [The log](protocol.md#the-log) has each count,
+with what was tried and left out.
+
+| Movement | With it | Without it |
+|---|---|---|
+| `room` | a free place named at 125 of 133 pixels that had one, 2 of 304 places wrong | 69 of 133, 15 of 87 wrong |
+| `take`, `carry` and `set_down`, leaning | 16 of 20 things of 0.6 to 1.2 kg stood at their place | 7 of 20 by the same three, the hand leaning on the way alone |
+| `carry`, leaning | 3 of 15 things of 0.6 to 1.5 kg lost on the way, for one number | 11 of 15 with the hand straight down, 3 with three angles that the pilot reckons |
+| `lay_down` | 7 of 9 long things that hung with an end down laid within 4 cm of their place | 2 of 9 within 5 cm, by `set_down` |
+| `stand_up` | 19 of 19 things that lay | 7 of 12 by `take`, `carry` and `set_down`, 8 of 14 by a push with `swing` |
+| `pull` | 21 of 24 drawers and doors opened, no hinge named | 17 of 24, with the hinge named to 3 cm |
+| `press` | the push held for its second on 10 of 10 tables | 2 of 10 |
+| `wipe` | in touch all of the way on 9 of 10 tables, near its push on 80% of it | 6 of 10, 36% |
+| `twist` | 25 of 30 caps, knobs and taps, one call each, and it names the stop | 23 of 30, up to 17 calls, no stop named |
+| `give` | let go in 63 of 63 scenes as somebody took it, in none of 147 with nobody there | 42 of 42, and 21 of 147 |
+| `travel` | there with nothing touched in 38 of 45 tries, in one call and with no heights to read off | 44 of 45 by a path up, across and down that was told the true heights, 10 by a straight move |
+
+`feel`, `take`, `set_down`, `push` and `swing` do what no plain move does: that goes on until the arm
+gets no further, and does not say how hard it pushed. `measure` names the right grip first at 308
+of 424 pixels in the practice scenes.
+
+A script without an LLM put them together too, from one pixel on a thing and one on its place. The
+movements brought 48 of 77 things of the practice scenes there, in 6 calls each. `measure` with
+plain moves brought 50, in 11 calls each, and plain moves without it 11. So there the gain is in
+`measure`, and the others save calls. But a script does not read their answers, and the LLM goes by
+those.
 
 ## What runs where
 

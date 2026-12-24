@@ -197,7 +197,7 @@ class Body:
         """What the hand read in free air on this way, newtons along x, y and z, from which what
         pushes now is counted. Nothing where the way has not gone on evenly for long enough."""
         before = list(self.free)[:-TOLD_STEPS][:FREE_OLD]
-        return np.asarray(np.median(before, axis=0)) if before else np.zeros(3)
+        return np.asarray(np.median(before, axis=0)) if len(before) == FREE_OLD else np.zeros(3)
 
     def yields(self, push: np.ndarray) -> np.ndarray:
         """How far the tool point gives way to a push, metres."""
@@ -340,7 +340,8 @@ class Body:
             except v._No as no:
                 refused = refused or no
                 continue
-            ends[side * lean] = 0.0 if q is None or end is None else float(np.linalg.norm(end - q))
+            turns = 0.0 if q is None or end is None else float(np.linalg.norm(np.subtract(end, q)))
+            ends[side * lean] = turns
             if abs(now) >= STILL_LEANS_RAD:
                 break
         if ends:
