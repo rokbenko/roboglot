@@ -15,7 +15,7 @@ pytest.importorskip("roboglot_robolab")
 from roboglot_robolab import verbs
 from roboglot_robolab.farend import geometry as g
 from roboglot_robolab.farend import kinematics
-from roboglot_robolab.movements import carry, hop, space, travel
+from roboglot_robolab.movements import body, carry, hop, space, travel
 from tests.test_robolab_hop import Heavy, round_it
 from tests.test_robolab_movements import Edge, above
 from tests.test_robolab_press import over
@@ -253,3 +253,28 @@ def test_a_hop_says_so_when_the_ground_pushed_the_open_hand_up(up: float) -> Non
     )
     assert (pushed is not None) == (up > 0), said
     assert pushed is None or int(pushed[1]) >= 5
+
+
+def test_a_hand_that_rose_to_level_a_second_time_says_so() -> None:
+    """What ends in a point stands higher in a level hand than the sum for a flat one has it, so the
+    table stops the hand before it is level."""
+    fly = above(kilos=0.9, thing_mm=36, stands=True)
+    fly.ok("take", z=0.04, lean=30)
+    fly.ok("carry", y=0.2, z=0.25)
+    fly.arm.wall = edge = Edge(fly.arm, 0.06)
+    edge.half = 0.0
+    said = fly.ok("set_down", z=0.14)
+    assert said.startswith("Rose 1 cm to level a second time, it was stopped from below "), said
+
+
+def test_a_hand_that_leans_on_the_way_up_and_not_before_it_says_so(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """So it does where the arm cannot lean it round the lower finger first."""
+
+    def cannot(*_: Any, **__: Any) -> Any:
+        raise verbs._No("the arm cannot go on")
+
+    monkeypatch.setattr(body, "rolling", cannot)
+    said = above(kilos=0.9, thing_mm=36, stands=True).ok("take", z=0.04, lean=30)
+    assert ", leaned on the way up and not before it, lifted 5 cm, leaning 30 degrees " in said

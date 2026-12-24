@@ -281,6 +281,8 @@ async def _stopped(
     if back > v.ARRIVED_M:
         with suppress(v._No):
             await body.line(at - back * way, speed=NOD_M_S)
+    drew = 100 * float((at - body.arm.at) @ way)
+    hard += f", and it drew back {drew:.0f} cm" if drew >= 0.5 else ""
     what = f"By the looks so far {met}." if met else "Look what stands there."
     raise Short(
         f"Not closed: something stopped the open hand {100 * early:.1f} cm before the point, at "

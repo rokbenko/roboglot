@@ -119,8 +119,11 @@ async def _levelled(body: Body, at: np.ndarray, turn: np.ndarray, named: v.Angle
     )
     level = v.angle_between(body.arm.leaves()[1], turn) <= LEVEL_RAD
     if end == BLOCKED and not level:  # it stands higher than that: the rest from a little over it
-        free = body.arm.leaves()[0] + np.array([0.0, 0.0, OVER_M])
+        low, _, _ = body.arm.leaves()
+        free = low + np.array([0.0, 0.0, OVER_M])
         end = await body.way(*straight(free, turn)(body.arm.leaves()), speed=NEAR_M_S)
+        rose = 100 * float(body.arm.at[2] - low[2])
+        body.done.append(f"rose {rose:z.0f} cm to level a second time")
     v._memory(body.ctx).angles = named
     if end == LOST:
         return LOST

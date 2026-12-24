@@ -655,7 +655,8 @@ def test_a_hand_that_is_stopped_long_before_its_point_does_not_close(
     fly = Pilot(SolvedArm(space, kilos=0.4, thing_mm=36, wall=wall))
     fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
     said = fly.no("take", **to)
-    assert re.match(rf"Not closed: something stopped the open hand {said_so}\. Look what ", said)
+    so_far = f"something stopped the open hand {said_so}, and it drew back 1 cm"
+    assert re.match(rf"Not closed: {so_far}\. Look what ", said), said
     assert "gripper open at 85 mm" in said and "grips here" not in said
     fly.arm.wall = lambda point: point
     fly.ok("wait", seconds=1)
@@ -674,7 +675,7 @@ def test_where_it_was_stopped_early_it_closes_once_it_is_sent_no_further() -> No
     [
         (
             0.095,
-            r"Not closed: .*, with \d+ N\. By {}\. If the palm stands on the thing itself, do not ",
+            r"Not closed: .*, with \d+ N, and it drew back 1 cm\. By {}\. If the palm stands on ",
         ),
         (0.07, r"Something stopped it 3\.0 cm before the point, where by {}, closed on 36 mm at "),
     ],

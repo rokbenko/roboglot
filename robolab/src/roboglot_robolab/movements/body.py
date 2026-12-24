@@ -734,13 +734,16 @@ class Body:
         """The way of `lift`. Where the arm cannot lean first, it leans on the way up."""
         start, begun, _ = begin = self.arm.leaves()
         at = start + np.array([0.0, 0.0, metres])
-        if turn is not None and clear is None:
+        first = turn is not None and clear is None
+        if turn is not None and first:
             with suppress(v._No):
                 half_m = max(self.arm.gap_mm / 2000, out_m)
                 lay = rolling(at, turn, speed=speed, half_m=half_m)
                 return self._laid(*lay(begin), speed)
         lay = turning(at, begun if turn is None else turn, speed=speed, clear=clear or 0.0)
-        return self._laid(*lay(begin), speed)
+        leg = self._laid(*lay(begin), speed)
+        self.done += ["leaned on the way up and not before it"] if first else []
+        return leg
 
     def bears(self) -> str | None:
         """What hangs in the hand, by the weight the arm bears, in the words of an answer: from
