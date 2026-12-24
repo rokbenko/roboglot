@@ -876,6 +876,54 @@ def test_what_something_stops_far_over_the_height_that_was_named_is_not_let_go()
     assert ", opened to 85 mm, drew back 8 cm, took " in fly.ok("set_down")
 
 
+def test_on_the_quick_part_of_the_way_down_the_arm_folds_for_the_slow_one() -> None:
+    """There are many ways to fold it for each pose, and from the one it had come to 3 cm over the
+    height it could go on by 5 cm of the 7. It said so down there, with the thing in its hand."""
+    fly = Pilot(SolvedArm("joint", thing_mm=66, kilos=0.35))
+    fly.ok("move_tool", x=0.72, y=0.429, z=0.2, yaw=31, pitch=60, roll=26)
+    fly.ok("move_tool", z=0.065)
+    fly.ok("gripper", action="close")
+    fly.ok("carry", x=0.34, y=0.24, z=0.42)
+    fly.arm.wall = floor(0.062)
+    said = fly.ok("set_down", z=0.065)
+    assert re.match(
+        r"It was stopped from below with the tool point at \(0\.34\d, 0\.2[34]\d, 0\.06\d\), "
+        r"3[56]\.\d cm down, opened to 85 mm, ",
+        said,
+    ), said
+
+
+def test_where_the_arm_gets_no_lower_it_says_so_before_it_moves_and_names_what_goes() -> None:
+    def held() -> Pilot:
+        fly = Pilot(SolvedArm("joint", thing_mm=36, kilos=0.3))
+        fly.ok("move_tool", x=0.3, y=0.0, z=0.35, yaw=-45, pitch=60)
+        fly.ok("gripper", action="close")
+        return fly
+
+    fly = held()
+    stood = fly.arm.point.copy()
+    said = fly.no("set_down", z=0.05)
+    told = re.match(
+        r"Not moved: straight down from here the arm gets no lower than z (0\.[12]\d\d), as it is "
+        r"folded now\. It goes with the hand turned to pitch (\d\d) first, or from x (0\.\d+), "
+        r"y (0(?:\.\d+)?)\. Tool point \(",
+        said,
+    )
+    assert told is not None, said
+    assert np.array_equal(fly.arm.point, stood)
+    low, pitch, x, y = (float(one) for one in told.groups())
+    for first in ({"pitch": pitch}, {"x": x, "y": y}):
+        fly = held()
+        fly.ok("move_tool", **first)
+        fly.arm.wall = floor(0.05)
+        assert fly.ok("set_down", z=0.05).startswith("It was stopped from below with ")
+    # and where it gets as low as that, it looks no lower than it can
+    for asked in ({"z": low + 0.04}, {"down_cm": 30}):
+        said = held().no("set_down", **asked)
+        nothing = r"Not let go: it touched nothing on 1[3-6] cm down, and the arm gets no lower "
+        assert re.match(rf"{nothing}there\. Something thin may ", said), said
+
+
 class Presses(SolvedArm):
     """One whose pads lose what they hold by and by, once it has come to stand on something."""
 
@@ -1238,6 +1286,29 @@ def test_a_carry_is_stopped_by_something_light_that_slides_away(newtons: float, 
         return
     said = fly.no("carry", x=0.5, y=0.3, z=0.2)
     assert re.match(r"Stopped at the first touch, 1[4-7] cm across, .* pushed right with ", said)
+
+
+def test_the_push_in_the_answer_is_the_one_that_ended_the_carry() -> None:
+    """Something soft pushed on the first part of the way, and gave way by and by. The answer took
+    the touch against the middle of all the way before it, and read -13 N from the other side."""
+    fly, way = holding(0.3), np.array([0.0, 1.0, 0.0])
+    light = slides(fly.arm, way, 0.05, 4.0)
+
+    def wall(point: np.ndarray) -> np.ndarray:
+        x, y, z = light(point)
+        moves = way @ fly.arm.levers(fly.arm.q)
+        soft = 8.0 * float(np.interp(y, [-0.1, -0.09, -0.07, 0.0], [0.0, 1.0, 1.0, 0.0]))
+        yields = soft * float(moves @ moves) / kinematics.STIFFNESS_NM if z > 0.17 else 0.0
+        return np.array([x, y - yields, z])
+
+    fly.arm.wall = wall
+    said = fly.no("carry", x=0.5, y=0.3, z=0.2)
+    told = re.match(
+        r"Stopped at the first touch, 1[4-6] cm across, at \(.*\): something pushed right with "
+        r"(-?\d+) N\. ",
+        said,
+    )
+    assert told is not None and 2 <= int(told[1]) <= 6, said
 
 
 def beside_of_what_is_held(arm: SolvedArm, y: float) -> Any:

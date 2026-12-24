@@ -184,7 +184,9 @@ async def run(body: Body, p: Params) -> str:
         ups.append(float(body.felt[2]))
         return met(body) or (len(ups) == ups.maxlen and float(np.median(ups)) > STANDS_N)
 
-    return await set_down.put(body, down, by=stands)
+    # What `take` lifted before stays on top of that, and what has turned in the hand hangs higher.
+    under = set_down.DOWN_CM / 100 - RISES_M
+    return await set_down.put(body, down, by=stands, under=under)
 
 
 stand_up = movement(run)

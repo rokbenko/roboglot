@@ -122,24 +122,15 @@ class _Part(NamedTuple):
     """The same way for a hand that does not lean: to what it is levelled where it is stopped."""
 
 
-class _Meets:
+class _Meets(touch):
     """The rule that ends a carry, and what it felt."""
 
-    def __init__(self, way: np.ndarray) -> None:
-        self.way, self.rule = way, touch(way, TOUCHES_N)
-        self.felt: list[np.ndarray] = []
-        """In every step what pushed against the way, and then along x, y and z, newtons."""
-
     def __call__(self, body: Body) -> bool:
-        self.felt.append(np.append(body.against(self.way), body.felt))
-        return self.rule(body) and body.even >= EVEN_STEPS
+        return super().__call__(body) and body.even >= EVEN_STEPS
 
     def __str__(self) -> str:
-        """`back with 12 N`: what the last step feels more than the middle one of the way before it,
-        and to which side the most of that goes."""
-        *before, now = self.felt
-        more = now - np.median(before, axis=0)
-        return _met(more[1:], more[0])
+        """`back with 12 N`: what the rule went by, and to which side the most of it pushes."""
+        return _met(self.push, self.pushes)
 
 
 def _goal(body: Body, p: Params) -> v._Goal:
@@ -268,7 +259,7 @@ async def run(body: Body, p: Params) -> str:
                 lifted = body.lift(min(OFF_M, up), speed=min(p.speed, OFF_M_S))
             end, lay = THERE if await lifted else BLOCKED, straight(at, turn)
         left = at - body.arm.leaves()[0]
-        meets = _Meets(left) if _far(left) else None
+        meets = _Meets(left, TOUCHES_N) if _far(left) else None
         where, metres, radians = lay(body.arm.leaves())
         if end == THERE:
             end = await body.way(where, metres, radians, speed=p.speed, until=meets)

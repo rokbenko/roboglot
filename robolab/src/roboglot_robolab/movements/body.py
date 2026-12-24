@@ -98,6 +98,10 @@ Begin = tuple[np.ndarray, np.ndarray, Any]
 """Where a way begins: the tool point, the hand's turn and the joints there."""
 Lay = Callable[[Begin], tuple[Where, float, float]]
 """A way by where it begins, and how long it is, metres and radians."""
+Way = tuple[Lay, float]
+"""One with the speed that it is gone at, metres a second."""
+SLOWER = (1.0, 2.0, 4.0)
+"""So many times as slowly ways are tried on which a joint would have to turn too fast."""
 
 
 @dataclass(frozen=True)
@@ -251,11 +255,13 @@ class Body:
         speed: float,
         until: Callable[[Body], bool] | None = None,
         most_n: float | None = None,
+        on: Sequence[Way] = (),
     ) -> str:
         """Go straight to a point, with the hand as it is or turning to `turn` on the way. `until`
         is asked after every step, and ends the way where it says so. So does a push of more than
         `most_n` newtons, or where none is named, an arm that is 2 cm behind. Raises what the
-        kinematics say where the arm cannot go there, before anything moves."""
+        kinematics say where the arm cannot go there, before anything moves. `on`: the ways that
+        go on from there, for which the arm is to be folded by then."""
         start, begun, _ = self.arm.leaves()
         end = begun if turn is None else turn
         way = float(np.linalg.norm(at - start))
@@ -264,7 +270,7 @@ class Body:
             return start + share * (at - start), slerp(begun, end, share)
 
         turns = v.angle_between(begun, end)
-        return await self.way(where, way, turns, speed=speed, until=until, most_n=most_n)
+        return await self.way(where, way, turns, speed=speed, until=until, most_n=most_n, on=on)
 
     async def past(
         self,
@@ -323,6 +329,54 @@ class Body:
         metres, turns = float(np.linalg.norm(at - start)), v.angle_between(begun, end)
         self._laid(lambda s: (start + s * (at - start), slerp(begun, end, s)), metres, turns, 0.1)
 
+    def reaches(self, ways: Sequence[Way]) -> tuple[float, np.ndarray, bool]:
+        """How many of these ways the arm can go, each from where the one before it ends, with the
+        share of the one on which it stops, and the last point that it comes to: each laid out for
+        itself, or where it gets farther so, for those after it as well (`way`), which is the last
+        that comes back."""
+        best, last, looks = -1.0, self.arm.leaves()[0], False
+        for ahead in (False, True):
+            begin, done = self.arm.leaves(), 0
+            share, at = 0.0, begin[0]
+            while done < len(ways):
+                lay, speed = ways[done]
+                try:
+                    leg = self._laid(*lay(begin), speed, begin, ways[done + 1 :] if ahead else ())
+                except v._No:
+                    share, at = self._share(ways[done], begin)
+                    break
+                at, done = leg.goal.at, done + 1
+                begin = at, leg.goal.turn, leg.q
+            if done + share > best:
+                best, last, looks = done + share, at, ahead
+            if done == len(ways):
+                break
+        return best, last, looks
+
+    def _share(self, way: Way, begin: Begin) -> tuple[float, np.ndarray]:
+        """Which share of a way the arm can go that it cannot go to its end, and to which point."""
+        best, at = 0.0, begin[0]
+        for times in SLOWER:
+            rows = self._rows([way], begin, times)
+            many = len(kinematics.along(rows, begin[2]))
+            if many > best * len(rows):
+                best, mount = many / len(rows), rows[many - 1]
+                at = mount[:3] + pad_forward(self.arm.closure) * matrix(mount[3:])[:, 0]
+        return best, at
+
+    def _rows(self, ways: Sequence[Way], begin: Begin, times: float = 1.0) -> np.ndarray:
+        """Where the mount is to be in every control step of these ways, each from where the one
+        before it ends, and gone so many `times` as slowly."""
+        ahead, rows = pad_forward(self.arm.closure), list[np.ndarray]()
+        for lay, speed in ways:
+            where, metres, radians = lay(begin)
+            strides = max(metres / speed, radians / v.TURN_RAD_S) / self.step_s * times
+            if strides > 1e-3:
+                shares = v._segments(strides, 1, from_rest=True, to_rest=True)
+                rows += [base_for_point(*where(upto), ahead) for upto, _ in shares]
+            begin = *where(1.0), None
+        return np.array(rows).reshape(-1, 7)
+
     def goes_by(self, lays: Sequence[Lay], speed: float) -> Begin:
         """The same for ways of any kind, each from where the one before it ends, and how the arm
         stands at the end of them all."""
@@ -366,10 +420,11 @@ class Body:
         speed: float,
         until: Callable[[Body], bool] | None = None,
         most_n: float | None = None,
+        on: Sequence[Way] = (),
     ) -> str:
         """The same along any way: `where` says where the tool point is and how the hand is turned
         at each share of it, `metres` and `radians` how long it is."""
-        leg = await asyncio.to_thread(self._laid, where, metres, radians, speed)
+        leg = await asyncio.to_thread(self._laid, where, metres, radians, speed, on=on)
         if most_n is not None:  # it is to press on something, and may move that
             v._touched(self.ctx)
         end = await self._go(leg, until, most_n)
@@ -433,9 +488,11 @@ class Body:
         radians: float,
         speed: float,
         begin: Begin | None = None,
+        on: Sequence[Way] = (),
     ) -> v._Leg:
         """A way as one row for every control step, with the joints, or `_No`. It begins where the
-        arm is, or at `begin`."""
+        arm is, or at `begin`. For one pose there are many ways to fold the arm, and from some it
+        cannot go on: so these are the joints of a way that goes `on`, as far as that goes."""
         at, turn, q = self.arm.leaves() if begin is None else begin
         (begins, _), (end_at, end_turn) = where(0.0), where(1.0)
         if (off := float(np.linalg.norm(begins - at))) > v.ARRIVED_M:  # it would start with a jump
@@ -464,7 +521,9 @@ class Body:
                 return leg
             ahead = pad_forward(self.arm.closure)
             rows = [base_for_point(p, r, ahead) for p, r in zip(points, turns, strict=True)]
-            joints = kinematics.follow(np.array(rows), q)
+            more = self._rows(on, (end_at, end_turn, None))
+            whole = kinematics.along([*rows, *more], q)[: len(rows)] if on else more
+            joints = whole if len(whole) == len(rows) else kinematics.follow(np.array(rows), q)
             if not isinstance(joints, kinematics.Unreachable):
                 leg = replace(leg, joints=joints, q=joints[-1])
                 return v._led([leg], q, self.step_s)[0]
@@ -816,26 +875,32 @@ def _one(way: np.ndarray) -> np.ndarray:
     return np.asarray(way / max(float(np.linalg.norm(way)), 1e-9))
 
 
-def touch(way: np.ndarray, newtons: float = TOUCH_N) -> Callable[[Body], bool]:
+class touch:
     """A rule for `until`: something stands against the way by so many newtons more than in the
     middle one of the steps before, as far as it looks back (`BACK_M_N`). So what pushes all the
     time, which is a weight or the arm itself, is no touch, and one odd step before does not hide
     one. Neither is what an arm trails by while it gathers speed."""
-    before: deque[tuple[float, float]] = deque()
-    was = gone = 0.0
 
-    def rule(body: Body) -> bool:
-        nonlocal was, gone
-        against, speed = body.against(way), body.speed(way)
-        gathers, was = speed > 1.1 * was + 0.005, speed
-        gone += speed * body.step_s
-        while len(before) > BACK_STEPS and gone - before[0][0] > BACK_M_N * newtons:
+    def __init__(self, way: np.ndarray, newtons: float = TOUCH_N) -> None:
+        self.way, self.newtons = way, newtons
+        self.before: deque[tuple[float, float, np.ndarray]] = deque()
+        self.was = self.gone = 0.0
+        self.pushes, self.push = 0.0, np.zeros(3)
+        """By how many newtons more it stood against the way in the last step than in that middle
+        one, which is what the rule goes by, and by how much more it pushed then along x, y, z."""
+
+    def __call__(self, body: Body) -> bool:
+        before, felt = self.before, body.felt
+        against, speed = body.against(self.way), body.speed(self.way)
+        gathers, self.was = speed > 1.1 * self.was + 0.005, speed
+        self.gone += speed * body.step_s
+        while len(before) > BACK_STEPS and self.gone - before[0][0] > BACK_M_N * self.newtons:
             before.popleft()
-        middle = sorted(n for _, n in before)[len(before) // 2] if len(before) > 1 else against
-        before.append((gone, against))
-        return against - middle > newtons and not gathers
-
-    return rule
+        if len(before) > 1:
+            self.pushes = against - sorted(n for _, n, _ in before)[len(before) // 2]
+            self.push = felt - np.median([one for *_, one in before], axis=0)
+        before.append((self.gone, against, felt))
+        return self.pushes > self.newtons and not gathers
 
 
 def movement(
