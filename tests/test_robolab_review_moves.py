@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from itertools import pairwise
 from typing import Any
@@ -256,16 +257,25 @@ def test_a_hop_says_so_when_the_ground_pushed_the_open_hand_up(up: float) -> Non
     assert pushed is None or int(pushed[1]) >= 5
 
 
-def test_a_hand_that_rose_to_level_a_second_time_says_so() -> None:
+def test_a_hand_that_something_stops_as_it_levels_holds_on_and_names_the_calls() -> None:
     """What ends in a point stands higher in a level hand than the sum for a flat one has it, so the
-    table stops the hand before it is level."""
+    table stops the hand before it is level. It rose by 1 cm then and levelled once more, by a rule
+    of ours. Now the pilot does that, by the calls that the answer has ready."""
     fly = above(kilos=0.9, thing_mm=36, stands=True)
     fly.ok("take", z=0.04, lean=30)
     fly.ok("carry", y=0.2, z=0.25)
     fly.arm.wall = edge = Edge(fly.arm, 0.06)
     edge.half = 0.0
-    said = fly.ok("set_down", z=0.14)
-    assert said.startswith("Rose 1 cm to level a second time, it was stopped from below "), said
+    said = fly.no("set_down", z=0.14)
+    stopped = "Not let go: something stopped the hand as it levelled, and it leans by "
+    assert re.match(rf"{stopped}\d+ degrees still\. 1 cm higher it may have room: ", said), said
+    assert fly.arm.closed and fly.arm.grips
+    assert "Before that" not in said, "it did nothing else"
+    seen, calls = tilts(fly), re.findall(r"`(\w+)` ({.*?})", said)
+    assert [name for name, _ in calls] == ["move_tool", "set_down"]
+    said = [fly.ok(name, **json.loads(params)) for name, params in calls][-1]
+    assert said.startswith("It was stopped from below with the tool point at ("), said
+    assert [lean for _, lean, shut in seen if shut][-1] < 5 and not fly.arm.closed
 
 
 def test_a_hand_that_leans_on_the_way_up_and_not_before_it_says_so(

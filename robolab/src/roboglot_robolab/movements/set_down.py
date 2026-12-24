@@ -34,6 +34,7 @@ from roboglot_robolab.movements.body import (
     Body,
     Short,
     Way,
+    call,
     movement,
     straight,
     touch,
@@ -117,18 +118,30 @@ async def _levelled(body: Body, at: np.ndarray, turn: np.ndarray, named: v.Angle
     end = await body.way(
         where, metres, TURNS * radians, speed=NEAR_M_S, until=along, most_n=LEVELS_N
     )
-    level = v.angle_between(body.arm.leaves()[1], turn) <= LEVEL_RAD
-    if end == BLOCKED and not level:  # it stands higher than that: the rest from a little over it
-        low, _, _ = body.arm.leaves()
-        free = low + np.array([0.0, 0.0, OVER_M])
-        end = await body.way(*straight(free, turn)(body.arm.leaves()), speed=NEAR_M_S)
-        rose = 100 * float(body.arm.at[2] - low[2])
-        body.done.append(f"rose {rose:z.0f} cm to level a second time")
+    left = v.angle_between(body.arm.leaves()[1], turn)
+    if end == BLOCKED and left > LEVEL_RAD:
+        raise _aslant(body, float(at[2]), turn, named, left)
     v._memory(body.ctx).angles = named
     if end == LOST:
         return LOST
-    stands = (end == BLOCKED and level) or (await body.still())[2] >= TOUCH_N
+    stands = end == BLOCKED or (await body.still())[2] >= TOUCH_N
     return TOUCHED if stands else THERE
+
+
+def _aslant(body: Body, z: float, turn: np.ndarray, named: v.Angles, left: float) -> Short:
+    """Something stopped the hand before it was level, as the table does where the thing stands
+    higher than was reckoned. It ends there and holds on, since what is let go of aslant falls over,
+    and names the two calls that go on from here: a little higher the hand has room to turn."""
+    here, leans, _ = body.arm.leaves()
+    v._memory(body.ctx).level = turn, named, leans
+    yaw, pitch, roll = map(round, named)
+    up = round(float(here[2]) + OVER_M, 3)
+    levels = call("move_tool", z=up, yaw=yaw, pitch=pitch, roll=roll, speed=NEAR_M_S)
+    return Short(
+        "Not let go: something stopped the hand as it levelled, and it leans by "
+        f"{math.degrees(left):.0f} degrees still. {100 * OVER_M:.0f} cm higher it may have room: "
+        f"{levels}, and then {call('set_down', z=round(z, 3))} again."
+    )
 
 
 def _gets_down(

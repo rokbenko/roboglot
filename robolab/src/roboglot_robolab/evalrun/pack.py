@@ -1021,7 +1021,7 @@ def _settled() -> dict[str, str]:
     """What a movement settles by a rule in code although nobody asked for it in the call, by the
     movement's name. A strict reader of the form has to find it there, so what is not told by the
     first sentence of a card or by what ends the movement has its sentence here."""
-    from roboglot_robolab.movements import hop, room, set_down, take
+    from roboglot_robolab.movements import hop, room, take
 
     return {
         "measure": "`measure` names up to two ways to grip what is under the LLM's pixel, and the "
@@ -1044,8 +1044,7 @@ def _settled() -> dict[str, str]:
         "does not set out, by our rule, unless the LLM has said in the call how far to lean, which "
         "may be not at all.",
         "set_down": "`set_down` turns a hand that leans level before it opens. Where something "
-        f"stops that turn it rises {100 * set_down.OVER_M:g} cm, by our rule, and turns it level "
-        "from there, once.",
+        "stops that turn it ends there, the hand still closed.",
         "stand_up": "`stand_up` turns the hand aside on its way, by as little as it needs, where "
         "the wrist has no way without that.",
         "hop": "`hop` may close the hand several times in one call, by our rule: it goes the way "

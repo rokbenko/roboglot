@@ -685,9 +685,8 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
 
 def test_a_movement_that_grips_more_than_once_says_so(tmp_path: Path) -> None:
     """The form takes no retry that a hand-written rule sets off. Our code starts none again that
-    has failed. But `hop` and `twist` close the hand anew on their way, and `set_down` levels it a
-    second time, and whoever judges the entry reads it from us: of each that the contract allows,
-    and of no other."""
+    has failed. But `hop` and `twist` close the hand anew on their way, and whoever judges the entry
+    reads it from us: of each that the contract allows, and of no other."""
     again = "may close the hand several times in one call, by our rule"
     said = {name for name, words in pack._settled().items() if again in words}
     assert said == {"hop", "twist"}
@@ -704,7 +703,6 @@ def test_a_movement_that_grips_more_than_once_says_so(tmp_path: Path) -> None:
         re.M,
     )
     assert loop and {name for name, count in closes.items() if count > 1} == {"twist"}
-    second = "it rises 1 cm, by our rule, and turns it level from there, once"
     for number, allows in enumerate((["hop"], ["twist"], ["hop", "twist", "set_down"], [])):
         verbs_ = ["observe", "move_tool", "take", *allows, "stop"]
         told = pack.pack(
@@ -715,7 +713,8 @@ def test_a_movement_that_grips_more_than_once_says_so(tmp_path: Path) -> None:
         how = told["answers"]["lm_action_gen_name"]
         for name in ("hop", "twist"):
             assert (f"`{name}` {again}" in how) == (name in allows)
-        assert (second in how) == ("set_down" in allows)
+        levels = "stops that turn it ends there, the hand still closed"
+        assert (levels in how) == ("set_down" in allows)
         assert "and our code does not start it again" in how
         assert "Our code sends none again that was refused or not done" in how
         assert "puts it back and stays closed on it, by our rule, unless the LLM has said" in how
