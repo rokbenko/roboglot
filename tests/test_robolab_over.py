@@ -248,3 +248,30 @@ def test_what_the_hand_hides_of_a_thing_it_holds_does_not_stand_in_its_own_way(
     beside: Box = (0.63, 0.0, 0.2), (0.05, 0.05, 0.4), 0.0  # where only its end comes by
     assert " is 0.40 m high, " in over.in_the_way(carries(long, beside, wide=0.03), across(0.32))
     assert over.in_the_way(carries(beside, wide=0.0), across(0.32)) == "", "the hand alone does not"
+
+
+def test_what_a_flat_thing_was_lifted_off_does_not_go_with_the_hand(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    flat: Box = (0.5, 0.25, 0.30), (0.03, 0.16, 0.01), 0.0
+    under: Box = (0.5, 0.25, 0.288), (0.28, 0.28, 0.006), 0.0  # a camera takes both for one thing
+    beside: Box = (0.66, 0.0, 0.2), (0.05, 0.05, 0.4), 0.0  # which only that would meet
+    assert over.in_the_way(carries(flat, under, beside, wide=0.03), across(0.36)) == ""
+
+
+def test_what_the_held_thing_hangs_together_with_still_stands_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def grid(*sizes: tuple[int, int]) -> np.ndarray:
+        return np.stack(np.meshgrid(*(np.arange(a, b) for a, b in sizes)), -1).reshape(-1, 3) / 100
+
+    held, row = grid((-2, 3), (-2, 3), (-2, 3)), grid((-2, 3), (3, 40), (-2, 3))
+    monkeypatch.setattr(over, "_shown", lambda look, some: held)
+    level = np.array([1.0, 0.0, 0.0, 0.0])
+    told = over._hangs(None, np.vstack((held, row)), np.zeros(3), level, 0.05, True)
+    assert told is not None
+    hangs, stands = told
+    assert len(hangs) == len(held) and not stands[: len(held)].any()
+    assert stands[len(held) :][row[:, 1] > 0.13].all(), "what is farther off is not of it"
+    assert not stands[len(held) :][row[:, 1] < 0.1].any(), "what is near it may be"

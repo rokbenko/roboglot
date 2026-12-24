@@ -53,10 +53,12 @@ OUT_M, LONG_M, HIDDEN = 0.035, 0.45, 4
 """What is in the hand is seen beside the pads, so far on from there at the least. All that hangs
 together with that may be held, unless some of it is so far off: then it is more than the thing.
 And behind a finger so many cells of it are hidden."""
-PARTS, NEAR_M, ROUND_M = 3, 0.25, 0.10
+PARTS, NEAR_M, ROUND_M, MOST = 3, 0.25, 0.10, 500
 """It is held if it has no more than so many times the points of the thing that a picture shows
 there, since one shows a part only, or, where none shows any, if all of it is so near. And where the
-thing hangs together with all the rest, what is so near to it may be of it too."""
+thing hangs together with all the rest, what is so near to it may be of it too. A thing of more
+points than the last is no longer one that a hand lifts, but what it was lifted off is in it: then
+only what is between the pads is held for sure."""
 MEETS_M, HIGHER_M, CLEAR_M = 0.005, 0.01, 0.03
 """What hangs from the hand meets a thing where a point of the one comes so near to one of the
 other, and that goes so much higher than the lower side of the first. And so far over it the hand
@@ -328,18 +330,25 @@ def _hangs(
     between = (np.abs(off) < np.array([BACK_M, gap / 2 + PAD_M, beside])).all(axis=1)
     if held and not between.any():
         return off[between], sure
-    if (both := _together(off, between) if held else None) is not None:
+    its, far = np.zeros(len(points), dtype=bool), math.inf
+    if held and (both := _together(off, between)) is not None:
         its, sure = both
+        far = float(np.linalg.norm(off[its], axis=1).max())
     near = points[between][np.argsort(np.linalg.norm(off[between], axis=1))[:TRIED]]
-    if (thing := _shown(look, near)) is not None:
-        if both is not None and np.count_nonzero(its) <= PARTS * len(thing):
-            return off[its], sure
-        if held and both is None:
-            sure = ~s.near_any(points, np.column_stack((thing, np.full(len(thing), ROUND_M))))
-        return (thing - at) @ matrix(turn), sure
-    if both is None or np.linalg.norm(off[its], axis=1).max() > NEAR_M:
-        return None
-    return off[its], sure
+    hangs = off[its]
+    if (thing := _shown(look, near)) is None:
+        if far > NEAR_M:
+            return None
+    elif far > ROUND_M and not 0 < len(hangs) <= PARTS * len(thing):
+        hangs = (thing - at) @ matrix(turn)
+        if held and far > NEAR_M:
+            sure = _apart(off, hangs)
+    return (hangs, sure) if len(hangs) <= MOST else (off[between], _apart(off, hangs))
+
+
+def _apart(points: np.ndarray, some: np.ndarray) -> np.ndarray:
+    """Which points are so far from all of these that they are surely of something else."""
+    return ~s.near_any(points, np.column_stack((some, np.full(len(some), ROUND_M))))
 
 
 def _shown(look: Any, some: np.ndarray) -> np.ndarray | None:
