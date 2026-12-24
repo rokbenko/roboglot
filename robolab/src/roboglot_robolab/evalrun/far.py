@@ -137,14 +137,16 @@ def say_end(port: int, episode: int, why: str, *, seat_s: float = SEAT_S) -> boo
 
 
 def read_log(path: Path) -> list[dict[str, Any]]:
-    """The far end's log, less a line its engine was killed in the middle of."""
+    """The far end's log, less what is no whole line of it: the last one, where its engine was
+    killed in the middle, and any other that the disk has spoiled. It is read for times once every
+    episode is flown, and no verdict is in it, so a line less may not cost the whole pack."""
     try:
         lines = path.read_bytes().split(b"\n")
     except FileNotFoundError:
         return []
     found = []
     for line in lines[:-1]:
-        if line.strip():
+        with contextlib.suppress(ValueError):
             found.append(json.loads(line))
     return found
 

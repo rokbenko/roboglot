@@ -1049,6 +1049,16 @@ def test_what_one_answer_asked_for_was_decided_once() -> None:
     assert (found.first, found.later, found.left_out) == (9.0, [pytest.approx(13.1)], 1)
 
 
+def test_a_line_of_the_log_that_is_not_whole_is_passed_over(tmp_path: Path) -> None:
+    """`timing` and `pack` read it after the last episode. One line that a disk had spoiled ended
+    both in a traceback that named neither the file nor the line."""
+    rows = [log_row("act", 20.0, 9.0), log_row("act", 40.0, 13.0)]
+    one, two = (json.dumps(row).encode() for row in rows)
+    path = tmp_path / "farend-1.jsonl"
+    path.write_bytes(b"\n".join([one, one[:40], b"\0" * 64, b"", two, two[:40]]))
+    assert far.read_log(path) == rows
+
+
 def test_a_wait_of_the_same_tick_as_a_move_is_in_the_next_decision() -> None:
     """Windows' clock stood still for 16 ms under Python 3.12, so a quick move and the wait after it
     were written with one time, and the wait's was rounded."""
