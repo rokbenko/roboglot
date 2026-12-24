@@ -1130,6 +1130,21 @@ def test_what_went_wrong_is_told_in_sentences(tmp_path: Path) -> None:
         assert told_of(told, lead) in told["answers"]["notes"]
 
 
+def test_how_long_an_episode_took_is_not_told_where_nobody_knows_it(tmp_path: Path) -> None:
+    """The runner died in the evening and was started again in the morning, and the episode it died
+    with was said to have taken the whole night."""
+    [task] = TASKS[:1]
+    flown = Flown(tmp_path / "run", tasks=[task], episodes=3)
+    for run, how in enumerate(("episode_over", "runner_died", "episode_over")):
+        flown.fly(task, run, how=how)
+    ended = {line["run"]: line for line in flown.lines if line["event"] == "ended"}
+    ended[1]["time"] += 36_000.0  # written by the next runner
+    ended[2]["time"] -= 3_600.0  # the computer's clock was set back while it flew
+    pack.pack(flown.land(), tmp_path / "out", {})
+    accounts = (tmp_path / "out" / "episodes.jsonl").read_text("utf-8").splitlines()
+    assert [json.loads(line)["minutes"] for line in accounts] == [0.02, None, None]
+
+
 def test_a_long_list_is_cut_and_says_so(tmp_path: Path) -> None:
     flown = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=25)
     for run in range(25):

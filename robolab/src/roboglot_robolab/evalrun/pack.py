@@ -506,6 +506,9 @@ def _account(flight: Flight, row: Row) -> dict[str, Any]:
     """One episode as the pilot's side saw it. The account's usage limits are nobody's business
     and stay out of it, and what `timing` alone reads does too."""
     told = {k: v for k, v in flight.told.items() if k not in ("limits", "limit_waits", "acted")}
+    took_s = flight.ended - flight.began
+    # the next runner writes down that one died, maybe hours later, and a clock can be set back
+    known = flight.how != "runner_died" and took_s >= 0
     return {
         "env_name": row.env_name,
         "episode": row.episode,
@@ -516,7 +519,7 @@ def _account(flight: Flight, row: Row) -> dict[str, Any]:
         "why": flight.why,
         **({"lost": flight.fault} if flight.fault else {}),
         "session": flight.session,
-        "minutes": round((flight.ended - flight.began) / 60, 2),
+        "minutes": round(took_s / 60, 2) if known else None,
         "sessions_that_could_not_act": flight.grounded,
         **told,
     }
