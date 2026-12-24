@@ -55,6 +55,12 @@ def at(fly: Pilot, **pose: float) -> Pilot:
     return fly
 
 
+def points(fly: Pilot) -> np.ndarray:
+    """Where the tool point was in every step since the last look."""
+    stood = fly.stood  # type: ignore[attr-defined]
+    return np.array([g.point_ahead(tool, g.pad_forward(closure)) for tool, closure in stood])
+
+
 def gaps(fly: Pilot, box: Box) -> np.ndarray:
     """How far the skin of the hand was from a box in every step since the last look."""
     middle, size, yaw = box
@@ -139,8 +145,7 @@ def test_with_nothing_near_it_goes_straight_and_keeps_what_was_left_out() -> Non
     assert said.startswith("Reached, took ") and " 40 cm straight. " in said, said
     assert "pitch 90, yaw 30" in said
     assert fly.arm.point == pytest.approx([0.45, 0.2, 0.3], abs=0.01)
-    points = np.array([g.point_ahead(tool, 0.13) for tool, _ in fly.stood])  # type: ignore[attr-defined]
-    assert np.abs(points[:, [0, 2]] - [0.45, 0.3]).max() < 0.02
+    assert np.abs(points(fly)[:, [0, 2]] - [0.45, 0.3]).max() < 0.02
 
 
 def test_fingers_that_were_pressed_shut_open_on_the_way_and_the_hand_gets_there_all_the_same() -> (
@@ -163,9 +168,8 @@ def test_it_leaves_a_bar_between_its_fingers_back_along_them() -> None:
     fly.stood.clear()  # type: ignore[attr-defined]
     fly.ok("travel", x=0.5, y=0.3)
     assert gaps(fly, bar).min() > 0.01
-    points = np.array([g.point_ahead(tool, 0.13) for tool, _ in fly.stood])  # type: ignore[attr-defined]
-    aside = np.flatnonzero(np.abs(points[:, 1]) > 0.03)[0]
-    assert points[aside, 0] < 0.6 - 0.02, "back first, then to the side"
+    aside = np.flatnonzero(np.abs(points(fly)[:, 1]) > 0.03)[0]
+    assert points(fly)[aside, 0] < 0.6 - 0.02, "back first, then to the side"
 
 
 def test_it_ends_close_over_a_thing_that_it_may_not_come_so_near_to_on_the_way() -> None:
@@ -175,6 +179,24 @@ def test_it_ends_close_over_a_thing_that_it_may_not_come_so_near_to_on_the_way()
     fly.ok("travel", x=0.5, y=0.2, z=0.13)
     assert fly.arm.point == pytest.approx([0.5, 0.2, 0.13], abs=0.01)
     assert gaps(fly, box).min() > 0.0
+
+
+def test_it_comes_round_a_thing_straight_along_its_fingers() -> None:
+    box: Box = (0.5, 0.2, 0.05), (0.05, 0.05, 0.10), 0.0
+    fly = at(pilot(box), x=0.5, y=-0.1, z=0.1)
+    fly.ok("travel", x=0.5, y=0.2, z=0.08)
+    near = gaps(fly, box) < 0.025
+    assert near.sum() > 3 and gaps(fly, box).min() > 0.0
+    assert np.abs(points(fly)[near][:, :2] - [0.5, 0.2]).max() < 0.01
+
+
+def test_into_what_no_look_has_seen_it_goes_straight_along_its_fingers() -> None:
+    wall: Box = (0.45, 0.0, 0.2), (0.6, 0.02, 0.4), 0.0
+    fly = at(pilot(wall, eyes=(NEAR,)), x=0.45, y=0.25, z=0.3)
+    fly.ok("travel", x=0.45, y=-0.2, z=0.12)
+    low = points(fly)[:, 2] < 0.2
+    assert low.sum() > 3
+    assert np.abs(points(fly)[low][:, :2] - [0.45, -0.2]).max() < 0.01
 
 
 def test_it_turns_the_hand_only_where_it_is_clear_of_what_stands_beside_it_at_the_ends() -> None:

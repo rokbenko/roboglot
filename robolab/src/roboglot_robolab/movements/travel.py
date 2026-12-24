@@ -2,9 +2,9 @@
 
 The pilot names the pose and how far to keep off. The way is found here, for the whole hand and the
 arm behind it, through what was seen since something was last touched (`space.py`). Where there is
-none the hand does not move, and the answer says what stands in the way. Near its two ends a way
-may come as near to a thing as the hand stands to it at that end, or it could neither leave a handle
-nor come close to anything."""
+none the hand does not move, and the answer says what stands in the way. Straight out of its start
+and into its goal a way may come as near to a thing as the hand stands to it there, or it could
+neither leave a handle nor come close to anything."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import math
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from itertools import pairwise, product
 from typing import Any
@@ -45,9 +46,10 @@ BESIDE_M, OVER_M, UNDER_M = 0.30, 0.35, 0.10
 """How far beside the two ends, over the higher and under the lower one a way is looked for."""
 REACH_M = 0.21
 """How far from the tool point the middle of any part of the hand is, at the most."""
-OUT_M = 0.20
+OUT_M, DARK = 0.20, 0.5
 """How far a way straight out of a place is tried, back along the fingers and upwards, and into one
-the same way backwards."""
+the same way backwards. And it goes no other way as long as more than such a share of the hand is
+where no look has seen: a thing there is met by what the pilot meant to meet it with."""
 UNSEEN, CLOSE = 4.0, 3.0
 """By how much a stretch of a way counts as longer than it is where all of the hand goes through
 what nobody has seen, and where it all but touches a thing that is nearer to one of the ends."""
@@ -56,9 +58,13 @@ SPARE_M, ROUGH_M = 0.003, 0.006
 and by the cells, which are only right to so much."""
 ARM_SPARE_M = 0.005
 """And the arm behind the hand, whose spheres are larger than it is."""
-TRIES = 2, 3
-"""How many ways are laid out at the most for an arm that cannot go them, with the hand turned as
-asked, and with the two pads changed over."""
+TRIES, AGAIN, ONCE = (2, 1), (1, 1), (0, 1)
+"""How many ways are laid out at the most for an arm that cannot go them: such that keep off all
+there is but straight out of the start and into the goal, and then such that come as near as there
+all along. For the hand turned as asked, with its two pads changed over, and turned otherwise."""
+ROUNDS = 8
+"""So often a way over the lattice is held against the points, which know better where a hand has
+room than its cells do, and the next goes round where it has none. It costs a tenth of a second."""
 PITCHES, YAWS = (0, 30, 60, 90), range(-135, 181, 45)
 NAMED, SOUGHT = 2, 3
 """Where a pose is refused, so many other turns of the hand at the same place are named at the most,
@@ -71,8 +77,6 @@ FINE_M, FINE_RAD = 0.012, math.radians(4.0)
 """How far apart the poses are at which a way is held against the points."""
 STUCK = 2
 """How many places of the lattice round one where the arm got stuck the next way keeps off."""
-AS_THERE_RAD = math.radians(2.0)
-"""A hand turned by less than that from how it is at an end counts as turned as it is there."""
 ROUND_M = 0.10
 """How far before a corner a way begins to go round it, at the most."""
 TRAILS_M_S = 0.2
@@ -114,7 +118,7 @@ class _Beside:
 
     things: s.Things
     needs: tuple[float, float, float]
-    """While it is turned as at the start, in between, and as at the goal."""
+    """On the way, straight out of the start, and straight into the goal."""
 
 
 @dataclass
@@ -135,10 +139,12 @@ class Search:
         start: _End,
         goal: _End,
         clear: float,
-        turns_near: bool = False,
+        near: bool = False,
     ) -> None:
         self.room, self.hand, self.start, self.goal = room, hand, start, goal
-        self.clear, self.turns_near = clear, turns_near
+        self.clear, self.near = clear, near
+        self.least = -0.001 if near else -SPARE_M
+        """How much more room than it needs the hand has on the way at the least, by the points."""
         self.about = v._turn(start.turn, goal.turn)
         """What takes the hand from its turn at the start to that at the goal."""
         self.angle = float(np.linalg.norm(self.about))
@@ -163,9 +169,9 @@ class Search:
     # ── what is where ────────────────────────────────────────────────────────────────────────
 
     def _sort(self) -> None:
-        """Part the points: those near the hand at one of the ends, and all the others. A hand that
-        turns sweeps wider than one that goes straight, so it comes as near as at an end only while
-        it is turned as it is there, unless `turns_near`."""
+        """Part the points: those near the hand at one of the ends, and all the others. It comes as
+        near to them as there straight out of that end and into it. On the way it keeps as far off
+        them as off the others, unless `near`: then it may come as near all along."""
         points = self.room.points
         most = math.ceil((float(self.hand.radii.max()) + self.clear) / s.CELL_M) + 2
         gaps = [self.gaps_of(end, points) for end in (self.start, self.goal)]
@@ -178,9 +184,7 @@ class Search:
             (begins & ends, need[0], need[1]),
         ):
             if some.any():
-                needs = at_start, self.clear, at_goal
-                if self.turns_near or self.layers == 1:
-                    needs = min(needs), min(needs), min(needs)
+                needs = min(at_start, at_goal) if self.near else self.clear, at_start, at_goal
                 things = s.Things.at(points[some], self.low, self.shape, most)
                 self.beside.append(_Beside(things, needs))
         self.rest = s.Things.at(points[~begins & ~ends], self.low, self.shape, most)
@@ -208,7 +212,7 @@ class Search:
 
     def _weigh(self) -> None:
         """For every place on the lattice and every step of the turn whether the hand may be there,
-        whether it may turn there, and how much a stretch of a way counts for there."""
+        and how much a stretch of a way counts for there."""
         pads = self.margin // NODE
         wide = [n + 2 * pads for n in self.many]
         lattice = np.stack(np.meshgrid(*map(np.arange, wide), indexing="ij"), axis=-1)
@@ -216,7 +220,6 @@ class Search:
         hidden = (~self.seen).astype(np.float32) / len(self.hand.radii)
         shape, radii = (self.layers, *self.many), self.hand.radii.tolist()
         self.free, self.price = np.ones(shape, dtype=bool), np.ones(shape, dtype=np.float32)
-        self.turns_at = np.ones(shape, dtype=bool)
         for k, turn in enumerate(self.turns(np.linspace(0.0, 1.0, self.layers))):
             off = self.hand.at @ turn.T
             cells = (np.rint(off / s.CELL_M).astype(int) + self.margin).tolist()
@@ -236,11 +239,9 @@ class Search:
 
             self.free[k] = gap(self.rest) >= self.clear + ROUGH_M / 2
             close = np.full(self.many, self.clear, dtype=np.float32)
-            stage = 0 if k == 0 else 2 if k == self.layers - 1 else 1
             for beside in self.beside:
                 one = gap(beside.things)
-                self.free[k] &= one >= beside.needs[stage] - ROUGH_M
-                self.turns_at[k] &= self.turns_near | (one >= self.clear)
+                self.free[k] &= one >= beside.needs[0] + (-ROUGH_M if self.near else ROUGH_M / 2)
                 np.minimum(close, one, out=close)
             self.price[k] += CLOSE * np.clip(1.0 - close / self.clear, 0.0, 1.5)
             for at in (np.rint(off / NODE_M).astype(int) + pads).tolist():
@@ -249,19 +250,17 @@ class Search:
 
     # ── poses against the points ─────────────────────────────────────────────────────────────
 
-    def judge(self, at: np.ndarray, share: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    def judge(
+        self, at: np.ndarray, share: np.ndarray, run: int = 0
+    ) -> tuple[np.ndarray, np.ndarray]:
         """For each pose how much more room it has than it needs, metres, and how much a stretch of
-        a way counts for there."""
+        a way counts for there: on the way, straight out of the start (1), or into the goal (2)."""
         spheres = self.hand.stands(at, self.turns(share))
         spare = self.rest.gaps(spheres, self.hand.radii, self.clear).min(axis=1) - self.clear
         close = np.full(len(at), self.clear)
-        turned = np.asarray(share) * self.angle
-        stage = np.where(
-            turned < AS_THERE_RAD, 0, np.where(self.angle - turned < AS_THERE_RAD, 2, 1)
-        )
         for beside in self.beside:
             gap = beside.things.gaps(spheres, self.hand.radii, self.clear).min(axis=1)
-            spare = np.minimum(spare, gap - np.array(beside.needs)[stage])
+            spare = np.minimum(spare, gap - beside.needs[run])
             close = np.minimum(close, gap)
         for place, near in self.stuck:
             there = np.linalg.norm(at - place[:3], axis=1) < near
@@ -283,7 +282,7 @@ class Search:
         on = a + np.linspace(0.0, 1.0, many)[:, None] * (b - a)
         spare, price = self.judge(on[:, :3], on[:, 3])
         turn = 0.05 * abs(b[3] - a[3]) * self.angle
-        return bool(spare.min() >= -0.001), float(price.mean()) * (far + turn)
+        return bool(spare.min() >= self.least), float(price.mean()) * (far + turn)
 
     # ── the way ──────────────────────────────────────────────────────────────────────────────
 
@@ -301,18 +300,20 @@ class Search:
         far = float(np.linalg.norm(self.goal.at - self.start.at))
         if goes and not self.shut.any() and price <= 1.3 * far + 0.05 * self.angle + 0.02:
             return whole
-        out = self._runs(self.start, 0)
-        into = self._runs(self.goal, self.layers - 1)
-        for _ in range(4):
+        out, into = self._runs(self.start, 0, 1), self._runs(self.goal, self.layers - 1, 2)
+        for _ in range(ROUNDS):
             out, into = ([one for one in runs if not self.shut[one[1]]] for runs in (out, into))
             if not out or not into or (nodes := self._through(out, into)) is None:
                 return None
-            if (bad := self._first_bad(nodes)) is None:
+            if not (bad := self._bad(nodes)):
                 return self._straightened(nodes)
-            self._close(nodes[bad], 0)
+            for i in bad:
+                self._close(nodes[i], 0)
         return None
 
-    def _runs(self, end: _End, layer: int) -> list[tuple[np.ndarray, tuple[int, ...], float]]:
+    def _runs(
+        self, end: _End, layer: int, run: int
+    ) -> list[tuple[np.ndarray, tuple[int, ...], float]]:
         """Ways straight out of a place, back along the fingers or upwards, to places on the lattice
         from where it may go on: the corners, the place on the lattice, and what that counts for."""
         share = layer / max(self.layers - 1, 1)
@@ -320,13 +321,18 @@ class Search:
         back = -matrix(end.turn)[:, 0]
         for way in (back, np.array([0.0, 0.0, 1.0])) if back[2] < 0.97 else (back,):
             steps = np.arange(0.0, OUT_M + 1e-9, s.CELL_M)
-            on = end.at + steps[:, None] * way
-            spare, price = self.judge(on, np.full(len(on), share))
+            on, shares = end.at + steps[:, None] * way, np.full(len(steps), share)
+            spare, price = self.judge(on, shares, run)
             bad = np.flatnonzero(spare < -0.001)
             upto = int(bad[0]) if len(bad) else len(on)
             count = np.cumsum(price) * s.CELL_M
+            seen = self.was_seen(self.hand.stands(on, self.turns(shares))).mean(axis=1)
+            lit = np.flatnonzero(seen[:upto] >= 1.0 - DARK)
+            clear = self.judge(on, shares)[0] >= self.least
             asks = []
-            for i in range(0, upto, 2):
+            for i in range(int(lit[0]) if len(lit) else max(upto - 1, 0), upto):
+                if not clear[i]:
+                    continue
                 base = np.floor((on[i] - self.first) / NODE_M + 1e-6).astype(int)
                 for corner in product((0, 1), repeat=3):
                     node = (layer, *(base + corner).tolist())
@@ -339,7 +345,7 @@ class Search:
             begins = on[[i for i, _ in asks]]
             both = np.concatenate(((ends + begins) / 2, ends))
             spare, price = self.judge(both, np.full(len(both), share))
-            goes = np.asarray((spare.reshape(2, -1) >= -0.001).all(axis=0))
+            goes = np.asarray((spare.reshape(2, -1) >= self.least).all(axis=0))
             cost = price.reshape(2, -1).mean(axis=0) * np.linalg.norm(ends - begins, axis=1)
             for (i, node), ok, more in zip(asks, goes, cost, strict=True):
                 much = float(count[i] - count[0] + more)
@@ -355,9 +361,8 @@ class Search:
 
     def _through(self, out: list[Any], into: list[Any]) -> np.ndarray | None:
         """The cheapest way over the lattice from any of these places to any of those."""
-        goes = np.where(self.free & ~self.shut, self.price, np.float32(np.inf))
-        prices = goes, np.where(self.turns_at, goes, np.float32(np.inf))
-        far = _wave(prices, {node: much for _, node, much in into}, out)
+        price = np.where(self.free & ~self.shut, self.price, np.float32(np.inf))
+        far = _wave(price, {node: much for _, node, much in into}, out)
         first = min(out, key=lambda one: one[2] + float(far[one[1]]))
         if not math.isfinite(float(far[first[1]])):
             return None
@@ -367,7 +372,6 @@ class Search:
             for step, length in _STEPS:
                 to = tuple(n + d for n, d in zip(node, step, strict=True))
                 if all(0 <= n < m for n, m in zip(to, far.shape, strict=True)):
-                    price = prices[step[0]]
                     much = float(far[to]) + length * float(price[node] + price[to]) / 2
                     if much < best:
                         best, then = much, to
@@ -377,12 +381,11 @@ class Search:
         last = ends[nodes[-1]][0]
         return np.vstack((first[0], [self.place(node) for node in nodes], last[::-1]))
 
-    def _first_bad(self, corners: np.ndarray) -> int | None:
-        """A place of the lattice that the hand does not get to or away from, by the points."""
-        for i in range(2, len(corners) - 3):
-            if not self.line(corners[i], corners[i + 1])[0]:
-                return i + 1 if i + 1 < len(corners) - 3 else i
-        return None
+    def _bad(self, corners: np.ndarray) -> list[int]:
+        """The places of the lattice that the hand does not get to or away from, by the points."""
+        last = len(corners) - 3
+        on = (i for i in range(2, last) if not self.line(corners[i], corners[i + 1])[0])
+        return [min(i + 1, last - 1) for i in on]
 
     def sticks(self, place: np.ndarray) -> None:
         """The arm cannot take the hand on from this place: no other way comes by there."""
@@ -431,10 +434,7 @@ class Search:
         )
         along = np.linspace(0.0, upto[-1], 2 + math.ceil(upto[-1] / FINE_M))
         at = np.column_stack([np.interp(along, upto, corners[:, i]) for i in range(3)])
-        some = 1.5 * AS_THERE_RAD / self.angle
-        begins, ends = (
-            self.judge(at, np.full(len(at), x))[0] >= -0.001 for x in (some, 1.0 - some)
-        )
+        begins, ends = (self.judge(at, np.full(len(at), x))[0] >= self.least for x in (0.0, 1.0))
         first, last = int(begins.argmax()), len(at) - 1 - int(ends[::-1].argmax())
         if not begins.any() or not ends.any() or along[last] - along[first] < 2 * FINE_M:
             return None
@@ -456,7 +456,9 @@ class Search:
                     for x, d in zip((before, after), sides, strict=True)
                 )
                 bend = (1 - t) ** 2 * a + 2 * t * (1 - t) * at + t**2 * b
-                if self.judge(bend[:, :3], bend[:, 3])[0].min() >= -0.002:
+                # straight out of an end and into one it does not turn, so not in the bend either
+                bend[:, 3] = np.interp(t[:, 0], (0.0, 0.5, 1.0), (a[3], at[3], b[3]))
+                if self.judge(bend[:, :3], bend[:, 3])[0].min() >= self.least:
                     break
             parts += [_fine(begun, bend[0], self.angle), bend[:-1]]
             begun = bend[-1]
@@ -487,18 +489,14 @@ def _steps() -> list[tuple[tuple[int, ...], float]]:
 _STEPS = _steps()
 
 
-def _wave(
-    prices: tuple[np.ndarray, np.ndarray], begins: dict[tuple[int, ...], float], ends: list[Any]
-) -> np.ndarray:
+def _wave(price: np.ndarray, begins: dict[tuple[int, ...], float], ends: list[Any]) -> np.ndarray:
     """What the cheapest way from each place of a lattice to one of these begins counts for: it
-    spreads from there one place at a time until it is at the ends and gets no cheaper there. The
-    second price is for a step with which the hand turns."""
-    far = np.full(prices[0].shape, np.inf, dtype=np.float32)
+    spreads from there one place at a time until it is at the ends and gets no cheaper there."""
+    far = np.full(price.shape, np.inf, dtype=np.float32)
     for node, much in begins.items():
         far[node] = min(much, float(far[node]))
     moves = []
     for step, length in _STEPS:
-        price = prices[step[0]]
         if any(abs(d) >= n for d, n in zip(step, price.shape, strict=True)):
             continue
         a = tuple(slice(max(-d, 0), n - max(d, 0)) for d, n in zip(step, price.shape, strict=True))
@@ -593,18 +591,20 @@ def planned(body: Body, goal: v._Goal, looks: list[Any], p: Params) -> _Plan:
     angles = half.get("yaw", yaw), pitch, half.get("roll", roll)
     goals = [goal, replace(goal, turn=v.rotation_of(*angles), angles=angles)]
     try:
-        return _found(body, goal, room, hand, p, TRIES[0])
+        return _found(body, goal, room, hand, p, TRIES)
     except Short as short:
         why = str(short)
     try:
-        _found(body, goals[1], room, hand, p, TRIES[1])
+        _found(body, goals[1], room, hand, p, AGAIN)
     except Short:
         raise Short(f"{why}{_others(body, goals, room, hand, p)}") from None
     same = f"With {v._named(half)}, the same grip with the pads changed over, there is a way."
     raise Short(f"{why} {same}")
 
 
-def _found(body: Body, goal: v._Goal, room: s.Space, hand: s.Hand, p: Params, tries: int) -> _Plan:
+def _found(
+    body: Body, goal: v._Goal, room: s.Space, hand: s.Hand, p: Params, tries: Sequence[int]
+) -> _Plan:
     """The way to a pose that the hand has room at and the arm can hold."""
     at, turn, q = body.arm.leaves()
     mount = base_for_point(goal.at, goal.turn, pad_forward(body.arm.closure))
@@ -613,23 +613,21 @@ def _found(body: Body, goal: v._Goal, room: s.Space, hand: s.Hand, p: Params, tr
         raise Short(f"Not moved: {v._No(no.why).wrong}.")
     _taken(hand, room, goal)
     ends = _End(at, turn), _End(goal.at, goal.turn)
-    search = Search(room, hand, *ends, p.clear_cm / 100)
     why = None
-    for _ in range(tries):
-        if not (some := search.ways()):
-            if why is not None or search.turns_near:
-                break
-            search = Search(room, hand, *ends, p.clear_cm / 100, turns_near=True)
+    for near, many in enumerate(tries):
+        if many:
+            search = Search(room, hand, *ends, p.clear_cm / 100, bool(near))
+        for _ in range(many):
             if not (some := search.ways()):
                 break
-        for laid in some:
-            way = search.rounded(laid)
-            plan = _Plan(search, way, laid, _times(search, way, p.speed))
-            bad = _arm_goes(body, plan, p.speed)
-            if bad is None:
-                return plan
-            place, why = bad
-        search.sticks(place)
+            for laid in some:
+                way = search.rounded(laid)
+                plan = _Plan(search, way, laid, _times(search, way, p.speed))
+                bad = _arm_goes(body, plan, p.speed)
+                if bad is None:
+                    return plan
+                place, why = bad
+            search.sticks(place)
     raise Short(f"Not moved: {_no_way(search, why)}")
 
 
@@ -709,7 +707,7 @@ def _others(body: Body, tried: list[v._Goal], room: s.Space, hand: s.Hand, p: Pa
             continue
         fits.append(one)
         with contextlib.suppress(Short, v._No):
-            _found(body, one, room, hand, p, tries=1)
+            _found(body, one, room, hand, p, ONCE)
             goes.append(one)
     if not fits:
         return " Nor has it room at that place turned otherwise, in steps of 45 degrees."
