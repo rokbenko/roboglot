@@ -13,6 +13,7 @@ from roboglot_robolab.farend import kinematics
 from roboglot_robolab.movements import hop
 from tests.test_robolab_hop import round_it
 from tests.test_robolab_movements import Edge, above
+from tests.test_robolab_stand_up import lying
 from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, floor
 
 __all__ = ["_loops_closed"]
@@ -86,3 +87,16 @@ def test_what_stands_already_is_let_go_of_though_it_keeps_the_hand_from_levellin
     fly.arm.wall = Edge(fly.arm, 0.12, slides=True)
     fly.ok("move_tool", z=0.213)
     assert fly.ok("set_down").startswith("It was stopped from below with the tool point at (")
+
+
+@pytest.mark.parametrize("lean", [30, 45])
+def test_what_a_leaning_hand_holds_is_stood_up_all_the_way(lean: int) -> None:
+    """`take` leans the hand over one finger for what is heavy, which rolls the thing about its own
+    long line. That read as pads that hold a wall, and those go round by as much as the fingers
+    point off straight down: the thing was let go of 30 or 45 degrees over the ground."""
+    fly, thing, foot = lying(45, 0.12)
+    fly.ok("carry", z=0.12, lean=lean)
+    said = fly.ok("stand_up", **foot)
+    assert said.startswith("Went 90 degrees round its foot"), said
+    assert thing.let_go is not None
+    assert thing.let_go[1][2] == pytest.approx(-0.12, abs=0.006), "it leaned as it was let go"
