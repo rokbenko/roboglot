@@ -299,7 +299,8 @@ def test_it_does_not_set_out_where_the_looks_show_something_on_its_way(
     said = fly.no("hop", y=-0.15, z=0.06, each_cm=30)
     assert said.startswith(
         "Not moved: it is 0.12 m high. Go over it with over_cm 9, or with `take`, lean 30, and "
-        "`carry`. If it is to stand on that, name z for there. Tool point (0.500, 0.100, "
+        "`carry`. If it is to stand on that, name z for there. It had closed on it, and opened "
+        "again. Tool point (0.500, 0.100, "
     ), said
     assert not fly.arm.closed and memory.shown is shown and not memory.touched
     assert fly.arm.point == pytest.approx([0.5, 0.1, GRIP], abs=0.006), "to grip it as deep again"
@@ -310,7 +311,7 @@ def test_it_does_not_set_out_where_the_looks_show_something_on_its_way(
     assert down == pytest.approx([0.5, -0.15, 0.06], abs=0.004)
     said = fly.no("hop", y=-0.15, over_cm=5, each_cm=30, drop=True)
     assert len(asked.pop()) == 3, "nobody goes down there"
-    assert "`carry`. Tool point (" in said and "name z" not in said, "nor does it stand on that"
+    assert "`carry`. It had closed" in said and "name z" not in said, "nor does it stand on that"
     fly.no("hop", y=-0.05)
     ways = asked[1]
     assert len(ways) == 7, "both hops, and where it stands between them"

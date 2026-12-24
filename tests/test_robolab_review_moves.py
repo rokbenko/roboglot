@@ -16,7 +16,7 @@ from roboglot_robolab import verbs
 from roboglot_robolab.farend import geometry as g
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.movements import carry, hop, space, travel
-from tests.test_robolab_hop import round_it
+from tests.test_robolab_hop import Heavy, round_it
 from tests.test_robolab_movements import Edge, above
 from tests.test_robolab_press import over
 from tests.test_robolab_stand_up import lying
@@ -225,3 +225,31 @@ def test_a_way_says_on_which_part_of_it_it_could_tell_no_light_touch() -> None:
     assert re.match(rf"The arm got no further, \d+ cm .*\.{blind} Look before anything", said), said
     assert re.search(blind, at(pilot(TALL), **RIGHT).ok("travel", **LEFT, yaw=90))
     assert "could tell no touch" not in at(pilot(TALL), **RIGHT).ok("travel", **LEFT)
+
+
+class Tips(Heavy):
+    """And the ground is firm under the tips of the open hand too: every joint yields to it."""
+
+    def __call__(self, point: np.ndarray) -> np.ndarray:
+        point = super().__call__(point)
+        deep = self.ground(point) + verbs.TIP_M - point[2]
+        if self.arm.grips or deep <= 0:
+            return point
+        moves = self.arm.levers(self.arm.q)
+        gives = moves @ moves[2]
+        return np.asarray(point + deep / gives[2] * gives)
+
+
+@pytest.mark.parametrize("up", [0.0, 0.045])
+def test_a_hop_says_so_when_the_ground_pushed_the_open_hand_up(up: float) -> None:
+    """It goes down round the thing as deep as it was gripped, by the height that it was told."""
+    fly = round_it(slides=0.0)
+    fly.arm.wall = Tips(fly.arm, lambda at: up if at[1] < 0 else 0.0, 0.0)
+    said = fly.ok("hop", y=-0.15, each_cm=30, over_cm=8)
+    pushed = re.search(
+        r"\. The hand is open round it still, and was pushed up with (\d+) N as it went back down "
+        r"round it: look whether it stands\. Tool point \(",
+        said,
+    )
+    assert (pushed is not None) == (up > 0), said
+    assert pushed is None or int(pushed[1]) >= 5

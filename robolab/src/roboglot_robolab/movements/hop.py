@@ -37,6 +37,7 @@ from roboglot_robolab import verbs as v
 from roboglot_robolab.movements.body import (
     LOST,
     THERE,
+    TOUCH_N,
     Begin,
     Body,
     Lay,
@@ -143,7 +144,7 @@ async def run(body: Body, p: Params) -> str:
     for a, b in pairwise([start, *stops]):
         way += [(np.array(at), turn) for at in ([*a[:2], top], [*b[:2], top], b)]
     way = way[:3] if p.drop else way
-    stood, had = start, body.arm.closed
+    stood, had, pushed = start, body.arm.closed, 0.0
     for nth, (at, lay) in enumerate(zip(stops, lays, strict=True)):
         if not body.arm.closed:
             await body.close()
@@ -157,12 +158,14 @@ async def run(body: Body, p: Params) -> str:
                     await body.line(start, turn, speed=OVER_M_S)  # the pads draw back as they open
                     memory.looks, memory.touched, memory.grip = known  # it stands as they showed it
                 stand = "" if p.drop else " If it is to stand on that, name z for there."
+                stand += "" if had else " It had closed on it, and opened again."
                 raise Short(f"Not moved: {met}{stand}")
             wide = "something thin" if body.arm.thin else f"{body.arm.gap_mm:.0f} mm"
             body.done.append(f"closed on {wide}")
         if p.drop:
             return await _drops(body, at, lay, start, p.speed)
         stood = await _hop(body, at, turn, lay, start, to, p.speed)
+        pushed = max(pushed, float(body.felt[2]))
         on = f"{100 * float(np.linalg.norm((stood - start)[:2])):.0f} cm on"
         body.done[1:] = [on if len(stops) == 1 else f"{nth + 1} of {len(stops)} hops, {on}"]
     over_m = float(stood[2] - to[2])
@@ -172,8 +175,10 @@ async def run(body: Body, p: Params) -> str:
         f"opened to {body.arm.gap_mm:.0f} mm",
         f"took {body.took:.1f} s",
     ]
-    said = v._capital(", ".join(body.done))
-    return f"{said}. The hand is open round it still: look whether it stands."
+    said = f"{v._capital(', '.join(body.done))}. The hand is open round it still"
+    if pushed >= TOUCH_N:
+        said += f", and was pushed up with {pushed:.0f} N as it went back down round it"
+    return f"{said}: look whether it stands."
 
 
 def _gone(here: np.ndarray, start: np.ndarray, to: np.ndarray) -> Short:
