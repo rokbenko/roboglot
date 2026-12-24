@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 import numpy as np
@@ -522,6 +522,74 @@ def test_what_it_does_not_find_or_has_the_wrong_edge_of_is_not_gone_round() -> N
     assert "may lie there all the same, or that is its near edge. " in said
     said = fly.no("tip_over", x=0.5, y=-0.08, z=0.0)
     assert "that is its near edge. Name the one on its other side. Before that: touched" in said
+
+
+TALL = (0.5, -0.045, 0.09), (0.05, 0.09, 0.18), 0.0
+"""Such a thing for the cameras, tipped away from where y is less."""
+
+
+def looked(*things: Any, eyes: Sequence[Any] = (FRONT, ABOVE), up: float = 0.0) -> Pilot:
+    """The hand beside it, after a look at it and at these. It stands so far `up`."""
+    fly = tips_over(np.array([0.0, 1.0, 0.0]), high=0.13 + up)
+    (x, y, z), size, yaw = TALL
+    fly.arm.cameras = scene(((x, y, z + up), size, yaw), *things, eyes=eyes)
+    fly.ok("observe")
+    return fly
+
+
+def test_what_stands_where_it_would_fall_is_named_and_nothing_moves_unless_it_is_to() -> None:
+    behind = (0.5, 0.08, 0.05), (0.05, 0.04, 0.1), 0.0
+    fly = looked(behind)
+    sent, edge = len(fly.arm.sent), {"x": 0.5, "y": 0.0, "z": 0.0}
+    said = fly.no("tip_over", **edge)
+    assert re.match(
+        r"Not moved: what falls there is 18 cm high, and behind that edge after [67] cm something "
+        r"stands at \(0\.\d\d, 0\.0[67]\), up to z 0\.10\. The other way round, over its near edge "
+        r"at \(0\.500, -0\.\d+, 0\.00\d\), it has room\. With anyway true it is tipped there ",
+        said,
+    ), said
+    assert len(fly.arm.sent) == sent
+    assert fly.ok("tip_over", **edge, anyway=True).startswith("Touched at (")
+    both = looked(behind, ((0.5, -0.2, 0.05), (0.05, 0.04, 0.1), 0.0))
+    assert ", it has no room either. With anyway true " in both.no("tip_over", **edge)
+    beyond = looked(behind, eyes=(((0.5, 0.6, 0.5), (0.5, 0.0, 0.05)),))
+    hidden = ", it has room, though most of that no look shows. With anyway true "
+    assert hidden in beyond.no("tip_over", **edge), "what it stands on is hidden from there"
+
+
+def test_where_it_has_room_it_is_tipped_and_what_no_look_shows_is_told() -> None:
+    shown = "No look had shown where it falls."
+    assert shown not in looked().ok("tip_over", x=0.5, y=0.0, z=0.0)
+    fly = tips_over(np.array([0.0, 1.0, 0.0]), high=0.13)
+    said = fly.ok("tip_over", x=0.5, y=0.0, z=0.0)
+    assert f"{shown} Look what became of it." in said, said
+
+
+@pytest.mark.parametrize("ends", [0.08, 0.145])
+def test_where_its_ground_ends_soon_it_does_not_move_and_where_that_is_later_it_says_so(
+    ends: float,
+) -> None:
+    """All of it on something 10 cm high: of what is 18 cm high the ground has to go on for 13."""
+    fly = looked(((0.5, ends - 0.4, 0.05), (0.8, 0.8, 0.1), 0.0), up=0.1)
+    result = fly("tip_over", x=0.5, y=0.0, z=0.1)
+    assert result.ok is (ends > 0.13), result.summary
+    if result.ok:
+        says = r"The ground ends (\d+) cm behind that edge, less than its height: look whether "
+    else:
+        says = r"is 18 cm high, and behind that edge after (\d+) cm the ground ends\. The other "
+    told = re.search(says, result.summary)
+    assert told is not None and float(told[1]) == pytest.approx(100 * ends, abs=3), result.summary
+
+
+def test_what_a_look_showed_before_the_last_touch_is_not_held_against_it() -> None:
+    """What was touched may stand elsewhere now, and so may what stood beside it."""
+    fly = looked(((0.5, 0.08, 0.05), (0.05, 0.04, 0.1), 0.0))
+    fly.ok("feel", y=0.0)
+    fly.arm.wall = lambda point: point
+    fly.ok("move_tool", y=-0.14)
+    fly.arm.wall = tips_over(np.array([0.0, 1.0, 0.0]), high=0.13).arm.wall  # it did not fall yet
+    said = fly.ok("tip_over", x=0.5, y=0.0, z=0.0)
+    assert "No look had shown where it falls. Look what became of it." in said, said
 
 
 def test_a_hand_that_holds_something_tips_nothing_over() -> None:
