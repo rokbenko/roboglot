@@ -224,7 +224,7 @@ async def put(
             v._memory(body.ctx).level = turn, named, body.arm.leaves()[1]
             raise Short(
                 "Not let go: something kept the hand from levelling, which it does before it goes "
-                "down where no z is named. Carry it away from that first."
+                "down. Carry it away from that first."
             )
         v._memory(body.ctx).angles, leans = named, None
     if end == THERE and quick:
