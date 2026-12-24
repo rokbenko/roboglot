@@ -44,6 +44,11 @@ OVER_M, UP_M = 0.01, 0.1
 OWN_M = 0.12
 """What is so near to the middle of the arm and the hand is that or what it holds, and not in the
 way."""
+FLAT_M = 0.02
+"""A camera no higher than this over a surface does not tell what lies on it."""
+LOOKS_PX, PATCH_M = 4, 0.02
+"""Where the pixel shows nothing level the nearest surface that is gets named, out of every such
+pixel of the picture each way. It has to be level for so far round there, so that it is no ledge."""
 FREE, HIGH, EDGE, UNSEEN, APART = range(5)
 """What a cell is: free; under something; where the surface has ended; what no camera sees; or as
 high and free, but not hanging together with the pixel."""
@@ -122,13 +127,10 @@ def survey(
     clouds = {one: _cloud(camera) for one, camera in cameras.items()}
     camera, cloud = cameras[name], clouds[name]
     point = cloud[row, column].astype(float)
-    near = math.ceil(0.01 * float(camera.k[0, 0]) / float(camera.depth[row, column]))
-    window = cloud[max(0, row - near) : row + near + 1, max(0, column - near) : column + near + 1]
-    with np.errstate(invalid="ignore"):
-        z = window[np.linalg.norm(window - point, axis=-1) < 0.01, 2]
-    height = float(np.median(z))
-    if (np.abs(z - height) < 0.0008).mean() < 0.6:
-        return "the surface there is not level"
+    if (height := _level(camera, cloud, column, row)) is None:
+        return f"the surface there is not level, {_beside(name, camera, cloud, point, own)}"
+    if camera.pose[2, 3] <= height + FLAT_M:
+        return "the surface there is as high as this camera, which does not see it from above"
     n = math.ceil(half / CELL_M)
     steps = CELL_M * np.arange(-n, n + 1)
     cells = np.full((len(steps), len(steps), 3), height)
@@ -137,7 +139,7 @@ def survey(
     top = np.full(level.shape, -math.inf)
     for one, camera in cameras.items():
         cloud = clouds[one]
-        if camera.pose[2, 3] > height + 0.02:
+        if camera.pose[2, 3] > height + FLAT_M:
             u, w, _ = measure._pixels(camera, cells)
             wide, tall = camera.depth.shape[1], camera.depth.shape[0]
             with np.errstate(invalid="ignore"):
@@ -167,6 +169,49 @@ def survey(
     ours = label == label[at]
     kind = np.select([low, ours, level, below], [HIGH, FREE, APART, EDGE], UNSEEN)
     return Ground(height, point[:2], steps, kind, top, closed | (kind == UNSEEN))
+
+
+def _round(camera: Camera, cloud: np.ndarray, column: int, row: int, far: float) -> np.ndarray:
+    """How high the points are that a pixel's neighbours show so near to its own."""
+    near = math.ceil(far * float(camera.k[0, 0]) / float(camera.depth[row, column]))
+    window = cloud[max(0, row - near) : row + near + 1, max(0, column - near) : column + near + 1]
+    with np.errstate(invalid="ignore"):
+        return np.asarray(window[np.linalg.norm(window - cloud[row, column], axis=-1) < far, 2])
+
+
+def _level(camera: Camera, cloud: np.ndarray, column: int, row: int) -> float | None:
+    """How high the surface at a pixel is, or None where it is not level."""
+    z = _round(camera, cloud, column, row, 0.01)
+    height = float(np.median(z))
+    return height if (np.abs(z - height) < 0.0008).mean() >= 0.6 else None
+
+
+def _beside(
+    name: str, camera: Camera, cloud: np.ndarray, point: np.ndarray, own: np.ndarray | None
+) -> str:
+    """Where in the same picture the nearest surface is that is level, in words."""
+    some = cloud[::LOOKS_PX, ::LOOKS_PX]
+    off = np.linalg.norm(np.nan_to_num(some, nan=math.inf) - point, axis=-1)
+    # what slopes is left out at once, by what is seen a centimetre further down the picture
+    down = max(
+        1, round(0.01 * float(camera.k[0, 0]) / float(np.nanmedian(camera.depth)) / LOOKS_PX)
+    )
+    with np.errstate(invalid="ignore"):
+        slopes = np.abs(some - np.roll(some, down, axis=0))[..., 2] > LEVEL_M
+    with np.errstate(invalid="ignore"):
+        high = ~(some[..., 2] < camera.pose[2, 3] - FLAT_M)
+    off[slopes | high | _is_own(some.reshape(-1, 3), own).reshape(off.shape)] = math.inf
+    for k in np.argsort(off, axis=None):
+        i, j = np.unravel_index(int(k), off.shape)
+        if off[i, j] > REACH_M:
+            break
+        column, row = LOOKS_PX * int(j), LOOKS_PX * int(i)
+        if (height := _level(camera, cloud, column, row)) is None:
+            continue
+        if (np.abs(_round(camera, cloud, column, row, PATCH_M) - height) < LEVEL_M).mean() > 0.9:
+            at = f"[{column}, {row}] of {name}"
+            return f"but {100 * off[i, j]:.0f} cm from it one is, at {at}, z {height + 0.0:.3f}"
+    return f"nor is any within {100 * REACH_M:.0f} cm of it in this picture"
 
 
 def _cloud(camera: Camera) -> np.ndarray:

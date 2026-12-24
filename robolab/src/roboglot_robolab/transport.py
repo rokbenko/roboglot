@@ -30,6 +30,8 @@ until then the seat is another session's. It fails at once where N is over.
                     seconds of that speed: 0 in `abs_ik`
       load_n        what the drives were told to hold up in the last step, newtons, beside the
                     arm itself: None in `abs_ik`, where nobody tells them
+      pinches       whether the wrist tells that something thin is between fingers that read
+                    wholly shut (`wrist.py`), and None while it has yet to tell: False in `abs_ik`
       time_limit_s, seconds_left   of the episode, simulated
       step_s        how long one control step is, simulated
       episode, over, instruction, action_space
@@ -65,6 +67,8 @@ every step of it:
   may bring it. The drives are springs, which a weight bends, so in `joint` they are sent as far
   above the line as it bends them, and the arm stands on the line. It stays until another is
   said, goes in by `LOAD_STEP_N` a step, and is gone with the step that opens the hand.
+  Against what turns the wrist by itself while something thin is in the fingers the drives are
+  sent too, by what the joints read, and nobody has to ask for it (`wrist.py`).
   In `abs_ik` the simulator's own solver folds the arm, and a segment is refused whose end is
   out of reach by the chain here, unless `"reckoned": True` came along: a verb that has taken
   its whole line through that solver knows better than another one does.
@@ -143,6 +147,7 @@ from roboglot_robolab.farend.wirecodec import (
     encode,
     receive_async,
 )
+from roboglot_robolab.wrist import Wrist
 
 DEFAULT_PORT = 8795
 """The port `robolab:sim` connects to where `--address` names none. Roboglot's own choice: nothing
@@ -245,6 +250,9 @@ class Seen:
     state: State
     cameras: dict[str, Camera] = field(default_factory=dict)
     """By name, in the far end's order."""
+    pinches: bool = False
+    """Whether the wrist told then of something thin in the fingers, which in that reading are shut
+    as on nothing (`wrist.py`)."""
 
 
 class World(Protocol):
@@ -691,6 +699,7 @@ class RoboLabTransport:
         """The joints last sent, in the `joint` action space, or None before any."""
         self._load = self._load_told = 0.0
         """What the drives held up in the last step, newtons, and what they are to come to."""
+        self._wrist = Wrist()
         self._told_to_close = False
         self._sent: _Segment | None = None
         """A segment that went out and whose answer has not come."""
@@ -973,7 +982,8 @@ class RoboLabTransport:
                 raise WireError(f"a picture from {_said(name, 64)}, which the welcome did not list")
             if 0 in camera.rgb.shape:
                 raise WireError(f"a picture from {name} with nothing in it")
-        return Seen(state, {name: came[name] for name in known if name in came})
+        pictures = {name: came[name] for name in known if name in came}
+        return Seen(state, pictures, bool(self._wrist.pinches))
 
     async def _ready(self) -> None:
         """Have a connection that stands and books that are right before the engine is asked for
@@ -1008,10 +1018,22 @@ class RoboLabTransport:
             if self.action_space == "joint":
                 self._joints = sent.line[played - 1].copy()
                 self._load, self._load_told = float(sent.loads[played - 1]), sent.load_n or 0.0
+                self._feel(sent.rows[:played], trace)
         self._trace = trace
         self._read_off(state)
         if sent.let_off:
             self._stand(state)
+
+    def _feel(self, rows: np.ndarray, trace: np.ndarray | None) -> None:
+        """Read what turns the wrist by itself off every step of a segment that was played."""
+        before = self._q
+        for row, reading in zip(rows, () if trace is None else trace, strict=False):
+            q, shut = reading[9:16], float(reading[16])  # as `State.row` has them
+            if row[7] <= 0.5:
+                self._wrist.forget()
+            elif before is not None:
+                self._wrist.feel(before, row[:7], q, shut, self.step_s)
+            before = q
 
     def let_off(self, load_n: float | None = None) -> None:
         """Count the arm as sent where it stands, or where it will once what is in the air has
@@ -1068,6 +1090,7 @@ class RoboLabTransport:
             "q_sent": None if self._joints is None else _numbers(self._joints),
             "lead_s": kinematics.LEAD_S if self.action_space == "joint" else 0.0,
             "load_n": self._load if self.action_space == "joint" else None,
+            "pinches": self._wrist.pinches if self.action_space == "joint" else False,
             "time_limit_s": limit,
             "seconds_left": max(0.0, limit - self._clock),
             "step_s": self.step_s,
@@ -1178,8 +1201,11 @@ class RoboLabTransport:
         if self.action_space == "joint":
             wanted.line = self._joints_through(poses, wanted.joints, still=still)
             own = wanted.line is wanted.joints
-            up = self._held_up(wanted, closed=bool(rows[0, 7] > 0.5))
+            closed = bool(rows[0, 7] > 0.5)
+            up = self._held_up(wanted, closed=closed)
             rows[:, :7] = _ahead(wanted.line, wanted.speeds if own else None, up)
+            if closed:
+                rows[:, :7] = self._wrist.against(rows[:, :7])
         else:
             if not still and not wanted.reckoned and (why := self._out_of_reach(end)):
                 raise _No(why)

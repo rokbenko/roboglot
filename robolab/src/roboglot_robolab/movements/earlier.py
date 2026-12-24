@@ -37,7 +37,7 @@ def before(ctx: VerbContext) -> list[Earlier]:
     """The pictures of the looks since which nothing was touched, the newest first."""
     out = []
     for n, seen in enumerate(v._memory(ctx).looks, 1):
-        if (own := Own.of(seen.state)) is not None:
+        if (own := Own.of(seen)) is not None:
             placed = [camera for camera in seen.cameras.values() if v._placed(camera)]
             out += [Earlier(camera, own, n) for camera in placed]
     return out

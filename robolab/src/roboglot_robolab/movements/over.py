@@ -1,0 +1,572 @@
+"""Whether all of the hand has room where its fingers have, and how it could come instead.
+
+`measure` looks beside a thing for the fingers that go down there. What comes after them is wider:
+their own links, the palm, the wrist with what rides on it, and the arm. So beside something tall,
+or under a roof, both fingers have room and the hand never gets there. Here it is asked of the map
+of `space.py`, which has all that was seen since something was last touched."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import dataclass, replace
+from itertools import pairwise, product
+from typing import Any
+
+import numpy as np
+
+from roboglot_robolab import verbs as v
+from roboglot_robolab.farend import kinematics
+from roboglot_robolab.farend.geometry import (
+    angle_between,
+    as_pose,
+    base_for_point,
+    matrix,
+    pad_forward,
+    slerp,
+)
+from roboglot_robolab.movements import space as s
+from roboglot_robolab.movements.body import Body
+from roboglot_robolab.movements.own import Own
+
+IN_M, TIPS_IN_M, ARM_IN_M = 0.004, 0.006, 0.012
+"""The hand has no room where it would stand in something by more than this, and its fingertips and
+the arm behind it by more than these: the thing between the tips may be as wide as they are open,
+and the arm's spheres are larger than it is. Counted with a strict engine, see the protocol."""
+BACK_M, STEP_M = 0.06, 0.02
+"""So far back along its fingers it needs room too, since it comes in straight, and this often that
+is looked at."""
+UNDER_M, SHORT_M = 0.02, 0.01
+"""A grip from above has room if it has it so far under the top of the thing, which is as deep as
+the pilot goes of itself, or so little before its end: there the hand closes as well."""
+LEANS_DEG = (15, 30, 45, 60, 75, 90)
+PAD_M, LOW_M, HOLD_M = 0.011, 0.003, 0.01
+"""How far a fingertip reaches to both sides along the thing, how far over what that stands on the
+lowest of a leaning hand stays, and how much of the thing it has to have between its tips there."""
+COLUMN_M = 0.03
+"""Points no farther than this beside another are of the same thing, for how high that goes."""
+WAY_M, WAY_RAD = 0.01, math.radians(4.0)
+"""How far apart the poses are at which a way of the loaded hand is held against the map."""
+TRIED = 4
+"""So many of the points between the pads are tried for the thing they are of, the middle first."""
+OUT_M, LONG_M, HIDDEN = 0.035, 0.45, 4
+"""What is in the hand is seen beside the pads, so far on from there at the least. All that hangs
+together with that may be held, unless some of it is so far off: then it is more than the thing.
+And behind a finger so many cells of it are hidden."""
+PARTS, NEAR_M, ROUND_M, MOST = 3, 0.25, 0.10, 500
+"""It is held if it has no more than so many times the points of the thing that a picture shows
+there, since one shows a part only, or, where none shows any, if all of it is so near. And where the
+thing hangs together with all the rest, what is so near to it may be of it too. A thing of more
+points than the last is no longer one that a hand lifts, but what it was lifted off is in it: then
+only what is between the pads is held for sure."""
+MEETS_M, HIGHER_M, CLEAR_M = 0.005, 0.01, 0.03
+"""What hangs from the hand meets a thing where a point of the one comes so near to one of the
+other, and that goes so much higher than the lower side of the first. And so far over it the hand
+is told to go."""
+TALLER_M = 0.05
+"""What stands right beside a thing hangs together with it in the looks. Where that goes so much
+higher than the thing it is taken for another: a head is seldom so much higher than its handle."""
+GOES_ON_M = 0.02
+"""Points no farther apart than this, one over the other, are of one upright side. What goes
+straight up has come up beside such a side so far, and may go on. The map has a point for each
+centimetre: at the side of something round that one camera sees, they were 9 mm apart at the most.
+"""
+
+
+@dataclass(frozen=True)
+class Grip:
+    """The tool point of an open hand that is about to close, its yaw, pitch and roll, and how high
+    what it closes on goes."""
+
+    at: np.ndarray
+    angles: v.Angles
+    top: float
+
+    def half_round(self) -> Grip:
+        """With the two pads changed over: the same grip, and the hand's other side goes first."""
+        yaw, pitch, roll = self.angles
+        if pitch == 90:
+            return replace(self, angles=((yaw + 360.0) % 360.0 - 180.0, pitch, roll))
+        return replace(self, angles=(yaw, pitch, (roll + 360.0) % 360.0 - 180.0))
+
+
+@dataclass(frozen=True)
+class Meets:
+    """What the hand or the arm would stand in."""
+
+    part: str
+    at: np.ndarray
+    top: float
+
+
+def arm_in(points: np.ndarray, q: np.ndarray) -> tuple[float, int]:
+    """By how much the arm at these joints stands in these points at the most, and in which."""
+    if not len(points):
+        return -math.inf, 0
+    skin = s.skin(q)
+    far, which = s.nearest(points, skin[:, :3], 0.1)
+    into = skin[:, 3] - far
+    worst = int(into.argmax())
+    return float(into[worst]), int(which[worst])
+
+
+class Over:
+    """The map, and the open hand that is held against it."""
+
+    def __init__(self, looks: Sequence[Any]) -> None:
+        now = looks[0].state
+        own = s.body_of(now.q, now.tool, float(now.gripper), s.lens_of(looks[0]))
+        self.points, self.q = s.Space.seen(looks, own).points, now.q
+        self.hand = s.Hand.of(0.0)  # a camera on it touches nothing in the robot's own file
+        tips = [i % len(s._FINGER) >= s._SWINGS for i in range(2 * len(s._FINGER))]
+        tips += [False] * (len(self.hand.parts) - len(tips))
+        self.least = np.where(tips, -TIPS_IN_M, -IN_M)
+
+    def meets(self, grips: Sequence[Grip]) -> list[Meets | None]:
+        """What the hand meets at each of these grips, or on its last way there."""
+        if not len(grips) or not len(self.points):
+            return [None] * len(grips)
+        back = np.arange(0.0, BACK_M + 1e-9, STEP_M)
+        turns = np.array([matrix(v.rotation_of(*grip.angles)) for grip in grips])
+        at = np.array([g.at - back[:, None] * r[:, 0] for g, r in zip(grips, turns, strict=True)])
+        spheres = self.hand.stands(at.reshape(-1, 3), np.repeat(turns, len(back), axis=0))
+        far, which = s.nearest(self.points, spheres.reshape(-1, 3), 0.1)
+        spare = far.reshape(len(grips), -1, len(self.least)) - self.hand.radii - self.least
+        which = which.reshape(spare.shape)
+        out: list[Meets | None] = []
+        for own, near in zip(spare, which, strict=True):
+            i, j = np.unravel_index(int(own.argmin()), own.shape)
+            out.append(None if own[i, j] >= 0 else self._told(self.hand.parts[j], near[i, j]))
+        return out
+
+    def arm_meets(self, grip: Grip) -> Meets | str | None:
+        """What the arm behind the hand meets there, or why it cannot hold the hand so."""
+        ahead = pad_forward(0.0)
+        mount = base_for_point(grip.at, v.rotation_of(*grip.angles), ahead)
+        held = kinematics.inverse(mount, kinematics.START_RAD if self.q is None else self.q)
+        if isinstance(held, kinematics.Unreachable):
+            return held.why
+        into, point = arm_in(self.points, held.q)
+        return None if into <= ARM_IN_M else self._told("arm", point)
+
+    def _told(self, part: str, point: Any) -> Meets:
+        at = self.points[point]
+        beside = np.linalg.norm(self.points[:, :2] - at[:2], axis=1) < COLUMN_M
+        return Meets(part, at, float(self.points[beside, 2].max()))
+
+    def leaning(self, grip: Grip, ground: float) -> Iterator[Grip]:
+        """The same grip from above with the hand leant to both sides, round the line on which its
+        pads close: the least first. None on what is so low that it would lie under them."""
+        yaw, pitch, _ = grip.angles
+        for lean in LEANS_DEG if pitch == 90 and grip.top - ground >= LOW_M + HOLD_M else ():
+            a = math.radians(90 - lean)
+            low = ground + v.TIP_M * math.sin(a) + PAD_M * math.cos(a) + LOW_M
+            at = np.array([*grip.at[:2], max(float(grip.at[2]), low)])
+            for turned in (0.0, 180.0):
+                facing = (yaw + turned + 180.0) % 360.0 - 180.0
+                yield replace(grip, at=at, angles=(facing, 90.0 - lean, 0.0))
+
+
+def whole_hand(looks: Sequence[Any], thing: Any) -> list[str]:
+    """Hold the grips that `measure` found on a thing against these looks, the newest first. One
+    that has room for all of the hand only with that turned half round is turned so, in `thing`,
+    and one that has none either way comes after the others there. What comes back is what there is
+    to say of it all: nothing where there is room anyway, nor while the hand holds something."""
+    looks = [seen for seen in looks if seen.state.readable]
+    own = Own.of(looks[0]) if looks else None
+    if own is None or own.holds or not any(True for _ in _grips(thing)):
+        return []
+    over, out = Over(looks), []
+    stuck: list[Grip] = []
+    last: set[tuple[int, int]] = set()
+    goes = False
+    for grips, i, grip in _grips(thing):
+        other = grip.half_round()
+        first, second = (_stands(over, one) for one in (grip, other))
+        if not isinstance(first, Meets):
+            goes = True
+        elif second is None:
+            goes, grips[i] = True, _turned(grips[i], other)
+            out.append(f"Turned by 180 degrees, {_named(grip)}, {_words(grip, first)}.")
+        else:
+            stuck.append(grip)
+            last.add((id(grips), i))
+            out.append(f"But {_named(grip)} {_words(grip, first)}, and turned by 180 degrees too.")
+    for grips in _lists(thing) if goes else ():
+        grips[:] = [
+            grips[i] for i in sorted(range(len(grips)), key=lambda i: (id(grips), i) in last)
+        ]
+    if goes or not stuck:
+        return out
+    ground = thing.low if thing.stands is None else thing.stands
+    leans = [one for grip in stuck for one in over.leaning(grip, ground)]
+    return [*out, _otherwise(over, leans)] if leans else out
+
+
+def stands(looks: Sequence[Any], at: np.ndarray, turn: np.ndarray) -> str:
+    """What all of the hand, or the arm behind it, would stand in at a grip by these looks, for a
+    hand that something has stopped on its way there; nothing where they show nothing."""
+    grip = Grip(at, v.angles_of(turn), float(at[2]))
+    looks = [seen for seen in looks if seen is not None and seen.state.readable]
+    meets = _stands(Over(looks), grip) if looks else None
+    return _words(grip, meets) if isinstance(meets, Meets) else ""
+
+
+def goes_beside(
+    looks: Sequence[Any], at: np.ndarray, turn: np.ndarray, gap: float
+) -> tuple[float, float]:
+    """How far what is between the open pads there goes beside the tool point by these looks, along
+    the level line on which they close, metres: to the side where the hand's own axis points, and to
+    the other. All counts that hangs together with it over what the fingers reach down to, since a
+    head may be higher or lower than its handle. Nothing where they show nothing."""
+    looks = [seen for seen in looks if seen is not None and seen.state.readable]
+    if not looks:
+        return 0.0, 0.0
+    now, axes = looks[0].state, matrix(turn)
+    own = s.body_of(now.q, now.tool, float(now.gripper), s.lens_of(looks[0]))
+    points = s.Space.seen(looks, own).points
+    under = max(0.0, -axes[2, 0]) * v.TIP_M + abs(axes[2, 1:]) @ [gap / 2, PAD_M]
+    off = (points[points[:, 2] > at[2] - under + MEETS_M] - at) @ axes
+    between = (np.abs(off) < np.array([BACK_M, gap / 2 + PAD_M, PAD_M])).all(axis=1)
+    if (its := _together(off, between, 0)) is None:
+        return 0.0, 0.0
+    level = axes[:, 1] * [1.0, 1.0, 0.0]
+    far = off[its[0]] @ axes.T @ (level / max(float(np.linalg.norm(level)), 1e-6))
+    return max(0.0, float(far.max())), max(0.0, -float(far.min()))
+
+
+Pose = tuple[np.ndarray, np.ndarray]
+"""Where the tool point is, and how the hand is turned."""
+
+
+def _from(z: float) -> str:
+    return f"from z {z:.2f}"
+
+
+def in_the_way(
+    body: Body, way: Sequence[Pose], over: Callable[[float], str] = _from, *, low: bool = False
+) -> str:
+    """What stands, by the looks so far, in the way of the hand and of what hangs from it, straight
+    from one of these poses to the next, the first of which is where it is: where, how high, and
+    from which height on the hand would go over it, in the words of `over`. Nothing where they show
+    nothing there, nor where more than this one grip was touched since: then nobody knows what
+    stands where. A `low` way leads past where the thing itself stood in them, so there nothing
+    counts that hung together with it, but for what is much taller."""
+    memory, arm = v._memory(body.ctx), body.arm
+    looks = [one for one in (memory.shown, *memory.looks) if one is not None and one.state.readable]
+    if not looks or (memory.touched and memory.grip is None):
+        return ""
+    at, turn, q = arm.leaves()
+    mount = base_for_point(at, turn, pad_forward(arm.closure))
+    points = s.Space.seen(looks, s.body_of(q, mount, arm.closure, s.lens_of(looks[0]))).points
+    # where the hand had what it holds in each look, or came to take it
+    held = [memory.grip] if memory.touched and memory.grip else [_stood(look) for look in looks]
+    hangs, stands = np.empty((0, 3)), np.ones(len(points), dtype=bool)
+    if arm.holds:
+        told = _hangs(looks[0], points, *held[0], arm.gap_mm / 1000, not memory.touched)
+        if told is None:
+            return ""
+        hangs, stands = told
+        if low and len(hangs):
+            own = held[0][0] + hangs @ matrix(held[0][1]).T
+            stands &= ~_with(points, own) | (points[:, 2] > own[:, 2].max() + TALLER_M)
+    load = _Load(points[stands], arm, hangs, held, points)
+    if (met := load.meets(way)) is None:
+        return ""
+    what = "the lower side of what you hold" if len(load.radii) > load.hand else "the fingertips"
+    goes = way[met.leg + 1][0] - way[met.leg][0]
+    if float(np.linalg.norm(goes[:2])) < WAY_M < abs(goes[2]):
+        rises = bool(goes[2] > 0)
+        said = f"on the way {'up' if rises else 'down'} the hand, or what it holds, would meet what"
+        beside = " If that stands beside it and not over it, go up with `move_tool` first."
+        return f"{said} is at {v._numbers(met.at)}.{beside * (rises and not low)}"
+    said = (
+        f"what stands at ({met.at[0]:.2f}, {met.at[1]:.2f}) is {met.top:.2f} m high, "
+        f"{100 * (met.top - met.low):.0f} cm higher than {what} on this way."
+    )
+    higher = 0.0
+    for _ in range(3):
+        higher += met.top - met.low + CLEAR_M
+        up = [way[0], *((at + higher * v._Z, turn) for at, turn in way[1:])]
+        if (met := load.meets(up)) is None:
+            ahead = pad_forward(arm.closure)
+            mounts = np.array([base_for_point(at, turn, ahead) for at, turn in up[1:]])
+            turns = np.array([matrix(mount[3:]) for mount in mounts])
+            if not kinematics._which_hold(turns, mounts[:, :3]).all():
+                return f"{said} The arm does not get over it like that: go round it."
+            return f"{said} Go over it {over(math.ceil(100 * up[1][0][2]) / 100)}, or round it."
+    return f"{said} Go round it."
+
+
+@dataclass(frozen=True)
+class _Met:
+    """What the loaded hand meets on a way: where, how high that goes, how low the lowest of the
+    load is there, and on which stretch of the way."""
+
+    at: np.ndarray
+    top: float
+    low: float
+    leg: int
+
+
+class _Load:
+    """The closed hand with what hangs from it, as points and spheres round the tool point, and all
+    that the looks show but that."""
+
+    def __init__(
+        self,
+        points: np.ndarray,
+        arm: v.Arm,
+        hangs: np.ndarray,
+        held: Sequence[Pose],
+        seen: np.ndarray,
+    ) -> None:
+        """`points`: what is for sure of something else, of all that was `seen`."""
+        (at, turn, _), hand = arm.leaves(), s.Hand.of(arm.closure)
+        self.seen = seen
+        self.points, self.at, self.radii, self.hand = points, hand.at, hand.radii, len(hand.radii)
+        self.needs = hand.radii - TIPS_IN_M
+        if len(hangs):
+            for place, turned in (*held, (at, turn)):
+                own = place + hangs @ matrix(turned).T
+                own = np.column_stack((own, np.full(len(own), COLUMN_M)))
+                self.points = self.points[~s.near_any(self.points, own)]
+            self.at, none = np.vstack((hand.at, hangs)), np.zeros(len(hangs))
+            self.radii = np.append(hand.radii, none)
+            self.needs = np.append(self.needs, none + MEETS_M)
+        # what is as near as that already is not met on the way
+        now = at + self.at @ matrix(turn).T
+        here = np.column_stack((now, self.needs))
+        self.points = self.points[~s.near_any(self.points, here, WAY_M)]
+        self.since = now[:, 2]
+        """From how low each point of the load has come straight up to where it is, if the hand did
+        nothing else since it closed or was seen."""
+        for place, turned in held:
+            was = place + self.at @ matrix(turned).T
+            under = np.linalg.norm((was - now)[:, :2], axis=1) < WAY_M
+            self.since = np.where(under, np.minimum(self.since, was[:, 2]), self.since)
+
+    def came_along(self, point: np.ndarray, i: int) -> bool:
+        """Whether what is at this point goes on down to where a point of the load began: then it
+        stands beside the load, which has come up along it, and does not hang over it."""
+        near = np.linalg.norm(self.seen[:, :2] - point[:2], axis=1) < WAY_M
+        heights = np.sort(self.seen[near, 2])
+        between = heights[(heights > self.since[i]) & (heights <= point[2])]
+        return bool(np.diff(between, prepend=self.since[i]).max(initial=0.0) <= GOES_ON_M)
+
+    def meets(self, way: Sequence[Pose]) -> _Met | None:
+        """What it meets first on the straight way by these poses."""
+        poses: list[tuple[int, np.ndarray, np.ndarray]] = []
+        rises = set[int]()  # the parts of it that go straight up, with the hand as it is
+        for leg, ((a, begin), (b, end)) in enumerate(pairwise(way)):
+            far = float(np.linalg.norm(b - a))
+            if np.linalg.norm((b - a)[:2]) < WAY_M and angle_between(begin, end) < WAY_RAD:
+                rises.add(leg)
+            many = 1 + math.ceil(max(far / WAY_M, angle_between(begin, end) / WAY_RAD))
+            for share in np.linspace(0.0, 1.0, many):
+                turned = matrix(slerp(begin, end, float(share)))
+                poses.append((leg, a + share * (b - a), turned))
+        if not len(self.points):
+            return None
+        begins = dict[int, np.ndarray]()  # where the load is as each part of it begins
+        for leg, at, turned in poses:
+            spheres = at + self.at @ turned.T
+            begin = begins.setdefault(leg, spheres)
+            far_, which = s.nearest(self.points, spheres, 0.1)
+            bottoms = spheres[:, 2] - self.radii
+            for i in np.flatnonzero(far_ < self.needs):
+                point = self.points[which[i]]
+                beside = np.linalg.norm(self.points[:, :2] - point[:2], axis=1) < COLUMN_M
+                over = np.linalg.norm(spheres[:, :2] - point[:2], axis=1) < COLUMN_M
+                top = float(self.points[beside, 2].max())
+                if top <= float(bottoms[over].min(initial=bottoms[i])) + HIGHER_M:
+                    continue
+                was, now = (np.linalg.norm(one[i, :2] - point[:2]) for one in (begin, spheres))
+                # beside what it has come up along it may go on, and away from that
+                if (leg not in rises and now < was - 0.001) or not self.came_along(point, int(i)):
+                    return _Met(point, top, float(bottoms.min()), leg)
+        return None
+
+
+def _stood(look: Any) -> Pose:
+    """Where the tool point was in a look."""
+    pose, ahead = as_pose(look.state.tool), pad_forward(float(look.state.gripper))
+    return pose[:3] + ahead * matrix(pose[3:])[:, 0], pose[3:]
+
+
+def _hangs(
+    look: Any, points: np.ndarray, at: np.ndarray, turn: np.ndarray, gap: float, held: bool
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """The points of what is between the pads there, as a look shows it, from the tool point and as
+    the hand is turned, none where that shows nothing of what was `held` by then; and which of all
+    points are for sure of something else. Or None where nobody knows what it is."""
+    off, sure = (points - at) @ matrix(turn), np.ones(len(points), dtype=bool)
+    beside = gap / 2 + OUT_M if held else PAD_M
+    between = (np.abs(off) < np.array([BACK_M, gap / 2 + PAD_M, beside])).all(axis=1)
+    if held and not between.any():
+        return off[between], sure
+    its, far = np.zeros(len(points), dtype=bool), math.inf
+    if held and (both := _together(off, between)) is not None:
+        its, sure = both
+        far = float(np.linalg.norm(off[its], axis=1).max())
+    near = points[between][np.argsort(np.linalg.norm(off[between], axis=1))[:TRIED]]
+    hangs = off[its]
+    if (thing := _shown(look, near)) is None:
+        if far > NEAR_M:
+            return None
+    elif far > ROUND_M and not 0 < len(hangs) <= PARTS * len(thing):
+        hangs = (thing - at) @ matrix(turn)
+        if held and far > NEAR_M:
+            sure = _apart(off, hangs)
+    return (hangs, sure) if len(hangs) <= MOST else (off[between], _apart(off, hangs))
+
+
+def _with(points: np.ndarray, own: np.ndarray) -> np.ndarray:
+    """Which points hang together with these ones of a thing, over what it stands on: they may be of
+    it too. In a picture its head may be no part of its handle."""
+    over, middle = points[:, 2] > own[:, 2].min() + MEETS_M, own.mean(axis=0)
+    its = np.zeros(len(points), dtype=bool)
+    near = s.near_any(points[over], np.column_stack((own, np.full(len(own), s.CELL_M))))
+    if (both := _together(points[over] - middle, near, 0)) is not None:
+        its[over] = both[0]
+        return its
+    return ~_apart(points, own) & over
+
+
+def _apart(points: np.ndarray, some: np.ndarray) -> np.ndarray:
+    """Which points are so far from all of these that they are surely of something else."""
+    return ~s.near_any(points, np.column_stack((some, np.full(len(some), ROUND_M))))
+
+
+def _shown(look: Any, some: np.ndarray) -> np.ndarray | None:
+    """The points of the thing that a camera shows at the first of these places where one does."""
+    from roboglot_robolab.movements.measure import Thing, _pixels, grow  # which asks `whole_hand`
+
+    cameras = {name: one for name, one in look.cameras.items() if v._placed(one)}
+    for point, (name, camera) in product(some, cameras.items()):
+        column, row, deep = (float(one) for one in _pixels(camera, point))
+        high, wide = camera.depth.shape
+        if not (deep > 0 and 0 <= column <= wide - 1 and 0 <= row <= high - 1):
+            continue
+        if abs(float(camera.depth[round(row), round(column)]) - deep) > MEETS_M:
+            continue
+        thing = grow(cameras, name, round(column), round(row), Own.of(look))
+        if isinstance(thing, Thing) and len(thing.points):
+            return s._thinned(thing.points)
+    return None
+
+
+def _together(
+    points: np.ndarray, some: np.ndarray, hidden: int = HIDDEN
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Which points hang together with some of them, from one cell to the next, and which are for
+    sure of something else, or None where the first go on for farther from the middle than a thing
+    does. The fingers hide some of it, so many cells wide, so what is near and hangs together with
+    nothing that goes on like that is of it too, if it is no larger. If it is, nobody knows."""
+    cells = [tuple(cell) for cell in np.rint(points / s.CELL_M).astype(int).tolist()]
+    far = {cell for cell, off in zip(cells, points, strict=True) if off @ off > LONG_M**2}
+    left = set(cells)
+
+    def piece(todo: list[tuple[int, ...]]) -> set[tuple[int, ...]]:
+        got, goes_on = set(), False
+        while todo:
+            cell = todo.pop()
+            if cell in left:
+                left.remove(cell)
+                got.add(cell)
+                goes_on |= cell in far
+                if cell not in far:
+                    todo += _beside(cell, 1)
+        return set() if goes_on else got
+
+    found = new = piece([cells[i] for i in np.flatnonzero(some)])
+    if not found:
+        return None
+    unsure = set[tuple[int, ...]]()
+    while new:
+        near, new = {one for cell in new for one in _beside(cell, hidden)} & left, set()
+        for one in map(piece, ([cell] for cell in near)):
+            if len(one) <= len(found):
+                new |= one
+            else:
+                unsure |= one
+        found = found | new
+    its = np.array([cell in found for cell in cells])
+    return its, ~its & np.array([cell not in unsure for cell in cells])
+
+
+def _beside(cell: tuple[int, ...], many: int) -> list[tuple[int, ...]]:
+    """The cells up to so many beside one."""
+    return list(product(*(range(n - many, n + many + 1) for n in cell)))
+
+
+def _stands(over: Over, grip: Grip) -> Meets | str | None:
+    """What the hand meets there, or the arm behind it, or why the arm cannot hold it so."""
+    low, grips = float(grip.at[2]), [grip]
+    if grip.angles[1] == 90:
+        high = max(low + SHORT_M, grip.top - UNDER_M)
+        for z in np.arange(low + SHORT_M, high + 0.001, SHORT_M):
+            grips.append(replace(grip, at=np.array([*grip.at[:2], z])))
+    first, *more = [
+        met or over.arm_meets(one) for met, one in zip(over.meets(grips), grips, strict=True)
+    ]
+    return None if None in more else first
+
+
+def _otherwise(over: Over, grips: list[Grip]) -> str:
+    """The first of these at which all of the hand has room, the least leaning one."""
+    grips.sort(key=lambda one: -one.angles[1])
+    for grip, meets in zip(grips, over.meets(grips), strict=True):
+        if meets is None and over.arm_meets(grip) is None:
+            fingers = matrix(v.rotation_of(*grip.angles))[:, 0]
+            return (
+                f"All of the hand has room {_named(grip)}, straight in from "
+                f"{v._numbers(grip.at - BACK_M * fingers)} to {v._numbers(grip.at)}."
+            )
+    return "Nor has it room when it leans to one side or the other over the same grip."
+
+
+def _lists(thing: Any) -> list[list[Any]]:
+    """The grips from above that `measure` found on a thing, the one that leans along its rim,
+    and those of a part of it."""
+    return [thing.grips, thing.along, thing.part.holds if thing.part is not None else []]
+
+
+def _grips(thing: Any) -> Iterator[tuple[list[Any], int, Grip]]:
+    """Every grip of a thing for which the fingers have room, or nobody sees that they have not,
+    with the list that it is in and its place there."""
+    for grips in _lists(thing):
+        for i, one in enumerate(grips):
+            if hasattr(one, "angles") and one.grip.free < 2:
+                top = thing.top if grips is thing.along else thing.part.top
+                yield grips, i, Grip(np.asarray(one.at), one.angles, top)
+            elif not hasattr(one, "angles") and one.free < 2:
+                at = np.array([*one.at, one.z])
+                yield grips, i, Grip(at, (math.degrees(one.yaw), 90.0, 0.0), thing.top)
+
+
+def _turned(grip: Any, by: Grip) -> Any:
+    """`measure`'s own grip or hold with the hand turned as `by` says, half round."""
+    if hasattr(grip, "angles"):  # what is to its left and right goes by its yaw
+        sides = grip.sides[::-1] if by.angles[1] == 90 else grip.sides
+        return replace(grip, angles=by.angles, sides=sides)
+    left, right, also = grip.right, grip.left, grip.also[::-1]
+    return replace(grip, yaw=math.radians(by.angles[0]), left=left, right=right, also=also)
+
+
+def _named(grip: Grip) -> str:
+    yaw, pitch, roll = (round(a) + 0 for a in grip.angles)
+    return f"at {f'pitch {pitch}, ' * (pitch != 90)}yaw {yaw}{f', roll {roll}' * bool(roll)}"
+
+
+def _words(grip: Grip, meets: Meets) -> str:
+    """What stands there, as seen from between the fingers."""
+    yaw, off = math.radians(grip.angles[0]), meets.at[:2] - grip.at[:2]
+    ahead = float(off @ [math.cos(yaw), math.sin(yaw)])
+    left = float(off @ [-math.sin(yaw), math.cos(yaw)])
+    what = "the arm behind the hand" if meets.part == "arm" else f"the {meets.part}"
+    side = ("to its left", "to its right") if abs(left) >= abs(ahead) else ("ahead", "behind it")
+    by = left if abs(left) >= abs(ahead) else ahead
+    where = f"{100 * abs(by):.0f} cm {side[by < 0]}" if abs(by) >= 0.02 else "right over it"
+    x, y = (round(float(a), 3) + 0.0 for a in meets.at[:2])
+    return f"{what} would stand in what is {where}, at ({x:.3f}, {y:.3f}), up to z {meets.top:.3f}"

@@ -3433,7 +3433,8 @@ def test_the_small_world_is_flown_through_the_real_server(
     kept = [json.loads(line) for line in (folder / "stream.jsonl").read_text("utf-8").splitlines()]
     answers = [json.dumps(line) for line in kept if line["type"] == "user"]
     assert len(answers) == 4
-    assert all('\\"ok\\": true' in answer for answer in answers[1:3]), answers
+    # mcp puts a space after the colon up to 2.3 and none from 2.4 on
+    assert all(re.search(r'\\"ok\\": ?true', answer) for answer in answers[1:3]), answers
     assert '"log' not in "".join(answers)
     # what it was told is what the tool before had said of the time that is left
     [call] = field.calls()

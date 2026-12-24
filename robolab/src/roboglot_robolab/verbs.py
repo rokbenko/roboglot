@@ -249,6 +249,10 @@ GRIP_STILL_STEPS = 4
 """In 2 of that episode's 7 closes the fingers stood still for three readings and then went on."""
 GRIP_BEGIN_S = 0.4
 """How long a reading that has not moved at all is waited for before it counts as stopped."""
+GRIP_STANDS_M = 0.001
+"""And the hand stands where it went by less than this in such a step. Something thin in the fingers
+turns the wrist of RoboLab's own arm by itself, and the hand comes back from that once the arm is
+sent against it (`wrist.py`)."""
 GRIP_MAX_S = 2.0
 """The longest the fingers are waited for. A close on nothing took 0.5 s in that episode, and takes
 1.3 s with silos-0's gripper, whose physics is another."""
@@ -277,6 +281,10 @@ last in a step stand. The swing is 13.6 mm in all (`geometry.PAD_FORWARD_M`), an
 3.6 mm with the seven that a close on nothing took in the episode RoboLab publishes, made with Isaac
 Sim 5.0. In others' recordings, made with 6.0, a close took three steps, the first of 12 mm. To
 begin with 4 mm instead of 2 closed no sooner in 5 of 5 grips on MuJoCo, and lifted more."""
+PADS_HELD_M = 0.001
+"""A hand that is held back by more than this while its fingers stand gives way to that (`_Drawn`).
+Over a table on our practice engine, with fingers as weak as in others' recordings, it was 4 mm
+where the tips stuck on the table, 59 to 61 mm apart, and under 1 mm in free air."""
 PUSHED_M = 0.005
 """A hand that moved further than this while its fingers closed was pushed: what an arm that has
 arrived may still have to go is less. On MuJoCo fingers that closed with the tool point 2 cm above
@@ -503,6 +511,9 @@ class Arm:
     load_n: float | None = None
     """What the drives were told to hold up in the last step, newtons, or None where nobody tells
     them: in `abs_ik`."""
+    pinches: bool | None = False
+    """Whether something thin is between fingers that read wholly shut, as the wrist tells it
+    (`wrist.py`), or None while it has yet to tell."""
 
     @classmethod
     def of(cls, state: RobotState) -> Arm | None:
@@ -525,6 +536,7 @@ class Arm:
             q_sent=state.extras.get("q_sent"),
             lead_s=float(state.extras.get("lead_s") or 0.0),
             load_n=state.extras.get("load_n"),
+            pinches=state.extras.get("pinches", False),
         )
 
     @property
@@ -533,13 +545,23 @@ class Arm:
 
     @property
     def holds(self) -> bool:
-        """Whether something is between the pads, as far as their reading tells."""
-        return self.closed and self.gap_mm > NOTHING_MM
+        """Whether something is between the pads, as far as their reading tells, or the wrist's."""
+        return self.closed and (self.gap_mm > NOTHING_MM or bool(self.pinches))
+
+    @property
+    def thin(self) -> bool:
+        """Whether that is something of which only the wrist tells: the fingers read shut on it."""
+        return self.holds and self.gap_mm <= NOTHING_MM
+
+    @property
+    def asks(self) -> bool:
+        """Whether the wrist has yet to tell if something thin is there."""
+        return self.closed and self.gap_mm <= NOTHING_MM and self.pinches is None
 
     @property
     def tells(self) -> int:
         """How many of its joints, from the first on, tell what pushes on the hand (`TELLS`)."""
-        return TELLS if self.closed else 7
+        return TELLS if self.holds or self.asks else 7
 
     @property
     def bend(self) -> np.ndarray:
@@ -620,7 +642,8 @@ def state_line(state: RobotState, like: Angles | None = None) -> str:
         return f"The arm's reading is not a number now; {_left(state)}."
     return (
         f"Tool point {_numbers(arm.at)}, {_facing(arm.turn, like)}, gripper "
-        f"{'closed' if arm.closed else 'open'} at {arm.gap_mm:.0f} mm, {_left(state)}."
+        f"{'closed' if arm.closed else 'open'} at {arm.gap_mm:.0f} mm"
+        f"{', on something thin' if arm.thin else ''}, {_left(state)}."
     )
 
 
@@ -648,10 +671,20 @@ class _Memory:
     colours: what stands somewhere in them still stands there."""
     touched: bool = False
     """Whether something was touched since the last look, or may have been."""
+    grip: tuple[np.ndarray, np.ndarray] | None = None
+    """Where the hand closed, the tool point and its turn, where that is all it has touched since
+    the last look: all but what it closed on still stands where that look showed it."""
     weight: tuple[float, float] | None = None
     """When what hangs from the hand was weighed, by the simulated time, and how many newtons that
     are. None from when the hand closes until the arm has come to rest with it, and for a hand that
     grips nothing unless something hung on it at the end of the last move (`_hung`)."""
+    missed: tuple[tuple[np.ndarray, np.ndarray], ...] = ()
+    """Where the hand closed for a `take` that brought nothing up, the tool point and its turn,
+    but for places from where one has brought something up since."""
+    level: tuple[np.ndarray, Angles, np.ndarray] | None = None
+    """How a hand that leans for what is heavy is to be turned where it lets go of that, which name
+    that turn goes by, and how the hand leans now. `take` and `carry` lean it, `set_down` levels
+    it."""
 
 
 _MEMORIES: WeakKeyDictionary[asyncio.Lock, _Memory] = WeakKeyDictionary()
@@ -666,10 +699,11 @@ def _memory(ctx: VerbContext) -> _Memory:
     return _MEMORIES.setdefault(transport.move_lock, _Memory())
 
 
-def _touched(ctx: VerbContext) -> None:
-    """What stands where is, or may be, no longer as the looks so far show it: the hand closed or
-    opened, or the arm met something on its way."""
+def _touched(ctx: VerbContext, grip: tuple[np.ndarray, np.ndarray] | None = None) -> None:
+    """What stands where is, or may be, no longer as the looks so far show it: the hand closed, at
+    `grip`, or opened, or the arm met something on its way."""
     memory = _memory(ctx)
+    memory.grip = None if memory.touched else grip
     memory.looks, memory.touched = (), True
 
 
@@ -1212,9 +1246,9 @@ def _other_places(goal: _Goal) -> Iterator[dict[str, float]]:
     x, y, z = (float(v) for v in goal.at)
     away = goal.at[:2] / max(float(np.linalg.norm(goal.at[:2])), 1e-6)
     for by in OTHER_PLACES_M:
-        yield {"x": round(x - by * away[0], 2), "y": round(y - by * away[1], 2)}
+        yield {"x": round(x - by * away[0], 2) + 0.0, "y": round(y - by * away[1], 2) + 0.0}
         yield {"z": round(z + by, 2)}
-        yield {"x": round(x + by * away[0], 2), "y": round(y + by * away[1], 2)}
+        yield {"x": round(x + by * away[0], 2) + 0.0, "y": round(y + by * away[1], 2) + 0.0}
 
 
 def _way_round(
@@ -1781,9 +1815,12 @@ def _lost(
     """What a move says that ends since what it held is gone, or was never there: fingers that stop
     on nothing for a while read as a grip until the arm has moved."""
     way = f" on the way to waypoint {i + 1}" if path else ""
+    gone = f"the gap went from {grip.gap_mm:.0f} to {lost.arm.gap_mm:.0f} mm"
+    if lost.firm.thin:
+        gone = "the wrist read nothing thin between the fingers any more"
     return (
-        f"Nothing is held any more, took {lost.arm.t - began.t:.1f} s:{way} the gap went from "
-        f"{grip.gap_mm:.0f} to {lost.arm.gap_mm:.0f} mm just past {_numbers(lost.firm.at)}, so the "
+        f"Nothing is held any more, took {lost.arm.t - began.t:.1f} s:{way} "
+        f"{gone} just past {_numbers(lost.firm.at)}, so the "
         f"{'path' if path else 'move'} ends there.{_untried(goals, i)}{_before(done)}"
     )
 
@@ -1842,7 +1879,11 @@ class _Drawn:
 
     Fingers that run ahead of the arm are waited for until they stand. The hand is then drawn back
     a little, and further for as long as that lets them go on, as it does where their tips stand on
-    a table. Where it does not they stand on a thing, and that is not to be lifted."""
+    a table. Where it does not they stand on a thing, and that is not to be lifted.
+
+    What holds the hand back meanwhile, against the springs of the arm, is a table too: under the
+    tips, which then stick, or under the thing that the pads press on it. The hand gives way by as
+    much as it is held back and no more, which lifts nothing."""
 
     def __init__(self, arm: Arm) -> None:
         self.at, self.turn, self.q = arm.leaves()
@@ -1852,9 +1893,12 @@ class _Drawn:
         self.rise: float | None = None
         """How much of that came with the last step."""
         self.stands = False
+        self.gives = False
+        """Whether that was for something that held it back, so that the fingers may go on yet."""
 
-    def _rises(self, went: float) -> float:
-        """By how much more to draw it back, after a step in which the pads went this far."""
+    def _rises(self, went: float, held: float) -> float:
+        """By how much more to draw it back, after a step in which the pads went this far and
+        something held it so far back from where it was sent."""
         ahead = self.pads - self.began - self.back
         if self.rise is None:
             return PADS_TRY_M
@@ -1862,15 +1906,21 @@ class _Drawn:
             return 0.0
         if self.rise or self.stands:
             self.stands = went < max(self.rise / 2, PADS_STILL_M)
-        if self.stands:  # what was tried is taken back
-            return min(ahead, 0.0) or -min(max(self.rise, 0.0), PADS_TRY_M)
+        gave, self.gives = self.gives, self.stands and min(ahead, held) > PADS_HELD_M
+        if self.gives:
+            return min(ahead, held)
+        if self.stands:  # what was tried is taken back, but not what it gave way to
+            return min(ahead, 0.0) or (0.0 if gave else -min(max(self.rise, 0.0), PADS_TRY_M))
         return min(ahead + went, max(PADS_TRY_M, 2 * self.rise))
 
     def next(self, arm: Arm, step: float) -> Intent | None:
         """What to send for the next step, or None where the arm cannot draw the hand back."""
         went = pad_forward(arm.closure) - self.pads
         self.pads += went
-        self.rise = self._rises(went)
+        out = matrix(self.turn)[:, 0]
+        sent = self.at + (self.pads - self.began - self.back) * out
+        # In `abs_ik` the arm may stand beside where it was sent with nothing in its way.
+        self.rise = self._rises(went, 0.0 if arm.load_n is None else float((sent - arm.at) @ out))
         mount = base_for_point(self.at, self.turn, self.began + self.back + self.rise)
         if arm.load_n is None:  # in `abs_ik`, where the joints are the simulator's to find
             self.back += self.rise
@@ -1894,8 +1944,8 @@ async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
     and the palm comes no nearer to it."""
     if arm.closed is not opened and (arm.closed or arm.gap_mm > OPEN_MM):
         return arm
-    _memory(ctx).weight = None
-    _touched(ctx)
+    _memory(ctx).weight = _memory(ctx).level = None
+    _touched(ctx, None if opened else (arm.at, arm.turn))
     half_a_step = _step_s(ctx) / 2  # so that no bound turns on a rounding
     first, still, hand = arm, 0, None if opened else _Drawn(arm)
     while True:
@@ -1904,9 +1954,15 @@ async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
         told = told or Intent(kind="gripper", params={"open": opened, "steps": 1})
         arm = await _played(ctx, told)
         still = still + 1 if abs(arm.closure - before.closure) < GRIP_STILL else 0
+        if hand is not None and hand.gives:
+            still = 0
+        went = float(np.linalg.norm(arm.at - before.at))
+        if arm.thin and (not before.thin or went >= GRIP_STANDS_M):
+            still = 0
         begun = abs(arm.closure - first.closure) >= GRIP_STILL
         held = arm.t - first.t + half_a_step
-        if held >= GRIP_MAX_S or (still >= GRIP_STILL_STEPS and (begun or held >= GRIP_BEGIN_S)):
+        done = still >= GRIP_STILL_STEPS and (begun or held >= GRIP_BEGIN_S)
+        if held >= GRIP_MAX_S or (done and not arm.asks):
             return arm
 
 
@@ -1917,6 +1973,8 @@ def _gripped(arm: Arm) -> str:
     published, a third of such stops had hardly left the open hand."""
     if not arm.closed:
         return f"opened to {arm.gap_mm:.0f} mm"
+    if arm.thin:
+        return "closed on something thin"
     if arm.gap_mm <= NOTHING_MM:
         return f"closed to {arm.gap_mm:.0f} mm, on nothing"
     if arm.gap_mm > OPEN_MM:
@@ -1929,6 +1987,8 @@ def _why_there(arm: Arm) -> str:
     that press on a table do not close at all: 3 of 3 tries on MuJoCo, under 88 N and more."""
     if not arm.closed:
         return "" if arm.gap_mm > OPEN_MM else ": something holds the pads together"
+    if arm.thin:
+        return ", as the wrist reads: the fingers read shut on what is up to 13 mm thick"
     if arm.gap_mm <= NOTHING_MM:
         return ", or on something thinner than the reading can tell"
     if arm.gap_mm > OPEN_MM:
@@ -2350,10 +2410,11 @@ MOVE_TOOL_PATH = (
     "nothing and where what the hand held is gone, and says which."
 )
 GRIPPER = (
-    "action open or close, and wait until the fingers stop. The answer gives the gap between the "
-    "pads: 85 mm open, 2 mm closed on nothing. It says where the fingers stopped, not why: on "
-    "the thing, an edge or the table, or on nothing, since they sometimes stick until the arm "
-    "moves. A gap that is still there after a short lift proves that something that thick is "
+    "action open or close, and wait until the fingers stop. To pick up what is loose use take "
+    "instead, which lifts it a little and says whether it came along. The answer gives the gap "
+    "between the pads: 85 mm open, 2 mm closed on nothing. It says where the fingers stopped, not "
+    "why: on the thing, an edge or the table, or on nothing, since they sometimes stick until the "
+    "arm moves. A gap that is still there after a short lift proves that something that thick is "
     "between them, not what it is nor that it will hold. "
     "The hand draws back as they close, so that the tool point stays, within 1 cm, and the tips do "
     "not press on a table. For a low thing of any width close with the point "

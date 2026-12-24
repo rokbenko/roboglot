@@ -1,0 +1,346 @@
+"""What `over.py` says of a grip whose fingers have room and the hand that follows them has not, in
+scenes whose things are known."""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Sequence
+from dataclasses import replace
+from types import SimpleNamespace
+from typing import Any
+
+import numpy as np
+import pytest
+
+pytest.importorskip("roboglot_robolab")
+
+from roboglot_robolab import verbs
+from roboglot_robolab.farend import geometry as g
+from roboglot_robolab.farend import kinematics
+from roboglot_robolab.farend.wirecodec import State
+from roboglot_robolab.movements import measure, over, space
+from roboglot_robolab.transport import Seen
+from tests.test_robolab_measure import Box, scene
+
+FRONT, ABOVE = ((-0.1, 0.35, 0.3), (0.6, 0.0, 0.08)), ((0.1, 0.5, 1.0), (0.55, 0.0, 0.1))
+"""One camera that sees under a roof from the front, and one that sees over what is tall."""
+LOW: Box = (0.6, 0.0, 0.03), (0.05, 0.05, 0.06), 0.0
+"""A small box on the table."""
+TABLE: Box = (0.5, 0.0, -0.05), (2.0, 2.0, 0.1), 0.0
+
+
+def look(*things: Any, eyes: Sequence[Any] = (FRONT, ABOVE)) -> Seen:
+    """What the cameras see with the arm out of the way."""
+    tool = g.base_for_point(np.array([0.36, 0.0, 0.6]), g.DOWN, g.pad_forward(0.0))
+    q = kinematics.inverse(tool, kinematics.START_RAD)
+    assert isinstance(q, kinematics.Solved)
+    return Seen(State(0.0, 0, np.array(tool), q.q, 0.0), scene(*things, eyes=eyes))
+
+
+def found(*yaws: float, stands: float = 0.0) -> measure.Thing:
+    """What `measure` finds on the small box: a grip from above at each of these yaws."""
+    spot = np.array([0.6, 0.0])
+    grips = [measure.Grip(math.radians(yaw), 0.05, spot, spot, 0.06, 0.04) for yaw in yaws]
+    return measure.Thing(np.empty((0, 3)), [], top=0.06, stands=stands, grips=grips)
+
+
+def room(yaw: float, pitch: float, at: Sequence[float], *boxes: Box, roll: float = 0.0) -> float:
+    """How far the skin of the hand is from these boxes, whose sides run along x and y."""
+    turn = g.matrix(verbs.rotation_of(yaw, pitch, roll))
+    hand = space.Hand.of(0.0)
+    skin = hand.stands(np.array(at)[None], turn[None])[0]
+    gaps = []
+    for middle, size, _ in boxes:
+        beyond = np.maximum(np.abs(skin - np.array(middle)) - np.array(size) / 2, 0.0)
+        gaps.append(float((np.linalg.norm(beyond, axis=1) - hand.radii).min()))
+    return min(gaps)
+
+
+def leant(text: str) -> tuple[float, float, list[float], list[float]]:
+    """Yaw, pitch, the place before and the tool point of the lean that a sentence names."""
+    said = re.fullmatch(
+        r"All of the hand has room at pitch (\d+), yaw (-?\d+), straight in from \((.*?)\) to "
+        r"\((.*?)\)\.",
+        text,
+    )
+    assert said is not None, text
+    before, at = ([float(x) for x in said[i].split(",")] for i in (3, 4))
+    return float(said[2]), float(said[1]), before, at
+
+
+def test_where_all_of_the_hand_has_room_nothing_is_added_and_no_grip_is_turned() -> None:
+    thing = found(0, 90)
+    assert over.whole_hand([look(LOW)], thing) == []
+    assert [math.degrees(grip.yaw) for grip in thing.grips] == [0, 90]
+
+
+def test_under_a_roof_it_says_what_is_over_it_and_names_a_lean_that_goes() -> None:
+    roof: Box = (0.65, 0.0, 0.26), (0.24, 0.4, 0.02), 0.0
+    first, other = over.whole_hand([look(LOW, roof)], found(0))
+    assert re.match(r"But at yaw 0 the [a-z ]+ would stand in what is ", first), first
+    assert first.endswith("up to z 0.270, and turned by 180 degrees too."), first
+    holds = replace(look(LOW, roof), pinches=True)
+    assert over.whole_hand([holds], found(0)) == [], "it grips nothing more until that is let go"
+    yaw, pitch, before, at = leant(other)
+    assert pitch <= 60 and abs(yaw) < 1, "from the front, where it is open"
+    assert at[:2] == pytest.approx([0.6, 0.0], abs=0.001)
+    for place in (before, at):
+        assert room(yaw, pitch, place, roof, TABLE) > -0.005
+
+
+def test_a_grip_that_has_room_only_turned_half_round_is_turned_and_that_is_told() -> None:
+    tall: Box = (0.6, -0.12, 0.2), (0.3, 0.1, 0.4), 0.0  # 7 cm behind the hand at yaw 90
+    assert room(90, 90, (0.6, 0.0, 0.04), tall) > 0 > room(-90, 90, (0.6, 0.0, 0.04), tall) + 0.005
+    thing = found(-90)
+    thing.grips[0].left = measure.Beside(0.03, None)
+    (said,) = over.whole_hand([look(LOW, tall)], thing)
+    assert said.startswith("Turned by 180 degrees, at yaw -90, the wrist would stand in what is ")
+    assert re.search(r" is \d cm ahead, at \(0\.\d+, -0\.07\d\), up to z 0\.4\d\d\.$", said), said
+    (grip,) = thing.grips
+    assert math.degrees(grip.yaw) == pytest.approx(90)
+    assert grip.left is None and grip.right is not None, "what is beside it is on its other side"
+
+    thing, part = found(), measure.Piece(0.05, 0.05, 0.0, 0.06, 0.0, 0.05, [])
+    part.holds.append(
+        measure.Hold(grip, np.array([0.6, 0.0, 0.04]), (-90.0, 90.0, 0.0), ("a", "b"))
+    )
+    thing.part = part
+    (said,) = over.whole_hand([look(LOW, tall)], thing)
+    (hold,) = part.holds
+    assert said.startswith("Turned by 180 degrees, at yaw -90, the wrist would")
+    assert (hold.angles, hold.sides) == ((90.0, 90.0, 0.0), ("b", "a")), (
+        "a part's grip is turned too"
+    )
+
+
+def test_a_hand_that_leans_along_a_rim_is_turned_half_round_for_its_room_too() -> None:
+    tall: Box = (0.72, 0.0, 0.2), (0.1, 0.3, 0.4), 0.0  # 7 cm beyond it, where the arm is not
+    spot, rolls = [0.6, 0.0, 0.04], (90.0, -90.0)
+    stuck, goes = sorted(rolls, key=lambda roll: room(90, 70, spot, tall, roll=roll))
+    assert room(90, 70, spot, tall, roll=goes) > 0 > room(90, 70, spot, tall, roll=stuck) + 0.005
+    said = {}
+    for roll in rolls:
+        thing, grip = found(), found(90).grips[0]
+        hold = measure.Hold(grip, np.array(spot), (90.0, 70.0, roll), ("below", "above"))
+        thing.along = [hold]
+        said[roll] = over.whole_hand([look(LOW, tall)], thing)
+        assert thing.along[0].angles == (90.0, 70.0, goes)
+        assert thing.along[0].sides == ("below", "above"), "it leans as before"
+    assert said[goes] == []
+    named = f"Turned by 180 degrees, at pitch 70, yaw 90, roll {stuck:.0f}, the "
+    assert len(said[stuck]) == 1 and said[stuck][0].startswith(named), said
+
+
+def test_beside_something_tall_it_leans_away_from_it() -> None:
+    near: Box = (0.6, -0.09, 0.2), (0.3, 0.1, 0.4), 0.0  # 4 cm behind the hand at yaw 90
+    first, other = over.whole_hand([look(LOW, near)], found(90))
+    assert re.match(r"But at yaw 90 the .* is [45] cm behind it, at .*, up to z 0\.4", first), first
+    yaw, pitch, before, at = leant(other)
+    assert pitch >= 45 and before[1] > at[1] + 0.01, "with the fingertips towards it"
+    assert room(yaw, pitch, at, near) > -0.005
+
+
+def test_a_grip_that_goes_is_enough_and_the_other_one_is_told() -> None:
+    near: Box = (0.6, -0.11, 0.12), (0.3, 0.1, 0.24), 0.0  # 6 cm to the right at yaw 0
+    thing = found(0, 90)
+    (said,) = over.whole_hand([look(LOW, near)], thing)
+    assert re.match(r"But at yaw 0 the .* is [67] cm to its right, .*, up to z 0\.24", said), said
+    assert [round(math.degrees(grip.yaw)) for grip in thing.grips] == [90, 0], "that one is first"
+
+
+def test_where_no_lean_goes_either_it_says_so() -> None:
+    walls = [((0.6, y, 0.2), (0.4, 0.1, 0.4), 0.0) for y in (-0.11, 0.11)]
+    walls += [((x, 0.0, 0.2), (0.1, 0.3, 0.4), 0.0) for x in (0.49, 0.71)]
+    eyes = (((0.55, 0.05, 1.0), (0.6, 0.0, 0.0)), ABOVE)
+    *_, last = over.whole_hand([look(LOW, *walls, eyes=eyes)], found(0))
+    assert last == "Nor has it room when it leans to one side or the other over the same grip."
+
+
+def test_the_arm_behind_the_hand_needs_room_too() -> None:
+    tall: Box = (0.42, 0.0, 0.16), (0.1, 0.3, 0.32), 0.0  # 13 cm off, towards the robot
+    assert room(90, 90, (0.6, 0.0, 0.04), tall) > 0.02, "the hand itself has it"
+    first, other = over.whole_hand([look(LOW, tall)], found(90))
+    assert re.match(r"But at yaw 90 the arm behind the hand .* 13 cm to its left", first), first
+    assert first.endswith(", up to z 0.320, and turned by 180 degrees too."), first
+    yaw, pitch, _, at = leant(other)
+    assert yaw == 90 and pitch <= 75 and room(yaw, pitch, at, tall) > 0
+    assert over.whole_hand([look(LOW, tall)], found(90, stands=0.05)) == [first], (
+        "no lean on what goes up by a centimetre only"
+    )
+
+
+def test_a_hand_that_was_stopped_is_told_what_stands_there_by_the_looks_before() -> None:
+    tall: Box = (0.42, 0.0, 0.16), (0.1, 0.3, 0.32), 0.0
+    at, turn = np.array([0.6, 0.0, 0.04]), verbs.rotation_of(90.0, 90.0, 0.0)
+    said = over.stands([look(LOW, tall), None], at, turn)
+    assert re.match(r"the arm behind the hand would stand in what is 13 cm to its left, at ", said)
+    assert over.stands([look(LOW)], at, turn) == "" == over.stands([], at, turn)
+
+
+SIDES = ((-0.3, 0.9, 0.9), (0.45, 0.0, 0.25)), ((1.2, -0.9, 0.9), (0.45, 0.0, 0.25))
+"""Two cameras that see all the space over the table, from two sides."""
+WALL: Box = (0.5, 0.0, 0.15), (0.3, 0.05, 0.3), 0.0
+HELD: Box = (0.5, 0.25, 0.26), (0.05, 0.05, 0.12), 0.0
+"""What the hand holds at z 0.30, 2 cm under its upper side, so that it reaches down 10 cm."""
+
+
+def carries(*things: Any, wide: float = 0.05, **memory: Any) -> Any:
+    """The hand straight down at (0.5, 0.25, 0.30), closed on what is so wide, and what the last
+    look showed; without a width it is open."""
+    closure = float(np.interp(-wide, -np.array(g.PAD_GAP_M), g.PAD_CLOSURE)) if wide else 0.0
+    at, ahead = np.array([0.5, 0.25, 0.3]), g.pad_forward(closure)
+    tool = g.base_for_point(at, g.DOWN, ahead)
+    q = kinematics.inverse(tool, kinematics.START_RAD)
+    assert isinstance(q, kinematics.Solved)
+    state = State(0.0, 0, np.array(tool), q.q, closure)
+    itself = ((tuple(place), r) for *place, r in space.body_of(q.q, tool, closure, None).tolist())
+    seen = {"shown": Seen(state, scene(*things, *itself, eyes=SIDES)), **memory}
+    arm = verbs.Arm(0.0, at, g.DOWN, at, g.DOWN, closure, bool(wide), q.q)
+    return SimpleNamespace(ctx=verbs._Memory(**seen), arm=arm)
+
+
+def across(z: float) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Up or down to a height and over the wall on it."""
+    return [(np.array(at), g.DOWN) for at in ((0.5, 0.25, 0.3), (0.5, 0.25, z), (0.5, -0.25, z))]
+
+
+def test_what_stands_in_the_way_of_what_hangs_from_the_hand_is_told_with_its_height(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    said = over.in_the_way(carries(HELD, WALL), across(0.36))
+    told = re.fullmatch(
+        r"what stands at \(0\.\d\d, 0\.0\d\) is 0\.30 m high, ([345]) cm higher than the lower "
+        r"side of what you hold on this way\. Go over it from z (0\.4\d), or round it\.",
+        said,
+    )
+    assert told is not None, said
+    assert over.in_the_way(carries(HELD, WALL), across(float(told[2]))) == ""
+    assert over.in_the_way(carries(HELD), across(0.36)) == "", "nothing stands there"
+    assert over.in_the_way(carries(WALL, wide=0.0), across(0.36)) == "", "the hand alone goes over"
+    said = over.in_the_way(carries(WALL, wide=0.0), across(0.25))
+    assert re.match(r"what .* is 0\.30 m high, \d+ cm higher than the fingertips on ", said), said
+
+
+def test_after_a_grip_and_nothing_else_the_look_before_it_still_says_what_stands_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    before = carries(HELD, WALL, wide=0.0).ctx.shown
+    grip = np.array([0.5, 0.25, 0.3]), g.DOWN
+    after = carries(HELD, WALL, shown=before, touched=True, grip=grip)
+    assert " higher than the lower side of what you hold " in over.in_the_way(after, across(0.36))
+    after.ctx.grip = None  # it touched something else too, and nobody knows what stands where
+    assert over.in_the_way(after, across(0.36)) == ""
+
+
+def test_what_the_hand_hides_of_a_thing_it_holds_does_not_stand_in_its_own_way(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    long: Box = (0.5, 0.25, 0.3), (0.36, 0.03, 0.03), 0.0
+    hand = carries(long, wide=0.03)
+    assert over.in_the_way(hand, across(0.4)) == ""
+    turned = verbs.rotation_of(90.0, 90.0, 0.0)
+    way = [*across(0.4)[:2], (np.array([0.5, -0.25, 0.4]), turned)]
+    assert over.in_the_way(hand, way) == "", "not where it turns there either"
+    beside: Box = (0.63, 0.0, 0.2), (0.05, 0.05, 0.4), 0.0  # where only its end comes by
+    assert " is 0.40 m high, " in over.in_the_way(carries(long, beside, wide=0.03), across(0.32))
+    assert over.in_the_way(carries(beside, wide=0.0), across(0.32)) == "", "the hand alone does not"
+
+
+def test_what_a_flat_thing_was_lifted_off_does_not_go_with_the_hand(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    flat: Box = (0.5, 0.25, 0.30), (0.03, 0.16, 0.01), 0.0
+    under: Box = (0.5, 0.25, 0.288), (0.28, 0.28, 0.006), 0.0  # a camera takes both for one thing
+    beside: Box = (0.66, 0.0, 0.2), (0.05, 0.05, 0.4), 0.0  # which only that would meet
+    assert over.in_the_way(carries(flat, under, beside, wide=0.03), across(0.36)) == ""
+
+
+def test_what_stands_right_beside_the_held_thing_does_not_stop_it_on_its_way_straight_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It has come up along that already, and may go on. What hangs over it is told, and that the
+    looks may be wrong there."""
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    flat: Box = (0.5, 0.25, 0.3), (0.03, 0.16, 0.01), 0.0
+    beside: Box = (0.5, 0.351, 0.3), (0.12, 0.04, 0.3), 0.0  # 1 mm from its end, and 14 cm higher
+    over_it: Box = (0.5, 0.351, 0.4), (0.12, 0.06, 0.02), 0.0
+    up = across(0.42)[:2]
+    assert over.in_the_way(carries(flat, beside, wide=0.03), up) == ""
+    said = over.in_the_way(carries(flat, over_it, wide=0.03), up)
+    assert re.fullmatch(
+        r"on the way up the hand, or what it holds, would meet what is at \(0\.\d+, 0\.3\d+, "
+        r"0\.4[01]\d\)\. If that stands beside it and not over it, go up with `move_tool` first\.",
+        said,
+    ), said
+    lay: Box = (0.5, 0.25, 0.27), *flat[1:]
+    after = carries(flat, wide=0.03, shown=carries(lay, beside, wide=0.0).ctx.shown)
+    after.ctx.touched, after.ctx.grip = True, (np.array(lay[0]), g.DOWN)
+    assert over.in_the_way(after, up) == "", "nor by the look before it closed"
+
+
+def test_what_the_held_thing_hangs_together_with_still_stands_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def grid(*sizes: tuple[int, int]) -> np.ndarray:
+        return np.stack(np.meshgrid(*(np.arange(a, b) for a, b in sizes)), -1).reshape(-1, 3) / 100
+
+    held, row = grid((-2, 3), (-2, 3), (-2, 3)), grid((-2, 3), (3, 40), (-2, 3))
+    monkeypatch.setattr(over, "_shown", lambda look, some: held)
+    level = np.array([1.0, 0.0, 0.0, 0.0])
+    told = over._hangs(None, np.vstack((held, row)), np.zeros(3), level, 0.05, True)
+    assert told is not None
+    hangs, stands = told
+    assert len(hangs) == len(held) and not stands[: len(held)].any()
+    assert stands[len(held) :][row[:, 1] > 0.13].all(), "what is farther off is not of it"
+    assert not stands[len(held) :][row[:, 1] < 0.1].any(), "what is near it may be"
+
+
+def test_on_a_low_way_nothing_counts_that_hung_together_with_the_thing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A camera may part a head from its handle. So by the look before the grip the head of a pan
+    stood in the way of the pan itself, where it was to be set down 10 cm on from its place."""
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    handle: Box = (0.5, 0.27, 0.3), (0.03, 0.2, 0.03), 0.0
+    head: Box = (0.5, 0.11, 0.31), (0.16, 0.12, 0.05), 0.0
+    post: Box = (0.5, -0.1, 0.2), (0.05, 0.05, 0.4), 0.0
+    grip = np.array([0.5, 0.25, 0.3]), g.DOWN
+    way = [(np.array([0.5, y, z]), g.DOWN) for y, z in ((0.25, 0.3), (0.25, 0.33), (0.15, 0.33))]
+    way.append((np.array([0.5, 0.15, 0.3]), g.DOWN))
+
+    def after(*things: Box) -> Any:
+        before = carries(*things, wide=0.0).ctx.shown
+        return carries(*things, wide=0.03, shown=before, touched=True, grip=grip)
+
+    pan = after(handle, head)
+    assert " higher than the lower side of what you hold " in over.in_the_way(pan, way)
+    assert over.in_the_way(pan, way, low=True) == ""
+    beyond = [way[0], way[1], (np.array([0.5, -0.05, 0.33]), g.DOWN)]
+    assert " is 0.40 m high, " in over.in_the_way(after(handle, head, post), beyond, low=True)
+
+
+def test_on_a_low_way_what_stands_right_beside_the_thing_and_is_taller_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """As in a practice flight: a tool had been set down right beside something 16 cm high, hung
+    together with that in the look, and with the next hop swept it off the table."""
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    tool: Box = (0.5, 0.25, 0.3), (0.03, 0.24, 0.03), 0.0
+    beside: Box = (0.5, 0.058, 0.365), (0.16, 0.144, 0.16), 0.0
+    grip = np.array([0.5, 0.25, 0.3]), g.DOWN
+    ways = ((0.25, 0.3), (0.25, 0.4), (0.05, 0.4), (0.05, 0.3))
+    way = [(np.array([0.5, y, z]), g.DOWN) for y, z in ways]
+    before = look(tool, beside, eyes=SIDES)
+    held = carries(tool, beside, wide=0.03, shown=before, touched=True, grip=grip)
+    said = over.in_the_way(held, way, low=True)
+    assert re.search(r" is 0\.4[45] m high, \d cm higher than the lower side ", said), said
+    high = [(at + 0.12 * (0 < nth < 3) * verbs._Z, turn) for nth, (at, turn) in enumerate(way)]
+    said = over.in_the_way(held, high, low=True)
+    assert said.startswith("on the way down the hand, or what it holds, would meet what is "), said
+    aside = [(np.array([0.5, 0.5 - y, z]), g.DOWN) for y, z in ways]
+    assert over.in_the_way(held, aside, low=True) == "", "away from it the way is free"

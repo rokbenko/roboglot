@@ -4,6 +4,9 @@ No surface is quite where a picture has it, nor quite flat. A plain move along o
 over it and touches nothing, or one under it and presses with up to 8 N more. This one lays its way
 square to the fingers and lets the surface say how deep it goes: in every step it presses with what
 was named from where the tips stand by then.
+
+It is for the hand that is shut and empty. What a hand holds, it holds by rubbing: that slides up
+between the pads as the hand goes along, until the tips stand on the surface and press instead.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ from roboglot_robolab import verbs as v
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import matrix
 from roboglot_robolab.movements.body import BLOCKED, LOST, THERE, Body, Short, movement
-from roboglot_robolab.movements.press import BACK_M_S, LIGHT_N, NEAR_M_S, rises
+from roboglot_robolab.movements.press import BACK_M_S, LIGHT_N, NEAR_M_S, SLID, rises
 
 REACH_M = 0.05
 """How far along the fingers it looks for something to touch."""
@@ -38,12 +41,16 @@ millimetre that it is sent on presses tips that stick on the harder, until they 
 rubs by about the first of these. Where that makes the second of the push that it comes from, it
 goes only so fast that the lag of the drives adds no more than the third of what was named."""
 GONE_STEPS, GONE = 4, 0.2
-"""The touch is lost where less than this share of the push is left for so many steps running."""
+"""The touch is lost where less than this share of the push is left for so many steps running. That,
+and how hard it presses, counts from what the hand read before it touched. By its first four joints
+a shut hand of RoboLab's own arm read up to 2 N too much or too little along its fingers in free
+air, in what others recorded, and at 5 N a lost touch was not told in 5 of 44 calm stretches."""
 RUBS, STANDS_N = 1.5, 10.0
 """What rubs holds the tips back by up to about as much as they press, and a slope by a part of it
 more. It ends where they are held back by so many times the push and so many newtons more."""
-NEAR_M = 0.01
-"""It went all the way where so little is left: what rubs holds the tips a few millimetres back."""
+NEAR_M, WHOLE = 0.01, 90
+"""It went all the way where so little is left: what rubs holds the tips a few millimetres back. And
+it did what it was asked where it was in touch on so many percent of that or more."""
 
 
 class Params(v._Params):
@@ -56,11 +63,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "Go along something in touch with it, to wipe, spread or draw, or to find its edge: along the "
-    "fingers until they touch, 5 cm at most, then across to x, y, z as deep as the surface is, "
-    "pressing with newtons, 5 if left out, and back by back_cm, 3 if left out. speed: 0.02 to 0.2, "
-    "0.08 if left out. It ends where the touch is lost, as at an edge, or something holds it up, "
-    "and says where. Draw it towards the robot or sideways: pushed away, tips stick."
+    "With the gripper shut and empty, follow a surface: up to 5 cm along the fingers until they "
+    "touch, then across to x, y, z as deep as it is, pressing with newtons (5 if left out), and "
+    "back by back_cm (3). speed: 0.02 to 0.2 (0.08). It ends where the touch is lost, as at an "
+    "edge, or something holds it up, and says where. Go towards the robot or sideways: pushed "
+    "away, tips stick. What is held slides up in the hand: lay it down and push it along."
 )
 
 
@@ -92,6 +99,7 @@ def _fast(gives: np.ndarray, into: np.ndarray, along: np.ndarray, p: Params) -> 
 
 async def run(body: Body, p: Params) -> str:
     start, turn, _ = body.arm.leaves()
+    slid = SLID if body.arm.holds else ""
     to = np.array([a if b is None else b for a, b in zip(start, (p.x, p.y, p.z), strict=True)])
     into = matrix(turn)[:, 0]
     across = to - start - float((to - start) @ into) * into
@@ -123,13 +131,16 @@ async def run(body: Body, p: Params) -> str:
     way = _Along(at, now, across, speed)
     share = 1.0 - math.exp(-body.step_s / kinematics.LAG_S)
     pushes, sank = list[float](), deque[float](maxlen=SANK_STEPS)
-    last, gone, held, eased, deep = at, 0, 0.0, 0.0, 0.0
+    last, gone, held, eased = at, 0, 0.0, 0.0
+    own, deep, off = -float(body.usual() @ into), 0.0, 0.0
 
     def follows(body: Body) -> bool:
-        nonlocal last, gone, held, eased, deep
-        hard, rubs = (-float(body.felt @ one) for one in (into, along))
+        nonlocal last, gone, held, eased, deep, off
+        hard, rubs = -float(body.felt @ into) - own, -float(body.felt @ along)
         goes = len(pushes) * body.step_s > STANDS_S
-        gone = gone + 1 if goes and hard < GONE * p.newtons else 0
+        was, gone = gone, gone + 1 if goes and hard < GONE * p.newtons else 0
+        if was and not gone:  # it is back: so much of the way it was off
+            off += float((body.arm.at - body._moved - last) @ along)
         last = last if gone else body.arm.at
         if rubs > RUBS * p.newtons + STANDS_N:
             held = rubs
@@ -138,7 +149,7 @@ async def run(body: Body, p: Params) -> str:
         sank.append(float(body._moved @ into))
         if goes:
             eased += EASES_STEP * (EASES * max(0.0, rubs) - eased)
-        body.leans(into, p.newtons, at, FOLLOWS_M_S, eased * along)
+        body.leans(into, p.newtons + own, at, FOLLOWS_M_S, eased * along)
         here = float((body.arm.at - at) @ into)
         if gone:  # the tips may have sprung off it: back to where it was, and on from there
             body.aside = max(here, deep) * into
@@ -150,11 +161,13 @@ async def run(body: Body, p: Params) -> str:
     metres, most_n = way.seconds * speed, 6 * p.newtons + 60.0
     end = await body.way(way.pose, metres, 0.0, speed=speed, until=follows, most_n=most_n)
     went = float((last - at) @ along)
+    whole = round(100 * (1 - off / max(went, off, 1e-6)))
+    touch = " in touch" if whole == 100 else f", in touch on {whole} % of it"
     slowly = ", slowly, as tips stick that way" if speed < p.speed else ""
-    body.done.append(f"went {100 * went:z.1f} cm along in touch{slowly}")
+    body.done.append(f"went {100 * went:z.1f} cm along{touch}{slowly}")
     if on := pushes[round(STANDS_S / body.step_s) : len(pushes) - gone]:
         hard = f"{np.median(on):z.0f} N, {max(0.0, min(on)):.0f} to {max(on):.0f}"
-        body.done.append(f"pressed with {hard}")
+        body.done.append(f"pressed with {hard}{slid}")
     if end == LOST:
         raise Short(f"What the hand held is gone, took {body.took:.1f} s.")
     here = body.arm.at
@@ -173,6 +186,10 @@ async def run(body: Body, p: Params) -> str:
         )
     if went < far - NEAR_M:
         raise Short(f"The arm got no further than {v._numbers(here)}.")
+    if whole < WHOLE:
+        raise Short(
+            f"In touch on only {whole} % of the way: go over it once more, or the other way along."
+        )
     return f"{v._capital(', '.join(body.done))}."
 
 

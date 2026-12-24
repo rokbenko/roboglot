@@ -42,6 +42,9 @@ steps, so it comes to what it presses with no more way ahead of the arm than the
 PRESS_S, RAMP_S = 0.8, 0.33
 """How long it stands and presses before it goes round, and how long it takes to gather speed and to
 lose it: what starts sooner reads as a push."""
+SLOWS_S = 0.5
+"""A push that begins so shortly before the end is none. On our practice engine 2 to 2.4 N were read
+0.4 s before it, with nothing at the tips, as the arm slowed down."""
 NEAR_DEG = 5.0
 """It went all the way round when so little is left of it: what it holds or presses on pushes the
 hand a few millimetres off its place, and that is no failure."""
@@ -63,11 +66,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "Go round a line, the hand turning with it: lay down or pour what you hold, open a lid. Or "
-    "tip up what you push at a side, low down: turn_hand false, then the hand keeps its angles and "
-    "its tips go round, and press_n 5, the push towards the line. x, y, z: a point on the line. "
-    "yaw: which way it runs, level; left out, straight up. degrees: looking along yaw, over 0 is "
-    "clockwise, what is above goes to the right. Gives up at most_n. Look after it."
+    "Go round a line, the hand turning with it: open a lid, lay down or pour what you hold (pads "
+    "closing across the line, or it hangs). Or tip up what you push at a side: hand straight down, "
+    "feel the side first, turn_hand false (only tips go round), press_n 5; if it slides, "
+    "harder is no help. x, y, z: on the line. yaw: its way, level; left out, straight up. degrees: "
+    "looking along yaw, over 0 is clockwise: left goes up. Gives up at most_n. Look after."
 )
 
 
@@ -104,6 +107,11 @@ class _Round:
         at = self.on + matrix(spin) @ (self.at + self.tips - self.on) - self.tips
         return at, multiply(spin, self.turn) if self.radians else self.turn
 
+    def falls(self, at: np.ndarray) -> bool:
+        """Whether it goes down there, and not level or up."""
+        out = self.beside(at) / max(self.radius, 1e-6)
+        return bool(np.cross(self.axis, out)[2] * math.copysign(1.0, self.whole) < -0.2)
+
     def degrees(self, at: np.ndarray, turn: np.ndarray) -> float:
         """How far round it has got with the tool point there and the hand turned so."""
         if self.radians:
@@ -138,14 +146,15 @@ async def run(body: Body, p: Params) -> str:
     if way.radius * abs(way.whole) < v.ARRIVED_M and way.radians < v.ARRIVED_RAD:
         raise Short("Not moved: what goes round is on the line, or degrees is 0.")
     least = PRESSED_N if p.press_n else FELT_N
-    closer, push, most, felt_at = 0.0, 0.0, 0.0, 0.0
+    closer, push, most, felt_at, feels = 0.0, 0.0, 0.0, 0.0, False
 
     def feel(body: Body) -> bool:
-        nonlocal closer, push, most, felt_at
+        nonlocal closer, push, most, felt_at, feels
         out = way.beside(body.arm.at)
         inward = -out / max(float(np.linalg.norm(out)), 1e-6)
         push = float(-body.felt @ inward if p.press_n else np.linalg.norm(body.felt))
-        if push >= least:
+        feels = push >= least and (feels or body.took < way.seconds - SLOWS_S)
+        if feels:
             most, felt_at = max(most, push), way.degrees(body.arm.at, body.arm.turn)
         if p.press_n:
             closer += PRESS_GAIN * GIVES_M_N * (p.press_n - push)
@@ -171,15 +180,18 @@ async def run(body: Body, p: Params) -> str:
         raise Short(f"What the hand held is gone, {far:.0f} degrees round, {took}.")
     if end == BLOCKED and abs(far) < abs(p.degrees) - NEAR_DEG:
         over = f"{hard:.0f} N, over most_n" if hard > p.most_n else f"{hard:.0f} N, no further"
+        over += ", on its way down" if way.falls(body.arm.at) else ""
         raise Short(f"Stopped {far:.0f} of {p.degrees:g} degrees round, {took}: {over}.")
     felt = f"felt nothing over {least:g} N"
     if most:
-        last = (
-            f"{push:.0f} N at the end"
-            if push >= least
-            else f"nothing from {felt_at:.0f} degrees on"
-        )
-        felt = f"{'pressed with' if p.press_n else 'felt'} up to {most:.0f} N, and {last}"
+        felt = f"{'pressed with' if p.press_n else 'felt'} up to {most:.0f} N, and "
+        if feels:
+            felt += f"{push:.0f} N at the end"
+        elif p.press_n:
+            felt += f"under {least:g} N from {felt_at:.0f} degrees on: "
+            felt += "what it pushed slid, fell, stands or is light"
+        else:
+            felt += f"nothing from {felt_at:.0f} degrees on"
     return f"Went {far:.0f} degrees round, {took}: {felt}."
 
 
