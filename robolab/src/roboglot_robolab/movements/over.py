@@ -285,7 +285,8 @@ def in_the_way(
         higher += met.top - met.low + CLEAR_M
         up = [way[0], *((at + higher * v._Z, turn) for at, turn in way[1:])]
         if (met := load.meets(up)) is None:
-            mounts = np.array([base_for_point(*one, pad_forward(arm.closure)) for one in up[1:]])
+            ahead = pad_forward(arm.closure)
+            mounts = np.array([base_for_point(at, turn, ahead) for at, turn in up[1:]])
             turns = np.array([matrix(mount[3:]) for mount in mounts])
             if not kinematics._which_hold(turns, mounts[:, :3]).all():
                 return f"{said} The arm does not get over it like that: go round it."

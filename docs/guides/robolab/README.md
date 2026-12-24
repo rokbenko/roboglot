@@ -75,6 +75,7 @@ through `robot_observe`, which brings the pictures:
 | `set_down` | goes straight down until what the hand holds stands on something, quickly to 3 cm over a height that is given and slowly from there, levels a hand that leans for something heavy, stands still, opens and draws back, turning on the way out if asked to, and says whether something still hangs on the hand. What something stops over 5 cm above that height it does not let go | yes |
 | `lay_down` | lays down something long that hangs from the hand with an end down: goes down until that end touches, then round it, the thing turning between the fingers, until it lies, draws it back over its place, lets go and draws back | yes |
 | `stand_up` | stands up what lies, once the hand has closed on it near the end that is to be up: goes round the lower edge of its other end, which the pilot names and which stays where it is, turning with the thing until it is upright, then sets it down, lets go and draws back. Where the wrist runs out on that way the hand turns aside too, and the answer says by how much | yes |
+| `hop` | sets something over that is too heavy to carry, from where the open hand stands round it: straight to a place in quick, low hops, of 8 cm where the pilot names no other length. Each closes, goes a few centimetres up, across and down until the thing stands, and opens. Where the pictures show something on that low way it does not set out, and says how high to go. In the air it feels nothing | yes |
 | `give` | holds what is in the hand out to somebody, still, until they take hold of it, and only then opens. It feels that by a push on the hand that was not there before and that stays. Where nobody takes it within the time the pilot names, the hand stays shut. The task file of RoboLab's episodes leaves it out, since nobody stands at that table | yes |
 | `swing` | goes round a line in space, the hand turning with it or not, and presses towards the line as hard as the pilot says: to tip something up, lay it down, pour or open a lid | yes |
 | `push` | goes straight on until it touches something and pushes it from there by a distance the pilot names, however heavy it is, and says how hard that was. It has failed where it touched nothing, and where nothing pushed back any more: there it ends | yes |
@@ -137,6 +138,7 @@ with what was tried and left out.
 |---|---|---|
 | `room` | a free place named at 125 of 133 pixels that had one, 2 of 304 places wrong | 69 of 133, 15 of 87 wrong |
 | `take`, `carry` and `set_down`, leaning | 16 of 20 things of 0.6 to 1.2 kg stood at their place, 15 where the lean was named only once `take` had weighed them | 7 of 20 by the same three, the hand leaning on the way alone |
+| `hop` | begun from 25 places where a pilot's grip on something of 0.5 to 1.5 kg had failed, 18 stood within 10 cm of a place 25 cm on. Of 60 made things 50 stood within 4 cm of theirs | 2 of 24, and 32 of 60, by `take`, `carry` and `set_down`, the hand leaning |
 | `carry`, leaning | 3 of 15 things of 0.6 to 1.5 kg lost on the way, for one number | 11 of 15 with the hand straight down, 3 with three angles that the pilot reckons |
 | `lay_down` | 7 of 9 long things that hung with an end down laid within 4 cm of their place | 2 of 9 within 5 cm, by `set_down` |
 | `stand_up` | 19 of 19 things that lay | 7 of 12 by `take`, `carry` and `set_down`, 8 of 14 by a push with `swing` |
@@ -152,10 +154,10 @@ gets no further, and does not say how hard it pushed. `measure` names the right 
 of 424 pixels in the practice scenes.
 
 A script without an LLM put them together too, from one pixel on a thing and one on its place. The
-movements brought 48 of 77 things of the practice scenes there, in 6 calls each. `measure` with
-plain moves brought 50, in 11 calls each, and plain moves without it 11. So there the gain is in
-`measure`, and the others save calls. But a script does not read their answers, and the LLM goes by
-those.
+movements brought 48 of 77 things of the practice scenes there, in 6 calls each, and 53 a day later
+by one rule that does what their answers say. `measure` with plain moves brought 50, in 11 calls
+each, and plain moves without it 11. So there the gain is in `measure`, and the others save calls.
+The hop was not among them yet, and a script goes by little of what an answer says.
 
 ## What runs where
 
