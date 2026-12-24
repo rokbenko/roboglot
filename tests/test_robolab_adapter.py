@@ -94,6 +94,9 @@ ASIDE_AND_TURNED = np.array([*ASIDE[:3], *multiply(ASIDE[3:], turned([1.0, 0.0, 
 INSTRUCTION = "move the arm"
 NAMED = re.compile("robolab|benchmark", re.IGNORECASE)
 """What nothing says that the pilot is handed."""
+SIMULATED = re.compile("simulat|isaac", re.IGNORECASE)
+"""And what it is not told of either as long as nothing is broken. The benchmark's form wants no
+description of the simulator in what a policy takes in."""
 REPO = Path(__file__).resolve().parents[1]
 
 
@@ -2059,7 +2062,7 @@ async def test_a_session_that_looks_judges_and_stops_lets_no_simulated_time_pass
     nothing the server does by itself."""
     far = Far()
     async with served(far) as (arm, client, instructions):
-        assert "Simulated time passes only while a move plays" in instructions
+        assert "Time passes only while a move plays" in instructions
         listed = await client.call_tool("robot_list_verbs", {})
         names = [verb.name for verb in describe("sim").verbs]
         assert all(name in json.dumps(listed.structured_content) for name in names)
@@ -2099,7 +2102,8 @@ async def test_a_chain_that_ends_with_a_look_brings_the_pictures() -> None:
 async def test_no_word_the_server_hands_the_pilot_names_the_benchmark() -> None:
     """Not its instructions, its tools, the arm's data or an answer, also where the connection
     is lost for good. What is left is `robot_list`'s `adapter`, which is the core's word and
-    the name this robot goes by."""
+    the name this robot goes by. And that the arm is simulated is told by nothing but the fault of
+    a lost connection."""
     far = Far()
     far.welcome |= {"engine": "robolab", "versions": {"robolab": "1"}}
     async with served(far) as (_arm, client, instructions):
@@ -2116,6 +2120,9 @@ async def test_no_word_the_server_hands_the_pilot_names_the_benchmark() -> None:
         await ask("robot_observe")
         for verb, params in (("move_tool", {"z": 0.3}), ("move_tool", {"z": 3.0}), ("pick", {})):
             await ask("robot_run_verb", verb=verb, params=params)
+        await ask("robot_list")
+        assert not {what for what, words in said.items() if SIMULATED.search(words)}
+        del said["robot_list {}"]  # it is asked again below, less the adapter's name
         far.script = {"act": [hang_up], "hello": [hang_up]}
         await ask("robot_run_verb", verb="wait", params={"seconds": 1})
         listed = (await client.call_tool("robot_list", {})).structured_content

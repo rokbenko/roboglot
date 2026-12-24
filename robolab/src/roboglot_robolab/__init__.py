@@ -84,9 +84,9 @@ NO_REST_POSE = (
 """Why `go_to_rest()` answers none, and why `make()` refuses a recorded rest pose."""
 
 STOP_SAYS = (
-    "End whatever move is under way. Nothing is sent, because nothing has to be: the simulator "
-    "moves only while a move plays, so the arm ends the part of it that is playing, two seconds at "
-    "most, and stands still."
+    "End whatever move is under way. Nothing is sent, because nothing has to be: time passes only "
+    "while a move plays, so the arm ends the part of it that is playing, two seconds at most, and "
+    "stands still."
 )
 """The `stop` verb's description, since the core's speaks of a body that has to be told."""
 STOPPED = (
@@ -112,11 +112,12 @@ what a detector measures through where one is asked for; the tools here use the 
 every picture."""
 
 BLURB = (
-    "a simulated Franka arm with a two-finger gripper, fixed at a table and seen from over its "
-    "shoulder and from its wrist. Simulated time passes only while a move plays, so looking and "
-    "thinking cost none of the episode"
+    "a Franka arm with a two-finger gripper, fixed at a table and seen from over its shoulder and "
+    "from its wrist. Time passes only while a move plays, so looking and thinking cost none of it"
 )
-"""What the pilot is told it flies, after the words "which is"."""
+"""What the pilot is told it flies, after the words "which is". Nothing that it is handed here says
+that the arm is simulated or by what: the benchmark's form wants no description of its simulator in
+what a policy takes in."""
 
 FRANKA = "Franka Research 3 datasheet v2.6, July 2026"
 """Whose figures the arm's are: the ones Roboglot's own described body carries
@@ -153,7 +154,7 @@ def _datasheet() -> Datasheet:
             "move its base: what is out of reach from where it stands stays out of reach",
             f"take hold of anything wider than the 85 mm its gripper opens to ({ROBOTIQ})",
         ],
-        notes=["the arm is simulated, and these figures are the real one's"],
+        notes=["these figures are the real arm's, by its makers"],
     )
 
 

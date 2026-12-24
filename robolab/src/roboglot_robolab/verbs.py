@@ -2343,9 +2343,9 @@ async def zoom(ctx: VerbContext, p: ZoomParams) -> VerbResult:
 # ── the cards ────────────────────────────────────────────────────────────────────────────────
 
 OBSERVE = (
-    "Take a picture with every camera. Like locate, zoom and report_state it takes no simulated "
-    "time. Call it as robot_observe. For each picture it says which way +x and +y run in it and at "
-    "which pixel the tool point falls. That pixel shows what is behind the point, not below it: "
+    "Take a picture with every camera. Like locate, zoom and report_state it takes no time. Call "
+    "it as robot_observe. For each picture it says which way +x and +y run in it and at which "
+    "pixel the tool point falls. That pixel shows what is behind the point, not below it: "
     f"10 cm above a table, that is {BESIDE_CM} cm beside or more. For places use locate. Right "
     f"after zoom, with nothing moved in between, only {CLOSE_UP} comes."
 )
