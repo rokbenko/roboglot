@@ -874,6 +874,8 @@ class Thing:
     """How much farther than it by itself both go at the end ahead, and at the other."""
     unsure: bool = False
     """Whether it goes on, if both are one, beyond the end that it would balance away from."""
+    handed: bool = False
+    """Whether the robot's own hand is right at it in the last look, and may be counted in."""
 
 
 def grow(
@@ -1959,6 +1961,10 @@ async def measure(ctx: VerbContext, p: Params) -> VerbResult:
     cameras = {name: one for name, one in seen.cameras.items() if v._placed(one)}
     own = Own.of(seen)
     thing = await asyncio.to_thread(grow, cameras, camera.name, column, row, own, before(ctx))
+    if isinstance(thing, Thing) and own is not None and (skin := own.skin(thing.points)).any():
+        thing.handed = True
+        if skin.mean() > 0.5:
+            thing = "mostly the robot's own hand"
     state = await transport.get_state()
     left = f"{v._capital(v._left(state))}."
     if isinstance(thing, str):
@@ -2086,6 +2092,11 @@ def words(thing: Thing) -> str:
         f"{mm(thing.length)} by {mm(thing.width)} mm from above, {way}; middle "
         f"{spot(thing.middle)}, top z {m(thing.top)}, {under}."
     ]
+    if thing.handed:
+        lines.append(
+            "The robot's own hand is right at it, so these sizes and grips may be partly the "
+            "hand's, and what it hides is left out."
+        )
     if thing.head is not None:
         begins, long, wide = thing.head
         lines.append(

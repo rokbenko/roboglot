@@ -10,11 +10,14 @@ import numpy as np
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import as_pose, pad_forward, pad_gap, pose_matrix
 from roboglot_robolab.farend.kinematics import link_points
+from roboglot_robolab.movements.space import Hand, near_any
 
 ARM_M, HELD_M = 0.12, 0.12
 """How near to the middle of the arm its skin is, and to the tool point what the hand holds."""
 ACROSS_M, THICK_M, PAST_M = 0.09, 0.05, 0.02
 """How far the open hand reaches to both sides, how far the other way, and past the tool point."""
+SKIN_M = 0.003
+"""How near to the shape of the hand in `space.py` its skin is."""
 
 
 @dataclass(frozen=True)
@@ -28,6 +31,8 @@ class Own:
     ahead: float
     """How far ahead of it the tool point is."""
     holds: bool
+    closure: float = 0.0
+    """How far the hand is shut."""
 
     @classmethod
     def of(cls, seen: Any) -> Own | None:
@@ -39,7 +44,7 @@ class Own:
         closure = float(state.gripper)
         holds = seen.pinches or v.NOTHING_MM < 1000 * pad_gap(closure) <= v.OPEN_MM
         mount = pose_matrix(as_pose(state.tool))
-        return cls(link_points(state.q), mount, pad_forward(closure), holds)
+        return cls(link_points(state.q), mount, pad_forward(closure), holds, closure)
 
     def turned(self, by: np.ndarray) -> Own:
         """The same arm in a frame that is turned by a 4 by 4 matrix."""
@@ -49,6 +54,12 @@ class Own:
         """Whether the hand gets to one turn, a matrix, by no more of a turn than to another."""
         now = self.mount[:3, :3]
         return float((now * one).sum()) >= float((now * other).sum()) - 1e-9
+
+    def skin(self, points: np.ndarray) -> np.ndarray:
+        """Which points, (n, 3), are on the hand itself, and not on what it holds or is round."""
+        hand = Hand.of(self.closure)
+        at = self.mount[:3, 3] + (hand.at + np.array([self.ahead, 0.0, 0.0])) @ self.mount[:3, :3].T
+        return near_any(points, np.column_stack((at, hand.radii)), SKIN_M)
 
     def has(self, points: np.ndarray) -> np.ndarray:
         """Which points are the arm's, the hand's, or of what that holds."""
