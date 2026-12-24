@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 from itertools import pairwise
 from typing import Any
 
@@ -19,13 +20,14 @@ from tests.test_robolab_hop import round_it
 from tests.test_robolab_movements import Edge, above
 from tests.test_robolab_press import over
 from tests.test_robolab_stand_up import lying
-from tests.test_robolab_travel import looked
+from tests.test_robolab_travel import LEFT, RIGHT, TALL, at, looked, pilot
 from tests.test_robolab_verbs import (
     Pilot,
     SolvedArm,
     _loops_closed,
     floor,
     holding,
+    slides,
     watched,
 )
 
@@ -208,3 +210,18 @@ def test_a_carry_asks_the_looks_about_the_side_by_which_it_turns_half_round(
     assert "turned there by way of" in fly.ok("carry", z=0.4, **asks)
     held = [g.slerp(a, b, s) for (_, a), (_, b) in pairwise(asked) for s in np.linspace(0, 1, 61)]
     assert max(min(g.angle_between(turn, one) for one in held) for turn in turns) < 0.2
+
+
+def test_a_way_says_on_which_part_of_it_it_could_tell_no_light_touch() -> None:
+    """Where the hand turns on a way with bends hardly a step is even, and something light went
+    along with it to the end of the way. What the movement cannot tell there it says."""
+    fly = at(pilot(TALL), **RIGHT)
+    fly.arm.wall = slides(fly.arm, np.array([0.0, 1.0, 0.0]), -0.05, 3.0)
+    said = fly.no("travel", **LEFT, yaw=90)
+    blind = (
+        r" On \d\d cm of the way, round \(0\.\d+, -?0\.\d+, 0\.\d+\), the hand turned in a bend "
+        r"and could tell no touch of under 20 N\."
+    )
+    assert re.match(rf"The arm got no further, \d+ cm .*\.{blind} Look before anything", said), said
+    assert re.search(blind, at(pilot(TALL), **RIGHT).ok("travel", **LEFT, yaw=90))
+    assert "could tell no touch" not in at(pilot(TALL), **RIGHT).ok("travel", **LEFT)
