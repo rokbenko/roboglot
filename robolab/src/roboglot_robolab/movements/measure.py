@@ -168,6 +168,8 @@ class Part:
             return
         depth = np.asarray(camera.depth[np.ix_(self.rows, self.columns)], dtype=np.float32)
         self.seen = np.isfinite(depth) & (depth > 0)
+        self.far = np.where(self.seen, depth, np.float32(np.inf))
+        """How far off each pixel is, the arm counted in where it stood in front."""
         depth = np.where(self.seen, depth, np.float32(1.0))
         x = ((self.columns - k[0, 2] + 0.5) / k[0, 0]).astype(np.float32)
         y = ((self.rows - k[1, 2] + 0.5) / k[1, 1]).astype(np.float32)[:, None]

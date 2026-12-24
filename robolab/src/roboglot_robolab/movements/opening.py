@@ -108,12 +108,11 @@ def open_end(
 def _edge(part: Part, mask: np.ndarray, least: float) -> np.ndarray:
     """The points of a thing where its upper side ends in the air."""
     looks, faces = _normals(part)
-    with np.errstate(invalid="ignore", divide="ignore"):
+    with np.errstate(invalid="ignore"):
         good = mask & (looks > UP) & (faces > FACES) & (part.at[..., 2] > least)
-        deep = np.where(part.seen, 1.0 / part.near, np.inf)
     out = []
     for axis, joined in ((1, part.on), (0, part.below)):
-        ends, goes, far, at = (np.moveaxis(x, axis, 0) for x in (good, joined, deep, part.at))
+        ends, goes, far, at = (np.moveaxis(x, axis, 0) for x in (good, joined, part.far, part.at))
         for one, other in ((np.s_[:-1], np.s_[1:]), (np.s_[1:], np.s_[:-1])):
             with np.errstate(invalid="ignore"):
                 last = ends[one] & ~goes[:-1] & (far[other] > far[one] + AWAY_M)
