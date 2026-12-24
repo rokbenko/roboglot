@@ -416,14 +416,42 @@ def above(**arm: Any) -> Pilot:
 
 
 @pytest.mark.parametrize(
-    ("kilos", "weighs"),
-    [(0.05, "weighs under 200 g"), (0.4, "carries about 0.4 kg"), (1.5, "carries about 1.5 kg")],
+    ("kilos", "lean", "weighs"),
+    [
+        (0.05, {}, "weighs under 200 g"),
+        (0.4, {}, "carries about 0.4 kg"),
+        (1.5, {"lean": 0}, "carries about 1.5 kg"),
+    ],
 )
-def test_what_is_taken_hangs_in_the_hand_and_is_weighed(kilos: float, weighs: str) -> None:
+def test_what_is_taken_hangs_in_the_hand_and_is_weighed(
+    kilos: float, lean: dict[str, float], weighs: str
+) -> None:
     fly = above(kilos=kilos, thing_mm=36, stands=True)
-    said = fly.ok("take", z=0.04)
+    said = fly.ok("take", z=0.04, **lean)
     assert re.match(rf"Closed on 36 mm at \(.*\), lifted 3 cm, {weighs}.*, took \d\.\d s\. T", said)
     assert fly.arm.point[2] == pytest.approx(0.07, abs=0.006)
+
+
+def test_what_is_heavy_stays_where_it_stands_until_somebody_names_a_lean() -> None:
+    """In our practice flights the next take after one out of which it had slipped held in 19 of 98,
+    and 101 of 118 that failed were at things of 0.45 kg and more."""
+    fly = above(kilos=0.9, thing_mm=36, stands=True)
+    said = fly.no("take", z=0.04)
+    assert said.startswith("Not lifted: it weighs about 0.9 kg, if not more, or something "), said
+    assert "take it with lean 30, the pads within 1 cm of where it balances" in said
+    assert "Before that: closed on 36 mm at (0.500, -0.100, 0.04" in said
+    assert not fly.arm.grips and fly.arm.point[:2] == pytest.approx([0.5, -0.1], abs=0.003)
+    assert "hangs" not in fly.ok("wait", seconds=1) and fly.arm.load_n == 0
+    said = fly.ok("take", z=0.04, lean=30)
+    assert "lifted 5 cm, leaning 30 degrees" in said and "carries about 0.9 kg" in said
+    assert "grips here" not in said
+
+
+def test_a_hand_that_leans_already_lifts_what_is_heavy_as_it_is() -> None:
+    """One finger is partly under it then, and nothing slides out."""
+    fly = above(kilos=0.9, thing_mm=36, stands=True)
+    fly.ok("move_tool", y=0.1, pitch=45, yaw=90, roll=90)
+    assert "lifted 3 cm, carries about 0.9 kg" in fly.ok("take", z=0.04)
 
 
 @pytest.mark.parametrize(
@@ -612,7 +640,7 @@ def test_what_slips_out_after_the_lift_was_not_taken(monkeypatch: pytest.MonkeyP
         return await stands(body)
 
     monkeypatch.setattr(Body, "still", still)
-    said = fly.no("take", z=0.04)
+    said = fly.no("take", z=0.04, lean=0)
     assert said.startswith("It slipped out of the hand after the lift, took "), said
     monkeypatch.undo()
     assert "hangs" not in fly.ok("wait", seconds=1) and fly.arm.load_n == 0
@@ -662,10 +690,19 @@ def test_fingers_that_slide_on_something_that_stays_have_taken_nothing(
     fly = Pilot(Stays("joint", thing_mm=16))
     fly.arm.rubs = rubs
     fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
-    said = fly.no("take", z=0.04)
+    said = fly.no("take", z=0.04, lean=0)
     assert re.match(why, said), said
     assert "Before that: closed on 16 mm at (" in said and "gripper closed at 16 mm" in said
     assert "Do not carry it on: open here, look, and measure it anew. What lies on it " in said
+
+
+def test_what_hardly_comes_up_is_heavy_or_held_down_and_the_answer_says_both() -> None:
+    fly = Pilot(Stays("joint", thing_mm=16))
+    fly.arm.rubs = 0.006
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
+    said = fly.no("take", z=0.04)
+    assert re.match(r"Not lifted: it weighs about 0\.\d kg, if not more, or something holds ", said)
+    assert not fly.arm.grips
 
 
 def test_what_is_held_by_its_wall_and_turns_with_it_is_told_from_what_is_too_heavy() -> None:
@@ -678,7 +715,7 @@ def test_what_is_held_by_its_wall_and_turns_with_it_is_told_from_what_is_too_hea
                 self.thing_mm = 6.0
 
     fly = Pilot(Turns("joint", thing_mm=28))
-    fly.arm.rubs = 0.006
+    fly.arm.rubs = 0.0035
     fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
     said = fly.no("take", z=0.04)
     assert re.match(
