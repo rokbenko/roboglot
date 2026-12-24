@@ -1006,8 +1006,8 @@ ENDS = re.compile(r"\b(?:stops?|until|gives up|only if|not let go|straight line)
 
 NEVER = (
     "None picks an object, a grasp or a place by itself, or changes a number that it was given. "
-    "Where something fails, the movement ends there and says why, and none tries it again. A "
-    "movement may go slower than the speed it was given, as where it lifts what was just gripped."
+    "One that fails ends there and says why, and our code does not start it again. A movement may "
+    "go slower than the speed it was given, as where it lifts what was just gripped."
 )
 """What holds of each of them. How slowly it lifts that is `OFF_M_S` in `movements/body.py`."""
 PLANNER = "travel"
@@ -1018,28 +1018,36 @@ def _settled() -> dict[str, str]:
     """What a movement settles by a rule in code although nobody asked for it in the call, by the
     movement's name. A strict reader of the form has to find it there, so what is not told by the
     first sentence of a card or by what ends the movement has its sentence here."""
-    from roboglot_robolab.movements import room, take
+    from roboglot_robolab.movements import room, set_down, take
 
     return {
         "measure": "`measure` names up to two ways to grip what is under the LLM's pixel, and the "
         "LLM takes one or none.",
         "room": f"`room` names up to {_word(room.MANY)} places near such a pixel, and the LLM "
         "takes one or none.",
+        "look_at": "`look_at` has the picture the right way up or turned by half, whichever turns "
+        "the hand less, or the other where the arm has no way to that, and says which.",
         PLANNER: f"`{PLANNER}` has a path planner in it: the LLM names the pose, and a search over "
         "what the cameras' depth has shown lays the way there for the empty hand and the arm. If "
         "it finds none, nothing moves.",
         "take": f"`take` weighs what it has gripped. From {take.HEAVY_KG:g} kg on it puts it "
         "back and opens the hand, by our rule, unless the LLM has said in the call how far the "
-        "hand is to lean. The LLM is told the weight and decides what comes next. And `take` leans "
-        "the hand to the side where there is room.",
+        "hand is to lean. The LLM is told the weight and decides what comes next. `take` leans the "
+        "hand to the side where there is room, before it lifts or on the way up. Where something "
+        f"stops the open hand {100 * take.EARLY_M:g} cm or more before the point, it draws back by "
+        f"up to {100 * take.BACK_M:g} cm and ends without closing.",
         "carry": "`carry` leans the hand, where the LLM asks for that, over the finger with which "
         "the arm has a way.",
-        "set_down": "`set_down` turns a hand that leans level before it opens.",
+        "set_down": "`set_down` turns a hand that leans level before it opens. Where something "
+        f"stops that turn it rises {100 * set_down.OVER_M:g} cm, by our rule, and turns it level "
+        "from there, once.",
         "stand_up": "`stand_up` turns the hand aside on its way, by as little as it needs, where "
         "the wrist has no way without that.",
         "hop": "`hop` may close the hand several times in one call, by our rule: it goes the way "
         "that the LLM named in short hops, and in each it closes, lifts, crosses, sets down and "
-        "opens. With the first hop that loses the thing it ends.",
+        "opens. With the first hop that loses the thing it ends. Where the cameras' depth shows "
+        "something in the way, which it can tell once it has closed, it goes nowhere, and a hand "
+        "that was open before opens again.",
         "twist": "`twist` may close the hand several times in one call, by our rule: where the "
         "wrist runs out before the turn is done that the LLM asked for, it lets go, draws back, "
         "turns back and closes again. Where the thing stops turning it ends.",
@@ -1312,8 +1320,8 @@ def _how_it_moves(frozen: Mapping[str, Any]) -> str:
         f"{_skills(frozen)} One call can also carry a chain of up to "
         f"{_word(CHAIN_MAX)} of these, each with targets that the LLM chose before the first was "
         "played. It ends at the first that is refused or not done, and no move after that one is "
-        "tried. Nothing that has failed is tried again by our code, and the next move starts from "
-        "where the arm measurably stands."
+        "tried. Our code sends none again that was refused or not done, and the next one starts "
+        "from where the arm measurably stands."
     )
 
 
