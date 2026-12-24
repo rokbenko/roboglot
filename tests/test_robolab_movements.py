@@ -483,7 +483,8 @@ def test_what_is_heavy_stays_where_it_stands_until_somebody_names_a_lean() -> No
     fly = above(kilos=0.9, thing_mm=36, stands=True)
     said = fly.no("take", z=0.04)
     assert said.startswith("Not lifted: it weighs about 0.9 kg, if not more, or something "), said
-    assert "take it with lean 30, the pads within 1 cm of where it balances" in said
+    assert "the hand open around it. If nothing holds it, go on from here with `hop`: " in said
+    assert "only with the pads within 1 cm of where it balances, in height too (lean 30)" in said
     assert "Before that: closed on 36 mm at (0.500, -0.100, 0.04" in said
     assert not fly.arm.grips and fly.arm.point[:2] == pytest.approx([0.5, -0.1], abs=0.003)
     assert "hangs" not in fly.ok("wait", seconds=1) and fly.arm.load_n == 0

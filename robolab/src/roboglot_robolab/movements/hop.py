@@ -62,16 +62,16 @@ class Params(v._Params):
     y: float | None = None
     z: float | None = None
     each_cm: float = Field(8.0, ge=3.0, le=50.0)
-    over_cm: float = Field(3.0, ge=1.0, le=15.0)
+    over_cm: float = Field(3.0, ge=1.0, le=25.0)
     speed: float = Field(v.SPEED_MAX_M_S, ge=0.2, le=v.SPEED_MAX_M_S)
 
 
 CARD = (
     "Set something over that is too heavy to carry, from where the open hand stands round it: "
-    "straight to x, y in quick hops, each_cm at most, 8 if left out. Each closes, goes over_cm up, "
-    "3 if left out, across, down until it stands, and opens. The hand stays round it. z: the tool "
-    "point's height there; left out, as it is now. Onto something or over a wall: hop close, then "
-    "in one, each_cm 30. In the air it feels nothing: look whether it stands."
+    "straight to x, y in quick hops, each_cm at most, 8 if left out. Each closes, goes "
+    "over_cm, 3 if left out, over the higher place, across, down until it stands, and opens. The "
+    "hand stays round it. z: the tool point's height there; left out, as now. Onto something: hop "
+    "close, then in one, each_cm 30, with z. In the air it feels nothing: look whether it stands."
 )
 
 
@@ -124,7 +124,7 @@ async def run(body: Body, p: Params) -> str:
 
     def over(z: float) -> str:
         cm = math.ceil(100 * (z - top) + p.over_cm)
-        return f"with over_cm {cm}" if cm <= 15 else "with `take`, lean 30, and `carry`"
+        return f"with over_cm {cm}" if cm <= 25 else "with `take`, lean 30, and `carry`"
 
     way = [(start, turn)]
     for a, b in pairwise([start, *stops]):
@@ -140,7 +140,7 @@ async def run(body: Body, p: Params) -> str:
             if met := await asyncio.to_thread(in_the_way, body, way, over, low=True):
                 await body.open()
                 memory.looks, memory.touched, memory.grip = known  # it stands where they showed it
-                raise Short(f"Not moved: {met}")
+                raise Short(f"Not moved: {met} If it is to stand on that, name z for there.")
             wide = "something thin" if body.arm.thin else f"{body.arm.gap_mm:.0f} mm"
             body.done.append(f"closed on {wide}")
         stood = await _hop(body, at, turn, lay, start, p.speed)

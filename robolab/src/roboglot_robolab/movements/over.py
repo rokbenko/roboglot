@@ -63,6 +63,9 @@ MEETS_M, HIGHER_M, CLEAR_M = 0.005, 0.01, 0.03
 """What hangs from the hand meets a thing where a point of the one comes so near to one of the
 other, and that goes so much higher than the lower side of the first. And so far over it the hand
 is told to go."""
+TALLER_M = 0.05
+"""What stands right beside a thing hangs together with it in the looks. Where that goes so much
+higher than the thing it is taken for another: a head is seldom so much higher than its handle."""
 GOES_ON_M = 0.02
 """Points no farther apart than this, one over the other, are of one upright side. What goes
 straight up has come up beside such a side so far, and may go on. The map has a point for each
@@ -248,7 +251,7 @@ def in_the_way(
     from which height on the hand would go over it, in the words of `over`. Nothing where they show
     nothing there, nor where more than this one grip was touched since: then nobody knows what
     stands where. A `low` way leads past where the thing itself stood in them, so there nothing
-    counts that hung together with it."""
+    counts that hung together with it, but for what is much taller."""
     memory, arm = v._memory(body.ctx), body.arm
     looks = [one for one in (memory.shown, *memory.looks) if one is not None and one.state.readable]
     if not looks or (memory.touched and memory.grip is None):
@@ -265,14 +268,15 @@ def in_the_way(
             return ""
         hangs, stands = told
         if low and len(hangs):
-            stands &= ~_with(points, held[0][0] + hangs @ matrix(held[0][1]).T)
+            own = held[0][0] + hangs @ matrix(held[0][1]).T
+            stands &= ~_with(points, own) | (points[:, 2] > own[:, 2].max() + TALLER_M)
     load = _Load(points[stands], arm, hangs, held, points)
     if (met := load.meets(way)) is None:
         return ""
     what = "the lower side of what you hold" if len(load.radii) > load.hand else "the fingertips"
     goes = way[met.leg + 1][0] - way[met.leg][0]
     if float(np.linalg.norm(goes[:2])) < WAY_M < abs(goes[2]):
-        up = goes[2] > 0
+        up = bool(goes[2] > 0)
         said = f"on the way {'up' if up else 'down'} the hand, or what it holds, would meet what is"
         beside = " If that stands beside it and not over it, go up with `move_tool` first."
         return f"{said} at {v._numbers(met.at)}.{beside * (up and not low)}"
@@ -364,8 +368,10 @@ class _Load:
                 poses.append((leg, a + share * (b - a), turned))
         if not len(self.points):
             return None
+        begins = dict[int, np.ndarray]()  # where the load is as each part of it begins
         for leg, at, turned in poses:
             spheres = at + self.at @ turned.T
+            begin = begins.setdefault(leg, spheres)
             far_, which = s.nearest(self.points, spheres, 0.1)
             bottoms = spheres[:, 2] - self.radii
             for i in np.flatnonzero(far_ < self.needs):
@@ -375,7 +381,9 @@ class _Load:
                 top = float(self.points[beside, 2].max())
                 if top <= float(bottoms[over].min(initial=bottoms[i])) + HIGHER_M:
                     continue
-                if leg not in rises or not self.came_along(point, int(i)):
+                was, now = (np.linalg.norm(at[i, :2] - point[:2]) for at in (begin, spheres))
+                # beside what it has come up along it may go on, and away from that
+                if (leg not in rises and now < was - 0.001) or not self.came_along(point, int(i)):
                     return _Met(point, top, float(bottoms.min()), leg)
         return None
 

@@ -235,7 +235,7 @@ def test_it_does_not_set_out_where_the_looks_show_something_on_its_way(
     def shows(_: Any, way: Any, over: Any, *, low: bool) -> str:
         asked.append([at for at, _ in way])
         assert low
-        return f"it is 0.12 m high. Go over it {over(0.15)}, or {over(0.31)}."
+        return f"it is 0.12 m high. Go over it {over(0.15)}, or {over(0.41)}."
 
     monkeypatch.setattr("roboglot_robolab.movements.hop.in_the_way", shows)
     fly = round_it()
@@ -245,7 +245,7 @@ def test_it_does_not_set_out_where_the_looks_show_something_on_its_way(
     said = fly.no("hop", y=-0.15, z=0.06, each_cm=30)
     assert said.startswith(
         "Not moved: it is 0.12 m high. Go over it with over_cm 9, or with `take`, lean 30, and "
-        "`carry`. Tool point (0.500, 0.100, "
+        "`carry`. If it is to stand on that, name z for there. Tool point (0.500, 0.100, "
     ), said
     assert not fly.arm.closed and memory.shown is shown and not memory.touched
     [[here, up, across, down]] = asked

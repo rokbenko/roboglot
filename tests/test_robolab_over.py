@@ -322,3 +322,25 @@ def test_on_a_low_way_nothing_counts_that_hung_together_with_the_thing(
     assert over.in_the_way(pan, way, low=True) == ""
     beyond = [way[0], way[1], (np.array([0.5, -0.05, 0.33]), g.DOWN)]
     assert " is 0.40 m high, " in over.in_the_way(after(handle, head, post), beyond, low=True)
+
+
+def test_on_a_low_way_what_stands_right_beside_the_thing_and_is_taller_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """As in a practice flight: a tool had been set down right beside something 16 cm high, hung
+    together with that in the look, and with the next hop swept it off the table."""
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    tool: Box = (0.5, 0.25, 0.3), (0.03, 0.24, 0.03), 0.0
+    beside: Box = (0.5, 0.058, 0.365), (0.16, 0.144, 0.16), 0.0
+    grip = np.array([0.5, 0.25, 0.3]), g.DOWN
+    ways = ((0.25, 0.3), (0.25, 0.4), (0.05, 0.4), (0.05, 0.3))
+    way = [(np.array([0.5, y, z]), g.DOWN) for y, z in ways]
+    before = look(tool, beside, eyes=SIDES)
+    held = carries(tool, beside, wide=0.03, shown=before, touched=True, grip=grip)
+    said = over.in_the_way(held, way, low=True)
+    assert re.search(r" is 0\.4[45] m high, \d cm higher than the lower side ", said), said
+    high = [(at + 0.12 * (0 < nth < 3) * verbs._Z, turn) for nth, (at, turn) in enumerate(way)]
+    said = over.in_the_way(held, high, low=True)
+    assert said.startswith("on the way down the hand, or what it holds, would meet what is "), said
+    aside = [(np.array([0.5, 0.5 - y, z]), g.DOWN) for y, z in ways]
+    assert over.in_the_way(held, aside, low=True) == "", "away from it the way is free"
