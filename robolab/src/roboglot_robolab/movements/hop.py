@@ -15,8 +15,13 @@ within 10 cm of a place 25 cm on, and 16 of them within 4. A hand that leans bro
 
 Hops of 12 cm lose fewer of the flat things and more of the tall ones, which from above can only be
 gripped near their top, and swing. And every centimetre up and down again is time in the air. In
-one hop of 20 cm, 15 cm high, as it takes to get onto something or over a wall, 6 of 10 flat things
-from those places got there and none of 16 that are tall or round."""
+one hop of 20 cm onto something 15 cm high 6 of 10 flat things from those places stood up there and
+none of 16 that are tall or round.
+
+Into something it is easier, for there the thing may fall. A box of 1 kg came over a wall of 19 cm
+in 53 of 60 single hops that began 5 to 12 cm beside it and let go behind it, and in 19 of 30 from
+18 cm beside it. In a hand that leans it came over it in 9 of 15. A long tool of 0.9 kg with a
+heavy end and things of 1.5 and 2.5 kg slip out before they are over a wall."""
 
 from __future__ import annotations
 
@@ -63,15 +68,16 @@ class Params(v._Params):
     z: float | None = None
     each_cm: float = Field(8.0, ge=3.0, le=50.0)
     over_cm: float = Field(3.0, ge=1.0, le=25.0)
+    drop: bool = False
     speed: float = Field(v.SPEED_MAX_M_S, ge=0.2, le=v.SPEED_MAX_M_S)
 
 
 CARD = (
     "Set something over that is too heavy to carry, from where the open hand stands round it: "
-    "straight to x, y in quick hops, each_cm at most, 8 if left out. Each closes, goes "
-    "over_cm, 3 if left out, over the higher place, across, down until it stands, and opens. The "
-    "hand stays round it. z: the tool point's height there; left out, as now. Onto something: hop "
-    "close, then in one, each_cm 30, with z. In the air it feels nothing: look whether it stands."
+    "straight to x, y in quick hops, each_cm at most, 8 if left out. Each closes, goes over_cm, 3 "
+    "if left out, over the higher place, across, down until it stands, and opens round it. z: the "
+    "tool point's height there; left out, as now. Onto something, or over a wall: hop close, then "
+    "in one, each_cm 30. drop true lets go up there. In the air it feels nothing: look."
 )
 
 
@@ -84,14 +90,15 @@ def _stops(start: np.ndarray, to: np.ndarray, each: float) -> list[np.ndarray]:
     return [np.array([*(start + n / many * way)[:2], high]) for n in range(1, many)] + [to]
 
 
-def _way(at: np.ndarray, top: float, speed: float) -> Lay:
-    """Up to that height, level until over the point, and down to it, as the hand is turned."""
+def _way(at: np.ndarray, top: float, speed: float, drop: bool = False) -> Lay:
+    """Up to that height, level until over the point, and down to it unless the thing is to fall
+    from up there, as the hand is turned."""
 
     def lay(begin: Begin) -> tuple[Where, float, float]:
         start, turn, _ = begin
-        corners = np.array([start, [*start[:2], top], [*at[:2], top], at])
+        corners = np.array([start, [*start[:2], top], [*at[:2], top], at])[: 3 if drop else 4]
         metres = np.linalg.norm(np.diff(corners, axis=0), axis=1)
-        ends = np.append(0.0, np.cumsum(metres / [UP_M_S, speed, FALL_M_S]))
+        ends = np.append(0.0, np.cumsum(metres / [UP_M_S, speed, FALL_M_S][: len(metres)]))
 
         def where(share: float) -> tuple[np.ndarray, np.ndarray]:
             now = share * ends[-1]
@@ -111,6 +118,11 @@ async def run(body: Body, p: Params) -> str:
     if far < v.ARRIVED_M:
         raise Short("Not moved: name x, y, the tool point where the thing is to stand.")
     stops = _stops(start, to, p.each_cm / 100)
+    if p.drop and len(stops) > 1:
+        raise Short(
+            f"Not moved: with drop it goes there in one hop, and that is {100 * far:.0f} cm. Hop "
+            "close to there first, and then name each_cm as long as what is left."
+        )
     if len(stops) > 1 and abs(float(to[2] - start[2])) > STEP_M:
         raise Short(
             f"Not moved: the ground there is {100 * abs(float(to[2] - start[2])):.0f} cm "
@@ -118,7 +130,7 @@ async def run(body: Body, p: Params) -> str:
             f"stand. Hop close to there first, and that last way in one, with each_cm as long."
         )
     top = max(float(start[2]), float(to[2])) + p.over_cm / 100
-    lays = [_way(at + NEAR_M * v._Z, top, p.speed) for at in stops]
+    lays = [_way(at + NEAR_M * v._Z, top, p.speed, p.drop) for at in stops]
     await asyncio.to_thread(body.goes_by, lays, p.speed)  # before anything is gripped
     known = memory.looks, memory.touched, memory.grip
 
@@ -129,6 +141,7 @@ async def run(body: Body, p: Params) -> str:
     way = [(start, turn)]
     for a, b in pairwise([start, *stops]):
         way += [(np.array(at), turn) for at in ([*a[:2], top], [*b[:2], top], b)]
+    way = way[:3] if p.drop else way
     stood = start
     for nth, (at, lay) in enumerate(zip(stops, lays, strict=True)):
         if not body.arm.closed:
@@ -140,10 +153,13 @@ async def run(body: Body, p: Params) -> str:
             if met := await asyncio.to_thread(in_the_way, body, way, over, low=True):
                 await body.open()
                 memory.looks, memory.touched, memory.grip = known  # it stands where they showed it
-                raise Short(f"Not moved: {met} If it is to stand on that, name z for there.")
+                stand = "" if p.drop else " If it is to stand on that, name z for there."
+                raise Short(f"Not moved: {met}{stand}")
             wide = "something thin" if body.arm.thin else f"{body.arm.gap_mm:.0f} mm"
             body.done.append(f"closed on {wide}")
-        stood = await _hop(body, at, turn, lay, start, p.speed)
+        if p.drop:
+            return await _drops(body, at, lay, start, p.speed)
+        stood = await _hop(body, at, turn, lay, start, to, p.speed)
         on = f"{100 * float(np.linalg.norm((stood - start)[:2])):.0f} cm on"
         body.done[1:] = [on if len(stops) == 1 else f"{nth + 1} of {len(stops)} hops, {on}"]
     over_m = float(stood[2] - to[2])
@@ -157,16 +173,54 @@ async def run(body: Body, p: Params) -> str:
     return f"{said}. The hand is open round it still: look whether it stands."
 
 
+def _gone(here: np.ndarray, start: np.ndarray, to: np.ndarray) -> Short:
+    """What is lost over its place has fallen onto it, or beside it: only a look can tell."""
+    went, beside = (float(np.linalg.norm((here - at)[:2])) for at in (start, to))
+    there = (
+        ", over its place: it fell there or shortly before, so look" if beside <= BESIDE_M else ""
+    )
+    return Short(f"What the hand held is gone, {100 * went:.0f} cm on{there}.")
+
+
+async def _drops(body: Body, to: np.ndarray, lay: Lay, start: np.ndarray, speed: float) -> str:
+    """Up, across, and open: over a wall there is often no room for the hand to go down with it."""
+    end = await body.way(*lay(body.arm.leaves()), speed=speed)
+    here = body.arm.at
+    if end == LOST or not body.arm.holds:
+        raise _gone(here, start, to)
+    went, beside = (float(np.linalg.norm((here - at)[:2])) for at in (start, to))
+    if beside > BESIDE_M:
+        raise Short(
+            f"The arm got no further, {100 * went:.0f} cm on, at {v._numbers(here)}, and holds "
+            "there."
+        )
+    await body.open()
+    body.done += [
+        f"{100 * went:.0f} cm on",
+        f"let go up there, with the tool point at {v._numbers(here)}",
+        f"opened to {body.arm.gap_mm:.0f} mm",
+        f"took {body.took:.1f} s",
+    ]
+    return f"{v._capital(', '.join(body.done))}. It fell from there: look where it lies."
+
+
 async def _hop(
-    body: Body, to: np.ndarray, turn: np.ndarray, lay: Lay, start: np.ndarray, speed: float
+    body: Body,
+    to: np.ndarray,
+    turn: np.ndarray,
+    lay: Lay,
+    start: np.ndarray,
+    goal: np.ndarray,
+    speed: float,
 ) -> np.ndarray:
-    """One hop with what the hand has closed on, and where the tool point was as it stood. After it
-    the hand is open round it, as low and turned as it is to close the next time."""
+    """One hop of the way from `start` to `goal` with what the hand has closed on, and where the
+    tool point was as it stood. After it the hand is open round it, as low and turned as it is to
+    close the next time."""
     end = await body.way(*lay(body.arm.leaves()), speed=speed)
     here = body.arm.at
     went = f"{100 * float(np.linalg.norm((here - start)[:2])):.0f} cm on"
     if end == LOST:
-        raise Short(f"What the hand held is gone, {went}.")
+        raise _gone(here, start, goal)
     if float(np.linalg.norm((here - to)[:2])) > BESIDE_M:
         raise Short(f"The arm got no further, {went}, at {v._numbers(here)}, and holds there.")
     if end == THERE or here[2] < to[2] + NEAR_M + HELD_M:
@@ -175,7 +229,7 @@ async def _hop(
         end = await body.seek(np.array([*here[:2], to[2] - UNDER_M]), speed=DOWN_M_S)
         await body.still()
     if end == LOST or not body.arm.holds:
-        raise Short(f"What the hand held is gone, {went}.")
+        raise _gone(body.arm.at, start, goal)
     stood = body.arm.at
     over_m, there = float(stood[2] - to[2]), f"with the tool point at {v._numbers(stood)}"
     if end == THERE:

@@ -198,6 +198,60 @@ async def _falls_over(fly: Pilot) -> None:
         fly.arm.thing_mm = 0
 
 
+def test_over_a_wall_it_lets_go_up_there_and_the_hand_never_goes_down() -> None:
+    """There is often no room for the open hand between two walls, and the thing falls in."""
+    fly = round_it(lambda at: 0.0 if at[1] > 0.0 else -0.05)
+    points: list[np.ndarray] = []
+
+    async def beside() -> None:
+        points.append(fly.arm.point.copy())
+
+    fly.arm.beside = beside
+    said = fly.ok("hop", y=-0.15, over_cm=15, each_cm=30, drop=True)
+    assert re.match(
+        r"Closed on 36 mm, 2[45] cm on, let go up there, with the tool point at \(0\.\d+, "
+        r"-0\.1\d+, 0\.1\d\d\), opened to 85 mm, took [23]\.\d s\. It fell from there: look "
+        r"where it lies\. Tool point \(",
+        said,
+    ), said
+    assert not fly.arm.closed and fly.arm.point == pytest.approx(
+        [0.5, -0.15, GRIP + 0.15], abs=0.02
+    )
+    beyond = [z for _, y, z in points if y < 0.05]
+    assert beyond and min(beyond) > GRIP + 0.13, "once up it stays up"
+
+
+def test_what_is_to_fall_goes_there_in_one_hop_or_not_at_all() -> None:
+    """Between two hops it would have to stand, and only the last one lets go in the air."""
+    fly = round_it()
+    was = fly.arm.point.copy()
+    said = fly.no("hop", y=-0.15, over_cm=15, drop=True)
+    assert said.startswith(
+        "Not moved: with drop it goes there in one hop, and that is 25 cm. Hop close to there "
+        "first, and then name each_cm as long as what is left. Tool point ("
+    ), said
+    assert not fly.arm.closed and fly.arm.point == pytest.approx(was, abs=1e-6)
+
+
+@pytest.mark.parametrize(("drop", "from_y"), [(False, -0.1), (True, 0.0)])
+def test_what_slips_out_over_its_place_may_lie_there(drop: bool, from_y: float) -> None:
+    """In practice 1 kg slipped out above the bin that it was meant for, and lay in it. The fingers
+    take half a second to run shut on nothing."""
+    fly = round_it(arm=Loses)
+
+    async def beside() -> None:
+        if fly.arm.point[1] < from_y:
+            fly.arm.above = 0.0
+
+    fly.arm.above, fly.arm.beside = 9.0, beside
+    said = fly.no("hop", y=-0.15, over_cm=15, each_cm=30, drop=drop, speed=0.3)
+    assert re.match(
+        r"What the hand held is gone, 2[2-6] cm on, over its place: it fell there or shortly "
+        r"before, so look\. Before that: closed on 36 mm\. ",
+        said,
+    ), said
+
+
 def test_what_is_lost_on_the_way_and_a_hand_that_holds_nothing() -> None:
     fly = round_it(arm=Loses)
     fly.arm.above = GRIP + 0.012
@@ -253,6 +307,9 @@ def test_it_does_not_set_out_where_the_looks_show_something_on_its_way(
     assert up == pytest.approx([0.5, 0.1, 0.09], abs=0.004)
     assert across == pytest.approx([0.5, -0.15, 0.09], abs=0.004)
     assert down == pytest.approx([0.5, -0.15, 0.06], abs=0.004)
+    said = fly.no("hop", y=-0.15, over_cm=5, each_cm=30, drop=True)
+    assert len(asked.pop()) == 3, "nobody goes down there"
+    assert "`carry`. Tool point (" in said and "name z" not in said, "nor does it stand on that"
     fly.no("hop", y=-0.05)
     ways = asked[1]
     assert len(ways) == 7, "both hops, and where it stands between them"

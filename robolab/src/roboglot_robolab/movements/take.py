@@ -207,9 +207,9 @@ async def _weigh(body: Body) -> str | None:
         f"Not lifted: it weighs about {newtons / v.G_M_S2:.1f} kg, if not more, or something holds "
         "it down, and it would slide out of a hand that does not lean. It stands where it stood, "
         "the hand open around it. If nothing holds it, go on from here with `hop`: in low hops on "
-        "level ground, and in one high hop from close by onto something or over a wall. A leaning "
-        "hand holds it only with the pads within 1 cm of where it balances, in height too (lean "
-        "30). With lean 0 it is lifted as it is, for a short way. "
+        "level ground, and in one high hop from close by onto something, or with drop over a "
+        "wall. A leaning hand holds it only with the pads within 1 cm of where it balances, in "
+        "height too (lean 30). With lean 0 it is lifted as it is, for a short way. "
         f"Took {body.took:.1f} s."
     )
 
