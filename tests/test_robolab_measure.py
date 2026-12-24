@@ -364,6 +364,19 @@ def test_what_goes_between_the_pads_itself_is_gripped_itself_whatever_stands_on_
     assert "The top 3 cm" not in said
 
 
+def test_what_sticks_out_over_the_edge_of_a_wide_thing_is_gripped_out_there() -> None:
+    body, stick = (0.2, 0.2, 0.06), (0.23, 0.02, 0.008)
+    both = ((0.5, 0.0, 0.03), body, 0.0), ((0.5475, 0.0, 0.103), stick, 0.0, 20.0)
+    thing = under(scene(*both, eyes=(SHOULDER, ABOVE)), (0.45, 0.05, 0.06))
+    assert thing.of_that and thing.on == pytest.approx(0.146, abs=0.003)
+    grip = thing.grips[0]  # between the pads is nothing of the wide one
+    assert float(grip.at[0]) > 0.6 + measure.PAD_M and grip.size == pytest.approx(0.02, abs=0.003)
+    thing.slides = math.radians(41)
+    said = measure.words(thing)
+    assert "Left out: a grip from above on sides that lean in by 41 degrees" in said
+    assert "would only meet" not in said
+
+
 def test_a_thin_thing_on_a_wide_round_one_is_not_told_from_it_and_the_answer_says_so() -> None:
     dome = (0.5, 0.0, -0.25), 0.3  # 33 cm wide on the table and 5 cm high
     thin, thick = (((0.5, 0.0, z - 0.01), (0.04, 0.02, 0.02), 30.0) for z in (0.0515, 0.056))

@@ -1159,7 +1159,8 @@ def _grip(
 def _widest(grip: Grip, points: np.ndarray) -> float:
     """How wide a thing is between the pads, all the way down."""
     a, off = np.array([math.cos(grip.yaw), math.sin(grip.yaw)]), points[:, :2] - grip.at
-    return float(np.ptp(off[np.abs(off @ a) <= PAD_M] @ [-a[1], a[0]]))
+    across = off[np.abs(off @ a) <= PAD_M] @ [-a[1], a[0]]
+    return float(np.ptp(across)) if len(across) else grip.size
 
 
 def _slides(grip: Grip, thing: Thing) -> bool:
@@ -1825,9 +1826,11 @@ def words(thing: Thing) -> str:
     if less > FLUSH_DEG + STEP_DEG / 2:  # it comes in steps, and no last bit decides
         along = f"the hand, for its room, {less + 0.01:.0f} degrees less, so the pads may slide off"
     if thing.slides is not None:
+        by = f"sides that lean in by {math.degrees(thing.slides):.0f} degrees"
         lines.append(
-            f"From above the pads would only meet sides that lean in by "
-            f"{math.degrees(thing.slides):.0f} degrees, and slide off them."
+            f"Left out: a grip from above on {by}, for the pads slide off them."
+            if thing.grips
+            else f"From above the pads would only meet {by}, and slide off them."
         )
     if thing.end is not None:
         looks = round(math.degrees(math.atan2(thing.end.out[1], thing.end.out[0])))
