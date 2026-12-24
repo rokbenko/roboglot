@@ -13,6 +13,7 @@ from roboglot_robolab.farend import kinematics
 from roboglot_robolab.movements import hop
 from tests.test_robolab_hop import round_it
 from tests.test_robolab_movements import Edge, above
+from tests.test_robolab_press import over
 from tests.test_robolab_stand_up import lying
 from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, floor
 
@@ -123,3 +124,13 @@ def test_what_slips_out_as_it_is_put_back_is_not_said_to_stand_where_it_stood() 
     said = fly.no("take", z=0.04)
     assert "It stands where it stood" not in said, said
     assert said.startswith("It slipped out of the hand as it was weighed"), said
+
+
+def test_a_wipe_that_does_not_draw_back_presses_no_more_once_it_is_over() -> None:
+    """Where the way ended at its point the arm was still sent into the surface, and with back_cm 0
+    nothing came after it: it pressed on with all that was named for as long as time passed."""
+    fly, thing = over(0.1)
+    fly.ok("wipe", y=-0.05, newtons=20, back_cm=0)
+    many = len(thing.pushes)
+    fly.ok("wait", seconds=1)
+    assert max(thing.pushes[many + 5 :]) < 5, "it presses on after the answer"
