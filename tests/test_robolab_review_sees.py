@@ -16,7 +16,7 @@ from roboglot_robolab.farend.geometry import DOWN, base_for_point, pad_forward
 from roboglot_robolab.movements import measure, over, space
 from roboglot_robolab.movements.opening import End
 from roboglot_robolab.movements.own import Own
-from tests.test_robolab_earlier import BOX, FAR, before
+from tests.test_robolab_earlier import BOX, FAR, before, grown
 from tests.test_robolab_measure import SHOULDER, Ball, Box, scene, under
 from tests.test_robolab_over import ABOVE, FRONT, LOW, TABLE, found, look, room
 from tests.test_robolab_verbs import FakeArm, Pilot, _loops_closed, pixel
@@ -150,6 +150,23 @@ def test_the_robots_own_hand_round_a_thing_is_told_and_is_no_thing_itself() -> N
     fly.arm.cameras = {"top": replace(alone, name="top")}
     fly.ok("observe")
     assert "own hand" not in fly.ok("measure", camera="top", u=on_box[0], v=on_box[1])
+
+
+# ── looks before the last that still count ───────────────────────────────────────────────────
+
+
+def test_no_strip_of_the_arms_skin_makes_an_earlier_look_not_count() -> None:
+    """The skin of the forearm is up to 13 cm off the line between its joints (`space.UPPER_M`).
+    The next look sees through what is left of it in the one before, and the answer said that
+    something has moved."""
+    mount, elbow, wrist = np.eye(4), np.array((0.15, 0.25, 0.42)), np.array((0.45, 0.25, 0.42))
+    mount[:3, :3], mount[:3, 3] = [[0, 0, 1], [0, 1, 0], [-1, 0, 0]], (0.5, 0.6, 0.7)
+    arm = Own(np.array([elbow, wrist]), mount, 0.16, holds=False)
+    skin: Box = tuple((elbow + wrist) / 2), (0.3, 0.02, 2 * space.UPPER_M - 0.002), 0.0
+    now, then = scene(BOX, eyes=(SHOULDER,)), scene(BOX, skin, eyes=(SHOULDER, FAR))
+    thing = grown(now, before(then, own=arm))
+    assert "Something has moved" not in measure.words(thing)
+    assert thing.looks == 2 and all(side.hidden < 0.004 for side in thing.sides)
 
 
 # ── a grip that has no room for all of the hand ──────────────────────────────────────────────
