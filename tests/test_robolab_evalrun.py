@@ -18,7 +18,6 @@ import heapq
 import itertools
 import json
 import os
-import platform
 import random
 import re
 import shutil
@@ -3487,7 +3486,7 @@ def test_two_parts_that_were_flown_apart_are_one_run(
         parts.append(str(field.experiment))
         lines = ledgers.read(field.experiment / "ledger.jsonl")
         [began] = [line for line in lines if line["event"] == "runner"]
-        assert began["machine"].startswith(platform.node())
+        assert began["machine"].startswith(socket.gethostname())
         assert isinstance(began["cards"], list)
     capsys.readouterr()
     assert cli.main(["status", parts[0]]) == DONE
@@ -4020,8 +4019,36 @@ def test_a_runner_says_what_computer_it_runs_on(
 
     monkeypatch.setattr(subprocess, "run", run)
     said = experiments.this_computer()
-    assert said["machine"].startswith(platform.node())
+    assert said["machine"].startswith(socket.gethostname())
     assert said["cards"] == ["Card A, 49140 MiB, 570.1", "Card B, 24564 MiB, 570.1"][:cards]
+
+
+def test_machines_made_from_one_image_are_two_computers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As GitHub's are: their name and the number of their Linux are the same on every one."""
+    no_card = subprocess.CompletedProcess([], 9, b"", b"")
+    monkeypatch.setattr(subprocess, "run", lambda *_, **__: no_card)
+
+    def called(folder: str, **addresses: str) -> str:
+        root = tmp_path / folder
+        (root / "etc").mkdir(parents=True)
+        (root / "etc" / "machine-id").write_text("0123456789abcdef" * 2 + "\n")
+        for card, address in addresses.items():
+            there = root / "sys" / "class" / "net" / card
+            there.mkdir(parents=True)
+            (there / "address").write_text(address + "\n")
+            if card.startswith("eth"):  # only a card has a device behind it
+                (there / "device").mkdir()
+        monkeypatch.setattr(experiments, "_ROOT", root)
+        return str(experiments.this_computer()["machine"])
+
+    one = called("one", eth0="7c:1e:52:00:00:01")
+    other = called("other", eth0="7c:1e:52:00:00:02")
+    assert one != other
+    assert one[:-6] == other[:-6] == socket.gethostname() + "-"
+    # what Docker sets up beside the card is another one after a start of the machine
+    assert called("again", eth0="7c:1e:52:00:00:01", docker0="02:42:00:00:00:03") == one
 
 
 OF_ONE_COMMIT = {"robolab": "b" * 40, "roboglot": "a" * 12}

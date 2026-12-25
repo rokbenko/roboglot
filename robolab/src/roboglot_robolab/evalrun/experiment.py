@@ -23,8 +23,8 @@ import importlib.metadata
 import importlib.util
 import json
 import os
-import platform
 import re
+import socket
 import subprocess
 import sys
 import time
@@ -441,13 +441,25 @@ def installed(needs: Iterable[str] = ("roboglot", "roboglot-robolab")) -> dict[s
     return {name: found[name] for name in sorted(found) if name not in ours}
 
 
+_ROOT = Path("/")
+"""Under which Linux tells of the computer."""
+
+
 def this_computer() -> dict[str, Any]:
     """What a runner's line in the ledger says of the computer it runs on: its name, with some
     letters behind it that no other of that name has, and each NVIDIA card with its memory and its
-    driver. The ledger is published nowhere."""
-    name = platform.node()
-    with suppress(OSError):  # Linux gives every installation a number of its own
-        name += "-" + hashlib.sha256(Path("/etc/machine-id").read_bytes()).hexdigest()[:6]
+    driver. The ledger is published nowhere.
+
+    Linux gives every installation a number. But machines that were made from one image may all have
+    the image's, and one name, as GitHub's do. So the addresses of the network cards count too."""
+    name = socket.gethostname()
+    own: set[bytes] = set()
+    cards = (_ROOT / "sys/class/net").glob("*/device")  # Docker's have an address and no device
+    for told in (_ROOT / "etc/machine-id", *(card.parent / "address" for card in cards)):
+        with suppress(OSError):
+            own.add(told.read_bytes().strip())
+    if own:
+        name += "-" + hashlib.sha256(b" ".join(sorted(own))).hexdigest()[:6]
     asked = ["nvidia-smi", "--query-gpu=name,memory.total,driver_version"]
     try:
         done = subprocess.run(
