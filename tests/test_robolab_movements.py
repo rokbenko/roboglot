@@ -167,6 +167,27 @@ def test_feeling_ends_where_what_was_held_is_gone() -> None:
     assert fly.arm.point[2] < 0.25, "it was gone at 0.2, and the hand had not shut before 0.23"
 
 
+WAYS: list[tuple[str, dict[str, Any]]] = [
+    ("carry", {"x": 0.5, "y": 0.1, "z": 0.3}),
+    ("swing", {"x": 0.4, "y": -0.1, "z": 0.15, "yaw": 90, "degrees": -60}),
+    ("feel", {"z": 0.3}),
+]
+
+
+@pytest.mark.parametrize(("verb", "asked"), WAYS)
+def test_a_gap_that_changed_on_the_way_is_said_of_every_movement(
+    verb: str, asked: dict[str, Any]
+) -> None:
+    """It slides, or turns in the hand, or something forces the fingers apart. In our practice
+    flights that came up in 34 calls of seven movements, and no answer had a word of it."""
+    fly = holding(0.5, Loses)
+    fly.ok("move_tool", z=0.15)
+    fly.arm.left = (0.5, 24.0)  # type: ignore[attr-defined]
+    said = fly(verb, **asked).summary
+    assert " On the way the gap went from 36 to 24 mm. Tool point (" in said, said
+    assert "the gap went" not in fly(verb, **{**asked, "z": 0.25}).summary, "it said so before"
+
+
 def test_a_way_that_cannot_be_gone_is_refused_before_anything_moves() -> None:
     fly = Pilot(SolvedArm("joint"))
     sent = len(fly.arm.sent)

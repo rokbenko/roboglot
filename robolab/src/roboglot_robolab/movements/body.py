@@ -153,6 +153,9 @@ class Body:
     """Whether the hand was shut on nothing as the movement began (`verbs._Memory.bare`), or holds
     nothing by the movement's own rule. 3 of 54 `tip_over` in our practice flights ended at once
     with something "gone" that was never there."""
+    grips: bool = False
+    """Whether the movement has told the hand to close or to open. It says itself then what came of
+    that."""
     aside: np.ndarray = field(default_factory=lambda: np.zeros(3))
     """How far beside its way the tool point is sent, metres. The arm gives way by about 1 mm to a
     newton, so this is how a movement presses to a side while it goes: it sets it anew in `until`,
@@ -732,10 +735,12 @@ class Body:
 
     async def close(self) -> None:
         self.arm, self.bare = await v._grip(self.ctx, self.arm, opened=False), False
+        self.grips = True
         self._forget()
 
     async def open(self) -> None:
         self.arm, self.bare = await v._grip(self.ctx, self.arm, opened=True), False
+        self.grips = True
         self._forget()
 
     def _forget(self) -> None:
@@ -1025,7 +1030,9 @@ def _so_far(body: Body | None) -> str:
 
 def _besides(body: Body) -> str:
     """What an answer says at its end, however the movement went."""
-    said = ""
+    said, held = "", body.began.holds and body.arm.holds and not body.grips
+    if held and (gap := v._slipped(body.began, body.arm)) is not None:
+        said += f" {v._capital(gap)}."
     if body.shown:  # and not what would have gone instead
         said += f" It went anyway, though by the looks {body.shown.partition('. ')[0].rstrip('.')}."
     if body.slower:
