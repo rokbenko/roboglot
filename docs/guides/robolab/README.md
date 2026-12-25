@@ -379,10 +379,10 @@ uv run --no-sync roboglot-robolab status scored --groups 20261222:40,24,56
   breaks off is resumed where it was, in the same episode.
 - **A pilot that stops has stopped.** Nobody tells it that the episode still runs, since that would
   tell it that RoboLab's success check has not passed. The arm stands still until the time is up.
-  `--send-on` is for practice, and takes a word to the same session, the same for every task: "The
-  episode is still running, N s are left. Look and go on until a tool says that it is over." After
-  three times in a row without a move or a wait it ends. In our practice flights 3 of 97 pilots
-  that were sent on won after it.
+  For practice, `--send-on` tells the same session one thing, the same for every task: "The episode
+  is still running, N s are left. Look and go on until a tool says that it is over." After three
+  times in a row without a move or a wait it ends. In our practice flights 3 of the 97 that were
+  sent on won.
 - **Practice and score are told apart.** `--init-pose-noise` moves the layouts, for practice, and
   `--default-layouts` are the ones that are scored. The first `run` in a folder is refused where it
   is given neither. It is refused too where its settings could be no entry for the leaderboard, such
