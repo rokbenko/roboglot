@@ -766,6 +766,22 @@ def test_the_prompt_does_not_say_what_ends_an_episode() -> None:
         assert word not in said, word
 
 
+def test_the_prompt_has_a_pilot_put_right_the_flaw_that_it_sees() -> None:
+    """Three pilots in our practice flights named one in their last reply, a thing that leaned or
+    stood at the very edge, and ended their work with a third of the time left or more. All three
+    lost. So that a reply without a call ends the work comes first, and what stands well stays."""
+    end = cli.PROMPT.read_text("utf-8").partition("\n# The end\n\n")[2]
+    first, last = end.strip().split("\n\n")
+    assert first.startswith("Keep working until a tool says that the episode is over. A reply ")
+    assert "A reply without a call ends your work for good, so write none before that" in first
+    assert last.startswith("Where every part seems to hold and time is left, use it: ")
+    flaws = last.index("what you would have to admit in a report: it ")
+    new_grip, well = last.index("worth a new grip"), last.index("Leave alone what lies flat or")
+    assert flaws < new_grip < well
+    for seen in ("leans", "sticks out", "on a rim", "at the very edge", "with one end"):
+        assert seen in last[flaws:new_grip], seen
+
+
 def test_the_prompt_has_the_cards_of_what_the_contract_allows(tmp_path: Path) -> None:
     """So the same code flies the same tasks with fewer verbs, by a shorter contract alone."""
     from roboglot_robolab.movements import MOVEMENTS
