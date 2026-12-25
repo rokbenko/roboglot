@@ -25,7 +25,8 @@ reasoning, every look it took on the way, the network and our own processing.
 
 - *Inference time* is each decision of an episode. The first has no move before it, so it counts
   from the pilot's hello, when its first observation could reach it, and not from the episode's
-  start, when no session existed yet.
+  start, when no session existed yet. The second for which the arm is held still then, before any
+  observation, is no decision (`far.not_asked_for`), and the first one counts from its end.
 - *Replan delay* is each decision but the first, which follows no move.
 
 A verb plays its move as several `act`s that follow each other at once. They are one motion plan,
@@ -53,7 +54,7 @@ from pathlib import Path
 from typing import Any
 
 from .experiment import Experiment
-from .far import NOT_THE_PILOT, read_log
+from .far import NOT_THE_PILOT, not_asked_for, read_log
 from .figures import many, mean, percentile
 from .ledger import CLOSED, ENDED, Flight, fold, read
 
@@ -98,6 +99,8 @@ def decisions(
             continue
         if row["kind"] == "observe":
             pictures += float(row["took_s"])
+        elif not_asked_for(row):
+            pictures = 0.0  # the robot stands from the end of it on
         elif row["kind"] == "act":
             stood = float(row["stood_s"])
             if not moved:
@@ -199,7 +202,8 @@ def notes(said: Mapping[str, Any]) -> str:
         "answer of the LLM's asked for count as one. The times hold the LLM's reasoning, its looks "
         "at the scene, the network to the hosted LLM and our processing. "
         "Inference time counts every decision of an episode, the first from the moment the pilot "
-        "connected; replan delay counts all but the first. An episode's value is the mean over "
+        "connected and the arm had been held still for its second; replan delay counts all but the "
+        "first. An episode's value is the mean over "
         f"its decisions. {many(said['decisions'], 'decision')} in "
         f"{many(said['latency']['episodes'], 'episode')}. {said['left_out']} more are left out "
         "because a usage limit, an outage, a lost connection or a crash of Claude Code fell in "

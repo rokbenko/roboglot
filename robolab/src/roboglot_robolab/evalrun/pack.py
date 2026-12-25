@@ -41,7 +41,7 @@ from typing import Any
 from . import timing
 from .engine import UNKNOWN, differ, world
 from .experiment import CHANGES, Code, Experiment, Refusal, groups_of, same_commit, text_hash
-from .far import NOT_THE_PILOT, read_log
+from .far import NOT_THE_PILOT, not_asked_for, read_log
 from .figures import many, percentile, wilson
 from .ledger import CLOSED, HOW, ROW_LOST, Flight, LedgerError, fold, read
 from .pilot import BILLINGS, CHAIN_MAX, OFFERED, RESUME_PROMPT, ROBOT_TOOLS, SENT_IN_A_ROW
@@ -1009,6 +1009,13 @@ HOME = (
 )
 """`verbs.py` has it so that no arm is stuck where only refusals are left (`_by_joints`)."""
 
+STILL = (
+    "Some things still fall into their place when an episode begins. So our server first has the "
+    "arm hold still for one second, by a rule of ours. That second counts against the episode's "
+    "time, and the LLM's first picture comes after it."
+)
+"""What our code has the arm do before the LLM has said anything. `_boxes` and `_its_tools` name it,
+too, and `timing.notes`."""
 NEVER = (
     "None picks an object, a grasp or a place by itself, or changes a number that it was given. "
     "One that fails ends there and says why, and our code does not start it again. A movement may "
@@ -1215,7 +1222,7 @@ def _whats_new(frozen: Mapping[str, Any]) -> str:
         "our client in RoboLab's process, which gives RoboLab's own loop one command a control "
         "step, the next of those that the server sent, and once the session has ended the last of "
         "them, up to RoboLab's own limit; RoboLab; and our runner, which starts them and commands "
-        "the arm nothing.\n\n"
+        f"the arm nothing. {STILL}\n\n"
         "Looking: pixels the LLM picks become 3D points by that camera's own depth. A pixel on an "
         "edge is reported as one, with the last pixel of the nearer side and the point that lies "
         "there. A pixel can be picked in a close-up as well as in the whole picture.\n\n"
@@ -1344,24 +1351,49 @@ def _by_what(frozen: Mapping[str, Any]) -> str:
     )
 
 
+def _beside_the_line() -> str:
+    """What the joints are commanded beside the line that the LLM asked for, in `joint`, and by what
+    each is reckoned. Whatever `transport.py` sends the arm against a fault of its own is here."""
+    from roboglot_robolab import wrist
+    from roboglot_robolab.farend import kinematics
+
+    rules = (
+        "The drives trail. So each joint is commanded ahead of the line by what RoboLab's own "
+        "drives, with their damping, make it trail: by its speed there times "
+        f"{kinematics.LEAD_S:.2g} s, and never past its limits. That is reckoned, and nothing that "
+        "is measured goes into it.",
+        "The drives are springs, which give way to a weight in the hand. So each joint is "
+        f"commanded above the line by as much as that, up to {_most_held_up()}, as the controller "
+        "of a real arm is told its load. That weight is found by how far below its target the arm "
+        "measurably comes to rest.",
+        "With something thin between its fingers RoboLab's hand turns the wrist by itself. So "
+        "joints 5 to 7 are commanded against that turn, by what they measurably read, up to "
+        f"{wrist.MOST_NM:g} N m.",
+        "Where joint 2 is near 0 RoboLab's arm has next to no hold to the side, as its makers say "
+        "in issue 60 of their repository. So once the arm has been seen to run on there in an "
+        "episode, joints 1 and 3 are commanded farther ahead there, by 0.8 rad at the most "
+        "together, for the arm to turn as one with hold would. How far is reckoned at every step "
+        "from what came of the one before, by a law that we read off episodes others have "
+        "published.",
+    )
+    listed = "\n".join(f"- {rule}" for rule in rules)
+    return (
+        "The joints are not commanded that line itself but what brings the arm onto it, by "
+        f"{_word(len(rules))} rules of ours. None of them picks a target, changes the line or its "
+        f"time, or plays a motion again.\n{listed}"
+    )
+
+
 def _moving(frozen: Mapping[str, Any]) -> str:
     """How a plain move comes about, from the numbers of the LLM's call to the arm, and what ends
     it."""
     from roboglot_robolab import verbs
-    from roboglot_robolab.farend import kinematics
 
     stops, passes, hangs = _arrivals()
     follow, arrived, carries = (
         (
             ", our own inverse kinematics turns it into joint positions, and RoboLab's stock joint "
-            "position control follows those. So that the arm itself keeps to the line, each joint "
-            "is commanded ahead of it by what RoboLab's own drives, with their damping, make it "
-            f"trail: by its speed there times {kinematics.LEAD_S:.2g} s, and never past its "
-            "limits. That is reckoned, and nothing that is measured goes into it. The drives are "
-            "springs, too, which give way to a weight in the hand. So each joint is commanded "
-            f"above the line by as much as that, up to {_most_held_up()}, as the controller of a "
-            "real arm is told its load. That weight is found by how far below its target the arm "
-            "measurably comes to rest.",
+            f"position control follows those.\n\n{_beside_the_line()}",
             f"and within {passes} at a waypoint it only passes.",
             f" The answer says about how much the hand carries, and {_slides()}",
         )
@@ -1688,10 +1720,10 @@ READ = (
     f"What the authors had read. The public files of all {TASKS} tasks, for a test that keeps "
     "their words out of the prompt and the tools. And what other entries published, the records of "
     "their episodes over the whole benchmark among it, for how the simulated hand behaves when it "
-    "closes, holds and lets go, and for what made their pilots fail. So counts over the same "
-    f"{TASKS} tasks have shaped the prompt's advice on gripping and some of the tools' defaults. "
-    "Only what holds for any object was taken from there, and the same log names each change that "
-    "came of it."
+    "closes, holds and lets go, for how the arm turns where it has little hold to the side, and "
+    f"for what made their pilots fail. So counts over the same {TASKS} tasks have shaped the "
+    "prompt's advice on gripping and some of the tools' defaults. Only what holds for any object "
+    "was taken from there, and the same log names each change that came of it."
 )
 """Both are that page's word and nothing this program can see, so a person holds the first of them
 to how it went."""
@@ -1814,9 +1846,10 @@ def _boxes(
         f"change in the log of {PROTOCOL} made for one of them?"
         f"{_told_of_robolab(experiment, events)}",
         "The LLM chose every target, and our code laid out the way there: a straight line, or home "
-        f"by the joints{ways}, as What's new tells. The runner commands the arm "
-        "nothing. Where a session ended with its episode still running, the arm was held to what "
-        "it was told last, up to RoboLab's own limit."
+        f"by the joints{ways}, as What's new tells. For the first second of an episode the arm was "
+        "held still, which no LLM asked for. The runner commands the arm nothing. Where a session "
+        "ended with its episode still running, the arm was held to what it was told last, up to "
+        "RoboLab's own limit."
         + (
             " A movement that the LLM called ran to its end in code, with the numbers of the call, "
             "and what it settles by itself is told there, movement by movement. The form has "
@@ -1843,7 +1876,8 @@ def moves(
 
     A move is what one decision brings about, told apart as `timing.decisions` does: a verb plays
     it as several `act`s that follow each other at once, and all that one answer of the LLM's asked
-    for is one move, a chain as well as several calls. What was sent and never played is none."""
+    for is one move, a chain as well as several calls. What was sent and never played is none, and
+    neither is the second for which the arm is held still at the start."""
     found: list[int] = []
     acted = list(acted)
     pictures = last = 0.0
@@ -1852,6 +1886,8 @@ def moves(
             continue
         if row["kind"] == "observe":
             pictures += float(row["took_s"])
+        elif not_asked_for(row):
+            pictures = 0.0
         elif row["kind"] == "act":
             at_once = float(row["stood_s"]) - pictures < timing.SAME_MOVE_S
             if not found or not (at_once or timing.one_answer(acted, last, float(row["wall"]))):
@@ -2007,9 +2043,10 @@ def _its_tools(frozen: Mapping[str, Any]) -> list[str]:
         f"has the arm's {_word(len(allowed))} verbs, and through `robot_run_verbs` up to "
         f"{_word(CHAIN_MAX)} of them in one call. {_listed(look)} look, and cost no simulated "
         f"time. {_listed(move)} play control steps. `stop` ends one that is running.",
-        "What the tools do by themselves. Nothing moves before the LLM has given a verdict on the "
-        "task. A call outside the task contract's limits, or a line that the arm cannot follow, is "
-        f"refused before the start, with the reason. No {plain} picks a target, corrects one or "
+        "What the tools do by themselves. For the first second of an episode the arm is held "
+        "still. Nothing moves before the LLM has given a verdict on the task. A call outside the "
+        "task contract's limits, or a line that the arm cannot follow, is refused before the "
+        f"start, with the reason. No {plain} picks a target, corrects one or "
         f"tries anything twice.{rules} A chain of verbs in one call plays them in the order the "
         "LLM wrote, ends at the first that is refused or not done, and leaves out every move after "
         "it. Where the last of them is `observe`, that look is taken all the same. "

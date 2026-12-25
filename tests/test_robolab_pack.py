@@ -21,7 +21,7 @@ import pytest
 pytest.importorskip("roboglot_robolab")
 
 import roboglot_robolab
-from roboglot_robolab import verbs
+from roboglot_robolab import transport, verbs, wrist
 from roboglot_robolab.evalrun import engine, far, pack
 from roboglot_robolab.evalrun.experiment import Experiment, Refusal, draw, text_hash
 from roboglot_robolab.evalrun.figures import wilson
@@ -590,17 +590,14 @@ def test_how_the_llm_was_paid_for_and_named_is_told_as_it_was(tmp_path: Path) ->
         (
             "joint",
             "Joint positions",
-            "RoboLab's stock joint position control follows those. So that the arm itself keeps to "
-            "the line, each joint is commanded ahead of it by what RoboLab's own drives, with "
-            "their damping, make it trail: by its speed there times 0.17 s, and never past its "
-            "limits.",
+            "RoboLab's stock joint position control follows those.\n\n",
             "AbsIK",
         ),
         (
             "abs_ik",
             "End-effector pose",
             "RoboLab's stock differential inverse kinematics follows it.",
-            "each joint is commanded ahead",
+            "four rules of ours",
         ),
     ],
 )
@@ -641,6 +638,42 @@ def test_the_way_of_control_is_the_one_that_was_flown(
         assert told in new
     # the one way that no LLM chose is told where the straight ones are, and once
     assert new.count("every joint turns back to where it began") == 1
+
+
+def test_what_the_arm_is_sent_beside_the_line_is_told(scored: SimpleNamespace) -> None:
+    """The LLM asks for none of it, so a reader who holds the form to the code has to find it there.
+    A correction that is new in the transport fails here until it has its sentence."""
+    of = {
+        "wrist": "So joints 5 to 7 are commanded against that turn, by what they measurably read, "
+        f"up to {wrist.MOST_NM:g} N m.",
+        "sideways": "So once the arm has been seen to run on there in an episode, joints 1 and 3 "
+        "are commanded farther ahead there, by 0.8 rad at the most together,",
+    }
+    source = Path(transport.__file__).read_text("utf-8")
+    sent = set(re.findall(r"\bself\._(\w+)\.against\(", source))
+    assert "wrist" in sent
+    new = scored.told["answers"]["whats_new"]
+    for one in sent:
+        assert of[one] in new
+    for words in (
+        "joint position control follows those.\n\nThe joints are not commanded that line itself",
+        "None of them picks a target, changes the line or its time, or plays a motion again.\n- ",
+        "make it trail: by its speed there times 0.17 s, and never past its limits.",
+        "by a law that we read off episodes others have published.",
+    ):
+        assert words in new
+
+
+def test_the_second_that_the_arm_is_held_still_is_told(scored: SimpleNamespace) -> None:
+    """Nobody asks for it, and the form wants to know of every such thing."""
+    answers = scored.told["answers"]
+    assert f" {pack.STILL}\n\nLooking: " in answers["whats_new"]
+    [box] = [one for one in scored.told["boxes"] if one["box"].startswith("No scripted")]
+    held = "For the first second of an episode the arm was held still, which no LLM asked for."
+    assert held in box["what_there_is"]
+    tools = told_of(scored.told, "What the tools do by themselves.")
+    assert " For the first second of an episode the arm is held still. Nothing moves " in tools
+    assert "the arm had been held still for its second;" in answers["timing_notes"]
 
 
 def test_a_path_planner_is_told_wherever_the_form_asks_for_it(tmp_path: Path) -> None:
@@ -975,6 +1008,8 @@ ACT = {"kind": "act", "episode": 1, "who": "roboglot", "wall": 1_800_000_000.0}
 def test_a_move_is_what_one_decision_brings_about() -> None:
     log = [
         {"kind": "begin", "episode": 1},
+        # no LLM asked for the second in which the arm is held still at the start
+        {**ACT, "stood_s": 9.0, "played": 15, "why": "settling"},
         {"kind": "observe", "episode": 1, "who": "roboglot", "stood_s": 5.0, "took_s": 3.0},
         *played([[1, 2, 2], [7]], 1),
         # the pictures' own time is no thinking, so this goes on with the move before it
@@ -1319,7 +1354,8 @@ def test_the_practice_that_is_told_is_the_protocols(scored: SimpleNamespace) -> 
     # of what others flew, what was read for and what came of it
     for words in (
         "the records of their episodes over the whole benchmark among it, for how the simulated "
-        "hand behaves when it closes, holds and lets go, and for what made their pilots fail.",
+        "hand behaves when it closes, holds and lets go, for how the arm turns where it has little "
+        "hold to the side, and for what made their pilots fail.",
         "So counts over the same 120 tasks have shaped the prompt's advice on gripping and some of "
         "the tools' defaults. Only what holds for any object was taken from there",
     ):

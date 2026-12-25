@@ -15,9 +15,10 @@ what changed in it since.
   is "held out" below is one that no pilot of ours has flown, and not one that nobody has seen.
 - **The authors have read what other entries published,** the records of their episodes over the
   whole benchmark among it, for how the simulated hand behaves when it closes, holds and lets go,
-  and for what made their pilots fail. So counts over the same 120 tasks have shaped the prompt's
-  advice on gripping and some of the tools' defaults. Only what holds for any object was taken from
-  there, and the log below names each change that came of it.
+  for how the arm turns where it has little hold to the side, and for what made their pilots fail.
+  So counts over the same 120 tasks have shaped the prompt's advice on gripping and some of the
+  tools' defaults. Only what holds for any object was taken from there, and the log below names each
+  change that came of it.
 
 ## Three groups, drawn by a seed
 

@@ -1034,6 +1034,22 @@ def test_a_decision_is_the_time_the_robot_waited_less_the_simulators_own() -> No
     assert found.left_out == 2
 
 
+def test_the_second_that_the_arm_is_held_still_is_no_decision() -> None:
+    """Our own code asks for it as it connects, before the LLM has seen anything. It would else be a
+    first decision of no time at all in every episode, and the LLM's own first one a later one."""
+    log = [
+        {"kind": "begin", "episode": 1, "wall": 0.0},
+        log_row("observe", 9.2, 9.2, 2.0),  # nobody looks before it, and it would not count
+        log_row("act", 9.5, 9.5, 1.0, seated_s=0.1, why="settling"),
+        log_row("observe", 14.0, 3.5, 0.5),
+        log_row("act", 26.5, 16.0, 2.0, seated_s=17.1),
+        log_row("act", 40.0, 11.5, 1.0),
+    ]
+    found = timing.decisions(log, 1)
+    assert found.first == pytest.approx(15.5)
+    assert (found.later, found.left_out) == ([pytest.approx(11.5)], 0)
+
+
 def test_a_first_decision_that_was_broken_off_is_not_timed_by_its_second_half() -> None:
     """The session sat down at 10 s and was lost at 40 with nothing moved. The process that went on
     sat down at 105 and moved at 115, and those 10 s are not what the decision took."""

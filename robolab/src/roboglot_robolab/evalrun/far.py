@@ -6,6 +6,7 @@ import contextlib
 import json
 import socket
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,13 @@ WHO = "roboglot-robolab run"
 """What the runner calls itself in the hello, and so in the far end's log. `timing` leaves out what
 was asked under this name, and under the keeper's: neither is the pilot."""
 NOT_THE_PILOT = (WHO, "keeper")
+
+
+def not_asked_for(row: Mapping[str, Any]) -> bool:
+    """Whether this row of the far end's log is an `act` that no LLM asked for: the second for which
+    the arm is held still at the start of an episode. It has a `why`, and no other `act` has one."""
+    return row["kind"] == "act" and bool(row.get("why"))
+
 
 ANSWER_S = 15.0
 """How long one hello or status is waited for. The far end answers both at once, whatever its engine
@@ -151,4 +159,4 @@ def read_log(path: Path) -> list[dict[str, Any]]:
     return found
 
 
-__all__ = ["NOT_THE_PILOT", "WHO", "Gone", "Line", "read_log", "say_end"]
+__all__ = ["NOT_THE_PILOT", "WHO", "Gone", "Line", "not_asked_for", "read_log", "say_end"]
