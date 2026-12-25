@@ -202,7 +202,8 @@ def test_the_scored_run_takes_a_commit_that_stays_published(machine: Machine) ->
 
 def test_the_simulators_container_is_told_the_commit_of_both(machine: Machine) -> None:
     """The record of what flew names both, also where git in there cannot read what is mounted."""
-    assert machine.run("roboglot", *named(machine.main, MAIN))[0] == 0
+    code, said = machine.run("roboglot", *named(machine.main, MAIN))
+    assert code == 0, said
     (machine.checkout.parent / "isaac-licence.txt").write_text("said yes\n", encoding="utf-8")
     code, said = machine.run("python", "/workspace/roboglot/bridge/robolab/run.py", "--help")
     assert code == 0, said
