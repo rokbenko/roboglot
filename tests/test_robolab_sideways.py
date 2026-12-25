@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -268,6 +269,18 @@ async def test_nor_where_its_way_goes_along_the_edge_of_that_ring(
     carry = ("carry", dict(zip("xyz", end, strict=True), speed=speed))
     [(said, _)] = await moves(Loose(begin), carry, known=True)
     assert "felt no touch" in said
+
+
+async def test_a_push_in_that_ring_does_not_say_that_nothing_was_there() -> None:
+    """There it feels nothing from the side. In three of four such pushes in practice flights the
+    thing had moved."""
+    push = ("push", {"x": 0.44, "y": 0.0, "z": 0.1, "by_cm": 2})
+    [(said, _)] = await moves(Loose((0.42, -0.13, 0.1)), push, known=True)
+    assert re.match(
+        r"Felt no touch on 13 cm, took \d\.\d s\. For 1[23] cm of its way the arm was weak to the "
+        r"side, and felt no push from there\. Tool point \(",
+        said,
+    ), said
 
 
 RUNS_ON = "It is weak to the side at this reach, and 2 cm nearer or farther it holds."
