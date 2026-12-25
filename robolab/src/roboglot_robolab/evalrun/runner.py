@@ -8,10 +8,11 @@ episode no simulated time.
 
 **What counts.** An episode counts from the moment its session could act. A session that never
 could, because the robot's server did not come up or its opening event was not what was asked for,
-is `grounded`: no step was played, the pilot never had a say, and the episode is still to be flown.
-Everything after that counts as it stands, whoever is to blame, and RoboLab's row says how. But a
-session that a limit, an outage, a lost connection or a crash of Claude Code's own broke off has not
-ended: it is resumed where it was, in the same episode.
+is `grounded`: no step was played that its pilot had asked for, and the episode is still to be
+flown. Its robot's server may have had the arm held still for the episode's first second, which the
+next session's does not do again. Everything after that counts as it stands, whoever is to blame,
+and RoboLab's row says how. But a session that a limit, an outage, a lost connection or a crash of
+Claude Code's own broke off has not ended: it is resumed where it was, in the same episode.
 
 **A pilot that stops while its episode runs on has stopped.** Its session is over. The far end holds
 the arm where it is until the task's time limit, and RoboLab writes its row. Nobody tells the pilot
@@ -1036,6 +1037,8 @@ class _Flying:
         self.seated = False
         """Whether the far end ever said a pilot was there."""
         self.steps = 0
+        """How many were played of what its pilot asked for. Whether it could act hangs on this, so
+        what our own code has the arm do as the robot's server sits down is not in it."""
         self.active_s = self.waited_s = 0.0
         self._played = 0.0
         """When the robot was last seen at a move, on `time.monotonic`'s clock."""
@@ -1116,7 +1119,7 @@ class _Flying:
             _went(self.engine)
         if status.episode == self.episode:
             self.seated = self.seated or status.pilot
-            self.steps = max(self.steps, status.steps)
+            self.steps = max(self.steps, status.steps - status.unasked)
         self.over = self.over or status.episode != self.episode or status.phase != "running"
 
     def _hear(self) -> None:

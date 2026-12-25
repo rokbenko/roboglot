@@ -1157,6 +1157,8 @@ def _that_look(frozen: Mapping[str, Any]) -> list[str]:
 def _library(frozen: Mapping[str, Any]) -> str:
     """The movements: what holds of all, and then one a line, by its card and by what it settles
     beyond that."""
+    from roboglot_robolab.movements.body import NUMB_M
+
     ones = _movements(frozen)
     if not ones:
         return ""
@@ -1166,10 +1168,14 @@ def _library(frozen: Mapping[str, Any]) -> str:
         + (f" SETTLED BY OUR CODE: {settled[name]}" if name in settled else "")
         for name, card in ones.items()
     )
-    feels = (
-        "what the arm feels, which is reckoned from how far its joints give way"
+    feels, numb = (
+        (
+            "what the arm feels, which is reckoned from how far its joints give way",
+            " Where the arm has little hold to the side a movement feels no push from there, and "
+            f"its answer says so if that was {100 * NUMB_M:g} cm of its way or more.",
+        )
         if _by_joints(frozen)
-        else "how far the arm stays behind its way"
+        else ("how far the arm stays behind its way", "")
     )
     still = f" Nothing moves in {_listed([f'`{name}`' for name in looks])}: there the code only"
     return (
@@ -1179,8 +1185,8 @@ def _library(frozen: Mapping[str, Any]) -> str:
         "that the LLM was told where it gave none. One that moves the arm has a loop of its own, "
         f"mostly at the control rate, and what ends it is its own rule, mostly by {feels}. By that "
         "it may also press on, give way beside its line, or follow the way that what it holds can "
-        f"go. Then it says what came of it. {NEVER} Each way is checked as a plain move's line is "
-        "before the arm goes it, or step by step where it is only found as the arm goes."
+        f"go.{numb} Then it says what came of it. {NEVER} Each way is checked as a plain move's "
+        "line is before the arm goes it, or step by step where it is only found as the arm goes."
         f"{f'{still} looks.' if looks else ''}\n\n"
         "Each of them, in the words that the LLM has of it. Behind SETTLED BY OUR CODE stands what "
         "it settles by a rule of ours that the LLM did not ask for in the call. Such a rule is the "
@@ -1354,7 +1360,7 @@ def _by_what(frozen: Mapping[str, Any]) -> str:
 def _beside_the_line() -> str:
     """What the joints are commanded beside the line that the LLM asked for, in `joint`, and by what
     each is reckoned. Whatever `transport.py` sends the arm against a fault of its own is here."""
-    from roboglot_robolab import wrist
+    from roboglot_robolab import sideways, wrist
     from roboglot_robolab.farend import kinematics
 
     rules = (
@@ -1370,11 +1376,12 @@ def _beside_the_line() -> str:
         "joints 5 to 7 are commanded against that turn, by what they measurably read, up to "
         f"{wrist.MOST_NM:g} N m.",
         "Where joint 2 is near 0 RoboLab's arm has next to no hold to the side, as its makers say "
-        "in issue 60 of their repository. So once the arm has been seen to run on there in an "
-        "episode, joints 1 and 3 are commanded farther ahead there, by 0.8 rad at the most "
-        "together, for the arm to turn as one with hold would. How far is reckoned at every step "
-        "from what came of the one before, by a law that we read off episodes others have "
-        "published.",
+        f"in issue 60 of their repository. So within {sideways.NEAR_RAD:g} rad of 0 joints 1 and 3 "
+        "are commanded farther ahead, or farther back to stop the arm, by "
+        f"{sideways.MOST_RAD:g} rad at the most together, for it to turn as one with hold would. "
+        "That begins once the arm has been seen to run on there in an episode. How far is reckoned "
+        "at every step from what came of the one before, by a law that we read off episodes others "
+        "have published.",
     )
     listed = "\n".join(f"- {rule}" for rule in rules)
     return (
@@ -1390,11 +1397,12 @@ def _moving(frozen: Mapping[str, Any]) -> str:
     from roboglot_robolab import verbs
 
     stops, passes, hangs = _arrivals()
-    follow, arrived, carries = (
+    follow, arrived, turns, carries = (
         (
             ", our own inverse kinematics turns it into joint positions, and RoboLab's stock joint "
             f"position control follows those.\n\n{_beside_the_line()}",
             f"and within {passes} at a waypoint it only passes.",
+            ", or still turns where it has little hold to the side, which the answer says, too",
             f" The answer says about how much the hand carries, and {_slides()}",
         )
         if _by_joints(frozen)
@@ -1403,6 +1411,7 @@ def _moving(frozen: Mapping[str, Any]) -> str:
             f"within {passes} at a waypoint it only passes, and within {hangs} where nothing but "
             "the weight in the hand bends the arm off its target, and then the answer says by how "
             "much.",
+            "",
             "",
         )
     )
@@ -1416,7 +1425,7 @@ def _moving(frozen: Mapping[str, Any]) -> str:
         f"{HOME} A move counts as reached by measurement alone: within {stops} where the arm "
         f"stops, {arrived} It ends early where the arm stops making progress, and where what the "
         "hand held is gone. The answer says which of the two and where, or how far short it "
-        f"stopped, and the arm holds there.{_path_ends()} Nothing retries.{carries}\n\n"
+        f"stopped, and the arm holds there{turns}.{_path_ends()} Nothing retries.{carries}\n\n"
         f"Opening and closing take until the fingers have stopped, {verbs.GRIP_MAX_S:g} s at most. "
         "The arm holds still as they open. As they close it draws the hand back by as much as they "
         "swing the pads forward, so that the tool point stays where the LLM put it."
@@ -2096,8 +2105,8 @@ def _how_it_went(frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]])
         ),
         "Sessions that could not act. "
         + (
-            f"{many(grounded.total(), 'session')}, each before any step was played, so the next "
-            f"session flew the episode. The reasons: {_counted(grounded)}."
+            f"{many(grounded.total(), 'session')}, each before its LLM had asked for a step, so "
+            f"the next session flew the episode. The reasons: {_counted(grounded)}."
             if grounded
             else "There was none."
         ),

@@ -21,7 +21,7 @@ import pytest
 pytest.importorskip("roboglot_robolab")
 
 import roboglot_robolab
-from roboglot_robolab import transport, verbs, wrist
+from roboglot_robolab import sideways, transport, verbs, wrist
 from roboglot_robolab.evalrun import engine, far, pack
 from roboglot_robolab.evalrun.experiment import Experiment, Refusal, draw, text_hash
 from roboglot_robolab.evalrun.figures import wilson
@@ -646,12 +646,14 @@ def test_what_the_arm_is_sent_beside_the_line_is_told(scored: SimpleNamespace) -
     of = {
         "wrist": "So joints 5 to 7 are commanded against that turn, by what they measurably read, "
         f"up to {wrist.MOST_NM:g} N m.",
-        "sideways": "So once the arm has been seen to run on there in an episode, joints 1 and 3 "
-        "are commanded farther ahead there, by 0.8 rad at the most together,",
+        "sideways": f"So within {sideways.NEAR_RAD:g} rad of 0 joints 1 and 3 are commanded "
+        f"farther ahead, or farther back to stop the arm, by {sideways.MOST_RAD:g} rad at the most "
+        "together, for it to turn as one with hold would. That begins once the arm has been seen "
+        "to run on there in an episode.",
     }
     source = Path(transport.__file__).read_text("utf-8")
     sent = set(re.findall(r"\bself\._(\w+)\.against\(", source))
-    assert "wrist" in sent
+    assert sent == set(of)
     new = scored.told["answers"]["whats_new"]
     for one in sent:
         assert of[one] in new
@@ -660,6 +662,11 @@ def test_what_the_arm_is_sent_beside_the_line_is_told(scored: SimpleNamespace) -
         "None of them picks a target, changes the line or its time, or plays a motion again.\n- ",
         "make it trail: by its speed there times 0.17 s, and never past its limits.",
         "by a law that we read off episodes others have published.",
+        # and what comes of it for a move that ends there, and for one that goes by what it feels
+        "and the arm holds there, or still turns where it has little hold to the side, which the "
+        "answer says, too.",
+        "a movement feels no push from there, and its answer says so if that was 2 cm of its way "
+        "or more.",
     ):
         assert words in new
 
@@ -1270,8 +1277,9 @@ def test_what_went_wrong_is_told_in_sentences(tmp_path: Path) -> None:
         told_of(told, "Verdicts.")
     )
     assert (
-        "3 sessions, each before any step was played, so the next session flew the episode. The "
-        "reasons: 2 times the robot's server did not come up; once exit code 1: no space."
+        "3 sessions, each before its LLM had asked for a step, so the next session flew the "
+        "episode. The reasons: 2 times the robot's server did not come up; once exit code 1: no "
+        "space."
     ) in told_of(told, "Sessions that could not act.")
     said = told_of(told, "Broken sessions.")
     assert (

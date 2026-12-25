@@ -1411,6 +1411,7 @@ class SimEngine:
         self.flying: int | None = None
         self.phase, self.episode, self.run = "idle", 0, -1
         self.steps, self.success, self.ended, self.written = 0, False, False, True
+        self.unasked = 0
         self.pilot = False
         self.moves = self.in_the_air = 0
         self.holds_until = 0.0
@@ -1508,7 +1509,15 @@ class SimEngine:
             pilot=self.pilot,
             waiting=self.phase == "running" and not (self.ended or self.in_the_air or self.moves),
             ended_by_pilot=self.ended,
+            unasked=self.unasked,
         )
+
+    def sits(self, there: bool) -> None:
+        """Whether a session's server is at the robot. The first one of an episode has the arm held
+        still before anything else."""
+        self.pilot = there
+        if there and not self.steps:
+            self.steps = self.unasked = self.sim.held
 
     def advance(self) -> None:
         session = self.sim.session
@@ -1553,6 +1562,7 @@ class SimEngine:
         self.phase, self.run = "running", left[0]
         self.episode += 1
         self.steps, self.success, self.ended, self.written = 0, False, False, False
+        self.unasked = 0
 
     def write(self) -> None:
         name = f"{self.task}Env"
@@ -1673,7 +1683,8 @@ class SimSession:
             self.plan.pop(0)
         if self.opens is LATE or self.opens is QUICK:
             assert self.sim.engine is not None
-            self.sim.engine.pilot, self.opening = self.opens is LATE, self.opens
+            self.sim.engine.sits(self.opens is LATE)
+            self.opening = self.opens
             return
         self.feed(self.events.init(**(DOWN if down else self.opens or {})))
 
@@ -1701,7 +1712,7 @@ class SimSession:
             if opening is QUICK:
                 self.end("stop")
             return
-        engine.pilot = not self.opens
+        engine.sits(not self.opens)
         what = self.plan.pop(0) if self.plan else "stop"
         if what in ("act", "win"):
             self.feed(self.events.calls("robot_run_verb", {"verb": what}))
@@ -1781,6 +1792,7 @@ class Sim:
     event says that it should not, or None, and then its steps. `faults` are what the engine does
     wrong, each once, and one that `leaves` is gone with its task's last row before anyone looks
     again. It holds still for `hold_s` after an `end`, and tells of the first `tells` steps of that.
+    It has played `held` steps that no LLM asked for once a session's server has sat down.
     From the look `quiet_from` on it answers nothing for `quiet_for` looks, each a minute long.
     `crash_at` is the instant the runner dies at:
     before a line of the ledger, in the middle of it, after it, and at everything it asks of an
@@ -1798,6 +1810,7 @@ class Sim:
         leaves: bool = False,
         hold_s: float = 0.0,
         tells: int = 0,
+        held: int = 0,
         quiet_from: int = 0,
         quiet_for: int = 0,
         **settings: Any,
@@ -1811,6 +1824,7 @@ class Sim:
         self.leaves = leaves
         self.hold_s = hold_s
         self.tells = tells
+        self.held = held
         self.quiet_from, self.quiet_for = quiet_from, quiet_for
         self.looks = 0
         self.versions = {"isaac": "1"}
@@ -2493,11 +2507,18 @@ while the runner still waits for the far end's word. On a slow machine that took
 had stopped too early, and it was sent on (23 December 2026)."""
 
 
+HELD = pytest.mark.parametrize("held", [0, 15], ids=["", "held still"])
+"""Without and with the second for which the robot's server has the arm held still as it sits down,
+before the LLM has said a word. Taken for a move of the pilot's, it had an episode count as flown
+that no LLM had seen, and the run stop."""
+
+
+@HELD
 @pytest.mark.parametrize("opens", [DOWN, LATE, QUICK], ids=["never", "too late", "in one look"])
 def test_a_server_that_did_not_come_up_is_started_again_with_a_new_session(
-    sims: Callable[..., Sim], opens: dict[str, Any]
+    sims: Callable[..., Sim], opens: dict[str, Any], held: int
 ) -> None:
-    sim = sims(episodes=1, plans=[[opens], [opens], [None, "win"]])
+    sim = sims(episodes=1, plans=[[opens], [opens], [None, "win"]], held=held, steps=30)
     assert sim.fly() == DONE
     sim.check()
     flight = sim.flight(0)
@@ -2523,8 +2544,9 @@ def test_another_llm_that_answers_in_the_middle_ends_the_episode_and_the_run(
     assert any("claude-haiku-4-5" in fault for fault in pack.check(sim.experiment).faults)
 
 
-def test_an_account_that_is_signed_out_stops_the_run(sims: Callable[..., Sim]) -> None:
-    sim = sims(plans=[[None, "signed out"]])
+@HELD
+def test_an_account_that_is_signed_out_stops_the_run(sims: Callable[..., Sim], held: int) -> None:
+    sim = sims(plans=[[None, "signed out"]], held=held, steps=30)
     assert sim.fly() == WRONG
     assert sim.flight(0).state == OPEN
     assert "authentication_failed" in sim.events("runner_end")[0]["why"]
@@ -2850,6 +2872,15 @@ def test_what_costs_two_episodes_in_a_row_does_not_get_a_third(
     assert sum(bool(sim.flight(run).success) for run in range(9)) == 7
     told = [line for line in sim.said if "lost to a fault that was not the pilot's" in line]
     assert len(told) == (2 if any(lost) else 0)
+
+
+def test_a_pilot_that_never_moves_is_a_loss_though_the_arm_was_held_still(
+    sims: Callable[..., Sim],
+) -> None:
+    sim = sims(episodes=9, plans=[[None]], held=15, steps=30)
+    assert sim.fly() == WRONG
+    assert len(sim.sessions) == runner.LOST_IN_A_SLOT
+    assert "pilot done with no step played" in sim.events("runner_end")[0]["why"]
 
 
 @pytest.mark.parametrize("fault", ["", "dies in the air"])
