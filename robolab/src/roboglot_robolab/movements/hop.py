@@ -27,6 +27,13 @@ gripped near their top, and swing. And every centimetre up and down again is tim
 one hop of 20 cm onto something 15 cm high 6 of 10 flat things from those places stood up there and
 none of 16 that are tall or round.
 
+What is tall can be gripped from the side as well, nearly level, where it balances. It hung upright
+there, but in 5 of 7 ways the hop ended with nothing under it, while it stood: see `BORNE_N`. Of the
+same 7 made things, 15 to 25 cm tall and 0.6 to 1.1 kg, 3 stood within 4 cm of their place after one
+chain by a touch alone, and 6 by what the hand bears. Of 6 that a touch alone had lost from above,
+near their top, that brought 2 there. From the side is no better than from above by these counts: 3
+of 11 were lost that way, the two heaviest among them, and for one more the arm had no way.
+
 Into something it is easier, for there the thing may fall. A box of 1 kg came over a wall of 19 cm
 in 22 of 24 single hops that began 7 cm beside it, and in 21 of 24 that let go behind it from up
 there, standing or on its side. A hand that leans brought it over in 11 of 12 on its side, held
@@ -47,6 +54,7 @@ from roboglot_robolab.movements.body import (
     LOST,
     THERE,
     TOUCH_N,
+    TOUCHED,
     Begin,
     Body,
     Lay,
@@ -63,6 +71,12 @@ NEAR_M, DOWN_M_S, HELD_M = 0.006, 0.05, 0.003
 """So near over the height at which it is to stand it is quick, and from there on it goes slowly
 until something bears it. What has slid down in the hand stands sooner: an arm that comes to rest by
 so much over where it was sent is held up already."""
+BORNE_N = 4.5
+"""Or the pads have gone on down along it before the quick way was over, as they do where no palm
+comes upon its top. That rubs evenly, and is no touch then. So the arm rests there, and where the
+hand bears less than so much the thing stands. Of 0.6 to 1.3 kg that stood it bore 3.8 N at the most
+in 77 of 78 rests on our practice engine, and the two things that hung there pulled with all they
+weigh, 6.3 and 6.6 N. What is lighter than 450 g may hang there, and falls the last 9 mm or less."""
 UNDER_M, HIGH_M = 0.04, 0.05
 """So far under that height it still looks for what it is to stand on. And stopped from below by so
 much over it, it stands on something else, and is not let go."""
@@ -186,7 +200,8 @@ async def run(body: Body, p: Params) -> str:
     if leans is not None:
         await _levels(body, *leans)
     if had and not p.drop:
-        await _stands(body)
+        if memory.left is None or not _same(memory.left, (start, turn)):
+            await _stands(body)
         start, turn, _ = body.arm.leaves()
         to[2] = start[2] if p.z is None else p.z
     no, top = "Not set over" if body.done else "Not moved", _top(start, to, p)
@@ -259,7 +274,8 @@ async def _levels(body: Body, turn: np.ndarray, named: v.Angles) -> None:
 
 
 async def _stands(body: Body) -> None:
-    """Lower what the hand holds until something bears it: a hop begins from the ground."""
+    """Lower what the hand holds until something bears it: a hop begins from the ground. Not what a
+    `take` has left standing (`_Memory.left`), for the hand would only go down along it."""
     high = body.arm.leaves()[0]
     end = await body.seek(high - STANDS_M * v._Z, speed=STANDS_M_S, newtons=STANDS_N)
     down = 100 * float(high[2] - body.arm.at[2])
@@ -302,6 +318,15 @@ async def _drops(body: Body, to: np.ndarray, p: Params, start: np.ndarray) -> st
     return f"{v._capital(', '.join(body.done))}. It fell from there: look where it lies."
 
 
+async def _borne(body: Body) -> bool:
+    """Whether something under it bears what the hand holds, by how little the hand bears as the arm
+    rests: what pulls it down, and what its drives hold up of a weight that they were told of."""
+    if not body.joint:  # nobody knows what it bears
+        return False
+    pull = -float((await body.still())[2])
+    return (body.arm.load_n or 0.0) + pull < BORNE_N
+
+
 async def _hop(
     body: Body, to: np.ndarray, turn: np.ndarray, p: Params, start: np.ndarray
 ) -> np.ndarray:
@@ -315,10 +340,13 @@ async def _hop(
     if float(np.linalg.norm((here - to)[:2])) > BESIDE_M:
         raise Short(f"{body.stopped(went)}.")
     if end == THERE or here[2] < to[2] + NEAR_M + HELD_M:
-        # Straight down from where the hand is. Towards `to` it would go the last millimetres to a
-        # side meanwhile, along what stands already, and hold it further off its balance each time.
-        end = await body.seek(np.array([*here[:2], to[2] - UNDER_M]), speed=DOWN_M_S)
-        await body.still()
+        if await _borne(body):
+            end = TOUCHED
+        else:
+            # Straight down from where it rests. Towards `to` it would go the last millimetres to
+            # a side meanwhile, along what stands already, and hold it further off its balance.
+            end = await body.seek(np.array([*body.arm.at[:2], to[2] - UNDER_M]), speed=DOWN_M_S)
+            await body.still()
     if end == LOST or not body.arm.holds:
         raise _gone(body.arm.at, start, to)
     stood = body.arm.at
