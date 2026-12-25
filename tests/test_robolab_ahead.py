@@ -81,9 +81,26 @@ def test_what_stands_behind_it_is_told_with_its_place_and_height(on: float, high
     assert place.met[:2] == pytest.approx([0.5, on], abs=0.04)
     assert place.top == pytest.approx(high, abs=0.01)
     assert place.ends is None
+    near = ", another thing or more of it" if on == 0.02 else ""
     assert re.fullmatch(
-        r"after \d+ cm something stands at \(0\.\d\d, 0\.\d\d\), up to z 0\.\d\d", place.wrong
+        rf"after \d+ cm something stands at \(0\.\d\d, 0\.\d\d\), up to z 0\.\d\d{near}",
+        place.wrong,
     )
+
+
+def test_what_begins_right_at_its_side_may_be_more_of_it() -> None:
+    """What one look shows of a thing ends at a crease, so the narrow end of one that lay was told
+    as something that stands 1 cm behind it, and it was not tipped over for that."""
+    body = (0.5, -0.045, 0.034), (0.07, 0.09, 0.068), 0.0
+    end = (0.5, 0.022, 0.015), (0.03, 0.044, 0.03), 0.0
+    found = asked(body, end)
+    assert found is not None
+    _, place = found
+    assert re.fullmatch(
+        r"after 1 cm something stands at \(0\.\d\d, 0\.0[12]\), up to z 0\.03, another thing or "
+        r"more of it",
+        place.wrong,
+    ), place.wrong
 
 
 @pytest.mark.parametrize(
