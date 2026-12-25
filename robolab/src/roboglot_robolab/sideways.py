@@ -169,6 +169,12 @@ class Sideways:
         self._driven = law.pull * ahead + law.keeps * self._driven
 
 
+def runs_on(turns: float, q2: float) -> float:
+    """How much farther an arm with little hold goes that turns at so many radians a second, until
+    it stands: braked with all that joints 1 and 3 may be sent back by."""
+    return turns**2 * kinematics.LAG_S / (2.0 * HOLD * MOST_RAD * max(q2 * q2, 1e-8))
+
+
 def _ahead(sent: np.ndarray, now: np.ndarray) -> float:
     """How far joints 1 and 3 are sent ahead together, as far as that pulls."""
     return sum(min(max(float(sent[i] - now[i]), -_AHEAD[i]), _AHEAD[i]) for i in (0, 2))

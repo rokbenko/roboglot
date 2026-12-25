@@ -104,6 +104,7 @@ from roboglot_robolab.farend.geometry import (
     turned,
 )
 from roboglot_robolab.farend.wirecodec import Camera
+from roboglot_robolab.sideways import runs_on
 
 # ── how the arm is moved ─────────────────────────────────────────────────────────────────────
 
@@ -213,10 +214,17 @@ the next move takes it back there. One further off never got there, and the next
 it is."""
 RUNS_CM_S = 1.0
 """An arm with little hold to the side that turns faster than this has not stopped."""
+RUNS_M = 0.08
+"""One that cannot be stopped within this has not arrived, wherever it is. On our practice engine
+the next second took 9 of 12 such arms 6 to 13 cm on, and 6 of 163 others that turned there by over
+2 cm, 4 at the most."""
+TREMBLES_M, TREMBLES_STEPS = 0.015, 3
+"""And one that can be, but not at once, has arrived if it kept this near to its place for so many
+steps: it goes to and fro there by a centimetre."""
 RUNS_ON = 0.9
-"""One that goes away from its place, and has more than this of its speed left after each of
-`STILL_STEPS` steps, is not waited for: a tenth of it would be left after `SETTLE_S`. Where the arm
-holds 0.72 are left after a step."""
+"""One that is farther from its place than `RUNS_M` and going away from it, and has more than this
+of its speed left after each of `STILL_STEPS` steps, is not waited for: a tenth of it would be left
+after `SETTLE_S`. Where the arm holds 0.72 are left after a step."""
 LIMIT_RAD = 0.03
 """A joint this near to a limit stands at it: 1.7 degrees, more than a reading strays from a hard
 stop."""
@@ -1466,10 +1474,37 @@ def _drifts(arm: Arm) -> float:
     return runs if abs(runs) >= RUNS_CM_S else 0.0
 
 
+def _on(arm: Arm) -> float:
+    """How far the hand goes on to the side from here before it can stand, metres."""
+    if not arm.turns or arm.q is None:
+        return 0.0
+    return math.hypot(arm.at[0], arm.at[1]) * runs_on(arm.turns, float(arm.q[1]))
+
+
+def _unheld(arm: Arm) -> bool:
+    """Whether nothing holds the arm soon that turns there."""
+    return _on(arm) > RUNS_M and _drifts(arm) != 0.0
+
+
+def _rests(seen: Sequence[Arm], goal: _Goal) -> bool:
+    """Whether the arm stays where it is by the last readings of it: it stands there or as good as,
+    or it goes to and fro about its place."""
+    if (on := _on(seen[-1])) <= ARRIVED_M:
+        return True
+    near = [one.off(goal.at, goal.turn)[0] <= TREMBLES_M for one in seen]
+    return on <= RUNS_M and len(near) >= TREMBLES_STEPS and all(near[-TREMBLES_STEPS:])
+
+
+def _turns_back(last: Arm, arm: Arm) -> bool:
+    """Whether what little hold there is brakes the arm or draws it back: it seems to stand for a
+    step or two then."""
+    return 100.0 * abs(arm.turns - last.turns) * math.hypot(arm.at[0], arm.at[1]) > RUNS_CM_S / 2
+
+
 def _runs_on(last: Arm, arm: Arm, goal: _Goal) -> bool:
-    """Whether it goes on like that away from its place, hardly slower than a step ago."""
+    """Whether it goes on well away from its place, hardly slower than a step ago."""
     was, now = (one.off(goal.at, goal.turn)[0] for one in (last, arm))
-    away = now > max(was, goal.near[0])
+    away = now > max(was, RUNS_M)
     return away and _drifts(arm) != 0.0 and abs(arm.turns) > RUNS_ON * abs(last.turns)
 
 
@@ -1684,8 +1719,9 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
     near, still, slow, until, runs_on = goal.near, 0, False, arm.t + SETTLE_S, 0
     memory, held, more, quiet = _memory(ctx), False, 0.0, 0
     knew, least_n = memory.weight, began_n if goal.at[2] < leg.from_at[2] else 0.0
+    seen = [last, arm]
     while True:
-        off, runs = arm.off(goal.at, goal.turn), goal.to_rest and _drifts(arm) != 0.0
+        off, runs = arm.off(goal.at, goal.turn), goal.to_rest and not _rests(seen, goal)
         there = off[0] <= near[0] and off[1] <= near[1] and not runs
         weighs, load, known = arm.holds and arm.load_n is not None, _dropped(arm), True
         if not weighs:
@@ -1709,10 +1745,12 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
         if arm.t >= until or runs_on >= STILL_STEPS:
             break
         last, arm = arm, kept.after(await _played(ctx, _held(arm, goal, load)))
+        seen.append(arm)
         held, now = True, arm.off(goal.at, goal.turn)
         runs_on = runs_on + 1 if goal.to_rest and _runs_on(last, arm, goal) else 0
         nearer = off[0] - now[0] >= CREEP_M or off[1] - now[1] >= CREEP_RAD
         moves = nearer or float(np.linalg.norm(arm.at - last.at)) >= CREEP_M
+        moves = moves or _turns_back(last, arm)
         still = 0 if moves or load is not None or _hurried(last, arm) else still + 1
         # as slow as an arm in free air is that has come within `ARRIVED_M`
         share = 1.0 - math.exp(-step / kinematics.LAG_S)

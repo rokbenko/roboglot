@@ -162,6 +162,8 @@ class Body:
     """What the hand read in the last of these steps, newtons along x, y and z."""
     numb_m: float = 0.0
     """How far it went to a side with little hold to that side, metres. It feels no push there."""
+    turns_on: bool = False
+    """Whether it did not get to its place there, since it still turned."""
     _off: tuple[np.ndarray, np.ndarray] = field(default_factory=lambda: (np.zeros(10),) * 2)
     """How far the arm was off where it was due, one step ago and now: the tool point along x, y and
     z, metres, and then each joint, radians."""
@@ -584,17 +586,19 @@ class Body:
         self.aside, self.presses = np.zeros(3), np.zeros(3)
         still, i, by, runs_on = 0, 0, math.inf if leg.parts else -math.inf, 0
         aside = float(np.linalg.norm((goal.at - leg.from_at)[:2])) > v.ARRIVED_M
+        seen = [self.arm]
         poses = [(leg.from_at, leg.from_turn), *zip(*(leg.curve or ((), ())), strict=True)]
         strides = [(0.0, 0.0), *(_stride(*pair) for pair in pairwise(poses))]
         self.even = 0
         self.free.clear()
         while still < v.STILL_STEPS and self.arm.t < by and runs_on < v.STILL_STEPS:
             on_the_way = i < len(leg.parts)
-            if not on_the_way and self._there(goal, aside):
+            if not on_the_way and self._there(goal, seen if aside else ()):
                 return THERE
             row = min(i, len(leg.parts) - 1)
             beside = self._beside(leg, row)
             last, self.arm = self.arm, await self._step(leg, row, beside)
+            seen.append(self.arm)
             self._went(last)
             if sends is not None:
                 due = v._driven(due, sends[row : row + 1] + beside, self.step_s)
@@ -623,17 +627,19 @@ class Body:
                 return await self._end(BLOCKED)
             if on_the_way:
                 by = self.arm.t + v.SETTLE_S
-            elif float(np.linalg.norm(self._moved)) < STILL_M:
+            elif float(np.linalg.norm(self._moved)) < STILL_M and not v._turns_back(last, self.arm):
                 still += 1
             runs_on = runs_on + 1 if not on_the_way and v._runs_on(last, self.arm, goal) else 0
             i += 1
-        return THERE if self._there(goal, aside) else await self._end(BLOCKED)
+        there = self._there(goal, seen if aside else ())
+        return THERE if there else await self._end(BLOCKED)
 
     def stopped(self, went: str) -> str:
         """How an answer begins where the arm did not get to the end of a way, but so far. Whether
         it still turns there is said at the answer's end."""
         at = v._numbers(self.arm.at)
         if v._drifts(self.arm):
+            self.turns_on = True
             return f"NOT reached, {went}, at {at}"
         return f"The arm got no further, {went}, at {at}, and holds there"
 
@@ -644,10 +650,10 @@ class Body:
             aside = _one(np.cross(v._Z, self.arm.at))
             self.numb_m += abs(float(self._moved @ aside))
 
-    def _there(self, goal: v._Goal, aside: bool) -> bool:
+    def _there(self, goal: v._Goal, seen: Sequence[v.Arm]) -> bool:
         """Whether the arm has arrived, or stands as far aside as what it presses on lets it. On a
-        way to the side one with little hold there that still turns has not."""
-        if aside and v._drifts(self.arm):
+        way to the side it has to stay there too, by the last readings of it (`seen`)."""
+        if seen and not v._rests(seen, goal):
             return False
         far = float(np.linalg.norm(self.aside))
         by = float(np.clip((self.arm.at - goal.at) @ _one(self.aside), 0.0, far))
@@ -987,7 +993,7 @@ def movement(
                 body = await Body.of(ctx)
                 body.named = p.speed if "speed" in getattr(p, "model_fields_set", ()) else None
                 said = await run(body, p)
-                if v._drifts(body.arm):  # after a touch, say
+                if v._unheld(body.arm):  # after a touch, say
                     await body.still()
                 said += _besides(body)
                 return VerbResult.success(f"{said} {v._line(ctx, await transport.get_state())}")
@@ -1017,6 +1023,6 @@ def _besides(body: Body) -> str:
     if body.numb_m >= NUMB_M:
         said += f" For {100 * body.numb_m:.0f} cm of its way the arm was weak to the side,"
         said += " and felt no push from there."
-    if v._drifts(body.arm):
+    if v._drifts(body.arm) and (body.turns_on or v._unheld(body.arm)):
         said += f" The arm {v._still_turns(body.arm)}"
     return said

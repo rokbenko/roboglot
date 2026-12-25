@@ -317,6 +317,8 @@ async def run(body: Body, p: Params) -> str:
             newtons = body.against(at - here) if far else 0.0
             met = f": {_met(body.arm.at - at, newtons)}" if newtons >= STANDS_N else ""
             why = f"{body.stopped(went)}{met}."
+            if body.turns_on and not met:  # nothing was touched
+                askew = ""
         if p.lean:
             gone, whole = (float(np.linalg.norm(to - here)) for to in (body.arm.at, at))
             if not far:  # the hand turned on the spot
@@ -332,7 +334,8 @@ async def run(body: Body, p: Params) -> str:
     looks = list[float]()
     while len(looks) < LOOKS and (len(looks) < 2 or max(looks[-2:]) >= QUIET_N):
         push = (await body.still())[:2]
-        looks.append(float(np.linalg.norm([push, push - usual], axis=1).min()))
+        pushed = float(np.linalg.norm([push, push - usual], axis=1).min())
+        looks.append(0.0 if v._drifts(body.arm) else pushed)  # that it turns there reads as much
     newtons = min(looks[-LAST:])
     off = (body.arm.at - goal.at)[:2]
     if held and not body.arm.holds:  # what is heavy slides on until it stands

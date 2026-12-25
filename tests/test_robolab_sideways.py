@@ -297,6 +297,40 @@ async def test_no_place_counts_as_reached_while_the_arm_runs_on_past_it(verb: st
         assert np.linalg.norm(arm.point - end) < 0.002
 
 
+async def test_an_arm_that_is_about_to_come_back_is_not_said_to_hold_there() -> None:
+    """It ran 6 cm past its place, and stands for a step or two before it comes back."""
+    arm = Loose((0.4272 * math.cos(0.45), -0.4272 * math.sin(0.45), 0.1))
+    end = 0.4272 * math.cos(0.25), 0.4272 * math.sin(0.25), 0.1
+    way = dict(zip("xyz", end, strict=True), speed=0.4)
+    ((said, _),) = await moves(arm, ("move_tool", way), known=True)
+    off = [float(np.linalg.norm(at - end)) for at in arm.way]
+    assert "holds there" not in said and off[-1] < 0.03 < 0.05 < max(off[-15:])
+
+
+class Swings(Loose):
+    """One that goes to and fro in the ring by a centimetre, a step each way, as that of our
+    practice engine does there."""
+
+    def step(self, row: np.ndarray) -> np.ndarray:
+        if abs(self.q[1]) < 0.05:
+            self.turns += 0.3 if self.steps % 2 else -0.3
+        return super().step(row)
+
+
+@pytest.mark.parametrize(("verb", "out", "up"), [("move_tool", 0.426, 0.1), ("carry", 0.466, 0.15)])
+async def test_what_goes_to_and_fro_about_its_place_has_arrived(
+    verb: str, out: float, up: float
+) -> None:
+    far = Far()
+    far.arm = arm = Swings((out * math.cos(0.45), -out * math.sin(0.45), 0.1))
+    end = out * math.cos(0.25), out * math.sin(0.25), up
+    async with piloted(far) as (_, robot, executor):
+        robot.transport._sideways.loose = True
+        result = await executor.run_verb(verb, dict(zip("xyz", end, strict=True), speed=0.2))
+    assert result.ok and "turns" not in result.summary
+    assert np.linalg.norm(arm.point - end) < 0.015
+
+
 async def test_what_has_done_its_job_is_ok_and_says_that_the_arm_still_turns() -> None:
     def into(share: float) -> tuple[np.ndarray, np.ndarray]:  # the middle of the ring, and on in it
         out, angle = 0.4312 + 0.08 * max(0.0, 1 - 2 * share), 0.8 * share - 0.4
