@@ -148,6 +148,27 @@ def test_beside_something_tall_it_leans_away_from_it() -> None:
     assert room(yaw, pitch, at, near) > -0.005
 
 
+def test_a_leaning_hand_is_told_for_which_of_its_own_fingers_no_camera_sees_room() -> None:
+    roof: Box = (0.65, 0.0, 0.26), (0.24, 0.4, 0.02), 0.0
+    behind: Box = (0.6, -0.055, 0.018), (0.04, 0.03, 0.036), 0.0  # the small box hides it
+    left, right = (((0.6, y, 0.35), (0.6, 0.0, 0.03)) for y in (0.6, -0.6))
+
+    def said(*things: Box, eyes: Sequence[Any]) -> tuple[str, float]:
+        thing = found(0)
+        assert stuck([look(LOW, roof, *things, eyes=eyes)], thing)
+        yaw, pitch, _, at = leant(thing)
+        assert thing.leant is not None and abs(yaw) < 1, "its right side is that of the lower y"
+        words = measure._hold_words(thing.leant, "", lambda m: f"{1000 * m:.0f}")
+        return words, room(yaw, pitch, at, *things) if things else math.inf
+
+    words, free = said(behind, eyes=[left])
+    assert free < -0.005, "the right finger would stand in it"
+    unseen = "by the looks all of the hand has room, but no camera sees whether the finger to the "
+    assert f"{unseen}right of it has room" in words
+    words, _ = said(eyes=[left, right])
+    assert "and all of the hand has room" in words and "no camera" not in words
+
+
 def test_a_grip_that_goes_is_enough_and_the_other_one_is_told() -> None:
     near: Box = (0.6, -0.11, 0.12), (0.3, 0.1, 0.24), 0.0  # 6 cm to the right at yaw 0
     thing = found(0, 90)

@@ -42,6 +42,10 @@ UNDER_M, SHORT_M = 0.02, 0.01
 """A grip from above has room if it has it so far under the top of the thing, which is as deep as
 the pilot goes of itself, or so little before its end: there the hand closes as well."""
 LEANS_DEG = (15, 30, 45, 60, 75, 90)
+SEEN = 0.8
+"""Where the looks saw less than so much of the place for a finger of a leaning hand, nobody knows
+whether it has room. So it was, in 25 made scenes, for 10 of the 11 fingers that would have stood in
+something by over 4 mm, and for 9 of the 39 others."""
 NEAR_BY_M, FAR_BY_M = (0.01, -0.01, 0.02, -0.02), (0.03, -0.03, 0.04, -0.04, 0.05, -0.05)
 """So far ahead of a grip straight down, and behind it, another one is looked for where all of the
 hand has room. The near ones come before a hand that leans: 2 cm beside where it balances a thing
@@ -134,7 +138,8 @@ class Over:
     def __init__(self, looks: Sequence[Any]) -> None:
         now = looks[0].state
         own = s.body_of(now.q, now.tool, float(now.gripper), s.lens_of(looks[0]))
-        self.points, self.q = s.Space.seen(looks, own).points, now.q
+        space = s.Space.seen(looks, own)
+        self.points, self.known, self.q = space.points, space.known, now.q
         self.hand = s.Hand.of(0.0)  # a camera on it touches nothing in the robot's own file
         tips = [i % len(s._FINGER) >= s._SWINGS for i in range(2 * len(s._FINGER))]
         tips += [False] * (len(self.hand.parts) - len(tips))
@@ -144,11 +149,7 @@ class Over:
         """What the hand meets at each of these grips, or on its last way there."""
         if not len(grips) or not len(self.points):
             return [None] * len(grips)
-        back = np.arange(0.0, BACK_M + 1e-9, STEP_M)
-        turns = np.array([matrix(v.rotation_of(*grip.angles)) for grip in grips])
-        at = np.array([g.at - back[:, None] * r[:, 0] for g, r in zip(grips, turns, strict=True)])
-        spheres = self.hand.stands(at.reshape(-1, 3), np.repeat(turns, len(back), axis=0))
-        far, which = s.nearest(self.points, spheres.reshape(-1, 3), 0.1)
+        far, which = s.nearest(self.points, self._comes(grips).reshape(-1, 3), 0.1)
         spare = far.reshape(len(grips), -1, len(self.least)) - self.hand.radii - self.least
         which = which.reshape(spare.shape)
         out: list[Meets | None] = []
@@ -156,6 +157,19 @@ class Over:
             i, j = np.unravel_index(int(own.argmin()), own.shape)
             out.append(None if own[i, j] >= 0 else self._told(self.hand.parts[j], near[i, j]))
         return out
+
+    def _comes(self, grips: Sequence[Grip]) -> np.ndarray:
+        """(places, spheres, 3): the hand at each of these grips and on its last way there."""
+        back = np.arange(0.0, BACK_M + 1e-9, STEP_M)
+        turns = np.array([matrix(v.rotation_of(*grip.angles)) for grip in grips])
+        at = np.array([g.at - back[:, None] * r[:, 0] for g, r in zip(grips, turns, strict=True)])
+        return self.hand.stands(at.reshape(-1, 3), np.repeat(turns, len(back), axis=0))
+
+    def sees(self, grip: Grip, side: str) -> bool:
+        """Whether the looks show the place for the left or the right finger at a grip, and on its
+        last way there. What they do not show counts as free in all else."""
+        its = [part == f"{side} {s.FINGERS}" for part in self.hand.parts]
+        return bool((self.known(self._comes([grip])[:, its]).mean(axis=1) >= SEEN).all())
 
     def arm_meets(self, grip: Grip) -> Meets | str | None:
         """What the arm behind the hand meets there, or why it cannot hold the hand so."""
@@ -256,7 +270,7 @@ def _instead(over: Over, thing: Any, stuck: Sequence[tuple[Any, Grip]]) -> None:
             if math.cos(math.radians(to.angles[0]) - one.yaw) < 0:
                 one = _turned(one, replace(to, angles=(to.angles[0], 90.0, 0.0)))
             if leans:
-                thing.leant = _leant(one, to)
+                thing.leant = _leant(over, one, to)
             else:
                 thing.grips.insert(0, one)
             return True
@@ -692,12 +706,12 @@ def _turned(grip: Any, by: Grip) -> Any:
     return replace(grip, yaw=math.radians(by.angles[0]), left=left, right=right, also=also)
 
 
-def _leant(its: Any, by: Grip) -> Any:
+def _leant(over: Over, its: Any, by: Grip) -> Any:
     """`measure`'s own grip from above with the hand leaned over it like that, all of which has room
-    there: only what no camera sees of the room for its fingers is still to be told."""
-    from roboglot_robolab.movements.measure import Hold
+    there by the looks: only for which of its fingers no camera sees that is still to be told."""
+    from roboglot_robolab.movements.measure import Beside, Hold
 
-    left, right = (one if one and one.top is None else None for one in (its.left, its.right))
+    left, right = (None if over.sees(by, side) else Beside(0.0, None) for side in ("left", "right"))
     begins = by.at - BACK_M * matrix(v.rotation_of(*by.angles))[:, 0]
     its = replace(its, left=left, right=right, stuck="")
     return Hold(its, by.at, by.angles, ("to the left of", "to the right of"), begins)
