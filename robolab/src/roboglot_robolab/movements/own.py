@@ -12,8 +12,10 @@ from roboglot_robolab.farend.geometry import as_pose, pad_forward, pad_gap, pose
 from roboglot_robolab.farend.kinematics import link_points
 from roboglot_robolab.movements.space import Hand, near_any
 
-ARM_M, HELD_M = 0.12, 0.12
-"""How near to the middle of the arm its skin is, and to the tool point what the hand holds."""
+ARM_M, HELD_M = 0.135, 0.12
+"""How near to the middle of the arm its skin is, which was up to 13.0 cm off it in 69 looks, and to
+the tool point what the hand holds. The next look sees through any strip of the arm that is left in
+an earlier one, and that then counts as something that has moved."""
 ACROSS_M, THICK_M, PAST_M = 0.09, 0.05, 0.02
 """How far the open hand reaches to both sides, how far the other way, and past the tool point."""
 SKIN_M = 0.003
