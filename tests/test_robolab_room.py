@@ -181,6 +181,16 @@ def test_the_arm_and_what_the_hand_holds_are_not_in_the_way() -> None:
     assert "something up to z" in there and "something" not in said
 
 
+def test_the_skin_of_the_arm_is_not_in_the_way_either() -> None:
+    """It is up to 13 cm off the line through the joints, on both sides here."""
+    skin = ((0.4, 0.0, 0.2), (0.2, 0.26, 0.02), 0.0)
+    own = np.array([[0.2, 0.0, 0.2], [0.5, 0.0, 0.2], [0.65, 0.0, 0.2]])
+    given = {"length_cm": 10, "width_cm": 8, "height_cm": 30}
+    _, _, there = ask(scene(skin), (0.4, 0.22, 0.0), **given)
+    _, _, said = ask(scene(skin), (0.4, 0.22, 0.0), own=own, **given)
+    assert "something up to z 0.210" in there and "something" not in said
+
+
 def test_a_round_thing_has_no_length_and_the_yaw_is_the_hands() -> None:
     cameras = scene(FLOOR, *WALLS, eyes=(ABOVE, SHOULDER))
     ok, (first, *_), said = ask(cameras, (0.5, 0.0, 0.006), length_cm=8)
