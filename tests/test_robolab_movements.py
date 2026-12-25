@@ -1436,10 +1436,10 @@ def test_a_push_gives_up_at_what_was_named_and_says_how_far_it_came() -> None:
     assert fly.arm.point == pytest.approx(stood, abs=0.003), "it had gone on pressing"
 
 
-def stands_fast(x: float, way: tuple[float, float]) -> tuple[Pilot, str]:
+def stands_fast(x: float, way: tuple[float, float], pitch: int = 90) -> tuple[Pilot, str]:
     """A push from there at something 4 cm ahead that does not give way."""
     fly = Pilot(SolvedArm("joint"))
-    fly.ok("move_tool", x=x, y=0.0, z=0.05)
+    fly.ok("move_tool", x=x, y=0.0, z=0.05, pitch=pitch)
     start = fly.arm.point.copy()
     fly.arm.wall = Slides(float(start @ [*way, 0.0]) + 0.04, 1e6, way)
     return fly, fly.no("push", x=x + 0.2 * way[0], y=0.2 * way[1], by_cm=8)
@@ -1461,6 +1461,11 @@ def test_a_push_that_gives_up_says_that_the_hand_pressed_down_too() -> None:
         "most_n does not help. With the fingertips ahead (pitch 55) it goes better. "
     ) in said
     assert "also pressed down" not in stands_fast(0.5, (0, 1))[1]
+
+
+def test_a_push_with_its_fingertips_ahead_is_not_told_to_put_them_there() -> None:
+    _, said = stands_fast(0.34, (1, 0), pitch=55)
+    assert "The hand also pressed down hard" in said and "fingertips ahead" not in said
 
 
 @pytest.mark.parametrize(("yaw", "along"), [(0, True), (90, False)])
