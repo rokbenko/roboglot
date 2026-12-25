@@ -113,10 +113,10 @@ class Params(v._Params):
 
 CARD = (
     "Bring the empty hand to a pose by a way round all that was seen since something was last "
-    "touched: look first. What you leave out stays. The hand and the arm keep off by clear_cm, "
-    "near both ends by as much as there. It stops at the first touch, but where the hand turns in "
-    "a bend only at 20 N. If no way goes it stays and says what is in the way. The answer has the "
-    "way, how near it came to what, and how much nobody has seen. speed: 0.3 if left out."
+    "touched: look first. What you leave out stays. The hand keeps off by clear_cm, near both ends "
+    "by as much as there. The arm behind it may come closer. It stops at the first touch, but "
+    "where the hand turns in a bend only at 20 N. If no way goes it stays and says why. It tells "
+    "how near the hand came to what, and how much nobody has seen. speed: 0.3 if left out."
 )
 
 
