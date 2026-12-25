@@ -275,14 +275,17 @@ async def put(
         )
     early = f", {100 * over:z.0f} cm over that z" if over >= OVER_M else ""
     body.done.append(f"it was stopped from below {at}, {went:z.1f} cm down{early}")
+    where = ""
     if lays is not None and p.z is not None and over >= OVER_M:
         await lays(body, start, p.z)
+        apart = float(np.linalg.norm(body.arm.at - stood)) >= OVER_M
         stood = body.arm.at
+        where = f" at {v._numbers(stood)}" if apart else ""
     spun = multiply(turned(out, math.radians(p.turn)), turn)
     body.goes(stood, spun)  # both before the thing is let go of
     body.goes(stood - back * out, spun)
     await body.open()
-    body.done.append(f"opened to {body.arm.gap_mm:z.0f} mm")
+    body.done.append(f"opened to {body.arm.gap_mm:z.0f} mm{where}")
     here, _, _ = body.arm.leaves()
     if p.turn:
         if await body.line(here, spun, speed=OUT_M_S) != THERE:
