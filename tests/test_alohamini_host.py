@@ -201,7 +201,7 @@ def _on_gaps(gaps: _Gaps, monkeypatch: pytest.MonkeyPatch) -> AlohaMiniZmq:
     monkeypatch.setattr(link, "now", gaps.now)
     monkeypatch.setattr(link, "_pause", gaps.pause)
     link._connected = True
-    link._rx_at = time.monotonic()
+    link._rx_at = link._heard_at = time.monotonic()
     link._vel["x.vel"] = 0.2
     return link
 
@@ -935,6 +935,35 @@ async def test_a_stop_to_a_host_gone_silent_says_it_is_not_known_to_have_reached
             await link.close()  # an open socket keeps its context, and the run, alive
 
 
+async def test_an_answer_left_unread_does_not_hide_that_the_host_has_gone_silent() -> None:
+    """An answer counted as new when it was read. One that came just after a read had given up on it
+    waited in the socket, and where the host then went silent and nothing asked for over a second,
+    as while a close waits out a pause, the close's own stop read that answer, took the host to be
+    answering, and left out that it was not known to have arrived. An answer counts from the
+    earliest it can have come, which is no earlier than when its link was last found empty."""
+    ms = round(READ_WITHIN_S * 1000)
+    with FakeAlohaMiniHost() as host:
+        link = await _connected(host, **ANY_MACHINE)
+        adapter = AlohaMiniAdapter(link)
+        try:
+            while link._answered < link._token:  # what a busy machine has left behind
+                assert link._took(await link._call(link._answer_locked, ms)), "no answer came"
+            host.stop()  # its loop has ended, and it does only what is pumped by hand
+            assert not await link._pump(20), "the test's own premise: no answer within the poll"
+            assert host.obs.poll(ms), "the test's own premise: it was asked"
+            host.pump()  # the answer goes out just after that, and nothing reads it
+            assert await link._call(link._link._obs.poll, ms), "the test's own premise: it came"
+            await asyncio.sleep(link.stale_limit_ms / 1000.0 + 0.2)
+            assert link._answered < link._token, "the test's own premise: it is still unread"
+        finally:
+            await adapter.close()
+        note = adapter.close_note
+        assert link._answered == link._token - 1, "the test's own premise: the close read it"
+        assert note is not None and note.startswith(CLOSE_STOP_NOTE), note
+        assert "no observation is known to have come from the host for" in note, note
+        assert "not known to have reached" in note, note
+
+
 # ── what the wire tells Roboglot about the robot ─────────────────────────────────────────
 
 
@@ -1270,6 +1299,8 @@ class _InStep:
         """What is sent to it is lost, and it answers."""
         self.lose = 0
         """How many of the answers to come never do."""
+        self.answers_left: float = math.inf
+        """How many answers the host still gives before it is stuck (`lose_after`)."""
         self.late_commands: list[int] = []
         self.late_requests: list[int] = []
         self.late_answers: list[int] = []
@@ -1297,6 +1328,11 @@ class _InStep:
     def down(self) -> bool:
         return self.host.turns - self._down_at < self.away
 
+    def lose_after(self, answers: int) -> None:
+        """The host stuck in a cycle once it has given so many more answers: nothing read, nothing
+        answered. Only its turns go on, which are the clock."""
+        self.answers_left = answers
+
     def open(self, host: str, cmd_port: int, obs_port: int) -> None: ...
 
     def close(self) -> None: ...
@@ -1321,6 +1357,9 @@ class _InStep:
                 if self.lose:
                     self.lose -= 1
                     continue
+                if self.answers_left <= 0:
+                    continue
+                self.answers_left -= 1
                 late = self.late_answers.pop(0) if self.late_answers else 0
                 self._answer_at = max(self._answer_at, self.host.turns + self.back + late)
                 self._answers.append((self._answer_at, parts[1:]))
@@ -1437,8 +1476,9 @@ async def _lift_under_way(link: AlohaMiniZmq, step: _InStep, goal_mm: float = 59
 
 def _last_heard_long_ago(link: AlohaMiniZmq) -> None:
     """The newest answer came before the host's watchdog window began."""
-    assert link._rx_at is not None and link._read_at is not None
+    assert link._rx_at is not None and link._heard_at is not None and link._read_at is not None
     link._rx_at -= 2 * link.stale_limit_ms / 1000.0
+    link._heard_at -= 2 * link.stale_limit_ms / 1000.0
     link._read_at -= 2 * link.stale_limit_ms / 1000.0
 
 
@@ -3433,6 +3473,166 @@ async def test_the_stops_after_an_outage_do_not_move_a_lift_the_watchdog_brought
     moved = {away / 50: await _moved_from_rest(a_host, in_step, away) for away in range(54, 80, 2)}
     bad = {s: round(mm, 1) for s, mm in moved.items() if mm > RESTS_WITHIN_MM}
     assert not bad, f"seconds the link was away, and mm a stop moved the resting lift: {bad}"
+
+
+@pytest.mark.parametrize("kept", [False, True], ids=["read-on-time", "thread-kept-waiting"])
+@pytest.mark.parametrize("looked", [False, True], ids=["read-by-the-close", "read-just-before-it"])
+@pytest.mark.parametrize("unheld", [False, True], ids=["arms-still", "an-arm-on-its-way"])
+@HOSTS
+async def test_a_close_to_a_silent_host_says_so_whoever_reads_the_answer_it_left_unread(
+    a_host: AHost, in_step: InStep, unheld: bool, looked: bool, kept: bool
+) -> None:
+    """The host answers one last request just after the read that asked has given up, and is stuck
+    from then on. Nothing asks for longer than its watchdog window, and then the link is closed. The
+    close's stop asks the host by itself, or asks to hold an arm that is on its way, and either way
+    read that answer as one that had just come. So did a last look at the state right before the
+    close, after which the stop asked nothing at all. The answer had come before the window began,
+    and the thread that gave up on it can be kept waiting before it says when it looked. Main's
+    host is the control: a stop to it asks every time, and said so all along."""
+    with a_host() as host:
+        link, step = await in_step(host, in_order=True)
+        adapter = AlohaMiniAdapter(link)
+        await link.heartbeat()
+        if unheld:
+            assert (await link.send_intent(Intent.joint({ELBOW: 80.0}, 2.0))).accepted
+        silence = round((link.stale_limit_ms / 1000.0 + 0.2) * host.loop_hz)
+        if kept:
+            answer = step.answer
+
+            def kept_waiting(timeout_ms: int) -> list[bytes] | None:
+                parts = answer(timeout_ms)
+                step.answer = answer  # type: ignore[method-assign]
+                step.turn(silence)
+                return parts
+
+            step.answer = kept_waiting  # type: ignore[method-assign]
+            step.lose_after(1)
+            assert await link._call(link._request_locked, 0) is None
+        else:
+            step.lose_after(1)
+            assert await link._call(link._request_locked, 0) is None
+            step.turn(silence)
+        assert len(step._answers) == 1, "the test's own premise: one answer came, and is unread"
+        if looked:
+            await link.get_state()
+            assert not step._answers, "the test's own premise: the look read it"
+        await adapter.close()
+        note = adapter.close_note
+        assert note is not None and note.startswith(CLOSE_STOP_NOTE), note
+        assert "not known to have reached" in note, note
+
+
+async def test_a_look_at_a_link_that_refuses_does_not_count_as_one_that_found_it_empty(
+    in_step: InStep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A link whose host has just dropped it can read as refused for a moment, until it is known to
+    be tried again, and a read gives up on such a link at once, without a look. An answer that had
+    lain unread for a second before that is no newer for it, and the close that reads it after says
+    that its stop may not have arrived."""
+    with FakeAlohaMiniOlderHost() as host:
+        link, step = await in_step(host, in_order=True)
+        adapter = AlohaMiniAdapter(link)
+        step.lose_after(1)
+        assert await link._call(link._request_locked, 0) is None
+        step.turn(round((link.stale_limit_ms / 1000.0 + 0.2) * host.loop_hz))
+        with monkeypatch.context() as patched:
+            patched.setattr(step, "refused", True, raising=False)
+            patched.setattr(step, "request", lambda token, timeout_ms: None)
+            assert not await link._pump()
+        assert len(step._answers) == 1, "the test's own premise: one answer came, and is unread"
+        await adapter.close()
+        assert not step._answers, "the test's own premise: the close read it"
+        note = adapter.close_note
+        assert note is not None and "not known to have reached" in note, note
+
+
+async def test_answers_that_wait_behind_a_full_socket_are_not_taken_for_new_ones(
+    in_step: InStep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Five reads gave up, the host has answered them all and is stuck, and a second later the run
+    is torn down: a look at the state, and the close. The socket is sure to hold three of the
+    answers, and the others come in as those are read, a moment later. The look finds none in that
+    moment, which is not to have found the link empty, and the close that reads the others still
+    says that its stop may not have arrived."""
+    with FakeAlohaMiniOlderHost() as host:
+        link, step = await in_step(host, in_order=True)
+        adapter = AlohaMiniAdapter(link)
+        for _ in range(5):
+            assert await link._call(link._request_locked, 0) is None
+        step.lose_after(5)
+        step.turn(round((link.stale_limit_ms / 1000.0 + 0.2) * host.loop_hz))
+        assert len(step._answers) == 5, "the test's own premise: all five are unread"
+        answer, queued = step.answer, 3
+
+        def a_full_socket(timeout_ms: int) -> list[bytes] | None:
+            nonlocal queued
+            if not queued and not timeout_ms:
+                queued = 3  # by the next look
+                return None
+            queued -= 1
+            return answer(timeout_ms)
+
+        monkeypatch.setattr(step, "answer", a_full_socket)
+        await link.get_state()
+        assert len(step._answers) == 2, "the test's own premise: the look has left two of them"
+        await adapter.close()
+        assert not step._answers, "the test's own premise: the close read them"
+        note = adapter.close_note
+        assert note is not None and "not known to have reached" in note, note
+
+
+async def test_an_older_answer_taken_after_a_newer_one_does_not_make_the_host_silent(
+    in_step: InStep,
+) -> None:
+    """Two callers read at once, each in a thread of its own, and the loop can take what they read
+    in the other order. The newer answer came all the same."""
+    with FakeAlohaMiniOlderHost() as host:
+        link, step = await in_step(host, in_order=True)
+        assert link._request_locked(0) is None
+        step.turn(round((link.stale_limit_ms / 1000.0 + 0.2) * host.loop_hz))
+        older, newer = link._answer_locked(0), link._request_locked(zmq_host.POLL_MS)
+        assert older is not None and newer is not None
+        assert link._took(older) and link._unheard() is not None, "the test's own premise"
+        assert link._took(newer) and link._unheard() is None
+        assert link._took(older) and link._unheard() is None, link._unheard()
+
+
+@pytest.mark.parametrize("late_s", [0.0, 0.26, 0.4, 0.5])
+async def test_a_host_that_answers_late_is_not_taken_for_a_silent_one(
+    late_s: float, in_step: InStep, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other side of the tests above. An answer this late comes after the read that asked for it
+    has given up, a heartbeat's or a stop's, so each read takes the answer to an earlier request.
+    Counted only from when that went out, such a host reads as silent to some of the stops. One that
+    answers within every look is the control: no look finds its link empty, so counted only from the
+    last that did, it would as well. No heartbeat fails, and no stop says it may not have arrived,
+    wherever between two heartbeats it comes, an arm on its way or not."""
+    if not late_s:
+        monkeypatch.setattr(zmq_host, "HOLD_READ_POLL_MS", zmq_host.POLL_MS)
+    with FakeAlohaMiniOlderHost() as host:
+        link, step = await in_step(host, in_order=True, back=round(late_s * host.loop_hz))
+        beat = round(0.5 * host.loop_hz)
+        for _ in range(4):
+            await link.heartbeat()
+            step.turn(beat)
+        said: dict[tuple[int, bool], str | None] = {}
+        for unheld in (False, True):
+            for after in range(0, beat, 4):
+                await link.heartbeat()
+                step.turn(after)
+                if unheld:
+                    goal = Intent.joint({ELBOW: 80.0 - after}, 2.0)
+                    assert (await link.send_intent(goal)).accepted
+                await link.stop()
+                said[after, unheld] = link.stop_error
+                step.turn(beat - after)
+        assert set(said.values()) == {None}, said
+        step.turn(round((link.stale_limit_ms / 1000.0 + 0.2) * host.loop_hz))
+        await link.heartbeat()  # late itself, it takes an answer that has waited as long as that
+        step.turn(beat)
+        await link.heartbeat()
+        await link.close()
+        assert link.close_note is None, link.close_note
 
 
 @HOSTS

@@ -184,6 +184,16 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   out. None is left now, where the reset came while a step held the policy and the policy refused
   it at the session's first step too. A server of programs refuses an instruction that names none
   this way, and its lease is over a hundred seconds.
+- **A stop to an AlohaMini gone silent says so where an older answer of its host was still unread.**
+  An answer counted as new when Roboglot read it. One that came just after a read had given up on it
+  waited in the socket, and where the host then hung and nothing asked it anything for over a
+  second, the next stop read that answer, took the host to be answering, and left out that it was
+  not known to have arrived. So did the close, and a run ended without its line that the arms may
+  keep their last goal. A stop now counts an answer from the earliest it can have come: after it was
+  asked for, and after Roboglot last found none waiting. So it can also say so of a living host that
+  needs more than a fifth of a second to answer, which an old answer hid as well. A heartbeat still
+  counts an answer from when it was read, and the commands a stop sends to the same host are
+  unchanged.
 
 ### Documentation
 
