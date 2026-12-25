@@ -941,7 +941,7 @@ def test_a_session_has_one_credential_and_none_of_anybodys_settings(
         "CLAUDE_CONFIG_DIR": str(air.config),
         "CLAUDE_CODE_OAUTH_TOKEN": TOKEN,
     }
-    assert env["MCP_TIMEOUT"] == "180000"
+    assert env["MCP_TIMEOUT"] == "600000"
     assert env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "1000000"
 
     by_key = dataclasses.replace(recipe, billing="api")
