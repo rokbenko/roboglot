@@ -648,8 +648,8 @@ def test_what_the_arm_is_sent_beside_the_line_is_told(scored: SimpleNamespace) -
         f"up to {wrist.MOST_NM:g} N m.",
         "sideways": f"So within {sideways.NEAR_RAD:g} rad of 0 joints 1 and 3 are commanded "
         f"farther ahead, or farther back to stop the arm, by {sideways.MOST_RAD:g} rad at the most "
-        "together, for it to turn as one with hold would. That begins once the arm has been seen "
-        "to run on there in an episode.",
+        "together, for it to turn as one with hold would. That is calibrated beforehand to "
+        "RoboLab's robot, from that issue and from episodes that others have published.",
     }
     source = Path(transport.__file__).read_text("utf-8")
     sent = set(re.findall(r"\bself\._(\w+)\.against\(", source))
@@ -661,10 +661,11 @@ def test_what_the_arm_is_sent_beside_the_line_is_told(scored: SimpleNamespace) -
         "joint position control follows those.\n\nThe joints are not commanded that line itself",
         "None of them picks a target, changes the line or its time, or plays a motion again.\n- ",
         "make it trail: by its speed there times 0.17 s, and never past its limits.",
-        "by a law that we read off episodes others have published.",
+        "How far is reckoned at every step from what the joints measurably did in the one before, "
+        "and it ends once the arm has shown that it has hold there.",
         # and what comes of it for a move that ends there, and for one that goes by what it feels
-        "and the arm holds there, or still turns where it has little hold to the side, which the "
-        "answer says, too.",
+        "and the arm holds there. Where it has little hold to the side it may run on past its "
+        "place. Such a move has not arrived, and its answer says how fast the arm still turns.",
         "a movement feels no push from there, and its answer says so if that was 2 cm of its way "
         "or more.",
     ):
@@ -673,6 +674,7 @@ def test_what_the_arm_is_sent_beside_the_line_is_told(scored: SimpleNamespace) -
 
 def test_the_second_that_the_arm_is_held_still_is_told(scored: SimpleNamespace) -> None:
     """Nobody asks for it, and the form wants to know of every such thing."""
+    assert transport.SETTLE_STEPS == 15, "the form says one second"
     answers = scored.told["answers"]
     assert f" {pack.STILL}\n\nLooking: " in answers["whats_new"]
     [box] = [one for one in scored.told["boxes"] if one["box"].startswith("No scripted")]

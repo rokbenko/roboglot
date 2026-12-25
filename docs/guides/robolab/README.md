@@ -108,8 +108,11 @@ so how far each is from where it is due by now says how hard something pushes on
 There is a ring about the base, a few centimetres wide, in which RoboLab's arm is weak to the side:
 told to stop there, it runs on, for 10 cm and more. `sideways.py` has the reason and the law, from
 public recordings of that arm. By it the transport sends joints 1 and 3 farther ahead there, and the
-arm keeps to its line. An arm with hold is sent what it was. No push from the side is felt in the
-ring, and in its middle 8 mm nothing stops the arm. An answer says so.
+arm keeps to its line.
+
+That is known of RoboLab's own arm from the first step on. Another engine's arm has to run on there
+first, and one with hold is sent what it was. No push from the side is felt in the ring, and in its
+middle 8 mm nothing stops the arm. An answer says so.
 
 A job is then a chain of movements that the LLM puts together, and no program is written for a job.
 What is asked of each of them:
@@ -302,8 +305,9 @@ first run there.
 
 `robolab:sim` connects to that far end. `--address` names its port, and `127.0.0.1:8795` is taken
 where none is given. `127.0.0.1:8795/3` is that far end's third episode and no other, which is how
-the runner below gives each session its own. For a RoboLab on another computer, open a tunnel first
-and leave it open:
+the runner below gives each session its own. Where nothing has moved yet in an episode, the arm is
+held still for a second first, since things still fall into their place then. For a RoboLab on
+another computer, open a tunnel first and leave it open:
 
 ```bash
 ssh -L 8795:127.0.0.1:8795 THAT-MACHINE

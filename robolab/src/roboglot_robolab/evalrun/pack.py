@@ -1380,9 +1380,9 @@ def _beside_the_line() -> str:
         f"in issue 60 of their repository. So within {sideways.NEAR_RAD:g} rad of 0 joints 1 and 3 "
         "are commanded farther ahead, or farther back to stop the arm, by "
         f"{sideways.MOST_RAD:g} rad at the most together, for it to turn as one with hold would. "
-        "That begins once the arm has been seen to run on there in an episode. How far is reckoned "
-        "at every step from what came of the one before, by a law that we read off episodes others "
-        "have published.",
+        "That is calibrated beforehand to RoboLab's robot, from that issue and from episodes that "
+        "others have published. How far is reckoned at every step from what the joints measurably "
+        "did in the one before, and it ends once the arm has shown that it has hold there.",
     )
     listed = "\n".join(f"- {rule}" for rule in rules)
     return (
@@ -1403,7 +1403,8 @@ def _moving(frozen: Mapping[str, Any]) -> str:
             ", our own inverse kinematics turns it into joint positions, and RoboLab's stock joint "
             f"position control follows those.\n\n{_beside_the_line()}",
             f"and within {passes} at a waypoint it only passes.",
-            ", or still turns where it has little hold to the side, which the answer says, too",
+            ". Where it has little hold to the side it may run on past its place. Such a move has "
+            "not arrived, and its answer says how fast the arm still turns",
             f" The answer says about how much the hand carries, and {_slides()}",
         )
         if _by_joints(frozen)
