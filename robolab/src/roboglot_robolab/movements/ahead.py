@@ -107,9 +107,17 @@ class Ahead:
         back = float(np.percentile(_frame(self.own, at, way)[0], 2))
         return np.array([*(at[:2] + back * way[:2]), self.ground])
 
-    def strip(self, at: np.ndarray, way: np.ndarray, far: float, slope: float = 0.0) -> Strip:
+    def strip(
+        self,
+        at: np.ndarray,
+        way: np.ndarray,
+        far: float,
+        slope: float = 0.0,
+        drop: float = UNDER_M,
+    ) -> Strip:
         """From the thing's side at `at` so far on along `way`. What stands there counts from
-        `LOW_M` up, or from so much of the way there, where it does no harm that is lower."""
+        `LOW_M` up, or from so much of the way there, where it does no harm that is lower. The
+        ground ends where it goes down by `drop` at the least."""
         points = self.space.points
         (on, left), high = _frame(points, at, way), points[:, 2] - self.ground
         its = _frame(self.own, at, way)[1]
@@ -129,7 +137,7 @@ class Ahead:
             (points[tall, :2], np.full(len(tall), self.ground + LOW_M + far / 3))
         )
         some = np.setdiff1d(some, tall[self.space.known(under)])
-        ends, unseen = self._ground(at, way, far, (right, left_), points[some])
+        ends, unseen = self._ground(at, way, far, (right, left_), points[some], drop)
         if len(some) < FEW:
             return Strip(None, math.inf, -math.inf, ends, unseen)
         first = some[np.argmin(on[some])]
@@ -142,6 +150,7 @@ class Ahead:
         far: float,
         sides: tuple[float, float],
         met: np.ndarray,
+        drop: float,
     ) -> tuple[float | None, float]:
         """Where the ground ends in a strip, and how much of that no look shows."""
         along = np.arange(s.CELL_M / 2, far + ROUND_M / 2, s.CELL_M)
@@ -174,6 +183,9 @@ class Ahead:
         gone = none[tuple(known[nearest].T)].reshape(none[strip].shape)
         from_ = np.logical_and.accumulate(gone[::-1])[::-1]
         ends = np.where(from_.any(axis=0), along[from_.argmax(axis=0)], math.inf)
+        if drop > UNDER_M:
+            deep = self.space.known(cells[:, columns] - drop * v._Z)
+            ends[~(deep & (along[:, None] >= ends)).any(axis=0)] = math.inf
         middle = float(np.median(ends))
         return middle if math.isfinite(middle) else None, unseen
 

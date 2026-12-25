@@ -1355,6 +1355,69 @@ def test_a_push_at_nothing_says_so() -> None:
     assert fly.no("push").startswith("Not moved: the tool point is there already.")
 
 
+PUSHED = (0.5, -0.07, 0.04), (0.08, 0.1, 0.08), 0.0
+"""It is pushed towards where y is less, by a hand that comes from where y is more."""
+
+
+def low_beside(*things: Any, up: float = 0.0) -> Pilot:
+    """The hand low beside it, after a look at it and at these, with all of it `up` so far."""
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.08, z=0.05 + up)
+    (x, y, z), size, yaw = PUSHED
+    fly.arm.cameras = scene(((x, y, z + up), size, yaw), *things, eyes=(FRONT, ABOVE))
+    fly.arm.wall = Slides(-0.02, 6)
+    fly.ok("observe")
+    return fly
+
+
+def ends_after(centimetres: float, high: float) -> Any:
+    """Something so high, on which it stands, and which ends so far behind it."""
+    return (0.5, 0.28 - centimetres / 100, high / 2), (0.8, 0.8, high), 0.0
+
+
+def test_a_push_leaves_alone_what_would_fall_over_the_end_of_the_ground_unless_anyway() -> None:
+    fly = low_beside(ends_after(6, 0.1), up=0.1)
+    sent = len(fly.arm.sent)
+    said = fly.no("push", y=-0.3, by_cm=14)
+    found = re.match(
+        r"Not moved: it would push the thing 14 cm on, and after (\d+) cm the ground ends, so it "
+        r"would fall\. With anyway true it goes there even so\.",
+        said,
+    )
+    assert found is not None and 5 <= int(found[1]) <= 8, said
+    assert len(fly.arm.sent) == sent
+    told = f"By the looks before, after {found[1]} cm the ground ends: look what became of it."
+    assert told in fly.ok("push", y=-0.3, by_cm=14, anyway=True)
+
+
+def test_a_push_goes_where_less_than_half_of_the_thing_comes_over_the_end() -> None:
+    said = low_beside(ends_after(6, 0.1), up=0.1).ok("push", y=-0.3, by_cm=9)
+    assert re.search(r" By the looks before, after [5-8] cm the ground ends: look ", said), said
+    assert "ends" not in low_beside(ends_after(6, 0.1), up=0.1).ok("push", y=-0.3, by_cm=4)
+    # a step down to the next thing is no end
+    assert "ends" not in low_beside(ends_after(6, 0.02), up=0.02).ok("push", y=-0.3, by_cm=14)
+
+
+def test_what_a_push_shoves_the_thing_against_is_told_and_does_not_stop_it() -> None:
+    block = (0.5, -0.2, 0.05), (0.06, 0.04, 0.1), 0.0
+    said = low_beside(block).ok("push", y=-0.3, by_cm=8)
+    assert re.search(
+        r" By the looks before, after [56] cm something stands at \(0\.\d\d, -0\.1[78]\), up to z "
+        r"0\.10: look what became of it\.",
+        said,
+    ), said
+    assert "something stands" not in low_beside(block).ok("push", y=-0.3, by_cm=4)
+    aside = (0.62, -0.2, 0.05), (0.06, 0.04, 0.1), 0.0
+    assert "something stands" not in low_beside(aside).ok("push", y=-0.3, by_cm=8)
+
+
+def test_a_push_that_no_look_shows_goes_as_before() -> None:
+    fly = low_beside(ends_after(6, 0.1), up=0.1)
+    assert "By the looks" not in fly.ok("push", y=-0.3, by_cm=4)
+    # it has touched the thing by now, and nobody has looked since
+    assert "By the looks" not in fly.ok("push", y=-0.3, by_cm=14)
+
+
 # ── carry ────────────────────────────────────────────────────────────────────────────────────
 
 
