@@ -447,9 +447,17 @@ def test_nothing_but_somebody_who_draws_at_it_opens_a_hand_that_gives(
     stood = fly.arm.point
     pushed(fly.arm, push, begins, ends)
     said = fly.no("give", seconds=4)
-    assert said.startswith("Nobody took it within 4 s: the hand is as it was.")
+    assert said.startswith("Nobody took it within 4 s: it is still held.")
     assert fly.arm.grips, "it holds it as before"
     assert np.linalg.norm(fly.arm.point - stood) < 0.01
+
+
+def test_what_slid_in_a_hand_that_nobody_took_it_from_is_not_as_it_was() -> None:
+    fly = held_out(Loses)
+    fly.arm.left, fly.arm.above = (0.3, 24.0), 0.0  # type: ignore[attr-defined]
+    said = fly.no("give", seconds=2)
+    slid = "On the way the gap went from 36 to 24 mm."
+    assert said.startswith(f"Nobody took it within 2 s: it is still held. {slid} Tool "), said
 
 
 def test_what_is_drawn_out_of_a_hand_that_gives_is_said_to_be_gone() -> None:
