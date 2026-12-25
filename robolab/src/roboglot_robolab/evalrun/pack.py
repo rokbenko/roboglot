@@ -41,10 +41,10 @@ from typing import Any
 from . import timing
 from .engine import UNKNOWN, differ, world
 from .experiment import CHANGES, Code, Experiment, Refusal, groups_of, same_commit, text_hash
-from .far import NOT_THE_PILOT, read_log
+from .far import NOT_THE_PILOT, not_asked_for, read_log
 from .figures import many, percentile, wilson
 from .ledger import CLOSED, HOW, ROW_LOST, Flight, LedgerError, fold, read
-from .pilot import BILLINGS, CHAIN_MAX, RESUME_PROMPT, ROBOT_TOOLS, SENT_IN_A_ROW
+from .pilot import BILLINGS, CHAIN_MAX, OFFERED, RESUME_PROMPT, ROBOT_TOOLS, SENT_IN_A_ROW
 from .rows import NAME, Row, RowError, rows
 from .stream import clean, is_ours
 
@@ -62,7 +62,8 @@ TASKS_SHA256 = "fe2ac32adad20660c3bfa3bd580b029eaaa450941fa4f9e11932cd5ca1c05752
 `bridge/robolab/run.py --list-tasks` prints them at RoboLab 364f1b88. The names themselves stand
 nowhere in this package."""
 RUNS = 10
-"""How many runs of each task every entry on the leaderboard had on 21 December 2026."""
+"""How few runs of each task an entry may have: the form asks for at least 10 and encourages 25 or
+more (`instructions.md` of its space at b3792fc3, read on 24 December 2026)."""
 COMMIT = re.compile(r"[0-9a-f]{7,40}")
 """What the form takes for a commit (`_SHA` in the `submission_form.py` of its space)."""
 VERSION = re.compile(r"\d+\.\d+\.\d+\S*")
@@ -95,7 +96,7 @@ def not_for_the_form(frozen: Mapping[str, Any]) -> list[str]:
     elif names_hash(sorted(tasks)) != TASKS_SHA256:
         found.append(f"its {TASKS} tasks are not the {TASKS} that RoboLab lists at 364f1b88")
     if runs < RUNS:
-        found.append(f"it flies {many(runs, 'run')} of each task, and an entry has {RUNS}")
+        found.append(f"it flies {many(runs, 'run')} of each task, and an entry needs {RUNS}")
     if frozen["init_pose_noise"]:
         moved = " ".join(f"{value:g}" for value in frozen["init_pose_noise"])
         found.append(f"its layouts are not RoboLab's own but moved, by --init-pose-noise {moved}")
@@ -505,6 +506,9 @@ def _account(flight: Flight, row: Row) -> dict[str, Any]:
     """One episode as the pilot's side saw it. The account's usage limits are nobody's business
     and stay out of it, and what `timing` alone reads does too."""
     told = {k: v for k, v in flight.told.items() if k not in ("limits", "limit_waits", "acted")}
+    took_s = flight.ended - flight.began
+    # the next runner writes down that one died, maybe hours later, and a clock can be set back
+    known = flight.how != "runner_died" and took_s >= 0
     return {
         "env_name": row.env_name,
         "episode": row.episode,
@@ -515,7 +519,7 @@ def _account(flight: Flight, row: Row) -> dict[str, Any]:
         "why": flight.why,
         **({"lost": flight.fault} if flight.fault else {}),
         "session": flight.session,
-        "minutes": round((flight.ended - flight.began) / 60, 2),
+        "minutes": round(took_s / 60, 2) if known else None,
         "sessions_that_could_not_act": flight.grounded,
         **told,
     }
@@ -626,11 +630,13 @@ QUESTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
         "Policy information",
         (
             ("name", "Policy name"),
+            ("version", "Version"),
             ("description", "Policy description"),
             ("policy_type", "Policy type"),
             ("robot", "Robot"),
             ("obs", "Observation Space"),
             ("cameras", "Cameras"),
+            ("obs_resolution", "Image resolution"),
             ("action_target", "Action target"),
             ("action_reference", "Action reference"),
             ("action_horizon", "Action horizon"),
@@ -704,8 +710,8 @@ QUESTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ),
 )
 """Every question the form asks of an entry that an LLM flies, in its order, by its id and its
-title: `questionnaire.json` of the space `nvidia/robolab-leaderboard` at 4be7d432, read on 21
-December 2026. 40 of the 50 have to be answered. The sections it has for other kinds of policy are
+title: `questionnaire.json` of the space `nvidia/robolab-leaderboard` at b3792fc3, read on 24
+December 2026. 41 of the 52 have to be answered. The sections it has for other kinds of policy are
 left out."""
 
 BOXES = (
@@ -736,8 +742,12 @@ WRIST = "wrist_cam"
 BY_DEFAULT = ("over_shoulder_left_camera", WRIST)
 """The cameras a policy has where nobody asks for others (`WRIST_LEFT` in RoboLab's
 `registrations/droid/camera_presets.py`)."""
+LAB_2_2 = "0.44."
+"""How Isaac Lab 2.2.0 calls its own Python package where it runs from its checkout, as in RoboLab's
+container: `version` in its `source/isaaclab/config/extension.toml` is 0.44.9."""
 ISAAC = (
     ("2.2.", "5.0.", "IsaacLab 2.2 / IsaacSim 5.0"),
+    (LAB_2_2, "5.0.", "IsaacLab 2.2 / IsaacSim 5.0"),
     ("2.3.", "5.1.", "IsaacLab 2.3 / IsaacSim 5.1"),
 )
 """The form's labels for Isaac Lab and Isaac Sim, after how the versions of each begin."""
@@ -778,12 +788,13 @@ def form(
         **_policy(frozen, ready, played),
         **_pilot(frozen, whole, ready),
         **_results(frozen, ready, robolab, said),
-        **_timing(times, events),
+        **_timing(frozen, times, events),
         **_links(frozen),
         **_attestation(
             (
                 OPEN_SOURCE,
                 success,
+                *_parts(frozen, events),
                 PRACTICE,
                 READ,
                 *_came_from(frozen),
@@ -798,7 +809,7 @@ def form(
     return {
         "answers": answers,
         "left_to_fill_in": _left(answers),
-        "boxes": _boxes(experiment, whole, robolab),
+        "boxes": _boxes(experiment, whole, robolab, events),
         "numbers": {
             "tasks": len(experiment.tasks),
             "episodes_per_task": experiment.episodes,
@@ -820,7 +831,7 @@ def form(
             "sessions_that_could_not_act": sum(len(flight.grounded) for flight, _row in whole),
             "sessions_resumed": len(_resumed(whole)),
         },
-        "disclosures": disclosures(experiment, whole, ready),
+        "disclosures": disclosures(experiment, whole, ready, events),
     }
 
 
@@ -856,11 +867,46 @@ def _cameras(ready: Mapping[str, Any]) -> list[str]:
     return [str(camera["name"]) for camera in ready.get("cameras") or []]
 
 
+def _plans(frozen: Mapping[str, Any]) -> bool:
+    """Whether a tool of this run has a path planner in it, which the form counts for a track of
+    its own: `Two or more deciders, or any planner` makes an entry a system."""
+    return PLANNER in frozen["verbs"]
+
+
+def _track(frozen: Mapping[str, Any]) -> str:
+    """An entry whose actions an LLM makes itself, with or without a harness around it."""
+    said = f"General Purpose {MODEL.title()} (LM)"
+    if not _plans(frozen):
+        return said
+    asks = _fill(
+        SUBMITTER,
+        f"what the organizers answered on `{PLANNER}`. It has a path planner in it, and by the "
+        "form's own words any planner makes an entry a system",
+    )
+    return f"{said} [{asks}]"
+
+
+def _resolution(ready: Mapping[str, Any]) -> str:
+    """How large the pictures are that the LLM gets, as the engine said that it renders them."""
+    sizes: dict[str, list[str]] = {}
+    for camera in ready.get("cameras") or []:
+        sizes.setdefault(f"{camera['width']}x{camera['height']}", []).append(str(camera["name"]))
+    if not sizes:
+        return _fill(OPERATOR, "how large the pictures are, since the engine named no camera")
+    each = "; ".join(f"{_listed(names)}: {size}" for size, names in sizes.items())
+    return (
+        f"{each}, as they are rendered. Our code does not resize, crop or pad them. A close-up, "
+        "which the LLM may ask for, is a part of one of them, made 2 to 8 times larger, and then "
+        "no larger than the whole"
+    )
+
+
 def _submission() -> dict[str, Answer]:
     return {
         "institution": _fill(
             SUBMITTER,
-            "the organizers may verify the affiliation, so only one that can be shown to hold",
+            "one that can be shown to hold. The organizers verify each submitter's identity and "
+            "organization, and reject an entry where they cannot",
         ),
         "institution_website": _fill(SUBMITTER, "or nothing, since it is optional"),
         "contact_names": _fill(SUBMITTER, "whom the organizers can write to"),
@@ -891,19 +937,21 @@ def _policy(
             "better the harness's name than the LLM's, since the form credits an entry that is "
             "nothing but a released LLM to the LLM's developer",
         ),
+        "version": f"{EMPTY}: only a new version of an entry that is on the board has one",
         "description": "A Claude LLM, used as Anthropic released and hosts it and run in Claude "
         "Code, flies the arm itself by tool calls, one move or a chain of them in each: it looks "
         f"through {eyes if names else 'RGB-D cameras'}, turns pixels it picks into 3D points, and "
         f"commands {moved}, with no learned robot policy.",
-        "policy_type": f"General Purpose {MODEL.title()} (LM)",
+        "policy_type": _track(frozen),
         "robot": "DROID, as RoboLab ships it and with no modification: a Franka Panda arm with a "
         "Robotiq 2F-85 gripper",
         "obs": ["RGB Image", "Depth Image", "Proprioception"],
         "cameras": looks,
+        "obs_resolution": _resolution(ready),
         "action_target": "Joint positions" if _by_joints(frozen) else "End-effector pose",
         "action_reference": "Absolute",
         "action_horizon": (
-            f"Varies, since the LLM chooses every move: a median of {percentile(played, 0.5):g} "
+            f"Varies with what the LLM asks for: a median of {percentile(played, 0.5):g} "
             f"actions an answer, from {min(played)} to {max(played)}"
             if played
             else _fill(OPERATOR, "it is counted in the far end's logs, and they are not there")
@@ -961,29 +1009,142 @@ HOME = (
 )
 """`verbs.py` has it so that no arm is stuck where only refusals are left (`_by_joints`)."""
 
-ENDS = re.compile(r"\b(?:stops?|until|gives up|only if|not let go|straight line)\b", re.IGNORECASE)
-"""What the sentences in a movement's card have that say how it goes and what ends it by itself."""
-
-
+STILL = (
+    "Some things still fall into their place when an episode begins. So our server first has the "
+    "arm hold still for one second, by a rule of ours. That second counts against the episode's "
+    "time, and the LLM's first picture comes after it."
+)
+"""What our code has the arm do before the LLM has said anything. `_boxes` and `_its_tools` name it,
+too, and `timing.notes`."""
 NEVER = (
-    "None picks a target, changes a number that it was given or tries again. A movement may go "
-    "slower than the speed it was given, as where it lifts what was just gripped."
+    "None picks an object, a grasp or a place by itself, or changes a number that it was given. "
+    "One that fails ends there and says why, and our code does not start it again. A movement may "
+    "go slower than the speed it was given, as where it lifts what was just gripped."
 )
 """What holds of each of them. How slowly it lifts that is `OFF_M_S` in `movements/body.py`."""
+PLANNER = "travel"
+"""The one movement with a path planner in it (`Search` in `movements/travel.py`)."""
+AGAIN = "may close the hand several times in one call, by our rule"
+"""What `_settled` says of a movement that goes on by gripping anew."""
+UNLESS = "unless the LLM has said in the call"
+"""And of one that a rule keeps from what it was asked for, until the call says to do it even so."""
+
+
+def _settled() -> dict[str, str]:
+    """What a movement settles by a rule in code although nobody asked for it in the call, by the
+    movement's name. A strict reader of the form has to find it there. So what its card does not
+    tell the LLM, or not in so many words, has its sentence here."""
+    from roboglot_robolab.movements import (
+        hop,
+        pull,
+        push,
+        room,
+        stand_up,
+        swing,
+        take,
+        wipe,
+    )
+
+    return {
+        "measure": "It names up to two ways to grip what is under the LLM's pixel, by nothing but "
+        "its shape and the room for the hand and the arm, and the LLM takes one or none.",
+        "room": f"It names up to {_word(room.MANY)} places near the LLM's pixel, and the LLM takes "
+        "one or none.",
+        "look_at": "It has the picture the right way up or turned by half, whichever turns the "
+        "hand less, or the other where the arm has no way to that, and says which.",
+        PLANNER: "It has a path planner in it: the LLM names the pose, and a search over what the "
+        "cameras' depth has shown lays the way there for the empty hand and the arm. If it finds "
+        "none, nothing moves.",
+        "take": f"It weighs what it has gripped. From {take.HEAVY_KG:g} kg on it puts it back and "
+        f"stays closed on it, by our rule, {UNLESS} how far the hand is to lean. The LLM is told "
+        "the weight and decides what comes next. Where the LLM asks for a lean, it leans the hand "
+        "to the side where there is room, before it lifts or on the way up, and lifts as far as "
+        f"that needs if the LLM names no height. It lifts by {100 * take.NOD_M:g} cm more than it "
+        "is to and goes down again by that, to feel whether the thing hangs free. Where something "
+        f"stops the open hand {100 * take.EARLY_M:g} cm or more before the point, it draws back by "
+        f"up to {100 * take.BACK_M:g} cm and ends without closing. Where something is too heavy, "
+        "or an end of it still stands, the answer may name a call that can come next.",
+        "carry": "It leans the hand, where the LLM asks for that, over the finger with which the "
+        f"arm has a way. With {take.HEAVY_KG:g} kg or more in a hand that does not lean it does "
+        f"not set out, by our rule, {UNLESS} how far to lean, which may be not at all, and the "
+        "answer names the short hops that lead there, which the LLM may call or not. Nor does it "
+        "set out where the cameras' depth has shown something on its way, "
+        f"{UNLESS} to go there even so, and the answer says from which height on it would go over "
+        "that, if the arm gets so high.",
+        "set_down": "It turns a hand that leans level before it opens. Where something stops that "
+        "turn it ends there, the hand still closed, and the answer may name the two calls that can "
+        "go on from there.",
+        "lay_down": "To which side the thing leans it tells by the push on the hand, and goes "
+        "round its end that way. Where it ends too high to let go, the answer names the call that "
+        "lets go there even so, which the LLM may send or not.",
+        "stand_up": "It turns the hand aside on its way, by as little as it needs, where the wrist "
+        "has no way without that. Where the foot presses on the ground meanwhile it gives way "
+        f"upwards, by up to {100 * stand_up.GIVES_M:g} cm.",
+        "hop": "It makes one hop a call. Where the way is longer than the LLM allows for one, or "
+        f"than {hop.EACH_CM:g} cm where it says nothing of that, nothing moves, and the answer "
+        "names the shorter hops that lead there, which the LLM may call or not. A hand that leans "
+        "it turns level first, and then it lowers what hangs there until that stands, by up to "
+        f"{100 * hop.STANDS_M:g} cm, {UNLESS} to let go up there. Where the cameras' depth shows "
+        "something in the way, which it can tell once it has closed, it goes nowhere, and a hand "
+        f"that was open before opens again, {UNLESS} to go there even so.",
+        "swing": "To press as hard as the LLM has said the hand leaves its circle, by up to "
+        f"{100 * swing.SLACK_M:g} cm towards the line and {100 * swing.WIDER_M:g} cm away from it.",
+        "tip_over": "Where the LLM names no degrees, how far it goes round follows from where it "
+        "touched the thing and from the edge that the LLM named. It does not move, by our rule, "
+        f"where the cameras' depth shows no room for the thing to fall, {UNLESS} to tip it even "
+        "so, and the answer says whether there is room the other way round.",
+        "push": "It does not set out, by our rule, where the cameras' depth shows that the thing "
+        f"would come over the end of the ground by half, {UNLESS} to go there even so. On its way "
+        f"the hand gives way up and down, by up to {100 * push.YIELDS_M:g} cm, to what it feels "
+        "there, and it ends where nothing pushes back any more.",
+        "wipe": "How deep it goes it tells by the push on the hand. Where it loses the touch it "
+        "goes on at the last depth, and ends after "
+        f"{_word(wipe.GONE_STEPS)} control steps without one.",
+        "pull": "The way is the code's to find: it goes on the way that the thing went in its last "
+        f"{100 * pull.BACK_M:g} cm, and gives way to what the hand feels beside that.",
+        "twist": "It may close the hand several times in one call, by our rule: where the wrist "
+        "runs out before the turn is done that the LLM asked for, it lets go, draws back, turns "
+        "back and closes again. Where the thing stops turning it ends.",
+    }
+
+
+def _nearest(frozen: Mapping[str, Any]) -> str:
+    """What a strict reader of "No scripted actions" would stop at first, by the contract."""
+    from roboglot_robolab.movements import take
+
+    ours, settled = _movements(frozen), _settled()
+    again = [f"`{name}`" for name in ours if AGAIN in settled.get(name, "")]
+    told = [
+        f"By the letter {_listed(again)} {'come' if len(again) > 1 else 'comes'} nearest to a "
+        "motion that a rule sets off again."
+        if again
+        else "No movement that the contract allows closes the hand a second time by itself, and "
+        "our code begins none anew that has failed."
+    ]
+    near = {
+        "take": f"`take`, which puts back what weighs {take.HEAVY_KG:g} kg or more unless the LLM "
+        f"has said how far the hand is to lean, and draws back by up to {100 * take.BACK_M:g} cm "
+        "where something has stopped it early",
+        "hop": "`hop`, which opens the hand again where it sees something in its way once it has "
+        "closed",
+    }
+    if goes := [said for name, said in near.items() if name in ours]:
+        lead = "Near to one of these comes" if again else "What comes nearest to one of these is"
+        told.append(f"{lead} {', and '.join(goes)}.")
+    if held := [f"`{name}`" for name in ours if UNLESS in settled.get(name, "")]:
+        told.append(
+            f"And where it is likely to go wrong a rule of ours keeps {_listed(held)} from what "
+            "was asked for, until the LLM says in the call to do it even so."
+        )
+    return " ".join(told)
 
 
 def _movements(frozen: Mapping[str, Any]) -> dict[str, str]:
-    """The movements that the contract allows, each with what it does and what ends it: the first
-    sentence of its card and those that say so, word for word. So the form has of each what the LLM
-    is told of it, and one that is added is told by its own card."""
+    """The movements that the contract allows, each with its card. So the form has of each what the
+    LLM is told of it, word for word, and one that is added is told by its own card."""
     from roboglot_robolab.movements import MOVEMENTS
 
-    found = {}
-    for one in MOVEMENTS:
-        if one.name in frozen["verbs"]:
-            first, *more = re.split(r"(?<=\.) ", one.card)
-            found[one.name] = " ".join([first, *filter(ENDS.search, more)])
-    return found
+    return {one.name: one.card for one in MOVEMENTS if one.name in frozen["verbs"]}
 
 
 def _that_look(frozen: Mapping[str, Any]) -> list[str]:
@@ -995,46 +1156,43 @@ def _that_look(frozen: Mapping[str, Any]) -> list[str]:
 
 
 def _library(frozen: Mapping[str, Any]) -> str:
-    """The movements, one a line, for the question that asks what is new."""
+    """The movements: what holds of all, and then one a line, by its card and by what it settles
+    beyond that."""
+    from roboglot_robolab.movements.body import NUMB_M
+
     ones = _movements(frozen)
     if not ones:
         return ""
-    looks = _that_look(frozen)
+    looks, settled = _that_look(frozen), _settled()
     told = "\n".join(
-        f"- `{name}`{' (moves nothing)' if name in looks else ''}: {said}"
-        for name, said in ones.items()
+        f"- `{name}`{' (moves nothing)' if name in looks else ''}: {card}"
+        + (f" SETTLED BY OUR CODE: {settled[name]}" if name in settled else "")
+        for name, card in ones.items()
     )
-    return (
-        f"Movements: a library of {_word(len(ones))} small general skills in code, System 0 in "
-        "Roboglot's words, since no LLM is called while one runs. The LLM chains them with the "
-        "plain moves, and there is no program for a job. Each is run by one call with the LLM's "
-        "own numbers, has a loop of its own at the control rate, and ends by its own rule: at a "
-        f"touch, at a push that is too hard, or where what the hand held is gone. {NEVER} What the "
-        "LLM is told that each does, and what ends it, where a name that ends in _cm or _n is a "
-        f"number of the call in centimetres or newtons:\n{told}\n\n"
-    )
-
-
-def _skills(frozen: Mapping[str, Any]) -> str:
-    """The same, for the question that asks what produces the actions, and in one paragraph."""
-    if not _movements(frozen):
-        return ""
-    looks = [f"`{name}`" for name in _that_look(frozen)]
-    feels = (
-        "what the arm feels, which is reckoned from how far its joints give way"
+    feels, numb = (
+        (
+            "what the arm feels, which is reckoned from how far its joints give way",
+            " Where the arm has little hold to the side a movement feels no push from there, and "
+            f"its answer says so if that was {100 * NUMB_M:g} cm of its way or more.",
+        )
         if _by_joints(frozen)
-        else "how far the arm stays behind its way"
+        else ("how far the arm stays behind its way", "")
     )
+    still = f" Nothing moves in {_listed([f'`{name}`' for name in looks])}: there the code only"
     return (
-        " The movements are small general skills in code, and no LLM is called while one runs. "
-        "Each is run by one call, with the numbers that the LLM gave it, or the default that the "
-        "LLM was told where it gave none, and has a loop of its own at the control rate. What ends "
-        f"it is its own rule, mostly by {feels}. By that it may also press on, give way beside its "
-        "line, or follow the way that what it holds can go. Then it says what came of it. "
-        f"{NEVER} Each way is checked as a plain move's line is before the arm goes it, or step by "
-        "step where it is only found as the arm goes."
-        + (f" Nothing moves in {_listed(looks)}: there the code only looks." if looks else "")
-        + " What each does and what ends it stands under What's new."
+        f"Movements: a library of {_word(len(ones))} small general skills in code. No LLM is "
+        "called while one runs. The LLM chains them with the plain moves, and there is no program "
+        "for a job. Each is run by one call, with the numbers that the LLM gave it, or the default "
+        "that the LLM was told where it gave none. One that moves the arm has a loop of its own, "
+        f"mostly at the control rate, and what ends it is its own rule, mostly by {feels}. By that "
+        "it may also press on, give way beside its line, or follow the way that what it holds can "
+        f"go.{numb} Then it says what came of it. {NEVER} Each way is checked as a plain move's "
+        "line is before the arm goes it, or step by step where it is only found as the arm goes."
+        f"{f'{still} looks.' if looks else ''}\n\n"
+        "Each of them, in the words that the LLM has of it. Behind SETTLED BY OUR CODE stands what "
+        "it settles by a rule of ours that the LLM did not ask for in the call. Such a rule is the "
+        "same for every task and every object. A name that ends in _cm or _n is a number of the "
+        f"call, in centimetres or newtons.\n{told}\n\n"
     )
 
 
@@ -1045,25 +1203,19 @@ def _came_from(frozen: Mapping[str, Any]) -> list[str]:
     return [
         "Where the movements come from. What goes wrong with an arm and a hand like these was "
         "counted over the episodes that another entry has published, all of them together. They "
-        f"are of the same {TASKS} tasks. The movements were then built and tried on a practice "
-        "engine of our own, on MuJoCo. None was made for a task, an object or a scene, and none "
-        f"names one. The log in {PROTOCOL} has what each change rests on."
+        f"are of the same {TASKS} tasks. The movements were then built and tried in the practice "
+        "engine of our own, on MuJoCo, at the practice tasks and at tables of our own. None was "
+        "made for a task, an object or a scene, and none names one. The log in "
+        f"{PROTOCOL} has what each change rests on."
     ]
 
 
 def _whats_new(frozen: Mapping[str, Any]) -> str:
+    """What this entry adds to the LLM, and with that everything that stands between the LLM's
+    words and the arm: the form has a paragraph here, and a single line where it asks what produces
+    the actions (`_by_what`)."""
     from roboglot_robolab import verbs
 
-    stops, passes, hangs = _arrivals()
-    arrived = (
-        f"within {stops} where the arm stops, and within {passes} at a waypoint it only passes. "
-        f"The arm makes up for the weight of what the hand holds, up to {_most_held_up()}. The "
-        f"answer says about how much that is, and {_slides()}"
-        if _by_joints(frozen)
-        else f"within {stops} where the arm stops, within {passes} at a waypoint it only passes, "
-        f"and within {hangs} where nothing but the weight in the hand bends the arm off its "
-        "target, and then the answer says by how much."
-    )
     waypoints = _word(verbs.MAX_WAYPOINTS)
     count = _word(len(frozen["verbs"]))
     return (
@@ -1071,23 +1223,26 @@ def _whats_new(frozen: Mapping[str, Any]) -> str:
         "server that gives an LLM a robot's verbs and stands between the two, with an allow-list, "
         "budgets and a verdict the LLM must give before the first motion. For this entry it has "
         f"{count} verbs on RoboLab's arm, and none of them picks an object, a grasp or a "
-        "place.\n\n"
+        "place by itself.\n\n"
+        "What runs in an episode: the LLM, which Anthropic hosts; Claude Code, which calls it and "
+        "keeps its session; Roboglot's server, with these verbs and all that is told of them here; "
+        "our client in RoboLab's process, which gives RoboLab's own loop one command a control "
+        "step, the next of those that the server sent, and once the session has ended the last of "
+        "them, up to RoboLab's own limit; RoboLab; and our runner, which starts them and commands "
+        f"the arm nothing. {STILL}\n\n"
         "Looking: pixels the LLM picks become 3D points by that camera's own depth. A pixel on an "
         "edge is reported as one, with the last pixel of the nearer side and the point that lies "
         "there. A pixel can be picked in a close-up as well as in the whole picture.\n\n"
-        "Moving: one straight move of the gripper's tool point to a pose the LLM gave, or up to "
-        f"{waypoints} in a row with the gripper opened or closed on arrival. A move counts as "
-        f"reached by measurement alone: {arrived} One that is not reached is answered with how far "
-        f"short it stopped. Nothing retries. {HOME}\n\n"
-        "Reach: the whole line is checked with inverse kinematics before anything moves. One the "
-        "arm cannot follow is refused, and the refusal says what would go instead, where something "
-        "was found that does, for the LLM to ask for or not.\n\n"
+        f"Moving: {_moving(frozen)}\n\n"
+        f"Reach: {_reach(frozen)}\n\n"
         f"{_library(frozen)}"
         f"Chaining: up to {_word(CHAIN_MAX)} of these verbs go into one call, in the LLM's order "
-        "and with its numbers, each through every check that it meets alone. The chain ends at the "
-        "first that is refused or not done, so that nothing is played which was planned for an arm "
-        "that is elsewhere, and a look at its end is taken wherever it ended. The answer says what "
-        "became of each.\n\n"
+        "and with numbers that it chose before the first was played, each through every check that "
+        "it meets alone. The chain ends at the first that is refused or not done, and no move "
+        "after that one is tried, so that nothing is played which was planned for an arm that is "
+        "elsewhere. Where the last of them is `observe`, that look is taken wherever the chain "
+        "ended. The answer says what became of each. Our code sends none again that was refused or "
+        "not done, and the next one starts from where the arm measurably stands.\n\n"
         "Several of these ideas were in silos-0 before (Apache-2.0, "
         "github.com/tabtabtabai/silos-0): asking for points by their pixels, up to "
         f"{_word(verbs.MAX_POINTS)} at a time, a path of up to {waypoints} waypoints with the "
@@ -1112,18 +1267,37 @@ def _pilot(
         "lm_harness": "Agentic",
         "lm_harness_name": f"Claude Code {frozen['claude_code']}, headless, one session an "
         "episode. Its system prompt is replaced by ours and its built-in tools are removed. Its "
-        f"only tools are those of Roboglot {frozen['roboglot']['version']}, over MCP."
+        f"only tools are {_word(len(OFFERED))} of the {_word(len(ROBOT_TOOLS))} of Roboglot "
+        f"{frozen['roboglot']['version']}, over MCP."
         f"{_sent_on(frozen)}",
         "lm_action_gen": "Skills" if _movements(frozen) else "Direct output",
-        "lm_action_gen_name": _how_it_moves(frozen),
+        "lm_action_gen_name": _by_what(frozen),
         "lm_context": _context(frozen, whole, ready),
         "lm_tools": [
             "Image tools (crop, zoom)",
             "Motion planner or IK",
             "Other: depth of the pixels the LLM picks, as 3D points"
-            + (f", and sizes and places worked out from it, by {_listed(looks)}" if looks else ""),
+            + (
+                f", and sizes, grips and places worked out from it, by {_listed(looks)}"
+                if looks
+                else ""
+            )
+            + (
+                f". Of motion planner or IK it has both: inverse kinematics, and in `{PLANNER}` a "
+                "path planner"
+                if _plans(frozen)
+                else ". Of motion planner or IK it has inverse kinematics alone, and no planner"
+            ),
         ],
     }
+
+
+def _when_it_stops(frozen: Mapping[str, Any]) -> str:
+    """What becomes of a session whose LLM ends its turn before the episode is over."""
+    stops = "Where it ends its turn before that,"
+    if _sent_on(frozen):
+        return f"{stops} it is told that the episode still runs, as Harness name tells."
+    return f"{stops} its session is over, and nobody tells it that the episode still runs."
 
 
 def _sent_on(frozen: Mapping[str, Any]) -> str:
@@ -1159,60 +1333,123 @@ def _path_ends() -> str:
     return f' Of a path of several moves its tool says: "{said.group()}"' if said else ""
 
 
-def _how_it_moves(frozen: Mapping[str, Any]) -> str:
-    """From the LLM's words to the arm, with everything that stands between them. It is one
-    paragraph, since the form has a single line for it."""
-    from roboglot_robolab import verbs
+def _by_what(frozen: Mapping[str, Any]) -> str:
+    """What produces the actions, in the single line that the form has for it. How they come about
+    is under What's new, in full."""
+    ones, looks = _movements(frozen), _that_look(frozen)
+    library = settles = ""
+    if ones:
+        library = f", and by our library of {_word(len(ones))} small general movements in code"
+        library += f", {_word(len(looks))} of which only look" if looks else ""
+        settles = ", and what each movement settles by a rule of ours,"
+    solver = (
+        "Our own inverse kinematics turns every way into joint positions."
+        if _by_joints(frozen)
+        else "RoboLab's stock differential inverse kinematics follows every way."
+    )
+    planner = (
+        f"One movement, `{PLANNER}`, has a path planner in it."
+        if _plans(frozen)
+        else "There is no path planner in any of its tools."
+    )
+    return (
+        f"The LLM itself, by plain moves of the gripper's tool point{library}. {solver} {planner} "
+        f"How an action comes about{settles} stands under What's new."
+    )
+
+
+def _beside_the_line() -> str:
+    """What the joints are commanded beside the line that the LLM asked for, in `joint`, and by what
+    each is reckoned. Whatever `transport.py` sends the arm against a fault of its own is here."""
+    from roboglot_robolab import sideways, wrist
     from roboglot_robolab.farend import kinematics
 
-    ones = _movements(frozen)
-    lead = (
-        f"The LLM itself, by plain moves and by our library of {_word(len(ones))} small general "
-        "movements. Each call of a plain move carries"
-        if ones
-        else "The LLM itself. Each call carries"
+    rules = (
+        "The drives trail. So each joint is commanded ahead of the line by what RoboLab's own "
+        "drives, with their damping, make it trail: by its speed there times "
+        f"{kinematics.LEAD_S:.2g} s, and never past its limits. That is reckoned, and nothing that "
+        "is measured goes into it.",
+        "The drives are springs, which give way to a weight in the hand. So each joint is "
+        f"commanded above the line by as much as that, up to {_most_held_up()}, as the controller "
+        "of a real arm is told its load. That weight is found by how far below its target the arm "
+        "measurably comes to rest.",
+        "With something thin between its fingers RoboLab's hand turns the wrist by itself. So "
+        "joints 5 to 7 are commanded against that turn, by what they measurably read, up to "
+        f"{wrist.MOST_NM:g} N m.",
+        "Where joint 2 is near 0 RoboLab's arm has next to no hold to the side, as its makers say "
+        f"in issue 60 of their repository. So within {sideways.NEAR_RAD:g} rad of 0 joints 1 and 3 "
+        "are commanded farther ahead, or farther back to stop the arm, by "
+        f"{sideways.MOST_RAD:g} rad at the most together, for it to turn as one with hold would. "
+        "That is calibrated beforehand to RoboLab's robot, from that issue and from episodes that "
+        "others have published. How far is reckoned at every step from what the joints measurably "
+        "did in the one before, and it ends once the arm has shown that it has hold there.",
     )
-    follow, by, slower = (
+    listed = "\n".join(f"- {rule}" for rule in rules)
+    return (
+        "The joints are not commanded that line itself but what brings the arm onto it, by "
+        f"{_word(len(rules))} rules of ours. None of them picks a target, changes the line or its "
+        f"time, or plays a motion again.\n{listed}"
+    )
+
+
+def _moving(frozen: Mapping[str, Any]) -> str:
+    """How a plain move comes about, from the numbers of the LLM's call to the arm, and what ends
+    it."""
+    from roboglot_robolab import verbs
+
+    stops, passes, hangs = _arrivals()
+    follow, arrived, turns, carries = (
         (
             ", our own inverse kinematics turns it into joint positions, and RoboLab's stock joint "
-            "position control follows those. So that the arm itself keeps to the line, each joint "
-            "is commanded ahead of it by what RoboLab's own drives, with their damping, make it "
-            f"trail: by its speed there times {kinematics.LEAD_S:.2g} s, and never past its "
-            "limits. That is reckoned, and nothing that is measured goes into it. The drives are "
-            "springs, too, which give way to a weight in the hand. So each joint is commanded "
-            f"above the line by as much as that, up to {_most_held_up()}, as the controller of a "
-            "real arm is told its load. That weight is found by how far below its target the arm "
-            "measurably comes to rest.",
-            "our inverse kinematics",
-            " One on which a joint could not keep up is flown slower than was asked.",
+            f"position control follows those.\n\n{_beside_the_line()}",
+            f"and within {passes} at a waypoint it only passes.",
+            ". Where it has little hold to the side it may run on past its place. Such a move has "
+            "not arrived, and its answer says how fast the arm still turns",
+            f" The answer says about how much the hand carries, and {_slides()}",
         )
         if _by_joints(frozen)
         else (
             ", and RoboLab's stock differential inverse kinematics follows it.",
-            "our own reckoning of that solver",
+            f"within {passes} at a waypoint it only passes, and within {hangs} where nothing but "
+            "the weight in the hand bends the arm off its target, and then the answer says by how "
+            "much.",
+            "",
             "",
         )
     )
     return (
-        f"{lead} the targets it chose: an absolute position and angles "
-        f"of the gripper's tool point, a speed, which is {verbs.SPEED_M_S:g} m/s, or "
+        "each call of a plain move carries the targets that the LLM chose: an absolute position "
+        f"and angles of the gripper's tool point, a speed, which is {verbs.SPEED_M_S:g} m/s, or "
         f"{verbs.HOLDING_M_S:g} with something in the hand, where it gives none, and open or "
-        f"close, one to {_word(verbs.MAX_WAYPOINTS)} of them. Our code lays the straight line to "
-        f"each out in control steps{follow} No tool picks an object, a grasp or a place. There is "
-        "no planner, nothing avoids an obstacle, and nothing changes the pose that was asked for. "
-        f"A line that the arm cannot follow, by {by}, is refused before anything moves.{slower} "
-        "The refusal says what would go instead, where something was found that does: the hand "
-        "turned otherwise, a place near it, or the way by the pose the arm started at. Each of "
-        "these went through the same check, and the LLM may ask for one or not. "
-        f"{HOME} A move ends early where the arm stops making progress. It is reported as not "
-        f"reached, with how far short it stopped, and the arm holds there.{_path_ends()} Opening "
-        f"and closing take until the fingers have stopped, {verbs.GRIP_MAX_S:g} s at most. The arm "
-        "holds still as they open. As they close it draws the hand back by as much as they swing "
-        "the pads forward, so that the tool point stays where the LLM put it."
-        f"{_skills(frozen)} One call can also carry a chain of up to "
-        f"{_word(CHAIN_MAX)} of these, each with targets that the LLM chose before the first was "
-        "played. It ends at the first that is refused or not done, and no move after that one is "
-        "tried. Nothing retries, and the next move starts from where the arm measurably stands."
+        f"close, one to {_word(verbs.MAX_WAYPOINTS)} of them in a row. Our code lays the straight "
+        f"line to each out in control steps{follow}\n\n"
+        "Such a move avoids no obstacle, and nothing changes the pose that was asked for. "
+        f"{HOME} A move counts as reached by measurement alone: within {stops} where the arm "
+        f"stops, {arrived} It ends early where the arm stops making progress, and where what the "
+        "hand held is gone. The answer says which of the two and where, or how far short it "
+        f"stopped, and the arm holds there{turns}.{_path_ends()} Nothing retries.{carries}\n\n"
+        f"Opening and closing take until the fingers have stopped, {verbs.GRIP_MAX_S:g} s at most. "
+        "The arm holds still as they open. As they close it draws the hand back by as much as they "
+        "swing the pads forward, so that the tool point stays where the LLM put it."
+    )
+
+
+def _reach(frozen: Mapping[str, Any]) -> str:
+    """What is refused before anything moves, and what a refusal offers."""
+    by, slower = (
+        (
+            "our inverse kinematics",
+            " One on which a joint could not keep up is flown slower than was asked.",
+        )
+        if _by_joints(frozen)
+        else ("our own reckoning of that solver", "")
+    )
+    return (
+        "the whole line is checked before anything moves. One that the arm cannot follow, by "
+        f"{by}, is refused.{slower} The refusal says what would go instead, where something was "
+        "found that does: the hand turned otherwise, a place near it, or the way by the pose the "
+        "arm started at. Each of these went through the same check, and the LLM may ask for one or "
+        "not."
     )
 
 
@@ -1259,12 +1496,13 @@ def _context(
         "Text history: all earlier text, tool calls and results stay in the session.\n\n"
         f"Feedback: whether a move arrived, {arrived}; how far short of its target a move "
         f"stopped that did not arrive{felt}; the gripper's gap; and the simulated seconds "
-        "left. No success check, score, subtask progress or object state is sent. RoboLab ends an "
-        "episode at the step its success check passes, so that an episode still runs, or is over "
-        "early, shows in what the LLM is told, as it does to any policy on RoboLab. The system "
-        "prompt says so: that the simulator ends the episode when the job is done, and that while "
-        "it runs something is not yet as it was meant. When it is over the LLM is told that, and "
-        "not why.\n\n"
+        "left. An answer may also name what would go instead or can come next, worked out by a "
+        "rule in our code, and nothing of that is played unless the LLM asks for it. "
+        "No result of a success check reaches the LLM in any form while the episode runs, "
+        "nor does a score, subtask progress or object state. The prompt says that nobody tells it "
+        "whether the job counts as done. RoboLab ends an episode at the step its success check "
+        "passes, or when the time is up. The LLM is told then that it is over, and not why, and "
+        f"nothing that it does after that counts. {_when_it_stops(frozen)}\n\n"
         "External memory: none. Roboglot's own memory and Claude Code's are both off.\n\n"
         f"Limits: {_summed_up(frozen, whole)} Nothing carries over between episodes: each has a "
         f"new session{folders}. {_gone_on(whole)}"
@@ -1348,6 +1586,14 @@ def _isaac(versions: Mapping[str, Any]) -> str:
     return next(known, f"Other: IsaacLab {lab} / IsaacSim {sim}")
 
 
+def _counted_otherwise(versions: Mapping[str, Any]) -> str:
+    """That Isaac Lab's package has a number of its own, where that is the one the engine named."""
+    lab = str(versions.get("isaaclab") or "")
+    if not lab.startswith(LAB_2_2):
+        return ""
+    return f" Isaac Lab numbers its Python package apart from its releases: {lab} is of 2.2."
+
+
 def _obs_changes(frozen: Mapping[str, Any], ready: Mapping[str, Any]) -> str:
     """What `bridge/robolab/run.py` does that RoboLab's own runner does not, as far as it touches
     what is observed, and what stays as it was."""
@@ -1375,7 +1621,7 @@ def _obs_changes(frozen: Mapping[str, Any], ready: Mapping[str, Any]) -> str:
         "not modified."
     )
     return (
-        "Yes. Depth was enabled on the cameras the policy uses, "
+        "Depth was enabled on the cameras the policy uses, "
         f"{_listed(names) or 'which the engine did not name'}, so the observation gains each one's "
         f"depth, pose and intrinsics.{more} The policy uses the depth and the intrinsics of each "
         f"and the pose of the {outside}. The wrist camera's pose is worked out from the "
@@ -1383,18 +1629,38 @@ def _obs_changes(frozen: Mapping[str, Any], ready: Mapping[str, Any]) -> str:
         "sensors, the contact sensors among them, are read at every physics step "
         "(`lazy_sensor_update=False`), as in RoboLab's own `policies/volo/registration.py`."
         f"{registered} Kit's frame rate limiter and hang detector are off, and neither changes "
-        f"anything in the simulation. No camera was moved. {layouts} The patch is "
+        "anything in the simulation. No camera was moved, and none renders at another size than "
+        f"RoboLab has it. {layouts} The patch is "
         f"`bridge/robolab/run.py` of Roboglot at {frozen['roboglot']['commit'] or 'no commit'}, "
         "and its first lines list everything that differs from RoboLab's own runner."
     )
 
 
-def _timing(times: Mapping[str, Any], events: Iterable[Mapping[str, Any]]) -> dict[str, Answer]:
+def _parts(frozen: Mapping[str, Any], events: Iterable[Mapping[str, Any]]) -> list[str]:
+    """What was flown where, of a run that `join` made of its parts."""
+    from .join import told
+
+    return list(filter(None, [told(frozen, events)]))
+
+
+def _computers(frozen: Mapping[str, Any]) -> int:
+    """On how many computers it was flown, by the accounts that `join` leaves of its parts."""
+    parts = frozen.get("parts") or []
+    return len({one["computer"] for part in parts for one in part["flown_on"]}) or 1
+
+
+def _timing(
+    frozen: Mapping[str, Any], times: Mapping[str, Any], events: Iterable[Mapping[str, Any]]
+) -> dict[str, Answer]:
     slots = max((int(e.get("slots") or 1) for e in events if e["event"] == "runner"), default=1)
-    ran = "One simulator ran" if slots == 1 else f"Up to {_word(slots)} simulators ran"
-    where = "where that computer stood"
-    if slots > 1:
-        where += ", and whether its simulators shared one GPU"
+    ran, many_ = "One simulator ran" if slots == 1 else f"Up to {_word(slots)} simulators ran", ""
+    where, harness = "where that computer stood", "The harness ran on the simulator's computer"
+    shared = ", and whether its simulators shared one GPU"
+    if (computers := _computers(frozen)) > 1:
+        many_ = f" on each of {_word(computers)} computers"
+        where, harness = "where those computers stood", "The harness ran on each of them"
+        shared = ", and whether the simulators of each shared one GPU"
+    where += shared if slots > 1 else ""
     return {
         "hardware": f"API-hosted {MODEL}: no GPU of your own",
         "hardware_count": f"0: API {MODEL}s only",
@@ -1404,8 +1670,8 @@ def _timing(times: Mapping[str, Any], events: Iterable[Mapping[str, Any]]) -> di
         "latency": timing.answer(times["latency"]),
         "replanning": timing.answer(times["replanning"]),
         "timing_notes": f"{timing.notes(times)}\n\n"
-        "The harness ran on the simulator's computer and used no GPU, and the LLM was reached from "
-        f"there over the internet. {ran} at a time. [{_fill(OPERATOR, where)}]\n\n"
+        f"{ran} at a time{many_}. {harness} and used no GPU, and the LLM was reached from there "
+        f"over the internet. [{_fill(OPERATOR, where)}]\n\n"
         "RoboLab's own rows time the policy at each control step (`policy_inference`). Here that "
         "holds all the time the simulator stood still, any wait for a usage limit among it, so "
         "their averages are neither of the two times above.",
@@ -1449,11 +1715,13 @@ OPEN_SOURCE = (
 )
 SEED, SIZES = GROUPS.partition(":")[0], GROUPS.partition(":")[2].split(",")
 PRACTICE = (
-    "Practice. The prompt and the tools were worked on in small worlds of our own, one of them "
-    "on MuJoCo, and then on RoboLab with layouts that its own `--init-pose-noise 0.1` moved. The "
-    f"rules for that are in {PROTOCOL}, written before the first of those flights. The seed "
-    f"{SEED} draws {SIZES[0]} of the {TASKS} tasks to practise on, {SIZES[1]} for one check of "
-    f"the finished system, and {SIZES[2]} that no pilot of ours flies before the scored run. No "
+    "Practice. The prompt and the tools were worked on in programs of our own, above all in one "
+    "that has the scenes, the things and the success checks of the practice tasks from RoboLab's "
+    "public files and MuJoCo for the physics and the pictures, and then on RoboLab itself. In "
+    "both the layouts were moved as RoboLab's own `--init-pose-noise 0.1` moves them. The rules "
+    f"for that are in {PROTOCOL}, written before the first practice flight on RoboLab itself. The "
+    f"seed {SEED} draws {SIZES[0]} of the {TASKS} tasks to practise on, {SIZES[1]} for one check "
+    f"of the finished system, and {SIZES[2]} that no pilot of ours flies before the scored run. No "
     "LLM sees a layout that is scored before that run. RoboLab has no second set of tasks, so "
     f"the {SIZES[0]} are among the {TASKS} that are scored. The page's log names every change "
     "that came after the first practice flight. "
@@ -1463,10 +1731,10 @@ READ = (
     f"What the authors had read. The public files of all {TASKS} tasks, for a test that keeps "
     "their words out of the prompt and the tools. And what other entries published, the records of "
     "their episodes over the whole benchmark among it, for how the simulated hand behaves when it "
-    "closes, holds and lets go, and for what made their pilots fail. So counts over the same "
-    f"{TASKS} tasks have shaped the prompt's advice on gripping and some of the tools' defaults. "
-    "Only what holds for any object was taken from there, and the same log names each change that "
-    "came of it. The message for a pilot that ends its turn too early is one of them."
+    "closes, holds and lets go, for how the arm turns where it has little hold to the side, and "
+    f"for what made their pilots fail. So counts over the same {TASKS} tasks have shaped the "
+    "prompt's advice on gripping and some of the tools' defaults. Only what holds for any object "
+    "was taken from there, and the same log names each change that came of it."
 )
 """Both are that page's word and nothing this program can see, so a person holds the first of them
 to how it went."""
@@ -1479,49 +1747,151 @@ the first camera of every look."""
 REPEATABLE = "Repeatability. The LLM is hosted, and its answers vary from run to run."
 
 
+OF_ROBOLAB = re.compile(r"\b(?:robolab|isaac\w*|simulat\w*)\b", re.IGNORECASE)
+"""Words that tell a pilot of the benchmark or that its arm is simulated. The form's instructions
+at b3792fc3: `The policy should not take in any RoboLab-specific information, e.g., task names,
+descriptions of the simulator, etc.`"""
+
+
+OF_ITS_FOLDER = re.compile(r"robolab|isaac|simulat", re.IGNORECASE)
+
+
+def _told_by_a_path(experiment: Experiment, events: Iterable[Mapping[str, Any]]) -> str:
+    """The word of these that stands in the path of the folder the sessions flew from, by the
+    ledger, or nothing. Claude Code tells the LLM that path beside every picture it keeps."""
+    root = str(experiment.root)
+    for event in events:
+        if event["event"] == "part":
+            root = str(event["folder"])
+        elif event["event"] == "runner" and (
+            found := OF_ITS_FOLDER.search(str(event.get("air") or root))
+        ):
+            return found.group()
+    return ""
+
+
+def _told_of_robolab(experiment: Experiment, events: Iterable[Mapping[str, Any]]) -> str:
+    """What the prompt that was flown says of RoboLab or a simulator, word for word, and what the
+    server's answers do (`test_no_word_the_server_hands_the_pilot_names_the_benchmark`)."""
+    if not experiment.prompt.is_file():
+        return ""
+    sentences = re.split(r"(?<=[.:])\s+", experiment.prompt.read_text("utf-8"))
+    found = [" ".join(one.split()) for one in sentences if OF_ROBOLAB.search(one)]
+    word = _told_by_a_path(experiment, events)
+    listed = (
+        " An answer that brings a picture names the file that Claude Code keeps it in, and that "
+        f"path had the word `{word}` in it, by the folder that the sessions flew from. No other "
+        "answer of the tools that it is given has such a word."
+        if word
+        else " Neither has an answer of the tools that it is given."
+    )
+    listed += (
+        " The server's `robot_list` would name the arm's adapter, `robolab`, and the pilot does "
+        "not have it."
+    )
+    if not found:
+        return f" The prompt has no word of RoboLab or of a simulator.{listed}"
+    return (
+        " The form's instructions want nothing of RoboLab's in a policy, a description of the "
+        f"simulator among it, and the prompt has {many(len(found), 'sentence')} on it: "
+        f"{' '.join(found)}{listed}"
+    )
+
+
+def _of_its_robot(frozen: Mapping[str, Any]) -> str:
+    """What our code is fitted to that is RoboLab's own. The form's instructions want nothing of
+    RoboLab's in a policy, so a strict reader has to find it told, and what it is not."""
+    fitted = ["the measures and limits of its arm and its hand", "how the camera sits on the hand"]
+    if _by_joints(frozen):
+        fitted += [
+            "how its drives trail and give way",
+            "how fast things slide out of its hand",
+            "where its arm has little hold to the side",
+        ]
+    return (
+        "What the tools know of RoboLab is its robot, as every controller knows its arm: "
+        f"{_listed(fitted)}. None of that hangs on a task, an object or a scene."
+    )
+
+
+def _scored(whole: Sequence[tuple[Flight, Row]]) -> str:
+    """Whether RoboLab's subtask checks were on, by its own rows: the form's instructions give an
+    entry without them no score."""
+    none = sum(row.said.get("score") is None for _flight, row in whole)
+    if not none:
+        return "RoboLab's subtask checks were on: every row has a score."
+    return (
+        f"{many(none, 'row')} of {len(whole)} have no score of RoboLab's subtask checks, and the "
+        "form's instructions want those on. A person has to know: why?"
+    )
+
+
 def _boxes(
-    experiment: Experiment, whole: Sequence[tuple[Flight, Row]], robolab: str
+    experiment: Experiment,
+    whole: Sequence[tuple[Flight, Row]],
+    robolab: str,
+    events: Sequence[Mapping[str, Any]],
 ) -> list[dict[str, str]]:
     """For each thing that is attested to, what this run's files have for it and what only a person
     can know. None is ticked here."""
     frozen = experiment.frozen
     library = bool(_movements(frozen))
+    ways = ", or the way of a movement" if library else ""
+    if _plans(frozen):
+        ways += f", or the way that `{PLANNER}` found by its path planner"
+    shaped = ["its advice on gripping", "some of its tools' defaults"]
+    shaped += ["the library of movements"] if library else []
+    shaped += ["the message for a pilot that ends its turn too early"] if _sent_on(frozen) else []
     lost = sum(bool(flight.fault) for flight, _row in whole)
     layouts = "moved" if frozen["init_pose_noise"] else "default"
     commit = str(frozen["roboglot"]["commit"]) or "a commit nobody knows"
+    parts = frozen.get("parts") or []
     there = (
         "One LLM, effort, prompt, task contract, set of versions and way of paying were frozen "
-        f"before the first episode, and this is that one experiment, {experiment.id[:12]}.",
+        f"before the first episode, and this is that one experiment, {experiment.id[:12]}."
+        + (
+            f" It was flown in {_word(len(parts))} parts, all of them by these settings, as the "
+            "notes tell."
+            if parts
+            else ""
+        ),
         f"{many(len(whole), 'episode')} of {len(experiment.keys)} are in, as RoboLab's rows have "
         f"them. {lost} were lost to a fault that was not the pilot's, and count as their rows say. "
         "A person has to know: was another scored run begun? Then the notes have to say so.",
         f"RoboLab's own `run_evaluation` at {robolab or 'a commit nobody knows'}: one environment "
         f"at a time, seed {frozen['seed']}, the default instructions, the {layouts} layouts, "
-        f"{_runs(experiment)}. What differs is under Observation changes.",
-        "No checkpoint is given. The LLM is hosted, and its answers vary from run to run.",
+        f"{_runs(experiment)}. {_scored(whole)} What differs from RoboLab's own runner, depth "
+        "above all, is told under Observation changes, where the form asks for it.",
+        "No checkpoint is given, so by its own last words this one does not apply, and the form "
+        "takes the eight only together. The LLM is hosted, and its answers vary from run to run.",
         f"One prompt (sha256 {frozen['prompt_sha256']}), one task contract (sha256 "
         f"{frozen['glotfile_sha256']}) and the same tools for every task. The runner knows a "
         "task's name and gives it to no session.",
         f"`tests/test_robolab_task_words.py` at {commit} keeps the names of the benchmark's tasks, "
-        "scenes and objects out of the package. Counts over other entries' episodes on the same "
-        "tasks have shaped its advice on gripping, some of its tools' defaults"
-        f"{', the library of movements' if library else ''} and the message for "
-        "a pilot that ends its turn too early, as the notes say. A person has to know: was any "
-        f"change in the log of {PROTOCOL} made for one of them?",
+        f"scenes and objects out of the package. {_of_its_robot(frozen)} Counts over other "
+        f"entries' episodes on the same tasks have shaped {_listed(shaped)}, as the notes say. A "
+        f"person has to know: was any change in the log of {PROTOCOL} made for one of them?"
+        f"{_told_of_robolab(experiment, events)}",
         "The LLM chose every target, and our code laid out the way there: a straight line, or home "
-        "by the joints, as Action generator name tells. The runner commands the arm nothing. Where "
-        "a session ended with its episode still running, the arm was held to what it was told "
-        "last, up to RoboLab's own limit."
+        f"by the joints{ways}, as What's new tells. For the first second of an episode the arm was "
+        "held still, which no LLM asked for. The runner commands the arm nothing. Where a session "
+        "ended with its episode still running, the arm was held to what it was told last, up to "
+        "RoboLab's own limit."
         + (
-            " A movement that the LLM called ran to its end in code, with the numbers of the call. "
-            "The form has skills among what an LLM may produce its actions by, and does not take "
-            "recovery or retry motions that a hand-written rule sets off, or rules that change "
-            "what the LLM asked for. A person has to know: is any of the movements one of these?"
+            " A movement that the LLM called ran to its end in code, with the numbers of the call, "
+            "and what it settles by itself is told there, movement by movement. The form has "
+            "skills among what an LLM may produce its actions by. It does not take motion "
+            "sequences that are written by hand and run without the LLM choosing them, rules that "
+            "pick or change actions by the task, the object or the scene, recovery or retry "
+            "motions that a hand-written rule sets off, or rules that override or edit what the "
+            f"LLM asked for. {_nearest(frozen)} A person has to know: is any of the movements one "
+            "of these?"
             if library
             else ""
         ),
         "The answers above name the LLM, Claude Code, Roboglot's server, its inverse kinematics, "
-        "the far end and RoboLab. A person has to know: were they pasted whole?",
+        "our client in RoboLab's process and RoboLab. A person has to know: were they pasted "
+        "whole?",
     )
     return [{"box": box, "what_there_is": what} for box, what in zip(BOXES, there, strict=True)]
 
@@ -1533,7 +1903,8 @@ def moves(
 
     A move is what one decision brings about, told apart as `timing.decisions` does: a verb plays
     it as several `act`s that follow each other at once, and all that one answer of the LLM's asked
-    for is one move, a chain as well as several calls. What was sent and never played is none."""
+    for is one move, a chain as well as several calls. What was sent and never played is none, and
+    neither is the second for which the arm is held still at the start."""
     found: list[int] = []
     acted = list(acted)
     pictures = last = 0.0
@@ -1542,6 +1913,8 @@ def moves(
             continue
         if row["kind"] == "observe":
             pictures += float(row["took_s"])
+        elif not_asked_for(row):
+            pictures = 0.0
         elif row["kind"] == "act":
             at_once = float(row["stood_s"]) - pictures < timing.SAME_MOVE_S
             if not found or not (at_once or timing.one_answer(acted, last, float(row["wall"]))):
@@ -1616,7 +1989,10 @@ def _runs(experiment: Experiment) -> str:
 
 
 def disclosures(
-    experiment: Experiment, whole: Sequence[tuple[Flight, Row]], ready: Mapping[str, Any]
+    experiment: Experiment,
+    whole: Sequence[tuple[Flight, Row]],
+    ready: Mapping[str, Any],
+    events: Iterable[Mapping[str, Any]] = (),
 ) -> list[str]:
     """What a reader has to be told, each in sentences of its own, and from this run's own files
     wherever they know it. What did not happen is said too, so that nobody has to ask."""
@@ -1626,9 +2002,11 @@ def disclosures(
     return [
         "Nothing is left out, and nothing was flown twice: "
         f"{many(len(whole), 'episode')}, {_runs(experiment)}.",
+        *_parts(frozen, events),
         *_one_system(experiment),
         *_its_tools(frozen),
-        f"The simulator is {ready['engine']} {json.dumps(ready['versions'], sort_keys=True)}. "
+        f"The simulator is {ready['engine']} {json.dumps(ready['versions'], sort_keys=True)}."
+        f"{_counted_otherwise(ready['versions'])} "
         f"{moved or 'No layout was moved.'} It stands still while the LLM decides, and an "
         "episode's time limit counts what is played and nothing else.",
         PRACTICE,
@@ -1678,25 +2056,29 @@ def _its_tools(frozen: Mapping[str, Any]) -> list[str]:
     move = [f"`{name}`" for name, verb in ours.items() if not verb.read_only]
     ones = [f"`{name}`" for name in _movements(frozen)]
     rules = (
-        f" {_listed(ones)} are movements: code with a loop of its own and a rule of its own that "
-        "ends it, as What's new tells of each."
+        f" {_listed(ones)} are movements: code of ours that goes on without the LLM from the call "
+        "to its end. What's new tells of each, and of what it settles by a rule of ours that the "
+        f"LLM did not ask for in the call. {NEVER}"
         if ones
         else ""
     )
+    plain = "plain verb" if ones else "verb"
     return [
-        f"Its tools. The LLM has the {_word(len(ROBOT_TOOLS))} tools of Roboglot's MCP server and "
-        f"no other: {_listed([f'`{name}`' for name in ROBOT_TOOLS])}. Through `robot_run_verb` it "
+        f"Its tools. The LLM has {_word(len(OFFERED))} of the {_word(len(ROBOT_TOOLS))} tools of "
+        f"Roboglot's MCP server and no other: {_listed([f'`{name}`' for name in OFFERED])}. The "
+        "rest would repeat its prompt or do nothing here. Through `robot_run_verb` it "
         f"has the arm's {_word(len(allowed))} verbs, and through `robot_run_verbs` up to "
         f"{_word(CHAIN_MAX)} of them in one call. {_listed(look)} look, and cost no simulated "
         f"time. {_listed(move)} play control steps. `stop` ends one that is running.",
-        "What the tools do by themselves. Nothing moves before the LLM has given a verdict on the "
-        "task. A call outside the task contract's limits, or a line that the arm cannot follow, is "
-        "refused before the start, with the reason. No verb picks a target, corrects one or tries "
-        f"anything twice.{rules} A chain of verbs in one call plays them in the order the LLM "
-        "wrote, ends at the first that is refused or not done, and leaves out every move after it. "
-        f"A look at its end is taken all the same. {HOME} Between two calls the arm is told "
-        "nothing. Once a session has "
-        "ended, the arm is held to what it was told last, up to RoboLab's own limit.",
+        "What the tools do by themselves. For the first second of an episode the arm is held "
+        "still. Nothing moves before the LLM has given a verdict on the task. A call outside the "
+        "task contract's limits, or a line that the arm cannot follow, is refused before the "
+        f"start, with the reason. No {plain} picks a target, corrects one or "
+        f"tries anything twice.{rules} A chain of verbs in one call plays them in the order the "
+        "LLM wrote, ends at the first that is refused or not done, and leaves out every move after "
+        "it. Where the last of them is `observe`, that look is taken all the same. "
+        f"{HOME} Between two calls the arm is told nothing. Once a session has ended, the arm is "
+        "held to what it was told last, up to RoboLab's own limit.",
     ]
 
 
@@ -1741,8 +2123,8 @@ def _how_it_went(frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]])
         ),
         "Sessions that could not act. "
         + (
-            f"{many(grounded.total(), 'session')}, each before any step was played, so the next "
-            f"session flew the episode. The reasons: {_counted(grounded)}."
+            f"{many(grounded.total(), 'session')}, each before its LLM had asked for a step, so "
+            f"the next session flew the episode. The reasons: {_counted(grounded)}."
             if grounded
             else "There was none."
         ),

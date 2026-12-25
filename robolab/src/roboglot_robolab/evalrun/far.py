@@ -6,6 +6,7 @@ import contextlib
 import json
 import socket
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,13 @@ WHO = "roboglot-robolab run"
 """What the runner calls itself in the hello, and so in the far end's log. `timing` leaves out what
 was asked under this name, and under the keeper's: neither is the pilot."""
 NOT_THE_PILOT = (WHO, "keeper")
+
+
+def not_asked_for(row: Mapping[str, Any]) -> bool:
+    """Whether this row of the far end's log is an `act` that no LLM asked for: the second for which
+    the arm is held still at the start of an episode. It has a `why`, and no other `act` has one."""
+    return row["kind"] == "act" and bool(row.get("why"))
+
 
 ANSWER_S = 15.0
 """How long one hello or status is waited for. The far end answers both at once, whatever its engine
@@ -137,16 +145,18 @@ def say_end(port: int, episode: int, why: str, *, seat_s: float = SEAT_S) -> boo
 
 
 def read_log(path: Path) -> list[dict[str, Any]]:
-    """The far end's log, less a line its engine was killed in the middle of."""
+    """The far end's log, less what is no whole line of it: the last one, where its engine was
+    killed in the middle, and any other that the disk has spoiled. It is read for times once every
+    episode is flown, and no verdict is in it, so a line less may not cost the whole pack."""
     try:
         lines = path.read_bytes().split(b"\n")
     except FileNotFoundError:
         return []
     found = []
     for line in lines[:-1]:
-        if line.strip():
+        with contextlib.suppress(ValueError):
             found.append(json.loads(line))
     return found
 
 
-__all__ = ["NOT_THE_PILOT", "WHO", "Gone", "Line", "read_log", "say_end"]
+__all__ = ["NOT_THE_PILOT", "WHO", "Gone", "Line", "not_asked_for", "read_log", "say_end"]

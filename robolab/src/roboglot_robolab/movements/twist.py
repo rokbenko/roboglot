@@ -119,7 +119,7 @@ def _wrings(body: Body, fingers: np.ndarray) -> float:
     if not body.joint:
         return 0.0
     columns = np.vstack((body._moves, kinematics.jacobian(body.arm.q)[3:]))
-    springs = kinematics.STIFFNESS_NM * body._rest[3:]
+    springs = kinematics.STIFFNESS_NM * body._rest
     return float(np.linalg.solve(columns @ columns.T, columns @ springs)[3:] @ fingers)
 
 

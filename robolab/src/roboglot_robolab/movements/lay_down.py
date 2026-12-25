@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 from collections import deque
+from functools import partial
 
 import numpy as np
 from pydantic import Field
@@ -19,8 +20,8 @@ from pydantic import Field
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import matrix
 from roboglot_robolab.movements import set_down
-from roboglot_robolab.movements.body import LOST, Body, Place, Short, _one, movement, touch
-from roboglot_robolab.movements.set_down import DOWN_M_S, OVER_M, UNDER_M
+from roboglot_robolab.movements.body import LOST, Body, Place, Short, _one, call, movement, touch
+from roboglot_robolab.movements.set_down import DOWN_M_S, HIGH_M, OVER_M, UNDER_M
 
 LAY_M_S, LOW_M, BACK_M_S, OFF_M = 0.08, 0.015, 0.12, 0.004
 """How fast the hand goes round the end, until so far over the height that is given; and how fast it
@@ -47,23 +48,26 @@ CARD = (
     "Lay down something long that hangs from the hand with an end down, as a look shows: quickly "
     "down until that end touches, then round it, the thing turning between the fingers, until it "
     "lies; back over its place, open, and back along the fingers by back_cm, 8 if left out. z: the "
-    "tool point's height when it lies. Its whole length needs room there. Not for what hangs "
-    "level, nor over a rim: it would be tipped over that."
+    "tool point's height when it lies; over 5 cm above it, not let go. Its whole length needs room "
+    "there. Not for what hangs level, nor over a rim: it would be tipped over that."
 )
 
 
 async def run(body: Body, p: Params) -> str:
-    return await set_down.put(body, set_down.Params.model_validate(p.model_dump()), _round)
+    lets_go = call("set_down", **p.model_dump(exclude={"z"}, exclude_unset=True))
+    lays = partial(_round, lets_go=lets_go)
+    return await set_down.put(body, set_down.Params.model_validate(p.model_dump()), lays)
 
 
-async def _round(body: Body, start: np.ndarray, z: float) -> None:
+async def _round(body: Body, start: np.ndarray, z: float, *, lets_go: str) -> None:
     """Go down round the end that has touched, and draw the thing back to its place.
 
     Which way the thing leans, the push says that comes up along it: first of a hand that presses
     and stands, then of one that goes. So the way ends where something bears the thing or the hand
     comes no lower. Drawn back to under where the hand came from, it comes to lie as if it had hung
     level. What pushes straight up no more than 5 cm over the height that is given, stands or lies
-    already, and is left as it is."""
+    already, and is left as it is. What ends higher than that is not let go of, as `set_down` has
+    it: it does not turn between the fingers and still stands, or something else is under it."""
     met, turn, _ = body.arm.leaves()
     up, shuts = np.array([0.0, 0.0, 1.0]), matrix(turn)[:, 1]
     leans = _one(np.cross(up, shuts))
@@ -106,6 +110,12 @@ async def _round(body: Body, start: np.ndarray, z: float) -> None:
     if await body.led(onto) == LOST:
         raise Short("What the hand held is gone as it was laid down.")
     lies = body.arm.at
+    if (over := float(lies[2]) - z) > HIGH_M:
+        raise Short(
+            f"Not let go: the hand came no lower than {v._numbers(lies)}, still {100 * over:.0f} "
+            "cm over that z. What it holds still stands on its end, or something else is under it: "
+            f"look. {lets_go} lets go of it there, and what stands tips over. Else go up again."
+        )
     if (down := float(met[2] - lies[2])) < OVER_M:
         return
     body.done.append(f"laid down on {100 * down:z.0f} cm more")

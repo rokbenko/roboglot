@@ -60,22 +60,38 @@ download until the owner of the machine has read it and passes the flag. Nobody 
 
 ```bash
 # not run yet on a machine with a card
-bash setup_box.sh all --accept-isaac-licence
+bash setup_box.sh all --commit <all 40 digits> --movements <how many> --accept-isaac-licence
 ```
 
 That sets up the driver's graphics libraries, Docker and NVIDIA's container toolkit, RoboLab at its
-pinned commit with its assets and its image, Roboglot, and Claude Code. Then it plays RoboLab's own
-smallest episode, which has no pilot and takes five steps.
+pinned commit with its assets and its image, Roboglot at the commit you name, and Claude Code. Then
+it plays RoboLab's own smallest episode, which has no pilot and takes five steps.
 
 * **After a failure, run the same line again.** What is done is skipped.
 * **Run it inside `tmux`**, because it dies with your connection otherwise. `tmux new -A -s setup`
   opens the same window again after you sign in anew.
 * **One step at a time** works as well: `check`, `driver`, `docker`, `robolab`, `roboglot`, `claude`
   and `smoke` are subcommands of their own, and `help` lists them.
-* **`bash setup_box.sh roboglot`** brings the checkout on the machine up to date. With
-  `--branch NAME` behind it, it brings it to another branch, or to a tag.
+* **`bash setup_box.sh roboglot --commit HASH --movements N`** brings the machine to another
+  commit. It has to be on GitHub by then.
 * **Ubuntu's upgrades by night go off**, because a new driver or a new Docker ends every episode
   that is running. `sudo systemctl enable --now apt-daily-upgrade.timer` switches them on again.
+
+**Which Roboglot flies** is named by its whole commit and by the number of its movements, never by a
+branch, because a branch moves. The machine keeps both and says them again, before a flight as well:
+
+```bash
+# not run yet on a machine with a card
+bash setup_box.sh version            # which commit, how many movements, where it is published
+bash setup_box.sh version --scored   # and refuses a commit that is neither on main nor at a tag
+```
+
+* **It refuses** another commit than the one that was named, another number of movements, and files
+  that somebody has changed on the machine.
+* **It names the movements that the LLM does not get.** The package has them, and the task contract
+  leaves them out.
+* **Why a tag or main for the scored run:** whoever reads the result finds that commit by its link,
+  and a branch can be moved or deleted under it.
 
 The owner of the Claude subscription then saves its token, in a terminal of their own. It comes from
 `claude setup-token` on their own computer. It is not shown, not logged and in no command line, and
@@ -163,8 +179,28 @@ bash setup_box.sh measure 1 --views wrist,left,right
 > relating to the Software" to others without NVIDIA's written permission.
 
 The other half of Gate 0 is whether the arm, the cameras and depth are what the adapter takes them
-to be. With one of the names `run.py --list-tasks` prints as TASK, RoboLab serves one practice
-episode in one terminal:
+to be. A program with no LLM in it moves the arm through one practice episode and measures. It is
+the first thing to do on a new machine, before an LLM flies there. With one of the names
+`run.py --list-tasks` prints as TASK, this starts RoboLab as the runner does, measures, and ends it:
+
+```bash
+# not run yet on a machine with a card
+~/robolab-run/roboglot/.venv/bin/python -m roboglot_robolab.gate0 \
+  --engine "bash $HOME/setup_box.sh python /workspace/roboglot/bridge/robolab/run.py" \
+  --task TASK --out ~/robolab-run/output/gate0-1
+```
+
+* **Its last line is one word:** `GOOD`, or `LOOK` under the lines that made it say so.
+* **It needs a folder of its own each time,** and a task with the shortest time limit, 60 seconds,
+  is over soonest. The program needs some 50 of them.
+* **It says what the hours hang on:** how long a start, a look, a control step and the way out take.
+* **The lines `sideways, in the ring` are about RoboLab's own arm.** Where its joint 2 is near 0 it
+  has next to no hold to the side, as RoboLab's makers say in
+  [issue 60](https://github.com/NVlabs/RoboLab/issues/60), and `sideways.py` makes up for that.
+  `LOOK` by one of these lines means that the arm is another one than the package was made for.
+
+To measure a simulator that runs already, or RoboLab's other action space, do the same by hand. In
+one terminal RoboLab serves one practice episode:
 
 ```bash
 # not run yet on a machine with a card
@@ -173,7 +209,7 @@ bash setup_box.sh python /workspace/roboglot/bridge/robolab/run.py --port 8795 -
   --output-dir ~/robolab-run/output/gate0-joint
 ```
 
-Once that says it is listening, a program with no LLM in it moves the arm and measures, in another:
+Once that says it is listening, the program measures in another:
 
 ```bash
 # not run yet on a machine with a card
@@ -184,7 +220,7 @@ cd ~/robolab-run/roboglot
 
 The arm is flown in joint positions, which is RoboLab's own default for it, so this measurement
 decides. The same two with `--action-space abs_ik` on the first, and folders of their own, only
-compare, and can wait.
+compare, and can wait. There nothing can make up for a weak arm, so those lines have no word.
 
 A submission has to say what it ran on. These four lines say it:
 

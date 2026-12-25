@@ -22,7 +22,14 @@ from pydantic import Field
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend import kinematics
-from roboglot_robolab.farend.geometry import base_for_point, matrix, pad_forward, slerp
+from roboglot_robolab.farend.geometry import (
+    base_for_point,
+    matrix,
+    multiply,
+    pad_forward,
+    slerp,
+    turned,
+)
 from roboglot_robolab.movements import space as s
 from roboglot_robolab.movements.body import (
     BACK_STEPS,
@@ -83,6 +90,10 @@ TOUCHES_N = 3.0
 open hand that others recorded of RoboLab's own arm 5 N were read in 7, 3 N in 16 and 2 N in 27. On
 our practice engine such a hand met 26 things at 30 cm/s of which it had not been told, and told 13
 of them from 5 N on and 20 from 2 N on."""
+BLIND_M, BLIND_RAD, HELD_UP_N = 0.10, 0.01, 20.0
+"""Such a touch is only told where the hand goes and turns evenly. Where it turns, by so much in a
+step, on a way with bends it hardly ever does, and there the way ends only once something holds the
+arm up (`verbs.STALL_M`), with about so many newtons. From so much of the way on that is told."""
 TRAILS_M_S = 0.3
 """And no faster with an arm that does not tell its joints: that one counts as held up where it is 2
 cm from where the way was a lag before, and it is so far ahead of that as it gathers more speed. At
@@ -102,10 +113,10 @@ class Params(v._Params):
 
 CARD = (
     "Bring the empty hand to a pose by a way round all that was seen since something was last "
-    "touched: look first. What you leave out stays. The hand and the arm keep off by clear_cm, "
-    "near both ends by as much as there. It stops at the first touch. If no way goes it does not "
-    "move and says what is in the way. The answer has the way, how near it came to what, and how "
-    "much of it nobody has seen. speed: 0.3 if left out."
+    "touched: look first. What you leave out stays. The hand keeps off by clear_cm, near both ends "
+    "by as much as there. The arm behind it may come closer. It stops at the first touch, but "
+    "where the hand turns in a bend only at 20 N. If no way goes it stays and says why. It tells "
+    "how near the hand came to what, and how much nobody has seen. speed: 0.3 if left out."
 )
 
 
@@ -541,8 +552,12 @@ class _Plan:
         return np.array([np.interp(share * self.times[-1], self.times, row) for row in rows])
 
     def where(self, share: float) -> tuple[np.ndarray, np.ndarray]:
-        *at, done = self.place(share)
-        return np.array(at), slerp(self.search.start.turn, self.search.goal.turn, float(done))
+        (*at, done), search = self.place(share), self.search
+        if search.layers == 1:
+            return np.array(at), slerp(search.start.turn, search.goal.turn, float(done))
+        # half a turn goes by the side that was held against the looks, and slerp may take the other
+        by = turned(search.about, float(done) * search.angle)
+        return np.array(at), multiply(by, search.start.turn)
 
     def slow(self, joints: np.ndarray) -> None:
         """Take more time there where these joints, one row for each of as many even parts of the
@@ -751,9 +766,15 @@ class _Meets:
         self.before: deque[float] = deque(maxlen=BACK_STEPS)
         self.felt: deque[np.ndarray] = deque(maxlen=BACK_STEPS + 1)
         self.was = self.pushes = 0.0
+        self.turn: np.ndarray | None = None
+        self.blind: list[tuple[np.ndarray, float]] = []
+        """Where each step ended in which it turned, and not evenly, and how far that took it."""
 
     def __call__(self, body: Body) -> bool:
-        way = body._moved
+        way, last, self.turn = body._moved, self.turn, body.arm.turn
+        turns = last is not None and v.angle_between(last, self.turn) > BLIND_RAD
+        if turns and body.even < EVEN_STEPS:
+            self.blind.append((body.arm.at, float(np.linalg.norm(way))))
         speed = float(np.linalg.norm(way)) / body.step_s
         gathers, self.was = speed > 1.1 * self.was + 0.005, speed
         against = body.against(way) if speed > 0.01 else 0.0
@@ -766,6 +787,17 @@ class _Meets:
     def __str__(self) -> str:
         *before, now = self.felt
         return _met(now - np.median(before, axis=0), self.pushes)
+
+    def missed(self) -> str:
+        """On which part of the way it could tell no light touch, if that is much of it."""
+        much = sum(far for _, far in self.blind)
+        if much < BLIND_M:
+            return ""
+        at = v._numbers(self.blind[len(self.blind) // 2][0])
+        return (
+            f" On {100 * much:.0f} cm of the way, round {at}, the hand turned in a bend and could "
+            f"tell no touch of under {HELD_UP_N:.0f} N."
+        )
 
 
 def _opened(arm: v.Arm) -> v.Arm:
@@ -793,18 +825,21 @@ async def run(body: Body, p: Params) -> str:
         p = p.model_copy(update={"speed": min(p.speed, TRAILS_M_S)})
     # in a thread, so that a heartbeat need not wait for the sums
     plan = await asyncio.to_thread(planned, body, goal, looks, p)
+    metres = float(np.linalg.norm(np.diff(plan.way.at, axis=0), axis=1).sum())
+    body.takes(float(plan.times[-1]), metres, body.named)
     meets = _Meets()
     end = await body.way(*plan.lay(p.speed), speed=p.speed, until=meets)
     if end == THERE:
         v._memory(body.ctx).angles = goal.angles  # its turn goes by the name that was asked for
-        return f"Reached, took {body.took:.1f} s. {words(plan)}"
+        return f"Reached, took {body.took:.1f} s. {words(plan)}{meets.missed()}"
     went = 100 * float(np.linalg.norm(body.arm.at - here))
     where = f"{went:.0f} cm from where it began, at {v._numbers(body.arm.at)}"
     if end == TOUCHED:
-        raise Short(f"Stopped at the first touch, {where}: {meets}. Look before anything else.")
+        met = f"{where}: {meets}.{meets.missed()}"
+        raise Short(f"Stopped at the first touch, {met} Look before anything else.")
     if end == LOST:
         raise Short(f"What the hand held is gone, {where}.")
-    raise Short(f"The arm got no further, {where}. Look before anything else.")
+    raise Short(f"The arm got no further, {where}.{meets.missed()} Look before anything else.")
 
 
 def words(plan: _Plan) -> str:

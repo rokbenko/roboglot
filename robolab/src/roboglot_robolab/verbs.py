@@ -104,6 +104,7 @@ from roboglot_robolab.farend.geometry import (
     turned,
 )
 from roboglot_robolab.farend.wirecodec import Camera
+from roboglot_robolab.sideways import runs_on
 
 # ── how the arm is moved ─────────────────────────────────────────────────────────────────────
 
@@ -211,6 +212,19 @@ TWIST_RAD = math.radians(15.0)
 """A hand this near to the turn the pilot asked for was only pushed off it by what it touched, and
 the next move takes it back there. One further off never got there, and the next move keeps it as
 it is."""
+RUNS_CM_S = 1.0
+"""An arm with little hold to the side that turns faster than this has not stopped."""
+RUNS_M = 0.08
+"""One that cannot be stopped within this has not arrived, wherever it is. On our practice engine
+the next second took 9 of 12 such arms 6 to 13 cm on, and 6 of 163 others that turned there by over
+2 cm, 4 at the most."""
+TREMBLES_M, TREMBLES_STEPS = 0.015, 3
+"""And one that can be, but not at once, has arrived if it kept this near to its place for so many
+steps: it goes to and fro there by a centimetre."""
+RUNS_ON = 0.9
+"""One that is farther from its place than `RUNS_M` and going away from it, and has more than this
+of its speed left after each of `STILL_STEPS` steps, is not waited for: a tenth of it would be left
+after `SETTLE_S`. Where the arm holds 0.72 are left after a step."""
 LIMIT_RAD = 0.03
 """A joint this near to a limit stands at it: 1.7 degrees, more than a reading strays from a hard
 stop."""
@@ -514,6 +528,11 @@ class Arm:
     pinches: bool | None = False
     """Whether something thin is between fingers that read wholly shut, as the wrist tells it
     (`wrist.py`), or None while it has yet to tell."""
+    loose: bool = False
+    """Whether it has little hold to the side as it stands (`sideways.py`), as far as is known."""
+    turns: float = 0.0
+    """How fast it turned about its base there in the last step, radians a second, to its left above
+    0."""
 
     @classmethod
     def of(cls, state: RobotState) -> Arm | None:
@@ -537,6 +556,8 @@ class Arm:
             lead_s=float(state.extras.get("lead_s") or 0.0),
             load_n=state.extras.get("load_n"),
             pinches=state.extras.get("pinches", False),
+            loose=bool(state.extras.get("loose")),
+            turns=float(state.extras.get("turns") or 0.0),
         )
 
     @property
@@ -610,6 +631,22 @@ class Arm:
         near = angle_between(self.turn, told) <= TWIST_RAD
         return np.where(there, self.sent_at, self.at), told if near else self.turn
 
+    def due(self, joints: np.ndarray) -> np.ndarray:
+        """These joints, at which it is due, where what it is off by is to tell a push. With little
+        hold to the side joints 1 and 3 lag and run on by themselves, so they are due where they
+        are."""
+        if not self.loose:
+            return joints
+        return np.where([n in (0, 2) for n in range(7)], self.q, joints)
+
+    def rests(self, was: np.ndarray, now: np.ndarray, step: float) -> np.ndarray:
+        """How far off its place each joint would come to rest by what pushes on the arm, from what
+        it was off by a step ago and is now: in every step a drive makes up a share of what is left.
+        What joints 1 and 3 are off by where they have little hold to the side is no push, and
+        neither is what they were off by as they came there."""
+        rest = was + (now - was) / (1.0 - math.exp(-step / kinematics.LAG_S))
+        return np.where([self.loose and n in (0, 2) for n in range(7)], 0.0, rest)
+
     def off(self, at: np.ndarray, turn: np.ndarray) -> tuple[float, float]:
         """How far the measured tool point is from `at`, metres, and the hand from `turn`,
         radians."""
@@ -674,6 +711,9 @@ class _Memory:
     grip: tuple[np.ndarray, np.ndarray] | None = None
     """Where the hand closed, the tool point and its turn, where that is all it has touched since
     the last look: all but what it closed on still stands where that look showed it."""
+    hopped: tuple[tuple[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]] | None = None
+    """The same grip once `hop` has set over what the hand closed on there, and where the open hand
+    was left round it: from there the next hop knows as much."""
     weight: tuple[float, float] | None = None
     """When what hangs from the hand was weighed, by the simulated time, and how many newtons that
     are. None from when the hand closes until the arm has come to rest with it, and for a hand that
@@ -704,7 +744,7 @@ def _touched(ctx: VerbContext, grip: tuple[np.ndarray, np.ndarray] | None = None
     `grip`, or opened, or the arm met something on its way."""
     memory = _memory(ctx)
     memory.grip = None if memory.touched else grip
-    memory.looks, memory.touched = (), True
+    memory.looks, memory.touched, memory.hopped = (), True, None
 
 
 def _line(ctx: VerbContext, state: RobotState) -> str:
@@ -769,11 +809,16 @@ async def _read(ctx: VerbContext) -> Arm:
     return arm
 
 
-async def _sent(ctx: VerbContext, intent: Intent) -> RobotState:
-    """Send one segment, and what the simulator said once it had played."""
+def _go_on(ctx: VerbContext) -> None:
+    """Nothing, or `_Cut` once a stop or the end of the run's time says that the verb ends here."""
     if (why := ctx.interrupted()) is not None:
         ended = {"ended_by": STOP_ENDED} if why == STOPPED else {}
         raise _Cut(f"{why}, so nothing more was sent", interrupted=why, **ended)
+
+
+async def _sent(ctx: VerbContext, intent: Intent) -> RobotState:
+    """Send one segment, and what the simulator said once it had played."""
+    _go_on(ctx)
     began = ctx.transport.now()
     ack = await ctx.transport.send_intent(intent)
     state = await ctx.transport.get_state()
@@ -781,6 +826,7 @@ async def _sent(ctx: VerbContext, intent: Intent) -> RobotState:
         # a segment that the end cut short is refused, though some of it was played
         raise _Cut(ENDED if state.t > began else over)
     if not ack.accepted:
+        _go_on(ctx)  # a stop cuts one short that goes out step by step
         raise _Cut(ack.reason or "the move was refused, and no reason came with it")
     return state
 
@@ -1421,6 +1467,59 @@ def _without(off: np.ndarray, way: np.ndarray) -> np.ndarray:
     return np.asarray(off - min(max(share, 0.0), 1.0) * way)
 
 
+def _drifts(arm: Arm) -> float:
+    """How fast the hand goes round to the side where nothing holds it up there, centimetres a
+    second, to its left above 0, or 0 where it has stopped."""
+    runs = 100.0 * arm.turns * math.hypot(arm.at[0], arm.at[1])
+    return runs if abs(runs) >= RUNS_CM_S else 0.0
+
+
+def _on(arm: Arm) -> float:
+    """How far the hand goes on to the side from here before it can stand, metres."""
+    if not arm.turns or arm.q is None:
+        return 0.0
+    return math.hypot(arm.at[0], arm.at[1]) * runs_on(arm.turns, float(arm.q[1]))
+
+
+def _unheld(arm: Arm) -> bool:
+    """Whether nothing holds the arm soon that turns there."""
+    return _on(arm) > RUNS_M and _drifts(arm) != 0.0
+
+
+def _rests(seen: Sequence[Arm], goal: _Goal) -> bool:
+    """Whether the arm stays where it is by the last readings of it: it stands there or as good as,
+    or it goes to and fro about its place."""
+    if (on := _on(seen[-1])) <= ARRIVED_M:
+        return True
+    near = [one.off(goal.at, goal.turn)[0] <= TREMBLES_M for one in seen]
+    return on <= RUNS_M and len(near) >= TREMBLES_STEPS and all(near[-TREMBLES_STEPS:])
+
+
+def _turns_back(last: Arm, arm: Arm) -> bool:
+    """Whether what little hold there is brakes the arm or draws it back: it seems to stand for a
+    step or two then."""
+    return 100.0 * abs(arm.turns - last.turns) * math.hypot(arm.at[0], arm.at[1]) > RUNS_CM_S / 2
+
+
+def _runs_on(last: Arm, arm: Arm, goal: _Goal) -> bool:
+    """Whether it goes on well away from its place, hardly slower than a step ago."""
+    was, now = (one.off(goal.at, goal.turn)[0] for one in (last, arm))
+    away = now > max(was, RUNS_M)
+    return away and _drifts(arm) != 0.0 and abs(arm.turns) > RUNS_ON * abs(last.turns)
+
+
+def _still_turns(arm: Arm) -> str:
+    """What an answer says of it. On our practice engine an arm that went at 0.4 m/s to a place 1 cm
+    beside the middle of that ring came to a stand within 2 cm of it, and in the middle 8 mm it ran
+    on for up to 55. It mostly stands beside that middle by then, and 1 cm to one side is the middle
+    again: of 14 moves from there by 1 cm 5 ran on too, and by 2 cm none."""
+    side, fast = "left" if arm.turns > 0 else "right", abs(_drifts(arm))
+    return (
+        f"still turns {side} at {fast:.0f} cm a second. It is weak to the side at this reach, and "
+        "2 cm nearer or farther it holds."
+    )
+
+
 def _sags(last: Arm, arm: Arm, goal: _Goal, step: float) -> tuple[float, bool]:
     """How many newtons more hang from the hand than the drives were told to hold up, and whether
     it is a weight at all that keeps the arm from its place.
@@ -1435,8 +1534,9 @@ def _sags(last: Arm, arm: Arm, goal: _Goal, step: float) -> tuple[float, bool]:
     rest, bend = last.at + (arm.at - last.at) / share - goal.at, arm.bend
     if arm.tells < 7 and arm.q_sent is not None:  # as if the wrist were stiff
         moves = kinematics.levers(arm.q, pad_forward(arm.closure))[:, : arm.tells]
-        off = last.q + np.subtract(arm.q, last.q) / share - np.asarray(arm.q_sent)
-        rest, bend = moves @ off[: arm.tells], -(moves @ moves[2]) / kinematics.STIFFNESS_NM
+        was, now = (np.subtract(one.q, arm.q_sent) for one in (last, arm))
+        rest = moves @ arm.rests(was, now, step)[: arm.tells]
+        bend = -(moves @ moves[2]) / kinematics.STIFFNESS_NM
     more = float(rest[2] / bend[2])
     beside = float(np.linalg.norm(_without(rest[:2], more * bend[:2])))
     return more, beside <= max(ARRIVED_M, LOAD_BESIDE * abs(float(rest[2])))
@@ -1602,7 +1702,7 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
         arm = kept.after(await _played(ctx, told))
         by_now = arm.sent_at, arm.sent_turn
         if due is not None and sends is not None:
-            due = _driven(due, sends[row], step)
+            due = arm.due(_driven(due, sends[row], step))
             pose = kinematics.forward(due)
             by_now = point_ahead(pose, pad_forward(arm.closure)), pose[3:]
         now, trails = arm.off(goal.at, goal.turn), _behind(last, arm, was, by_now)
@@ -1616,16 +1716,17 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
                 _memory(ctx).weight = None
             return arm, False
         share, sent, trailed, was = upto, sent + steps, trails, by_now
-    near, still, slow, until = goal.near, 0, False, arm.t + SETTLE_S
+    near, still, slow, until, runs_on = goal.near, 0, False, arm.t + SETTLE_S, 0
     memory, held, more, quiet = _memory(ctx), False, 0.0, 0
     knew, least_n = memory.weight, began_n if goal.at[2] < leg.from_at[2] else 0.0
+    seen = [last, arm]
     while True:
-        off = arm.off(goal.at, goal.turn)
-        there = off[0] <= near[0] and off[1] <= near[1]
+        off, runs = arm.off(goal.at, goal.turn), goal.to_rest and not _rests(seen, goal)
+        there = off[0] <= near[0] and off[1] <= near[1] and not runs
         weighs, load, known = arm.holds and arm.load_n is not None, _dropped(arm), True
         if not weighs:
             memory.weight = None
-            there = there or (slow and arm.there(goal.at, goal.turn))
+            there = there or (slow and not runs and arm.there(goal.at, goal.turn))
         elif not there or (goal.to_rest and memory.weight is None):
             known = False
             if held:
@@ -1641,12 +1742,15 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
         if not closing and ((there and known) or still >= STILL_STEPS):
             there = there or (not weighs and arm.there(goal.at, goal.turn))
             break
-        if arm.t >= until:
+        if arm.t >= until or runs_on >= STILL_STEPS:
             break
         last, arm = arm, kept.after(await _played(ctx, _held(arm, goal, load)))
+        seen.append(arm)
         held, now = True, arm.off(goal.at, goal.turn)
+        runs_on = runs_on + 1 if goal.to_rest and _runs_on(last, arm, goal) else 0
         nearer = off[0] - now[0] >= CREEP_M or off[1] - now[1] >= CREEP_RAD
         moves = nearer or float(np.linalg.norm(arm.at - last.at)) >= CREEP_M
+        moves = moves or _turns_back(last, arm)
         still = 0 if moves or load is not None or _hurried(last, arm) else still + 1
         # as slow as an arm in free air is that has come within `ARRIVED_M`
         share = 1.0 - math.exp(-step / kinematics.LAG_S)
@@ -1795,9 +1899,13 @@ def _not_reached(
         if angle_between(turn, goals[i].turn) > ARRIVED_RAD
         else ""
     )
+    weak = " It is weak to the side at this reach." if arm.loose else ""
+    stands, how = "stopped", f", and holds there.{weak}"
+    if _drifts(arm):  # nothing holds it up, and it does not hold itself
+        stands, how = "is", f", and {_still_turns(arm)}"
     return (
-        f"{named}, took {arm.t - began.t:.1f} s: the arm stopped "
-        f"{_apart(arm.at, arm.turn, goals[i])}, and holds there.{unasked}{bears}"
+        f"{named}, took {arm.t - began.t:.1f} s: the arm {stands} "
+        f"{_apart(arm.at, arm.turn, goals[i])}{how}{unasked}{bears}"
         f"{askew}{'' if joint else _folded(arm)}{_untried(goals, i)}{_before(done)}"
     )
 
@@ -2343,9 +2451,9 @@ async def zoom(ctx: VerbContext, p: ZoomParams) -> VerbResult:
 # ── the cards ────────────────────────────────────────────────────────────────────────────────
 
 OBSERVE = (
-    "Take a picture with every camera. Like locate, zoom and report_state it takes no simulated "
-    "time. Call it as robot_observe. For each picture it says which way +x and +y run in it and at "
-    "which pixel the tool point falls. That pixel shows what is behind the point, not below it: "
+    "Take a picture with every camera. Like locate, zoom and report_state it takes no time. Call "
+    "it as robot_observe. For each picture it says which way +x and +y run in it and at which "
+    "pixel the tool point falls. That pixel shows what is behind the point, not below it: "
     f"10 cm above a table, that is {BESIDE_CM} cm beside or more. For places use locate. Right "
     f"after zoom, with nothing moved in between, only {CLOSE_UP} comes."
 )

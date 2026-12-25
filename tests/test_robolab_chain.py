@@ -38,6 +38,7 @@ from roboglot.mcp_server import build_server
 from roboglot_robolab import RoboLabAdapter, gate0
 from roboglot_robolab.evalrun.experiment import allowed_by
 from roboglot_robolab.mock import WORLD, FakeWorld
+from roboglot_robolab.sideways import Sideways
 from roboglot_robolab.transport import RoboLabTransport
 
 CONTRACT = Path(roboglot_robolab.__file__).parent / "tasks" / "tabletop.glot"
@@ -223,7 +224,8 @@ async def test_an_episode_nobody_solves_runs_to_its_limit_and_is_written_down(
 
 async def test_gate_0_finds_the_small_world_to_be_what_it_says_it_is() -> None:
     """The program that will hold these numbers against the simulator, held here against a world
-    whose arm, lenses and fingers are known. Two of its ten poses, and its touch."""
+    whose arm, lenses and fingers are known. Two of its ten poses, and its touch. By one line it is
+    another arm than RoboLab's: it has its hold to the side everywhere."""
     said: list[str] = []
     command = [sys.executable, "-P", "-u", *WORLD, "--time-limit", "120"]
     robot = RoboLabAdapter(RoboLabTransport(name="mock", world=FakeWorld(command)))
@@ -232,11 +234,43 @@ async def test_gate_0_finds_the_small_world_to_be_what_it_says_it_is() -> None:
         report = await gate0.measure(robot, poses=2, say=said.append)
     finally:
         await robot.close()
-    assert not [c for c in report.checks if c.ok is False], "\n".join(report.lines())
+    assert report.engine["engine"] == "world" and "python" in report.engine["versions"]
+    wrong = [check.name for check in report.checks if check.ok is False]
+    assert wrong == ["sideways, in the ring, taken for weak"], "\n".join(report.lines())
     names = [check.name for check in report.checks]
     for one in ("the chain, position", "arrival after a second, worst", "closed fingertips reach"):
         assert one in names, names
-    assert said[0] == "the first look" and said[-1] == "the touch"
+    assert said[0] == "the first look" and said[-2] == "the touch"
+
+
+@pytest.mark.parametrize("dies", [False, True], ids=["to its end", "that dies on the way"])
+def test_gate_0_starts_a_simulator_of_its_own_and_ends_with_one_word(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, dies: bool
+) -> None:
+    """The first thing on a new machine, before an LLM costs anything: the start as the runner makes
+    it, one practice episode moved by a program, its row, and the way out."""
+    # An arm that is weak and is held up as it should be: here it holds by itself.
+    monkeypatch.setattr(Sideways, "against", lambda self, sent, now, step_s: sent)
+    monkeypatch.setattr(Sideways, "feel", lambda self, *step: setattr(self, "loose", True))
+    out = tmp_path / "ten"
+    flags = ["--task", "one-on-the-slab", "--poses", "2", "--no-touch", "--out", str(out)]
+    engine = "world --time-limit 60" + (" --fault die-at=200" if dies else "")
+    assert gate0.main(["--engine", engine, *flags]) == int(dies)
+    said = capsys.readouterr().out.splitlines()
+    checks = {c["name"]: c for c in json.loads((out / "gate0.json").read_text("utf-8"))["checks"]}
+    assert said[-1] == ("LOOK" if dies else "GOOD"), said
+    assert checks["arrival after a second, worst"]["ok"] is True
+    if dies:
+        assert "it ended with exit code 70" in said[-2]
+        assert not (out / "output/episode_results.jsonl").exists()
+        assert "it broke off here" in checks["the rest"]["note"]
+    else:
+        for one in ("a start, until the arm can be moved", "its way out, after the row"):
+            assert 0 < checks[one]["measured"] < 60, checks[one]
+        (row,) = rows_in(out / "output")
+        assert row["success"] is False and row["episode_step"] == 900
+    with pytest.raises(SystemExit):  # what a start before this one left would be read as its own
+        gate0.main(["--engine", engine, *flags])
 
 
 @pytest.mark.parametrize("sticks", [False, True], ids=["as it is", "with fingers that stick"])

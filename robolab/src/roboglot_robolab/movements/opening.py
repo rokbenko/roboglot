@@ -90,6 +90,8 @@ def open_end(
         top, high, arched = _top(across, line[:, 2])
         at = np.array([*(way * (middle @ way) + side * top), high])
         half = float(np.ptp(across)) / 2
+        # at the corners of a closed end the wall ends in the air too, where its sides fall away
+        its = its[np.abs(across - top) < MID * half]
         ends = np.bincount(its, minlength=len(shown)).tolist()
         looks = [(part, n) for (part, _), n in zip(shown, ends, strict=True) if n >= SOME / 2]
         pixels = sum(_looks_in(part, at, way, half, n) for part, n in looks)
@@ -108,12 +110,11 @@ def open_end(
 def _edge(part: Part, mask: np.ndarray, least: float) -> np.ndarray:
     """The points of a thing where its upper side ends in the air."""
     looks, faces = _normals(part)
-    with np.errstate(invalid="ignore", divide="ignore"):
+    with np.errstate(invalid="ignore"):
         good = mask & (looks > UP) & (faces > FACES) & (part.at[..., 2] > least)
-        deep = np.where(part.seen, 1.0 / part.near, np.inf)
     out = []
     for axis, joined in ((1, part.on), (0, part.below)):
-        ends, goes, far, at = (np.moveaxis(x, axis, 0) for x in (good, joined, deep, part.at))
+        ends, goes, far, at = (np.moveaxis(x, axis, 0) for x in (good, joined, part.far, part.at))
         for one, other in ((np.s_[:-1], np.s_[1:]), (np.s_[1:], np.s_[:-1])):
             with np.errstate(invalid="ignore"):
                 last = ends[one] & ~goes[:-1] & (far[other] > far[one] + AWAY_M)

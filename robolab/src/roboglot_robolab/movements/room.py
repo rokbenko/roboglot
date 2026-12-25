@@ -24,6 +24,7 @@ from roboglot_robolab.farend.geometry import as_pose, pad_forward, point_ahead
 from roboglot_robolab.farend.kinematics import link_points
 from roboglot_robolab.farend.wirecodec import Camera
 from roboglot_robolab.movements import measure
+from roboglot_robolab.movements.own import ARM_M
 
 CELL_M, TURN_DEG = 0.004, 5
 """How fine the surface is cut, and the turns of the thing that are tried."""
@@ -41,9 +42,9 @@ OPEN_M, FINGER_M, THICK_M = 0.085, 0.0425, 0.03
 that, and how thick it is the other way. Its tips are taken to come within `OVER_M` of the surface,
 and `UP_M` of it above the thing to need room as well."""
 OVER_M, UP_M = 0.01, 0.1
-OWN_M = 0.12
-"""What is so near to the middle of the arm and the hand is that or what it holds, and not in the
-way."""
+HAND_M = 0.12
+"""What is so near to the middle of the hand is that or what it holds, and not in the way. Nor is
+the arm, which is as thick as `own.ARM_M` has it."""
 FLAT_M = 0.02
 """A camera no higher than this over a surface does not tell what lies on it."""
 LOOKS_PX, PATCH_M = 4, 0.02
@@ -225,12 +226,14 @@ def _cloud(camera: Camera) -> np.ndarray:
 
 
 def _is_own(points: np.ndarray, own: np.ndarray | None) -> np.ndarray:
-    """Which points are the arm's or the hand's own, or of what it holds."""
+    """Which points are the arm's or the hand's own, or of what it holds. The last stretch of `own`
+    is the hand."""
     out = np.zeros(len(points), dtype=bool)
     own = np.empty((0, 3)) if own is None else own.astype(np.float32)
-    for a, way in zip(own[:-1], np.diff(own, axis=0), strict=True):
+    thick = [ARM_M] * (len(own) - 2) + [HAND_M]
+    for a, way, far in zip(own[:-1], np.diff(own, axis=0), thick, strict=False):
         share = np.clip((points - a) @ way / max(float(way @ way), 1e-9), 0.0, 1.0)
-        out |= ((points - a - share[:, None] * way) ** 2).sum(axis=1) < OWN_M**2
+        out |= ((points - a - share[:, None] * way) ** 2).sum(axis=1) < far**2
     return out
 
 

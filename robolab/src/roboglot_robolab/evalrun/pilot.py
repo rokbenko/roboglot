@@ -11,11 +11,11 @@ folder is new for each episode, so nothing of another episode, or of whoever run
 Its environment is built from a short list of names and not copied, so no credential but the one it
 signs in with can reach it, and that one is on no command line, in no file and in no record.
 
-**A pilot that stops before its episode is over is sent on** (`SEND_ON`). Its session reads what it
-is told from its standard input, which stays open: the end of a turn is then not the end of its
-process, and the robot's server, its seat at the robot and all that it was told live on into the
-next turn. `--no-send-on` starts a session with its one prompt on the command line instead, and its
-first turn is its last.
+**A pilot that stops has stopped.** A session has its one prompt on the command line, and its first
+turn is its last. `--send-on` is for practice. A pilot that stops before its episode is over is then
+told that it runs on (`SEND_ON`): its session reads that from its standard input, which stays open,
+so that the end of a turn is not the end of its process, and the robot's server, its seat at the
+robot and all that it was told live on into the next turn.
 
 Every flag is in `claude --help` of 2.1.353 and ran in real sessions of 21 and 22 December 2026.
 `--resume` did so after the session's process had been killed in the middle of an episode: the LLM
@@ -59,6 +59,21 @@ ROBOT_TOOLS = (
 )
 """What `roboglot serve-mcp` offers. A test holds this to `roboglot.mcp_server.TOOL_NAMES`, which
 is not imported here because it brings the whole of the server with it."""
+KEPT_BACK = (
+    "robot_list",
+    "robot_list_verbs",
+    "robot_say",
+    "robot_load_glotfile",
+    "robot_recall",
+    "robot_remember",
+)
+"""Those of them that the pilot is not given. The first two answer with what its prompt says of the
+arm and its verbs, and the server's own words tell every pilot to begin with them. In 48 practice
+episodes the small LLM called the first in all and the second in 43, and their 29,000 characters
+went along in every request after that. The first also calls the robot by its adapter's name, which
+is the benchmark's. The other four do nothing here that a pilot alone at a table has a use for."""
+OFFERED = tuple(name for name in ROBOT_TOOLS if name not in KEPT_BACK)
+"""The tools that the pilot has. A real 2.1.354 told a session of no other (24 December 2026)."""
 CHAIN_MAX = 12
 """The most verbs that one `robot_run_verbs` takes, held to the server's own number likewise."""
 
@@ -146,10 +161,11 @@ RESUME_PROMPT = "Continue from where you left off."
 SEND_ON = (
     "The episode is still running, N s are left. Look and go on until a tool says that it is over."
 )
-"""What a pilot is told whose turn ended by itself while its episode runs on, with the seconds that
-are left for the N. RoboLab ends an episode the moment it counts, so a pilot that stops before is
-always wrong. It is one fixed message, the same for every task and every episode. It decides
-nothing, and says nothing that a tool's answer does not say as well."""
+"""What a pilot is told with `--send-on` whose turn ended by itself while its episode runs on, with
+the seconds that are left for the N. It is one fixed message, the same for every task and every
+episode. But RoboLab ends an episode the moment its success check passes, so whoever hears that it
+runs on after his last word can tell that it has not passed. In our practice flights 97 pilots were
+sent on so, and 3 of them won after it."""
 SENT_IN_A_ROW = 3
 """How often in a row it is told so without the simulator's clock having moved since. After that its
 word stands, and its session ends."""
@@ -195,7 +211,7 @@ class Recipe:
     folder: for trying things out where there is no token."""
     wait_s: float = 6 * 3600.0
     """How long a session may wait for a limit or an outage."""
-    send_on: bool = True
+    send_on: bool = False
     """Whether a pilot that stops while its episode runs on is told so (`SEND_ON`)."""
 
     def flags(self, mcp_config: str) -> list[str]:
@@ -215,6 +231,8 @@ class Recipe:
             mcp_config,
             "--allowedTools",
             f"mcp__{SERVER}__*",
+            "--disallowedTools",
+            *(f"mcp__{SERVER}__{name}" for name in KEPT_BACK),
             "--permission-mode",
             "dontAsk",
             "--disable-slash-commands",
@@ -227,7 +245,8 @@ class Recipe:
     def command(self, air: Air, words: str, session: str, *, resume: bool) -> list[str]:
         """The command line of a session whose first message is `words`. Where it is sent on, they
         come on its standard input (`message`). Where not, they stand right after `-p`, since
-        `--tools`, `--mcp-config` and `--allowedTools` each take as many words as follow them."""
+        `--tools`, `--mcp-config`, `--allowedTools` and `--disallowedTools` each take as many
+        words as follow them."""
         which = ["--resume", session] if resume else ["--session-id", session]
         prompt = [] if self.send_on else [words]
         return [*self.claude, "-p", *prompt, *which, *self.flags(str(air.robot_json))]
@@ -311,7 +330,7 @@ class Recipe:
 
     def expected(self, session: str) -> Expected:
         return Expected(
-            tools=tuple(f"mcp__{SERVER}__{name}" for name in ROBOT_TOOLS),
+            tools=tuple(f"mcp__{SERVER}__{name}" for name in OFFERED),
             server=SERVER,
             llm=self.llm,
             claude_code=self.claude_code,
@@ -563,6 +582,8 @@ __all__ = [
     "CHAIN_MAX",
     "COMPACT_WINDOW",
     "EFFORTS",
+    "KEPT_BACK",
+    "OFFERED",
     "RESUME_PROMPT",
     "ROBOGLOT",
     "ROBOT_TOOLS",

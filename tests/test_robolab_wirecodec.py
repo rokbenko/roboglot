@@ -192,11 +192,12 @@ def test_a_quaternion_of_no_length_cannot_be_acted_on(length: float, readable: b
 
 
 def test_a_status_crosses_whole_and_an_unknown_phase_is_refused() -> None:
-    sent = wire.Status(
-        phase="running", episode=4, run=3, instruction="do it", time_limit_s=60.0, t=1.5, steps=22
-    )
+    said: dict[str, Any] = {"phase": "running", "episode": 4, "run": 3, "steps": 22}
+    sent = wire.Status(**said, time_limit_s=60.0, t=1.5, unasked=15)
     header = json.loads(json.dumps(sent.header()))
     assert wire.Status.from_header({**header, "a later field": 1}) == sent
+    del header["unasked"]  # as a far end has it that is older than this field
+    assert wire.Status.from_header(header) == wire.Status(**said, time_limit_s=60.0, t=1.5)
     with pytest.raises(wire.WireError):
         wire.Status.from_header({**header, "phase": "winning"})
 

@@ -55,7 +55,10 @@ from roboglot_robolab.movements.body import (
     turning,
     ways_of,
 )
-from roboglot_robolab.movements.over import in_the_way
+from roboglot_robolab.movements.hop import Params as Hop
+from roboglot_robolab.movements.hop import ready
+from roboglot_robolab.movements.over import ANYWAY, in_the_way
+from roboglot_robolab.movements.take import HEAVY_KG
 
 SPEED_M_S = 0.2
 TOUCHES_N = 2.0
@@ -100,14 +103,15 @@ class Params(v._Params):
     roll: float | None = Field(None, ge=-180, le=180)
     speed: float = Field(SPEED_M_S, ge=0.05, le=0.5)
     lean: float | None = Field(None, ge=0.0, le=45.0)
+    anyway: bool = False
 
 
 CARD = (
-    "Carry what the hand holds: straight up to z, then level to x, y, turning to yaw, pitch, roll; "
-    "what you leave out stays. It stops at the first touch and says where and how hard. What is "
-    "light gives way unfelt, as does the lower end of what is long or swings in the hand: "
-    "choose z to clear all, and look afterwards. speed: 0.2 if left out; faster, its first 5 cm "
-    "feel nothing. lean: 30 keeps over 0.5 kg from sliding out; left out, as `take` leaned."
+    "Carry what the hand holds: straight up to z, then to x, y, turning to yaw, pitch, roll; what "
+    "you leave out stays. It stops at the first touch. What is light gives way unfelt, as does the "
+    "low end of what is long: choose z to clear all, and look after. If the looks show something "
+    "in the way it stays, unless anyway. speed: 0.2 if left out; faster, its first 5 cm feel "
+    "nothing. lean: as `take` leaned if left out. Over 0.6 kg name one, 0 too, or `hop`."
 )
 
 
@@ -220,8 +224,31 @@ def _hold(body: Body, goals: Sequence[v._Goal]) -> list[bool]:
     return [bool(ok) for ok in kinematics._which_hold(turns, mounts[:, :3])]
 
 
+def _too_heavy(body: Body, p: Params) -> str | None:
+    """What to do with something that would slide out of the hand on its way, since that does not
+    lean, or None. In our practice flights 27 of these ways were begun with 0.6 to 1.4 kg: 22 lost
+    it, 19 of them within 15 cm, and one LLM began the same one eight times running."""
+    weight, turn = v._memory(body.ctx).weight, body.arm.leaves()[1]
+    if weight is None or weight[1] < HEAVY_KG * v.G_M_S2 or not body.arm.holds:
+        return None
+    if body.level() is not None or abs(float(matrix(turn)[2, 1])) > v.SLIDE_LEAN:
+        return None
+    here, hops = body.arm.leaves()[0], ""
+    x, y = (float(now if to is None else to) for now, to in zip(here, (p.x, p.y), strict=False))
+    if math.hypot(x - here[0], y - here[1]) > OFF_M:
+        there = ready(here, Hop.model_validate({"x": x, "y": y}))
+        hops = f" In low hops it stands in between, and loses less: from right here {there}."
+    return (
+        f"Not moved: it weighs about {weight[1] / v.G_M_S2:.1f} kg, and that slides out of a hand "
+        "that does not lean: in practice 22 of 27 such ways lost it, most of them within 15 cm. "
+        f"With lean 0 it goes all the same.{hops}"
+    )
+
+
 async def run(body: Body, p: Params) -> str:
     here, memory = body.arm.leaves()[0], v._memory(body.ctx)
+    if p.lean is None and (heavy := _too_heavy(body, p)) is not None:
+        raise Short(heavy)
     if p.lean is None:
         lean = 0.0 if body.level() is None else abs(tilt(body.arm.leaves()[1]))
         p = p.model_copy(update={"lean": float(round(math.degrees(lean)))})
@@ -236,9 +263,15 @@ async def run(body: Body, p: Params) -> str:
         instead = await asyncio.to_thread(_instead, body, p)
         raise Short(f"Not moved: {no.wrong}. {instead}") from None
     at, turn, _ = body.arm.leaves()
-    way = [(at, turn), *((part.at, part.turn) for part in parts)]
-    if met := await asyncio.to_thread(in_the_way, body, way):
-        raise Short(f"Not moved: {met}")
+    way = [(at, turn)]
+    for part in parts:
+        if half_round(way[-1][1], part.turn):  # by the side on which it will be flown
+            way.append(part.lay((*way[-1], None))[0](0.5))
+        way.append((part.at, part.turn))
+    met = await asyncio.to_thread(in_the_way, body, way)
+    if met and not p.anyway:
+        raise Short(f"Not moved: {met} {ANYWAY}")
+    body.shown = met
     first, last = (lower_side(part.turn) for part in parts)
     leans = f"leaning {p.lean:g} degrees {first}{'' if last == first else f' and then {last}'}"
     held = body.arm.holds
@@ -283,8 +316,9 @@ async def run(body: Body, p: Params) -> str:
         else:
             newtons = body.against(at - here) if far else 0.0
             met = f": {_met(body.arm.at - at, newtons)}" if newtons >= STANDS_N else ""
-            why = f"The arm got no further, {went}, at {v._numbers(body.arm.at)}, and holds there"
-            why += f"{met}."
+            why = f"{body.stopped(went)}{met}."
+            if body.turns_on and not met:  # nothing was touched
+                askew = ""
         if p.lean:
             gone, whole = (float(np.linalg.norm(to - here)) for to in (body.arm.at, at))
             if not far:  # the hand turned on the spot
@@ -300,7 +334,8 @@ async def run(body: Body, p: Params) -> str:
     looks = list[float]()
     while len(looks) < LOOKS and (len(looks) < 2 or max(looks[-2:]) >= QUIET_N):
         push = (await body.still())[:2]
-        looks.append(float(np.linalg.norm([push, push - usual], axis=1).min()))
+        pushed = float(np.linalg.norm([push, push - usual], axis=1).min())
+        looks.append(0.0 if v._drifts(body.arm) else pushed)  # that it turns there reads as much
     newtons = min(looks[-LAST:])
     off = (body.arm.at - goal.at)[:2]
     if held and not body.arm.holds:  # what is heavy slides on until it stands

@@ -2150,6 +2150,7 @@ MOVES: list[tuple[str, dict[str, Any]]] = [
     ("stand_up", {"x": 0.45, "y": 0.15, "z": 0.25}),
     ("give", {}),
     ("swing", {"x": 0.45, "y": 0.1, "z": 0.3, "degrees": 60}),
+    ("tip_over", {"x": 0.45, "y": 0.4, "z": 0.2}),
     ("push", {"y": 0.4}),
     ("press", {"y": 0.4}),
     ("wipe", {"y": 0.4}),

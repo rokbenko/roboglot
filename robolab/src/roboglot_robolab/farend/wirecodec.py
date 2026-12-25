@@ -18,9 +18,9 @@ so a `status` can be asked and answered while a move is still being played. What
   own thread, whatever the engine is doing.
 - `observe` carries `episode` and `cameras` (names, or null for all). The answer is `observation`:
   `cameras`, and the arrays `state`, `<name>.rgb`, `<name>.depth`, `<name>.k` and `<name>.pose`.
-- `act` carries `episode` and the array `targets`. The answer, once they have been played, is
-  `played`: `played` (how many rows were), `over`, and the arrays `state` and `trace`, the reading
-  after each row.
+- `act` carries `episode` and the array `targets`, and `why`, in words, where no LLM asked for it:
+  `Status.unasked` counts its steps. The answer, once they have been played, is `played`: `played`
+  (how many rows were), `over`, and the arrays `state` and `trace`, the reading after each row.
 - `end` carries `episode` and `why`. The answer is `ended`.
 
 Anything the far end will not do is answered `refused`, with a `code` from `CODES` and `why` in
@@ -203,6 +203,9 @@ class Status:
     waiting: bool = False
     """Whether the engine stands still, waiting for the pilot's next move."""
     ended_by_pilot: bool = False
+    unasked: int = 0
+    """How many of `steps` were played of what no LLM asked for: of an `act` that carried a `why`.
+    A far end from before there was such a thing says nothing of it."""
 
     def header(self) -> dict[str, Any]:
         return asdict(self)

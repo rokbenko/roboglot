@@ -1,23 +1,21 @@
 """The two times the leaderboard's form asks for, from the far end's log.
 
-The form's own words, from `questionnaire.json` of the space `nvidia/robolab-leaderboard`, as read
-on 21 December 2026. Inference time (`latency`):
+The form's own words, from `questionnaire.json` of the space `nvidia/robolab-leaderboard` at
+b3792fc3, as read on 24 December 2026. Inference time (`latency`):
 
     `How long your model takes to produce an action, from receiving an observation to returning`
-    `the action, for a single episode. Include model inference and any reasoning time. This is a`
-    `measurement of your model's inference time from observation to action.`
-    `Report the median (P50) and 90th percentile (P90) of those per-episode values across all`
-    `episodes in the submitted evaluation, in seconds or milliseconds.`
+    `the action, for a single episode. Include model inference and any reasoning time.`
 
 Replan delay (`replanning`):
 
     `How long the robot waits on your model between finishing one action chunk or motion plan and`
-    `starting the first action of the next, for a single episode. If your execution is blocking,`
-    `then this will include model inference time, including network latency and data processing.`
-    `[...] This is a measurement between the observation being generated to when an action is`
-    `received by the robot.`
-    `Exclude any simulator specific timing (simulator stepping, rendering, and other evaluation`
-    `overhead).`
+    `starting the first action of the next, for a single episode.`
+    `Blocking execution: this will include model inference time, including network latency (see`
+    `below) and data processing.`
+
+And of both: `Report the median (P50) and 90th percentile (P90) of those per-episode values`. The
+revision before it, of 21 December, also said to leave out what the simulator itself takes to step
+and to render, and that is still how it is reckoned here.
 
 **How that reads here.** The simulator stands still while the pilot decides, so one clock, the
 engine's, measures both: `stood_s` on an `act` is how long the simulation had stood when the move
@@ -27,7 +25,8 @@ reasoning, every look it took on the way, the network and our own processing.
 
 - *Inference time* is each decision of an episode. The first has no move before it, so it counts
   from the pilot's hello, when its first observation could reach it, and not from the episode's
-  start, when no session existed yet.
+  start, when no session existed yet. The second for which the arm is held still then, before any
+  observation, is no decision (`far.not_asked_for`), and the first one counts from its end.
 - *Replan delay* is each decision but the first, which follows no move.
 
 A verb plays its move as several `act`s that follow each other at once. They are one motion plan,
@@ -55,7 +54,7 @@ from pathlib import Path
 from typing import Any
 
 from .experiment import Experiment
-from .far import NOT_THE_PILOT, read_log
+from .far import NOT_THE_PILOT, not_asked_for, read_log
 from .figures import many, mean, percentile
 from .ledger import CLOSED, ENDED, Flight, fold, read
 
@@ -100,6 +99,8 @@ def decisions(
             continue
         if row["kind"] == "observe":
             pictures += float(row["took_s"])
+        elif not_asked_for(row):
+            pictures = 0.0  # the robot stands from the end of it on
         elif row["kind"] == "act":
             stood = float(row["stood_s"])
             if not moved:
@@ -201,7 +202,8 @@ def notes(said: Mapping[str, Any]) -> str:
         "answer of the LLM's asked for count as one. The times hold the LLM's reasoning, its looks "
         "at the scene, the network to the hosted LLM and our processing. "
         "Inference time counts every decision of an episode, the first from the moment the pilot "
-        "connected; replan delay counts all but the first. An episode's value is the mean over "
+        "connected and the arm had been held still for its second; replan delay counts all but the "
+        "first. An episode's value is the mean over "
         f"its decisions. {many(said['decisions'], 'decision')} in "
         f"{many(said['latency']['episodes'], 'episode')}. {said['left_out']} more are left out "
         "because a usage limit, an outage, a lost connection or a crash of Claude Code fell in "

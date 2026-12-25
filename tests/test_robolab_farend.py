@@ -491,6 +491,53 @@ def test_a_step_nothing_is_asked_at_is_counted_and_changes_nothing_else(
     assert (over["kind"], over["steps"], over["held"]) == ("over", 304, 301)
 
 
+def test_what_no_llm_asked_for_is_told_apart_in_the_log_and_in_the_status(
+    far: Any, clients: Any, tmp_path: Path
+) -> None:
+    """The second for which the arm is held still as an episode begins. Whoever took its steps for
+    the pilot's would count an episode as flown in which no LLM has said a word. So they are told
+    apart at every one of them, and by what was played and not by what was asked for."""
+    pilot, watcher = clients(far.port), clients(far.port, "watch")
+
+    def at(steps: int) -> Any:
+        return wire.State(steps / 15, steps, np.array([0.4, 0, 0.3, *DOWN]), np.zeros(7), 0.0)
+
+    def trace(*steps: int) -> np.ndarray:
+        return np.array([at(one).row() for one in steps])
+
+    def counted() -> tuple[int, int]:
+        said = wire.Status.from_header(watcher.ask("status").header)
+        return said.steps, said.unasked
+
+    far.begin("do the thing", 60.0, run=0)
+    pilot.send("act", {"targets": rows(3)}, episode=1, why="settling")
+    pilot.send("act", {"targets": rows(4)}, episode=1)
+    assert len(far.next_targets(at(0), lambda names: ())) == 3
+    for steps in (1, 2):
+        far.stepped(at(steps))
+        assert counted() == (steps, steps)
+    assert len(far.next_targets(at(3), lambda names: (), trace(1, 2, 3))) == 4
+    assert counted() == (3, 3)
+    far.stepped(at(4))
+    assert counted() == (4, 3)
+    far.over(at(5), trace(4, 5))
+    assert counted() == (5, 3)
+
+    far.begin("do the thing", 60.0, run=1)
+    assert counted() == (0, 0)
+    pilot.send("act", {"targets": rows(3)}, episode=2, why="settling")
+    assert len(far.next_targets(at(0), lambda names: ())) == 3
+    far.over(at(2), trace(1, 2))
+    assert counted() == (2, 2)
+
+    acts = [row for row in log_of(tmp_path) if row["kind"] == "act"]
+    assert [(row.get("why"), row["asked"], row["played"]) for row in acts] == [
+        ("settling", 3, 3),
+        (None, 4, 2),
+        ("settling", 3, 2),
+    ]
+
+
 def test_the_status_of_an_engine_that_hangs_stands_still_however_long(
     far: Any, clients: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

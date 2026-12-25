@@ -80,12 +80,13 @@ An `observe`, an `act` and an `end` also have, in seconds of wall time:
 
 and `who`, what that pilot called itself, and `dropped`, whether it had gone before its answer was
 ready. An `act` also has `asked` and `played`, the rows it carried and the rows that were played,
-and `over`, whether the episode ended during it. An `observe` has `cameras`, the names it showed,
-and `failed`, in words, where the engine could not take them. An `end` has `why`, in the pilot's
-words. `begin` has `instruction`, `time_limit_s` and `pid`. `over` has `ended_by_pilot` and `held`,
-the control steps the engine played after that `end`. Both have `stalled_s`: the longest that this
-end's threads were kept from their turn since the last row of these two. How an episode ended is
-not known here and is in no row.
+and `over`, whether the episode ended during it. One that no LLM asked for has `why`, as it came
+with it, and no other has. An `observe` has `cameras`, the names it showed, and `failed`, in words,
+where the engine could not take them. An `end` has `why`, in the pilot's words. `begin` has
+`instruction`, `time_limit_s` and `pid`. `over` has `ended_by_pilot` and `held`, the control steps
+the engine played after that `end`. Both have `stalled_s`: the longest that this end's threads were
+kept from their turn since the last row of these two. How an episode ended is not known here and is
+in no row.
 """
 
 from __future__ import annotations
@@ -278,6 +279,8 @@ class FarEnd:
         self._time_limit_s = 0.0
         self._t = 0.0
         self._steps = 0
+        self._unasked = 0
+        """How many of those were played of an act that no LLM asked for."""
         self._waiting = False
         self._ended_by_pilot = False
         self._ended_at = 0
@@ -346,7 +349,7 @@ class FarEnd:
             self._instruction = str(instruction)
             self._time_limit_s = limit
             self._t = 0.0
-            self._steps = 0
+            self._steps = self._unasked = 0
             self._ended_by_pilot = False
             episode = self._episode
             self._changed.notify_all()
@@ -456,6 +459,7 @@ class FarEnd:
                 pilot=self._pilot is not None,
                 waiting=self._waiting,
                 ended_by_pilot=self._ended_by_pilot,
+                unasked=self._unasked,
             )
 
     def close(self) -> None:
@@ -601,14 +605,20 @@ class FarEnd:
             asked=len(act.targets),
             played=played,
             over=over,
+            **({"why": act.why} if act.why else {}),
         )
 
     def _read_clock(self, reading: np.ndarray) -> None:
-        """Under the lock: the status's own clock, which a reading that is not a number leaves."""
+        """Under the lock: the status's own clock, which a reading that is not a number leaves. The
+        steps it goes on by while an act is being played are that act's, at every one of them, so
+        that nobody who asks half-way takes them for the pilot's."""
         if math.isfinite(reading[0]):
             self._t = float(reading[0])
         if math.isfinite(reading[1]):
-            self._steps = int(reading[1])
+            steps = int(reading[1])
+            if self._flying is not None and self._flying.why:
+                self._unasked += steps - self._steps
+            self._steps = steps
 
     def _forget_requests(self) -> list[_Request]:
         """Under the lock: what was asked and will not be served, for its refusals."""
@@ -873,13 +883,13 @@ class FarEnd:
     def _request(self, peer: _Peer, message: Message) -> _Request:
         """The request, held to what the wire says of it."""
         request = _Request(peer=peer, id=message.id, kind=message.kind)
+        if message.kind == "observe":
+            request.cameras = self._cameras_asked(message.header.get("cameras"))
+            return request
         if message.kind == "act":
             request.targets = self._targets(message)
-        elif message.kind == "observe":
-            request.cameras = self._cameras_asked(message.header.get("cameras"))
-        else:
-            why = message.header.get("why", "")
-            request.why = why[:500] if isinstance(why, str) else _short(why)
+        why = message.header.get("why", "")
+        request.why = why[:500] if isinstance(why, str) else _short(why)
         return request
 
     def _cameras_asked(self, asked: Any) -> list[str] | None:

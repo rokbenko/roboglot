@@ -138,7 +138,10 @@ def test_which_turn_aside_it_takes(
 
     monkeypatch.setattr(stand_up.kinematics, "link_points", link_points)
     body: Any = SimpleNamespace(
-        arm=SimpleNamespace(leaves=lambda: begin), joint=True, goes_by=goes_by
+        arm=SimpleNamespace(leaves=lambda: begin),
+        joint=True,
+        goes_by=goes_by,
+        level=lambda: None,
     )
     way = stand_up._Up(body, np.array([0.5, 0.0, 0.05]))
     assert math.degrees(way.finds(body, 0.08)) == pytest.approx(takes)

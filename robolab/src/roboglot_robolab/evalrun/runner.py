@@ -8,18 +8,22 @@ episode no simulated time.
 
 **What counts.** An episode counts from the moment its session could act. A session that never
 could, because the robot's server did not come up or its opening event was not what was asked for,
-is `grounded`: no step was played, the pilot never had a say, and the episode is still to be flown.
-Everything after that counts as it stands, whoever is to blame, and RoboLab's row says how. But a
-session that a limit, an outage, a lost connection or a crash of Claude Code's own broke off has not
-ended: it is resumed where it was, in the same episode.
+is `grounded`: no step was played that its pilot had asked for, and the episode is still to be
+flown. Its robot's server may have had the arm held still for the episode's first second, which the
+next session's does not do again. Everything after that counts as it stands, whoever is to blame,
+and RoboLab's row says how. But a session that a limit, an outage, a lost connection or a crash of
+Claude Code's own broke off has not ended: it is resumed where it was, in the same episode.
 
-**A pilot that stops while its episode runs on is sent on.** Its turn has ended by itself, and
-RoboLab ends an episode the moment it counts, so it stopped too early. The same session is told so
-in one fixed message (`pilot.SEND_ON`) and goes on, with its robot's server and its seat as they
-were. It is not told so before its opening event has been held to what was asked for, since one that
-has no tools has not stopped but never could begin. Nor is it after a refusal, a limit, a lost
-connection or an error, nor once it has been told three times in a row and the robot has not moved
-since: then its word stands.
+**A pilot that stops while its episode runs on has stopped.** Its session is over. The far end holds
+the arm where it is until the task's time limit, and RoboLab writes its row. Nobody tells the pilot
+that the episode runs on: RoboLab ends one the moment its success check passes, so that would tell
+it what the check says.
+
+**For practice `--send-on` tells it so,** in one fixed message (`pilot.SEND_ON`), and the same
+session goes on, with its robot's server and its seat as they were. It is not told so before its
+opening event has been held to what was asked for, since one that has no tools has not stopped but
+never could begin. Nor is it after a refusal, a limit, a lost connection or an error, nor once it
+has been told three times in a row and the robot has not moved since: then its word stands.
 
 **An episode whose engine died** (or whose machine did) has no row, and no hand writes one. RoboLab
 begins such a run again when it is started again, as it does for anyone. This runner then says `end`
@@ -198,7 +202,8 @@ class Limits:
 
     Sessions side by side speak of one account, each about once and as it begins, and each is asked
     for its word again at every look. So a word counts by when it was said: one that is read again
-    never takes the place of a newer one."""
+    never takes the place of a newer one. One from a time to come was said before the clock was set
+    back, and any other takes its place."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -212,9 +217,11 @@ class Limits:
         told = {name: (w["used"], w["resets"]) for name, w in (said.get("windows") or {}).items()}
         # no share of the plan excuses this, and it ends as the window does that is used up
         told[CREDITS] = (math.inf if said.get("overage") else 0.0, resets)
+        now = time.time() + 1.0  # the times are rounded
         with self._lock:
             for name, (used, ends) in told.items():
-                if at >= self._said.get(name, (0.0, 0.0, 0.0))[0]:
+                before = self._said.get(name, (math.inf, 0.0, 0.0))[0]
+                if before > now or before <= at <= now:
                     self._said[name] = (at, used, ends)
 
     def forget_endless(self) -> None:
@@ -253,12 +260,14 @@ class Runner:
         new_session: Callable[..., Pilot],
         secrets: list[str] | None = None,
         changed: Callable[[], str] = lambda: "",
+        computer: Mapping[str, Any] | None = None,
         out: Callable[[str], None] = lambda _line: None,
     ) -> None:
         """`new_engine(task=, folder=, start=)` and `new_session(air=, record=, session=,
         instruction=, address=, folder=)` make what a slot starts. `secrets` are kept out of every
         record. `changed` is asked before each session, and says so where what flies is no longer
-        what the experiment froze."""
+        what the experiment froze. `computer` is what the ledger says of the one this runs on
+        (`experiment.this_computer`)."""
         self.experiment = experiment
         self.ledger = ledger
         self.options = options
@@ -268,6 +277,7 @@ class Runner:
         self.secrets = secrets or []
         self._hidden = [secret.encode() for secret in self.secrets]
         self.changed = changed
+        self.computer = dict(computer or {})
         self.limits = Limits()
         self.level = GO
         self.reasons: list[str] = []
@@ -319,6 +329,7 @@ class Runner:
             slots=self.options.slots,
             max_sessions=self.options.max_sessions,
             air=str(self.options.air or ""),
+            **self.computer,
         )
         for line in self.ledger.all("ended"):
             self.limits.note((line.get("told") or {}).get("limits", {}).get("last") or {})
@@ -1026,6 +1037,8 @@ class _Flying:
         self.seated = False
         """Whether the far end ever said a pilot was there."""
         self.steps = 0
+        """How many were played of what its pilot asked for. Whether it could act hangs on this, so
+        what our own code has the arm do as the robot's server sits down is not in it."""
         self.active_s = self.waited_s = 0.0
         self._played = 0.0
         """When the robot was last seen at a move, on `time.monotonic`'s clock."""
@@ -1106,7 +1119,7 @@ class _Flying:
             _went(self.engine)
         if status.episode == self.episode:
             self.seated = self.seated or status.pilot
-            self.steps = max(self.steps, status.steps)
+            self.steps = max(self.steps, status.steps - status.unasked)
         self.over = self.over or status.episode != self.episode or status.phase != "running"
 
     def _hear(self) -> None:

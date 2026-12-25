@@ -32,6 +32,7 @@ still running, the runner connects as the pilot and says `end`. Nobody flies an 
 - `stream.py`: what a session says. Its record, what it came to, whether it may fly, why it ended.
 - `engine.py`, `far.py`, `rows.py`: an engine's process, its far end's wire, and RoboLab's rows.
 - `kept.py`, `keeper.py`: how nothing that is started here outlives the runner.
+- `join.py`: how a run that was flown in parts, on several computers, becomes one.
 - `status.py`, `timing.py`, `compare.py`, `pack.py`, `probe.py`: the other commands, and
   `figures.py`: their sums.
 """

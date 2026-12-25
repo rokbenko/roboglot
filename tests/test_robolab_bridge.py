@@ -732,8 +732,7 @@ class RoboLab:
 
         class App:
             def close(self) -> None:
-                left = [t.name for t in threading.enumerate() if t.name.startswith("farend")]
-                world.closed.append(f"app, with {left}")
+                world.closed.append("app")  # from which Isaac Sim 5.0 may never come back
 
         class AppLauncher:
             def __init__(self, launcher_args: argparse.Namespace) -> None:
@@ -1052,6 +1051,8 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Iterator[RoboLab]:
     monkeypatch.setattr(made.server, "LEAVE_S", HANG_S)
 
     def leave(code: int) -> None:
+        left = [t.name for t in threading.enumerate() if t.name.startswith("farend")]
+        made.closed.append(f"the process, with {left}")
         raise Left(code)
 
     system = ModuleType("os")
@@ -1560,9 +1561,9 @@ def test_a_whole_evaluation_from_the_command_line_to_the_exit_code(
         (task, run, "roboglot", True) for task in (TASK, OTHER_TASK) for run in (3, 4)
     ]
     assert world.while_loading == [False, True], "told to connect before the first scene stood"
-    # each environment is let go of, and the far end is closed before Isaac Sim, which may end the
-    # process where it is closed
-    assert world.closed == ["env", "env", "app, with []"]
+    # each environment is let go of, and the far end is closed before the process ends with all of
+    # Isaac Sim in it. Nobody closes that, since it may hang there for good
+    assert world.closed == ["env", "env", "the process, with []"]
     assert world.modules["robolab.constants"].ENABLE_SUBTASK_PROGRESS_CHECKING is True
 
     (launched,) = world.launched
@@ -1694,8 +1695,7 @@ def test_an_error_ends_the_engine_with_1_and_without_closing_isaac_sim(
     program.pilot = None
     assert program.engine.done() == 1
     assert "the physics is gone" in capsys.readouterr().err
-    assert (program.rows(), world.closed) == ([], ["env"])
-    assert not [t.name for t in threading.enumerate() if t.name.startswith("farend")]
+    assert (program.rows(), world.closed) == ([], ["env", "the process, with []"])
 
 
 @pytest.mark.parametrize("gives_up", [True, False], ids=["and gives up", "and tries again"])

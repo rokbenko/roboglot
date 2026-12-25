@@ -70,6 +70,8 @@ def test_what_hangs_with_an_end_down_is_laid_down_at_its_place(
     assert re.search(r" cm down, \d+ cm over that z, laid down on \d+ cm more, ", said), said
     assert " hangs on the hand: look how it lies. Tool point (" in said
     let_go = next(point for closed, point in seen if not closed)
+    x, y, z = map(float, re.findall(r" mm at \((.+?), (.+?), (.+?)\), drew back ", said)[0])
+    assert np.linalg.norm(let_go - [x, y, z]) < 0.002, "and it says where"
     assert abs(let_go[2] - place[2]) < 0.004, "it was dropped"
     assert np.linalg.norm((let_go - place)[:2]) < 0.012, "it lies beside its place"
 
@@ -83,13 +85,35 @@ def test_set_down_keeps_it_and_names_this_way_out() -> None:
     assert ", laid down on " in fly.ok("lay_down", z=float(place[2]))
 
 
+@pytest.mark.parametrize("under", [0.08, FAR])
+def test_what_does_not_come_to_lie_is_not_let_go(under: float) -> None:
+    """Something else lies under it, or it does not turn between the fingers and stands on its end:
+    the hand comes no lower than so far over the height that is given."""
+    fly, place = hanging(0.3, 90, 1)
+    hangs, low = fly.arm.wall, float(place[2]) + under
+
+    def rests(point: np.ndarray) -> np.ndarray:
+        x, y, z = hangs(point)
+        return np.array([x, y, max(z, low)])
+
+    fly.arm.wall = rests
+    said = fly.no("lay_down", z=float(place[2]), back_cm=6)
+    height = float(fly.arm.point[2])
+    told = r"^Not let go: .* no lower than \(.+?, .+?, (.+?)\), still (\d+) cm over that z\. "
+    assert (ends := re.search(told, said)) and abs(height - low) < 0.01, said
+    assert abs(float(ends[1]) - height) < 0.004 and int(ends[2]) == round(100 * under)
+    assert ' look. `set_down` {"back_cm": 6.0} lets go of it there, ' in said
+    assert "gripper closed at 36 mm" in said and "opened" not in said
+    assert " cm down, opened to 85 mm, drew back 6 cm, " in fly.ok("set_down", back_cm=6)
+
+
 def test_what_hangs_level_is_let_go_where_it_stands() -> None:
     fly = holding(0.5)
     foot = float(fly.arm.point[2])
     fly.ok("move_tool", z=foot + 0.12)
     said = fly.ok("lay_down", z=foot, back_cm=5)
     assert said.startswith("It was stopped from below with the tool point at (")
-    assert "laid down" not in said and ", drew back 5 cm, took " in said
+    assert "laid down" not in said and " mm, drew back 5 cm, took " in said
 
 
 class Slips(SolvedArm):

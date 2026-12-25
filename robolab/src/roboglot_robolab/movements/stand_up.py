@@ -98,7 +98,8 @@ class _Up:
         self.foot, off = foot, (self.at - foot) * [1.0, 1.0, 0.0]
         self.far = float(np.linalg.norm(off))
         self.line = np.cross(v._Z, off / max(self.far, 1e-6))
-        ahead, shuts = matrix(self.turn)[:, 0], matrix(self.turn)[:, 1]
+        upright, _ = body.level() or (self.turn, None)  # a lean for what is heavy makes no wall
+        ahead, shuts = matrix(self.turn)[:, 0], matrix(upright)[:, 1]
         wall = abs(float(shuts[2])) > WALL
         self.whole = math.acos(float(np.clip(-ahead[2], -1.0, 1.0))) if wall else math.pi / 2
 
