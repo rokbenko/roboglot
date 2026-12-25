@@ -1478,7 +1478,7 @@ def test_it_does_not_set_out_where_the_looks_show_something_on_its_way(
     across, with the hand as it is to be turned there."""
     asked: list[Any] = []
 
-    def shows(_: Any, way: Any) -> str:
+    def shows(_: Any, way: Any, **__: Any) -> str:
         asked.append(way)
         return "what stands at (0.55, 0.10) is 0.30 m high."
 
@@ -1808,6 +1808,24 @@ def test_what_was_just_gripped_leaves_its_place_slowly_and_nothing_does_after(le
     assert np.diff(heights)[:3].max() * 15 > 0.2
 
 
+@pytest.mark.parametrize(("kilos", "least", "most"), [(0.4, 0.0, 0.0), (0.9, 0.025, 0.04)])
+def test_a_carry_asks_the_looks_with_the_slide_of_what_is_heavy(
+    kilos: float, least: float, most: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What `SLIDES` counted for its weight, over the time that the way takes."""
+    asked = list[float]()
+
+    def passes(*_: Any, slides: float = 0.0, **__: Any) -> str:
+        asked.append(slides)
+        return ""
+
+    monkeypatch.setattr("roboglot_robolab.movements.carry.in_the_way", passes)
+    fly = above(kilos=kilos, thing_mm=36, stands=True)
+    fly.ok("take", z=0.04, lean=30)
+    fly.ok("carry", y=0.2, z=0.3, speed=0.4)
+    assert len(asked) == 1 and least <= asked[0] <= most, asked
+
+
 def test_a_carry_with_no_way_across_turns_the_hand_at_the_top() -> None:
     fly = holding(0.3)
     said = fly.ok("carry", z=0.25, yaw=-45)
@@ -1993,12 +2011,14 @@ class Edge:
 
 def test_a_lean_goes_from_the_lift_to_the_place_where_it_is_set_down() -> None:
     """Of what is heavy every level moment in the air costs some millimetres of the grip. So one
-    movement hands the lean to the next, and only what stands is levelled."""
+    movement hands the lean to the next, and only what stands is levelled. A hand that leans does
+    not hold it for sure: a pilot took such a grip for solid, and the thing came down 4 cm."""
     fly = above(kilos=0.9, thing_mm=36, stands=True)
     seen = tilts(fly)
     said = fly.ok("take", z=0.04, lean=30)
     assert re.match(
-        r"Closed on 36 mm at \(.*\), lifted 5 cm, leaning 30 degrees \w+, carries about 0\.9 kg",
+        r"Closed on 36 mm at \(.*\), lifted 5 cm, leaning 30 degrees \w+, carries about 0\.9 kg, "
+        r"which may slide out by some 1\d mm a second in motion, though the hand leans, took ",
         said,
     ), said
     assert min(lean for z, lean, shut in seen if shut and z > 0.06) > 28, "it hung level"

@@ -353,14 +353,20 @@ def _from(z: float) -> str:
 
 
 def in_the_way(
-    body: Body, way: Sequence[Pose], over: Callable[[float], str] = _from, *, low: bool = False
+    body: Body,
+    way: Sequence[Pose],
+    over: Callable[[float], str] = _from,
+    *,
+    low: bool = False,
+    slides: float = 0.0,
 ) -> str:
     """What stands, by the looks so far, in the way of the hand and of what hangs from it, straight
     from one of these poses to the next, the first of which is where it is: where, how high, and
     from which height on the hand would go over it, in the words of `over`. Nothing where they show
-    nothing there, nor where nobody knows what stands where. `low`: what `loaded` says of one."""
+    nothing there, nor where nobody knows what stands where. `low`: what `loaded` says of one.
+    `slides`: how far what hangs may have come down in the hand by the end of the way."""
     arm, load = body.arm, loaded(body, low=low)
-    if load is None or (met := load.meets(way)) is None:
+    if load is None or (met := load.meets(way, slides)) is None:
         return ""
     what = "the lower side of what you hold" if len(load.radii) > load.hand else "the fingertips"
     goes = way[met.leg + 1][0] - way[met.leg][0]
@@ -371,13 +377,15 @@ def in_the_way(
         return f"{said} is at {v._numbers(met.at)}.{beside * (rises and not low)}"
     said = (
         f"what stands at ({met.at[0]:.2f}, {met.at[1]:.2f}) is {met.top:.2f} m high, "
-        f"{100 * (met.top - met.low):.0f} cm higher than {what} on this way."
+        f"{100 * (met.top - met.low):.0f} cm higher than {what} on this way"
     )
+    slid = f" if that slides down in the hand by {100 * met.slid:.0f} cm, as what is so heavy may"
+    said += f"{slid if met.slid else ''}."
     higher = 0.0
     for _ in range(3):
         higher += met.top - met.low + CLEAR_M
         up = [way[0], *((at + higher * v._Z, turn) for at, turn in way[1:])]
-        if (met := load.meets(up)) is None:
+        if (met := load.meets(up, slides)) is None:
             ahead = pad_forward(arm.closure)
             mounts = np.array([base_for_point(at, turn, ahead) for at, turn in up[1:]])
             turns = np.array([matrix(mount[3:]) for mount in mounts])
@@ -390,12 +398,13 @@ def in_the_way(
 @dataclass(frozen=True)
 class _Met:
     """What the loaded hand meets on a way: where, how high that goes, how low the lowest of the
-    load is there, and on which stretch of the way."""
+    load is there, on which stretch of the way, and how far the load slides by its end then."""
 
     at: np.ndarray
     top: float
     low: float
     leg: int
+    slid: float = 0.0
 
 
 class _Load:
@@ -446,9 +455,17 @@ class _Load:
         between = heights[(heights > self.since[i]) & (heights <= point[2])]
         return bool(np.diff(between, prepend=self.since[i]).max(initial=0.0) <= GOES_ON_M)
 
-    def meets(self, way: Sequence[Pose]) -> _Met | None:
-        """What it meets first on the straight way by these poses. What is no higher than its lower
-        side at the lowest of them is ground, and that it may touch right beside something too."""
+    def meets(self, way: Sequence[Pose], slides: float = 0.0) -> _Met | None:
+        """What it meets first on the straight way by these poses, with the least slide down in the
+        hand, evenly on the way, of all up to `slides`."""
+        for down in np.arange(0.0, slides + s.CELL_M / 2, s.CELL_M):
+            if (met := self._meets(way, float(down))) is not None:
+                return replace(met, slid=float(down))
+        return None
+
+    def _meets(self, way: Sequence[Pose], down: float) -> _Met | None:
+        """The same for one such slide. What is no higher than its lower side at the lowest of the
+        poses is ground, and that it may touch right beside something too."""
         poses: list[tuple[int, np.ndarray]] = []
         rises = set[int]()  # the parts of it that go straight up, with the hand as it is
         for leg, ((a, begin), (b, end)) in enumerate(pairwise(way)):
@@ -459,6 +476,8 @@ class _Load:
             for share in np.linspace(0.0, 1.0, many):
                 turned = matrix(slerp(begin, end, float(share)))
                 poses.append((leg, a + share * (b - a) + self.at @ turned.T))
+        for (_, spheres), share in zip(poses, np.linspace(0.0, 1.0, len(poses)), strict=True):
+            spheres[self.hand :, 2] -= share * down
         lowest = min(float((spheres[:, 2] - self.radii).min()) for _, spheres in poses)
         points = self.points[self.points[:, 2] > lowest + HIGHER_M]
         if not len(points):

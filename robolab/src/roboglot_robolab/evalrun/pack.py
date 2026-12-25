@@ -1028,7 +1028,7 @@ def _slides() -> str:
 
     (low, first), (high, more) = verbs.SLIDES
     return (
-        "how fast a thing of that weight slides out of this hand while it moves, but for a hand "
+        "how fast a thing of that weight slides out of this hand while it moves, or may in a hand "
         "that leans over one finger. That rate is reckoned and not measured: we fitted it to "
         f"episodes another entry has published, {1000 * first:g} mm a second for each newton over "
         f"{low:g} and {1000 * more:g} more for each over {high:g}."
@@ -1102,7 +1102,8 @@ def _settled() -> dict[str, str]:
         "answer names the short hops that lead there, which the LLM may call or not. Nor does it "
         "set out where the cameras' depth has shown something on its way, "
         f"{UNLESS} to go there even so, and the answer says from which height on it would go over "
-        "that, if the arm gets so high.",
+        "that, if the arm gets so high. It takes something so heavy to have slid down in the hand "
+        "by then, at the rate that we reckoned.",
         "set_down": "It turns a hand that leans level before it opens. Where something stops that "
         "turn it ends there, the hand still closed, and the answer may name the two calls that can "
         "go on from there.",

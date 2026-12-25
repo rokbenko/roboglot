@@ -1441,18 +1441,26 @@ def _held(arm: Arm, goal: _Goal, load_n: float | None) -> Intent:
 def _carries(weight: tuple[float, float] | None, arm: Arm, since: float) -> str | None:
     """What an answer says of the weight in the hand, which shows that something hangs there. Where
     it was weighed before this call, the call has shown so again only if the arm would not have
-    arrived without it: it would stand too high."""
+    arrived without it: it would stand too high. A hand that leans may hold what is heavy, or not:
+    a pilot who was told the weight alone took such a grip for solid."""
     if weight is None or (kilos := round(weight[1] / G_M_S2, 1)) < 0.1:
         return None
     if not arm.holds:
         return f"something of about {kilos:.1f} kg hangs on the hand, or holds it down or back"
     if weight[0] < since and weight[1] * float(np.linalg.norm(arm.bend)) <= ARRIVED_M:
         return None
-    slides = 1000.0 * sum(rate * max(0.0, weight[1] - over) for over, rate in SLIDES)
-    if slides < 2.0 or abs(float(matrix(arm.turn)[2, 1])) > SLIDE_LEAN:
-        return f"carries about {kilos:.1f} kg"
-    said = f"carries about {kilos:.1f} kg"
-    return f"{said}, which slides out by some {slides:.0f} mm a second in motion"
+    slides, said = 1000.0 * _slides(weight[1]), f"carries about {kilos:.1f} kg"
+    if slides < 2.0:
+        return said
+    out = f"out by some {slides:.0f} mm a second in motion"
+    if abs(float(matrix(arm.turn)[2, 1])) > SLIDE_LEAN:
+        return f"{said}, which may slide {out}, though the hand leans"
+    return f"{said}, which slides {out}"
+
+
+def _slides(newtons: float) -> float:
+    """How fast what weighs so much slides out of the hand while that moves, metres a second."""
+    return sum(rate * max(0.0, newtons - over) for over, rate in SLIDES)
 
 
 def _dropped(arm: Arm) -> float | None:
