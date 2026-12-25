@@ -676,6 +676,11 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
             assert other == name, f"{name} is told by another's name, which may be left out"
     assert "From 0.6 kg on it puts it back and stays closed on it, by our rule" in settled["take"]
     assert "names up to three places" in settled["room"]
+    # and each that asks the looks before it sets out says so
+    own = Path(roboglot_robolab.__file__).parent / "movements"
+    asks = re.compile(r"to_thread\(in_the_way|Ahead\.of\(|def ways\(")
+    asking = {path.stem for path in own.glob("*.py") if asks.search(path.read_text("utf-8"))}
+    assert asking == {name for name, said in settled.items() if "the cameras' depth" in said}
     few = settings(verbs=["observe", "take", "stop"])
     assert pack._settles(few).endswith(f"LLM of it: {settled['take']}")
     assert pack._settles(settings(verbs=["observe", "move_tool", "press", "stop"])) == ""

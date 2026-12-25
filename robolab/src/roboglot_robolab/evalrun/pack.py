@@ -1044,7 +1044,8 @@ def _settled() -> dict[str, str]:
         "carry": "`carry` leans the hand, where the LLM asks for that, over the finger with which "
         f"the arm has a way. With {take.HEAVY_KG:g} kg or more in a hand that does not lean it "
         "does not set out, by our rule, unless the LLM has said in the call how far to lean, which "
-        "may be not at all.",
+        "may be not at all. Nor does it where the cameras' depth has shown something on its way, "
+        "and then it says from which height on it would go over that.",
         "set_down": "`set_down` turns a hand that leans level before it opens. Where something "
         "stops that turn it ends there, the hand still closed.",
         "stand_up": "`stand_up` turns the hand aside on its way, by as little as it needs, where "
@@ -1056,6 +1057,11 @@ def _settled() -> dict[str, str]:
         f"{100 * hop.STANDS_M:g} cm, unless the LLM has said in the call to let go up there. Where "
         "the cameras' depth shows something in the way, which it can tell once it has closed, it "
         "goes nowhere, and a hand that was open before opens again.",
+        "push": "`push` does not set out, by our rule, where the cameras' depth shows that the "
+        "thing would come over the end of the ground by half, unless the LLM has said in the call "
+        "to go there even so.",
+        "tip_over": "`tip_over` does not move, by our rule, where the cameras' depth shows no room "
+        "for the thing to fall, unless the LLM has said in the call to tip it even so.",
         "twist": "`twist` may close the hand several times in one call, by our rule: where the "
         "wrist runs out before the turn is done that the LLM asked for, it lets go, draws back, "
         "turns back and closes again. Where the thing stops turning it ends.",
