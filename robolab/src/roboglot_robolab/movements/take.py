@@ -164,6 +164,9 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     if p.lean:
         leant, out_m, lift_cm, beside = await asyncio.to_thread(_leant, body, p, to, lift_cm, looks)
     if off > v.ARRIVED_M and not has and await body.line(to, speed=p.speed) != THERE:
+        if v._drifts(body.arm):  # with little hold to the side: it would close beside the thing
+            at = v._numbers(body.arm.at)
+            raise Short(f"Not closed: the hand is not at the point, but at {at}.")
         body.done.append(await _stopped(body, start, to, turn, looks))
     at = body.arm.at
     await body.close()

@@ -316,8 +316,7 @@ async def run(body: Body, p: Params) -> str:
         else:
             newtons = body.against(at - here) if far else 0.0
             met = f": {_met(body.arm.at - at, newtons)}" if newtons >= STANDS_N else ""
-            why = f"The arm got no further, {went}, at {v._numbers(body.arm.at)}, and holds there"
-            why += f"{met}."
+            why = f"{body.stopped(went)}{met}."
         if p.lean:
             gone, whole = (float(np.linalg.norm(to - here)) for to in (body.arm.at, at))
             if not far:  # the hand turned on the spot

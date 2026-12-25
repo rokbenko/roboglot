@@ -193,10 +193,9 @@ class Body:
 
     @property
     def _rest(self) -> np.ndarray:
-        """How far off its place the arm would come to rest by what pushes on it now, as `_off` has
-        it: in every step a drive makes up a share of what is left, so two readings say so."""
-        last, now = self._off
-        return np.asarray(last + (now - last) / (1.0 - math.exp(-self.step_s / kinematics.LAG_S)))
+        """How far off its place each joint would come to rest by what pushes on the arm now."""
+        last, now = (off[3:] for off in self._off)
+        return self.arm.rests(last, now, self.step_s)
 
     @property
     def _moves(self) -> np.ndarray:
@@ -222,7 +221,7 @@ class Body:
         if not self.joint:
             return np.zeros(3)
         tell = self.arm.tells
-        moves, turns = self._moves[:, :tell], kinematics.STIFFNESS_NM * self._rest[3 : 3 + tell]
+        moves, turns = self._moves[:, :tell], kinematics.STIFFNESS_NM * self._rest[:tell]
         return np.asarray(np.linalg.solve(moves @ moves.T, moves @ turns))
 
     def usual(self) -> np.ndarray:
@@ -245,7 +244,7 @@ class Body:
         if not self.joint or not along.any():
             return 0.0
         goes = along @ self._moves[:, :tell]
-        return -kinematics.STIFFNESS_NM * float(goes @ self._rest[3 : 3 + tell] / (goes @ goes))
+        return -kinematics.STIFFNESS_NM * float(goes @ self._rest[:tell] / (goes @ goes))
 
     def speed(self, way: np.ndarray) -> float:
         """How fast the tool point went along this way in the last step, metres a second."""
@@ -583,14 +582,15 @@ class Body:
         due = np.array(self.arm.at if sends is None else self.arm.q)
         self._forget()
         self.aside, self.presses = np.zeros(3), np.zeros(3)
-        still, i, by = 0, 0, math.inf if leg.parts else -math.inf
+        still, i, by, runs_on = 0, 0, math.inf if leg.parts else -math.inf, 0
+        aside = float(np.linalg.norm((goal.at - leg.from_at)[:2])) > v.ARRIVED_M
         poses = [(leg.from_at, leg.from_turn), *zip(*(leg.curve or ((), ())), strict=True)]
         strides = [(0.0, 0.0), *(_stride(*pair) for pair in pairwise(poses))]
         self.even = 0
         self.free.clear()
-        while still < v.STILL_STEPS and self.arm.t < by:
+        while still < v.STILL_STEPS and self.arm.t < by and runs_on < v.STILL_STEPS:
             on_the_way = i < len(leg.parts)
-            if not on_the_way and self._there(goal):
+            if not on_the_way and self._there(goal, aside):
                 return THERE
             row = min(i, len(leg.parts) - 1)
             beside = self._beside(leg, row)
@@ -625,8 +625,17 @@ class Body:
                 by = self.arm.t + v.SETTLE_S
             elif float(np.linalg.norm(self._moved)) < STILL_M:
                 still += 1
+            runs_on = runs_on + 1 if not on_the_way and v._runs_on(last, self.arm, goal) else 0
             i += 1
-        return THERE if self._there(goal) else await self._end(BLOCKED)
+        return THERE if self._there(goal, aside) else await self._end(BLOCKED)
+
+    def stopped(self, went: str) -> str:
+        """How an answer begins where the arm did not get to the end of a way, but so far. Whether
+        it still turns there is said at the answer's end."""
+        at = v._numbers(self.arm.at)
+        if v._drifts(self.arm):
+            return f"NOT reached, {went}, at {at}"
+        return f"The arm got no further, {went}, at {at}, and holds there"
 
     def _went(self, last: v.Arm) -> None:
         """Take in how far the last step went, and how much of it to a side without hold there."""
@@ -635,11 +644,14 @@ class Body:
             aside = _one(np.cross(v._Z, self.arm.at))
             self.numb_m += abs(float(self._moved @ aside))
 
-    def _there(self, goal: v._Goal) -> bool:
-        """Whether the arm has arrived, or stands as far aside as what it presses on lets it."""
+    def _there(self, goal: v._Goal, aside: bool) -> bool:
+        """Whether the arm has arrived, or stands as far aside as what it presses on lets it. On a
+        way to the side one with little hold there that still turns has not."""
+        if aside and v._drifts(self.arm):
+            return False
         far = float(np.linalg.norm(self.aside))
-        aside = float(np.clip((self.arm.at - goal.at) @ _one(self.aside), 0.0, far))
-        return self.arm.there(goal.at + aside * _one(self.aside), goal.turn)
+        by = float(np.clip((self.arm.at - goal.at) @ _one(self.aside), 0.0, far))
+        return self.arm.there(goal.at + by * _one(self.aside), goal.turn)
 
     def _beside(self, leg: v._Leg, row: int) -> np.ndarray:
         """What the joints of a row take on for the tool point to go `aside`, turned as it is, and
@@ -725,10 +737,7 @@ class Body:
             intent = v._held(last, goal, v._dropped(last))
             self.arm = await v._played(self.ctx, intent)
             if self.joint and self.arm.q_sent is not None:
-                self._off = (
-                    self._behind(last.due(self.arm.q_sent), last),
-                    self._behind(self.arm.due(self.arm.q_sent)),
-                )
+                self._off = self._behind(self.arm.q_sent, last), self._behind(self.arm.q_sent)
             shuts = abs(self.arm.closure - last.closure) >= v.GRIP_STILL
             if not shuts and float(np.linalg.norm(self.arm.at - last.at)) < STILL_M:
                 break
@@ -768,7 +777,8 @@ class Body:
             ) from None
         if not there:
             await self.let_off()
-        return there
+        up = float(leg.goal.at[2] - self.arm.at[2]) <= v.ARRIVED_M
+        return there or (up and v._drifts(self.arm) != 0.0)  # what still turns there has come up
 
     def _up(
         self,
@@ -940,7 +950,7 @@ class touch:
     def __init__(self, way: np.ndarray, newtons: float = TOUCH_N) -> None:
         self.way, self.newtons = way, newtons
         self.before: deque[tuple[float, float, np.ndarray]] = deque()
-        self.was = self.gone = 0.0
+        self.was, self.gone, self.numb = 0.0, 0.0, False
         self.pushes, self.push = 0.0, np.zeros(3)
         """By how many newtons more it stood against the way in the last step than in that middle
         one, which is what the rule goes by, and by how much more it pushed then along x, y, z."""
@@ -949,6 +959,9 @@ class touch:
         before, felt = self.before, body.felt
         against, speed = body.against(self.way), body.speed(self.way)
         gathers, self.was = speed > 1.1 * self.was + 0.005, speed
+        if self.numb != body.arm.loose:  # it feels less from here on, or more, and that is no push
+            self.numb, self.pushes = body.arm.loose, 0.0
+            before.clear()
         self.gone += speed * body.step_s
         while len(before) > BACK_STEPS and self.gone - before[0][0] > BACK_M_N * self.newtons:
             before.popleft()
@@ -973,7 +986,12 @@ def movement(
             try:
                 body = await Body.of(ctx)
                 body.named = p.speed if "speed" in getattr(p, "model_fields_set", ()) else None
-                said = f"{await run(body, p)}{_besides(body)}"
+                said = await run(body, p)
+                if v._drifts(body.arm):  # after a touch, say
+                    await body.still()
+                said += _besides(body)
+                if v._drifts(body.arm):
+                    return await v._failed(ctx, said)
                 return VerbResult.success(f"{said} {v._line(ctx, await transport.get_state())}")
             except Short as short:
                 return await v._failed(ctx, f"{short}{_so_far(body)}")
@@ -1001,4 +1019,6 @@ def _besides(body: Body) -> str:
     if body.numb_m >= NUMB_M:
         said += f" For {100 * body.numb_m:.0f} cm of its way the arm was weak to the side,"
         said += " and felt no push from there."
+    if v._drifts(body.arm):
+        said += f" The arm {v._still_turns(body.arm)}"
     return said

@@ -40,6 +40,11 @@ NEAR_RAD, FULL_RAD = 0.1, 0.06
 """With joint 2 nearer to 0 than this they are sent farther ahead, and by all that the law asks for
 from there on. At 0.1 the arm makes up 26 of 100 of what is left in a step, where it is 28 with full
 hold."""
+NUMB_RAD = 0.15
+"""With joint 2 nearer to 0 than this nothing is felt from the side on an arm with little hold. It
+is wider than where it is sent farther ahead: at 0.1 the arm still takes a step to come to its
+speed, and that lag alone read as 2 to 6 N in 20 of 96 `carry`s on our practice engine, all where
+nothing was. From here on it is there within half a step."""
 SURE_RAD = 0.005
 """Joint 2 counts as so much farther from 0 than it is reckoned to be, since hold that comes back
 sooner than was thought throws the arm."""

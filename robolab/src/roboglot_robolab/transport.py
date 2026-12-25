@@ -159,7 +159,7 @@ from roboglot_robolab.farend.wirecodec import (
     encode,
     receive_async,
 )
-from roboglot_robolab.sideways import Sideways
+from roboglot_robolab.sideways import NUMB_RAD, Sideways
 from roboglot_robolab.wrist import Wrist
 
 DEFAULT_PORT = 8795
@@ -1066,8 +1066,9 @@ class RoboLabTransport:
             before = q
 
     def _loose(self, q: np.ndarray) -> bool:
-        """Whether the arm has little hold to the side with its joints so, as far as is known."""
-        return self._sideways.loose and self._sideways.near(q)
+        """Whether the arm has too little hold to the side with its joints so to feel a push from
+        there, as far as is known."""
+        return self._sideways.loose and abs(float(q[1])) < NUMB_RAD
 
     def let_off(self, load_n: float | None = None) -> None:
         """Count the arm as sent where it stands, or where it will once what is in the air has

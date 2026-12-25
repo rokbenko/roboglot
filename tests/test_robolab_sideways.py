@@ -74,11 +74,15 @@ class Loose(Trailing):
         return float(np.linalg.norm(way - way[0] - shares[:, None] * line, axis=1).max())
 
 
-async def moves(arm: Trailing, *calls: tuple[str, dict[str, Any]]) -> list[tuple[str, int]]:
-    """What the tools answer that are called one after the other, and after how many steps."""
+async def moves(
+    arm: Trailing, *calls: tuple[str, dict[str, Any]], known: bool = False
+) -> list[tuple[str, int]]:
+    """What the tools answer that are called one after the other, and after how many steps. `known`:
+    that the arm has little hold there has been seen before the first of them."""
     far, said = Far(), []
     far.arm = arm
-    async with piloted(far) as (_, _, executor):
+    async with piloted(far) as (_, robot, executor):
+        robot.transport._sideways.loose = known
         for verb, params in calls:
             said.append(((await executor.run_verb(verb, params)).summary, arm.steps))
     return said
@@ -195,12 +199,57 @@ async def test_no_push_is_read_from_an_arm_that_lags_and_runs_on_by_itself() -> 
     assert "cm of its way the arm was weak to the side, and felt no push from there" in said
 
 
+@pytest.mark.parametrize(
+    ("begin", "end", "speed"),
+    [
+        ((0.426, -0.187, 0.139), (0.391, 0.218, 0.139), 0.2),
+        ((0.388, 0.192, 0.15), (0.414, -0.215, 0.15), 0.3),
+        ((0.356, 0.208, 0.106), (0.383, -0.149, 0.106), 0.3),
+        ((0.439, 0.16, 0.137), (0.422, -0.102, 0.137), 0.3),
+    ],
+)
+async def test_nor_where_its_way_goes_along_the_edge_of_that_ring(
+    begin: tuple[float, float, float], end: tuple[float, float, float], speed: float
+) -> None:
+    """In and out of it: 3 to 6 N were read there from nothing."""
+    carry = ("carry", dict(zip("xyz", end, strict=True), speed=speed))
+    [(said, _)] = await moves(Loose(begin), carry, known=True)
+    assert "felt no touch" in said
+
+
+WEAK = "It is weak to the side at this reach, and 1 cm nearer or farther it holds."
+
+
+@pytest.mark.parametrize("verb", ["move_tool", "carry"])
+async def test_no_place_counts_as_reached_while_the_arm_runs_on_past_it(verb: str) -> None:
+    """To the middle of that ring, where nothing stops the arm, and to 1 cm beside it."""
+
+    async def goes(out: float) -> tuple[bool, str, Loose, np.ndarray]:
+        begin, end = ((out * math.cos(a), out * math.sin(a), 0.1) for a in (-0.35, 0.2))
+        far = Far()
+        far.arm = arm = Loose(begin)
+        async with piloted(far) as (_, robot, executor):
+            robot.transport._sideways.loose = True
+            result = await executor.run_verb(verb, dict(zip("xyz", end, strict=True), speed=0.4))
+            assert (await executor.run_verb("wait", {"seconds": 1.5})).ok
+        return result.ok, result.summary, arm, np.array(end)
+
+    assert abs(joints_at(0.4312, 0.0, 0.1)[1]) < 1e-3
+    ok, said, arm, end = await goes(0.4312)
+    assert not ok and "NOT reached" in said and "still turns left at " in said and WEAK in said
+    assert np.linalg.norm(arm.point - end) > 0.3  # by then
+    for out in (0.4212, 0.4412):
+        ok, said, arm, end = await goes(out)
+        assert ok and "turns" not in said
+        assert np.linalg.norm(arm.point - end) < 0.002
+
+
 async def test_a_move_that_does_not_get_there_says_that_the_arm_still_turns() -> None:
     arm = Loose((0.55, 0.2, 0.1), 0.1)  # with a tenth of its hold
     said = await moves(arm, to(0.45, 0.0, 0.1), to(0.43, 0.15, 0.1), to(0.43, -0.1, 0.1))
     late = [one for one, _ in said if "NOT reached" in one]
     assert late and "still turns left" in late[0] and "holds there" not in late[0]
-    assert "It is weak to the side at this reach." in late[0]
+    assert WEAK in late[0]
 
 
 class Blown(Loose):

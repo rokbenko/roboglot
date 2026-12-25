@@ -291,10 +291,7 @@ async def _drops(body: Body, to: np.ndarray, p: Params, start: np.ndarray) -> st
         raise _gone(here, start, to)
     went, beside = (float(np.linalg.norm((here - at)[:2])) for at in (start, to))
     if beside > BESIDE_M:
-        raise Short(
-            f"The arm got no further, {100 * went:.0f} cm on, at {v._numbers(here)}, and holds "
-            "there."
-        )
+        raise Short(f"{body.stopped(f'{100 * went:.0f} cm on')}.")
     await body.open()
     body.done += [
         f"{100 * went:.0f} cm on",
@@ -316,7 +313,7 @@ async def _hop(
     if end == LOST:
         raise _gone(here, start, to)
     if float(np.linalg.norm((here - to)[:2])) > BESIDE_M:
-        raise Short(f"The arm got no further, {went}, at {v._numbers(here)}, and holds there.")
+        raise Short(f"{body.stopped(went)}.")
     if end == THERE or here[2] < to[2] + NEAR_M + HELD_M:
         # Straight down from where the hand is. Towards `to` it would go the last millimetres to a
         # side meanwhile, along what stands already, and hold it further off its balance each time.
