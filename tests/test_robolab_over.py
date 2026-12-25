@@ -21,7 +21,7 @@ from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.wirecodec import State
 from roboglot_robolab.movements import measure, over, space
 from roboglot_robolab.transport import Seen
-from tests.test_robolab_measure import Box, scene
+from tests.test_robolab_measure import Box, scene, under
 
 FRONT, ABOVE = ((-0.1, 0.35, 0.3), (0.6, 0.0, 0.08)), ((0.1, 0.5, 1.0), (0.55, 0.0, 0.1))
 """One camera that sees under a roof from the front, and one that sees over what is tall."""
@@ -197,6 +197,44 @@ def test_the_arm_behind_the_hand_needs_room_too() -> None:
     assert yaw == pytest.approx(90) and pitch <= 75 and room(yaw, pitch, at, tall) > 0
     assert stuck([look(LOW, tall)], low) == said
     assert low.leant is None, "no lean on what goes up by a centimetre only"
+
+
+def lying(high: float, *others: Box, long: float = 0.2, wide: float = 0.02) -> measure.Thing:
+    """What `measure` finds of a bar that lies on the table, and then of all of the hand there. An
+    arm that holds a hand at pitch 35 goes in straight from both of its ends."""
+    seen = look(((0.5, -0.2, high / 2), (long, wide, high), 70.0), *others)
+    thing = under(seen.cameras, (0.5, -0.2, high), "eye1")
+    over.whole_hand([seen], thing)
+    return thing
+
+
+def test_what_lies_flat_and_thin_is_first_taken_by_a_hand_that_leans_along_it() -> None:
+    thing = lying(0.007)
+    yaw, pitch, before, at = leant(thing)
+    assert (yaw, pitch) == (pytest.approx(-110, abs=1), 35), "its fingers away from the robot"
+    assert at == pytest.approx([0.5, -0.2, 0.021], abs=0.002)
+    fingers = g.matrix(verbs.rotation_of(yaw, pitch, 0.0))[:, 0]
+    assert at - before == pytest.approx(over.BACK_M * fingers, abs=0.001), "straight in along them"
+    first, *named = (one for one in measure.words(thing).splitlines() if "With the hand" in one)
+    assert first.startswith("With the hand at pitch 35, yaw -110, roll 0 the pads close on 2")
+    assert ", straight in from (" in first and "and all of the hand has room." in first
+    assert len(named) == 1 and named[0].startswith("With the hand at yaw 70 the pads close on 2")
+
+
+def test_a_hand_leans_along_what_is_thin_from_the_end_that_has_room_and_from_none_without() -> None:
+    a = math.radians(70)
+    ends = [(0.5 + by * math.cos(a), -0.2 + by * math.sin(a), 0.06) for by in (0.155, -0.155)]
+    walls: list[Box] = [(end, (0.03, 0.3, 0.12), 70.0) for end in ends]  # 14 cm off its middle
+    yaws = [leant(lying(0.007, *some))[0] for some in ([], walls[:1], walls[1:])]
+    assert yaws == pytest.approx([-110, 70, -110], abs=1)
+    shut = lying(0.007, *walls)
+    assert shut.leant is None and [grip.goes for grip in shut.grips] == [True], "as it was"
+
+
+def test_what_is_higher_or_has_no_clear_length_is_named_straight_down_as_before() -> None:
+    for thing in (lying(0.02), lying(0.007, long=0.06, wide=0.058)):
+        assert thing.leant is None and thing.grips and all(grip.goes for grip in thing.grips)
+        assert "pitch" not in measure.words(thing)
 
 
 def test_a_hand_that_was_stopped_is_told_what_stands_there_by_the_looks_before() -> None:

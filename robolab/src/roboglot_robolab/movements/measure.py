@@ -899,7 +899,8 @@ class Thing:
     shifted: Callable[[Grip, float, bool], Grip | None] | None = None
     """One of its grips from above so far ahead along it (`_shifted`)."""
     leant: Hold | None = None
-    """The hand leaned over such a grip, if all of it has room there and at none of the others."""
+    """The hand leaned over such a grip, if all of it has room there and at none of the others, or
+    over what lies flat and thin."""
     level: Top | None = None
     """How far off level its top is, if that is seen."""
 
@@ -2314,7 +2315,7 @@ def words(thing: Thing) -> str:
     lines += [_hold_words(one, _far(thing, one), mm) for one in thing.along if one.grip.goes]
     said = thing.on if thing.of_that and thing.on is not None else thing.top
     leant = [] if thing.leant is None else [thing.leant.grip]
-    for grip in (*leant, *(one for one in thing.grips if one.goes)):
+    for grip in [*leant, *(one for one in thing.grips if one.goes)][:2]:
         high = f", top z {m(grip.top)} there" if abs(grip.top - said) > SEEN_M else ""
         lines.append(_grip_words(grip, mm(grip.size), spot(grip.at) + high, _far(thing, grip), m))
         if thing.leant is not None and grip is thing.leant.grip:
