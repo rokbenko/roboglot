@@ -69,7 +69,7 @@ import tempfile
 import traceback
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 CHECKOUT = Path(__file__).resolve().parents[2]
 READ_AT = "364f1b88"
@@ -482,6 +482,21 @@ def versions(planned: dict[str, Any]) -> dict[str, str]:
     return said
 
 
+def _leave(code: int) -> NoReturn:
+    """Ends the process on the spot, and Isaac Sim with it. With each environment RoboLab has closed
+    its recordings and its videos, and nothing else is left to write.
+
+    To close Isaac Sim itself is no way out. Where it works it ends the process there and then, and
+    with 0 whatever happened (RoboLab's tests/conftest.py). And with Isaac Lab 2.2 on Isaac Sim 5.0
+    it may never come back once a scene has run (isaac-sim/IsaacLab, issue 3475): a runner would
+    wait a minute for every engine that has done its work."""
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    finally:
+        os._exit(code)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = _flags(argv)
     # says in words that this Python has none, before anything looks for a part of it
@@ -496,17 +511,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         # one that an engine before this left would say that this one listens already
         args.ready_file.unlink(missing_ok=True)
     try:
-        app, launch = _launch(args)
+        _app, launch = _launch(args)
         _evaluate(args, launch)
     except BaseException:
         traceback.print_exc()
-        sys.stdout.flush()
-        sys.stderr.flush()
-        # Closing Isaac Sim ends the process on the spot, and with 0 (RoboLab's tests/conftest.py)
-        os._exit(1)
-    sys.stdout.flush()
-    app.close()
-    return 0
+        _leave(1)
+    _leave(0)
 
 
 if __name__ == "__main__":
