@@ -784,6 +784,11 @@ class Grip:
         met = [one for one, under in sides if one is not None and not under]
         return 2 if any(one.top is not None for one in met) else min(1, len(met))
 
+    @property
+    def goes(self) -> bool:
+        """Whether nothing is seen in the way of the hand there."""
+        return self.free < 2 and not self.stuck
+
 
 @dataclass
 class Hold:
@@ -2039,41 +2044,33 @@ async def measure(ctx: VerbContext, p: Params) -> VerbResult:
     return VerbResult.success("\n".join(said))
 
 
+def _where(two: Sequence[Beside | None], *between: bool) -> str:
+    """What of this stands beside something, between the pads or not: where, and how high."""
+    return " and ".join(
+        f"{1000 * one.off:.0f} mm to its {name}, up to z {round(one.top, 3) + 0.0:.3f}"
+        for name, one in zip(("left", "right"), two, strict=True)
+        if one is not None and one.top is not None and one.between in between
+    )
+
+
 def _grip_words(grip: Grip, size: str, spot: str, m: Callable[[float], str]) -> str:
-    """One grip from above, and whether the fingers of the open hand have room for it."""
-
-    def where(two: Sequence[Beside | None], *between: bool) -> str:
-        return " and ".join(
-            f"{1000 * one.off:.0f} mm to its {name}, up to z {m(one.top)}"
-            for name, one in zip(("left", "right"), two, strict=True)
-            if one is not None and one.top is not None and one.between in between
-        )
-
+    """One grip from above that goes."""
     said = f"With the hand at yaw {round(math.degrees(grip.yaw))} the pads close on {size} mm at "
     said += f"{spot}{_off(grip)}"
-    if also := where(grip.also, True, False):
+    if also := _where(grip.also, True, False):
         said += f", with what stands {also}"
-    both = tuple(zip((grip.left, grip.right), grip.under, strict=True))
-    sides = tuple(None if under else one for one, under in both)
-    lower, but = tuple(one if under else None for one, under in both), []
-    if under := where(sides, False):
-        which = "both fingers" if " and " in under else "a finger"
-        but.append(f"{which} would come down on what stands {under}")
-    if between := where(sides, True):
-        but.append(f"they would close on what stands {between}, as well")
     unseen = [
         name
-        for name, one in zip(("left", "right"), sides, strict=True)
+        for name, one in zip(("left", "right"), (grip.left, grip.right), strict=True)
         if one is not None and one.top is None
     ]
     if unseen:
-        but.append(f"no camera sees whether the finger to its {' and '.join(unseen)} has room")
-    if but:
-        return f"{said}, but {', and '.join(but)}."
+        its = " and ".join(unseen)
+        return f"{said}, but no camera sees whether the finger to its {its} has room."
     said += ", and both fingers have room"
     if grip.aside:
         said += f", {1000 * grip.aside:.0f} mm beside where it balances, {grip.since}"
-    if over := where(lower, False, True):
+    if over := _where((grip.left, grip.right), False, True):  # and both are under the fingertips
         ends = 1000 * (grip.top - grip.z + v.TIP_M)
         said += f". That is with the tool point at z {m(grip.z)} and no lower, over what stands "
         said += f"{over}: the ends of the pads hold its top {ends:.0f} mm"
@@ -2100,26 +2097,24 @@ def _piece_words(part: Piece, holds: Sequence[Hold], mm: Callable[[float], str])
 
 
 def _hold_words(hold: Hold, mm: Callable[[float], str]) -> str:
-    """One grip of a hand that need not point straight down, and whether its fingers have room."""
+    """One grip that goes of a hand that need not point straight down."""
     yaw, pitch, roll = (round(x) + 0 for x in hold.angles)
-    unseen, met = [], []
     also = [
         f"{mm(one.off)} mm {name}"
         for one, name in zip(hold.grip.also, hold.sides, strict=True)
         if one is not None
     ]
-    for one, name in zip((hold.grip.left, hold.grip.right), hold.sides, strict=True):
-        if one is not None and one.top is None:
-            unseen.append(name)
-        elif one is not None:
-            met.append(f"{mm(one.off)} mm {name}")
-    but = [f"a finger would run into what is {' and '.join(met)} it"] if met else []
+    unseen = [
+        name
+        for one, name in zip((hold.grip.left, hold.grip.right), hold.sides, strict=True)
+        if one is not None and one.top is None
+    ]
+    room, way = "and both fingers have room", ""
     if unseen:
-        but.append(f"no camera sees whether the finger {' and '.join(unseen)} it has room")
-    room, way = f"but {', and '.join(but)}" if but else "and both fingers have room", ""
+        room = f"but no camera sees whether the finger {' and '.join(unseen)} it has room"
     if hold.begins is not None:
         way, whole = f", straight in from {v._numbers(hold.begins)}", "all of the hand has room"
-        room = f"and by the looks {whole}, {room}" if but else f"and {whole}"
+        room = f"and by the looks {whole}, {room}" if unseen else f"and {whole}"
     if hold.grip.aside:
         room += f", {mm(hold.grip.aside)} mm beside where it balances, {hold.grip.since}"
     return (
@@ -2133,13 +2128,30 @@ def _its(one: Grip | Hold) -> Grip:
     return one if isinstance(one, Grip) else one.grip
 
 
-def _refused(one: Grip | Hold) -> str:
+def _refused(one: Grip | Hold, mm: Callable[[float], str]) -> str:
     """A grip at which all of the hand cannot be: why, and neither where it is nor how wide the
     thing is there, for a pilot sends such numbers on."""
-    if isinstance(one, Grip):
-        return f"Straight down at yaw {round(math.degrees(one.yaw))} {one.stuck}."
-    yaw, pitch, roll = (round(x) + 0 for x in one.angles)
-    return f"At pitch {pitch}, yaw {yaw}, roll {roll} {one.grip.stuck}."
+    if isinstance(one, Hold):
+        met = " and ".join(
+            f"{mm(side.off)} mm {name}"
+            for side, name in zip((one.grip.left, one.grip.right), one.sides, strict=True)
+            if side is not None and side.top is not None
+        )
+        yaw, pitch, roll = (round(x) + 0 for x in one.angles)
+        why = one.grip.stuck or f"{NO_ROOM}a finger would run into what is {met} it"
+        return f"At pitch {pitch}, yaw {yaw}, roll {roll} {why}."
+    sides = [
+        None if under else side
+        for side, under in zip((one.left, one.right), one.under, strict=True)
+    ]
+    but = []
+    if under := _where(sides, False):
+        which = "both fingers" if " and " in under else "a finger"
+        but.append(f"{which} would come down on what stands {under}")
+    if between := _where(sides, True):
+        but.append(f"the pads would close on what stands {between}, as well")
+    why = one.stuck or f"{NO_ROOM}{', and '.join(but)}"
+    return f"Straight down at yaw {round(math.degrees(one.yaw))} {why}."
 
 
 def words(thing: Thing) -> str:
@@ -2168,9 +2180,8 @@ def words(thing: Thing) -> str:
     if thing.stands is not None:
         under = f"stands on z {m(thing.stands)}"
     told, lines = thing.told, list[str]()
-    refused = [_refused(one) for one in told if _its(one).stuck]
-    none = not any(_its(one).free < 2 for one in told if not _its(one).stuck)
-    if refused and none and thing.leant is None:
+    refused = [_refused(one, mm) for one in told if not _its(one).goes]
+    if refused and len(refused) == len(told) and thing.leant is None:
         first = refused.pop(next((i for i, one in enumerate(refused) if NO_ROOM in one), 0))
         lines.append(
             "no grip found here has room for all of the hand: "
@@ -2227,7 +2238,7 @@ def words(thing: Thing) -> str:
         if not thing.end.seen:
             way = f"If its end towards yaw {looks} is open, which no camera sees, hold"
         way += " it by the upper wall there, one finger in the opening"
-        if thing.along[0].grip.stuck:
+        if not thing.along[0].grip.goes:
             unsure = "" if thing.end.seen else ", if that is open, which no camera sees"
             way = f"It lies with its open end towards yaw {looks}{unsure}"
         lines.append(f"{way}. The foot, at its other end: {spot(thing.end.foot)}, z {m(ground)}.")
@@ -2240,16 +2251,16 @@ def words(thing: Thing) -> str:
         elif not thing.grips:
             how = f". That {leans}: the pads slide off it, and a hand has no room to lean along it."
         named = told[: len(thing.along) + len(thing.grips)]
-        if named and thing.leant is None and all(_its(one).stuck for one in named):
+        if named and thing.leant is None and not any(_its(one).goes for one in named):
             how = f". That {leans}." if thing.along else "."
         lines.append(f"From above it is too wide for the open hand, {mm(OPEN_M)} mm, {rim}{how}")
     elif thing.along:
-        along = "." if thing.along[0].grip.stuck else f", and {along}:"
+        along = f", and {along}:" if thing.along[0].grip.goes else "."
         lines.append(f"Where the pads go it {leans}{along}")
-    lines += [_hold_words(one, mm) for one in thing.along if not one.grip.stuck]
+    lines += [_hold_words(one, mm) for one in thing.along if one.grip.goes]
     said = thing.on if thing.of_that and thing.on is not None else thing.top
     leant = [] if thing.leant is None else [thing.leant.grip]
-    for grip in (*leant, *(one for one in thing.grips if not one.stuck)):
+    for grip in (*leant, *(one for one in thing.grips if one.goes)):
         high = f", top z {m(grip.top)} there" if abs(grip.top - said) > SEEN_M else ""
         lines.append(_grip_words(grip, mm(grip.size), spot(grip.at) + high, m))
         if thing.leant is not None and grip is thing.leant.grip:
@@ -2281,7 +2292,7 @@ def words(thing: Thing) -> str:
         )
     holds = [one for one in told[len(thing.along) + len(thing.grips) :] if isinstance(one, Hold)]
     if thing.part is not None and holds:
-        lines += _piece_words(thing.part, [one for one in holds if not one.grip.stuck], mm)
+        lines += _piece_words(thing.part, [one for one in holds if one.grip.goes], mm)
     lines += refused
     ends = (f"end towards yaw {yaw}", f"end towards yaw {turned(180)}")
     names = (*(ends[::-1] if back else ends), *(("right", "left") if back else ("left", "right")))

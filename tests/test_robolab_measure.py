@@ -203,17 +203,12 @@ def beside(edge: float, wide: float, high: float) -> Box:
     ("edge", "wide", "high", "said"),
     [
         (0.05, 0.02, 0.04, "and both fingers have room"),
-        (0.025, 0.02, 0.055, "but a finger would come down on what stands 2[456] mm to its right"),
-        (0.014, 0.004, 0.05, "but they would close on what stands 1[345] mm to its right"),
-        (
-            0.01,
-            0.06,
-            0.05,
-            "but a finger would come down on what stands (9|10|11) mm to its right",
-        ),
+        (0.025, 0.02, 0.055, "a finger would come down on what stands 2[456] mm to its right"),
+        (0.014, 0.004, 0.05, "the pads would close on what stands 1[345] mm to its right"),
+        (0.01, 0.06, 0.05, "a finger would come down on what stands (9|10|11) mm to its right"),
         # the hand is wider from 2 cm over its pads on, and its tips end 2 cm over the table
         (0.045, 0.03, 0.05, "and both fingers have room"),
-        (0.045, 0.03, 0.09, "but a finger would come down on what stands 4[456] mm to its right"),
+        (0.045, 0.03, 0.09, "a finger would come down on what stands 4[456] mm to its right"),
         (0.025, 0.02, 0.028, "and both fingers have room"),
     ],
 )
@@ -224,9 +219,11 @@ def test_the_answer_says_what_a_finger_of_the_open_hand_would_come_down_on(
     thing = under(cameras, (0.5, 0.0, 0.06))
     (grip,) = thing.grips
     assert grip.size == pytest.approx(0.04, abs=0.002) and grip.left is None
-    words = measure.words(thing)
-    up_to = "" if "both" in said else rf", up to z 0\.0{1000 * high:.0f}"
+    words, up_to = measure.words(thing), ""
     start = r"With the hand at yaw 0 the pads close on 4\d mm at \(0\.50\d, -?0\.00\d\), "
+    if "both" not in said:
+        start = "no grip found here has room for all of the hand: straight down at yaw 0 "
+        up_to = rf", up to z 0\.0{1000 * high:.0f}"
     assert re.search(start + said + up_to, words), words
     assert grip.free == (0 if "both" in said else 2)
 
@@ -296,9 +293,9 @@ def test_the_yaw_with_room_for_both_fingers_comes_first() -> None:
     shut = under(scene(block, wall, eyes=(ABOVE,)), (0.5, 0.0, 0.06))
     assert [round(math.degrees(grip.yaw)) % 180 for grip in shut.grips] == [90, 0]
     assert [grip.free for grip in shut.grips] == [0, 2]
-    first, second = (line for line in measure.words(shut).splitlines() if "With the" in line)
+    _, first, second, *_ = measure.words(shut).splitlines()
     assert first.endswith("and both fingers have room.") and "at yaw 90 " in first
-    assert "at yaw 0 the pads close on 50 mm" in second and "a finger would come" in second
+    assert second.startswith("Straight down at yaw 0 there is no room: a finger would come down ")
 
 
 def test_the_hand_itself_is_not_in_its_own_way() -> None:

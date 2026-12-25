@@ -193,7 +193,7 @@ def whole_hand(looks: Sequence[Any], thing: Any) -> list[str]:
     hand leaned over it. Nothing is asked while the hand holds something."""
     looks = [seen for seen in looks if seen.state.readable]
     own = Own.of(looks[0]) if looks else None
-    if own is None or own.holds or not any(True for _ in _grips(thing)):
+    if own is None or own.holds or not thing.told:
         return []
     over, out, told = Over(looks), [], [id(one) for one in thing.told]
     held = [
@@ -220,7 +220,8 @@ def whole_hand(looks: Sequence[Any], thing: Any) -> list[str]:
             if named and grip.angles[1] == 90:
                 stuck.append((its, grip))
     if not goes:
-        _instead(over, thing, stuck)
+        no_finger = [one for one in thing.told if not hasattr(one, "angles") and one.free == 2]
+        _instead(over, thing, [*stuck, *((one, _down(one, thing.top)) for one in no_finger)])
     return out
 
 
