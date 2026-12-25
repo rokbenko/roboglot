@@ -779,11 +779,12 @@ def test_the_prompt_has_a_pilot_go_round_until_the_episode_is_over() -> None:
     assert over.startswith("Your work is over when a tool says that the episode is over, and not ")
     assert over.endswith("go round like this until then, with a call in every reply:")
     look, name, mend, else_wait = steps.split("\n")
-    assert look.startswith("1. Look from a side that you have not looked from yet.")
+    assert look.startswith("1. Look from a side that you have not looked from yet, and `measure` ")
     for seen in ("leans", "sticks out", "on a rim", "near an edge", "with one end"):
         assert seen in name, seen
-    assert "with a new grip" in mend
-    assert else_wait.startswith("4. Leave alone what lies flat or stands straight well inside ")
+    assert "take the thing up again" in mend
+    assert else_wait.startswith("4. With nothing left to mend, bring one more thing ")
+    assert else_wait.endswith("Never wait the rest of the time out.")
     assert last.startswith("A report ends your work for good")
     assert cli.default_prompt().endswith(last), "the cards stand before it, and nothing after it"
 
