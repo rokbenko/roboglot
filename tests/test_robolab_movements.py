@@ -1417,6 +1417,33 @@ def test_a_push_gives_up_at_what_was_named_and_says_how_far_it_came() -> None:
     assert fly.arm.point == pytest.approx(stood, abs=0.003), "it had gone on pressing"
 
 
+def stands_fast(x: float, way: tuple[float, float]) -> tuple[Pilot, str]:
+    """A push from there at something 4 cm ahead that does not give way."""
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=x, y=0.0, z=0.05)
+    start = fly.arm.point.copy()
+    fly.arm.wall = Slides(float(start @ [*way, 0.0]) + 0.04, 1e6, way)
+    return fly, fly.no("push", x=x + 0.2 * way[0], y=0.2 * way[1], by_cm=8)
+
+
+@pytest.mark.parametrize("x", [0.26, 0.5])
+def test_what_stands_fast_ends_a_push_near_the_base_and_far_out(x: float) -> None:
+    fly, said = stands_fast(x, (1, 0))
+    assert re.match(r"Stopped at most_n: touched at \(.*\), went -?0\.\d cm on from there", said)
+    assert fly.arm.point[0] == pytest.approx(x + 0.04, abs=0.01), said
+
+
+def test_a_push_that_gives_up_says_that_the_hand_pressed_down_too() -> None:
+    """A pilot took such a stop for a false alarm, raised most_n to 80 and tried five times. The
+    push was real, and near its base this arm presses down harder than on."""
+    _, said = stands_fast(0.26, (1, 0))
+    assert (
+        " The hand also pressed down hard, which holds a thing fast or tips it, and a higher "
+        "most_n does not help. With the fingertips ahead (pitch 55) it goes better. "
+    ) in said
+    assert "also pressed down" not in stands_fast(0.5, (0, 1))[1]
+
+
 @pytest.mark.parametrize(("yaw", "along"), [(0, True), (90, False)])
 def test_a_push_says_when_the_fingers_close_along_its_way(yaw: float, along: bool) -> None:
     """They do so from left and right at yaw 0, and from front and back at yaw 90."""
