@@ -28,8 +28,11 @@ MAIN, SIDE, TAGGED = 19, 20, 21
 tag names."""
 
 STAND_INS = {
-    # every sum is right, so nothing is downloaded
-    "sha256sum": "exit 0",
+    # Every sum is right. It reads what it is given, as the real one does: an `echo` into a pipe
+    # that nobody reads any more fails, and to the script that is a wrong sum.
+    "sha256sum": "cat > /dev/null",
+    # so nothing is downloaded
+    "curl": 'echo "no download was due: $*" && exit 9',
     # tar -xzf FILE -C DIR --strip-components 1
     "tar": 'cp "$(dirname "$0")/uv" "$4/uv"',
     # an environment whose Python can count one thing alone, and names one that is left out
