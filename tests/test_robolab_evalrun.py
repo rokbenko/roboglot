@@ -763,30 +763,29 @@ def test_the_prompt_does_not_say_what_ends_an_episode() -> None:
     simulator in a policy."""
     said = cli.default_prompt()
     assert "Nobody tells you whether the job counts as done: judge that yourself" in said
-    assert "Keep working until a tool says that the episode is over." in said
+    assert "Your work is over when a tool says that the episode is over, and not before." in said
     for word in ("ends by itself", "still run", "while it run", "goes on running", "job is done"):
         assert word not in said, word
 
 
-def test_the_prompt_has_a_pilot_put_right_the_flaw_that_it_sees() -> None:
-    """Four pilots in our practice flights named one in a last reply without a call, a thing that
-    leaned or stood at the very edge, and gave a third of the time away or more. A fifth waited its
-    last minute out and named it then. All five lost. So a pilot is to write that reply beside a
-    call, while it can still do something about it. What stands well stays, and the last thing that
-    the part says is what a reply without a call does."""
+def test_the_prompt_has_a_pilot_go_round_until_the_episode_is_over() -> None:
+    """Most of our practice flights that the big LLM lost were lost by a pilot that took its job for
+    done: it named in a report what leaned or stood at the very edge, with a third of its time left
+    or more. Told not to end its work it did so all the same, wherever that was said. So the part
+    says what to do instead, step by step, and it is the last that the prompt says."""
     end = cli.PROMPT.read_text("utf-8").partition("\n# The end\n\n")[2]
-    judge, mend, go_on = end.strip().split("\n\n")
+    judge, over, steps, last = end.strip().split("\n\n")
     assert judge.startswith("Nobody tells you whether the job counts as done: judge that yourself")
-    assert "write your closing sentence now, beside your next call. Each " in mend
-    flaws = mend.index("in it is your next piece of work: ")
-    new_grip, well = mend.index("worth a new grip"), mend.index("Leave alone what lies flat or")
-    assert flaws < new_grip < well
-    for seen in ("leans", "sticks out", "on a rim", "at the very edge", "with one end"):
-        assert seen in mend[flaws:new_grip], seen
-    assert go_on.startswith("Keep working until a tool says that the episode is over. Every reply ")
-    assert "one without ends your work for good" in go_on
-    assert "waiting the time out mends nothing" in go_on
-    assert cli.default_prompt().endswith(go_on), "the cards stand before it, and nothing after it"
+    assert over.startswith("Your work is over when a tool says that the episode is over, and not ")
+    assert over.endswith("go round like this until then, with a call in every reply:")
+    look, name, mend, else_wait = steps.split("\n")
+    assert look.startswith("1. Look from a side that you have not looked from yet.")
+    for seen in ("leans", "sticks out", "on a rim", "near an edge", "with one end"):
+        assert seen in name, seen
+    assert "with a new grip" in mend
+    assert else_wait.startswith("4. Leave alone what lies flat or stands straight well inside ")
+    assert last.startswith("A report ends your work for good")
+    assert cli.default_prompt().endswith(last), "the cards stand before it, and nothing after it"
 
 
 def test_the_prompt_has_the_cards_of_what_the_contract_allows(tmp_path: Path) -> None:
