@@ -20,7 +20,7 @@ from roboglot_robolab.movements import hop
 from roboglot_robolab.movements.body import Body
 from tests.test_robolab_measure import scene
 from tests.test_robolab_over import ABOVE, FRONT
-from tests.test_robolab_verbs import STEP, Loses, Pilot, SolvedArm, _loops_closed, point_in
+from tests.test_robolab_verbs import STEP, THIN, Loses, Pilot, SolvedArm, _loops_closed, point_in
 
 __all__ = ["_loops_closed"]
 
@@ -393,6 +393,26 @@ def test_what_slips_out_is_looked_for_from_where_the_fingers_began_to_shut(drop:
     assert told and "over its place" not in said, said
     here, there, y = float(told[1]), float(told[2]), float(told[3])
     assert here >= 18 and there <= here - 7 and y == pytest.approx(0.1 - there / 100, abs=0.011)
+
+
+@pytest.mark.parametrize("drop", [False, True])
+def test_of_something_thin_the_hop_does_not_know_where_it_was_lost(drop: bool) -> None:
+    """The fingers read wholly shut on it from the start, and the wrist says only some steps later
+    that it is gone. The hand was over its place by then, and the answer said to look there alone:
+    it had lost it 15 cm before."""
+    fly = round_it(kilos=0.8, slides=0.0, thing_mm=1.0, wrist=THIN)
+
+    async def beside() -> None:
+        if fly.arm.point[1] < 0.05:
+            fly.arm.thing_mm, fly.arm.kilos, fly.arm.wrist = 0.0, 0.0, np.zeros(7)
+
+    fly.arm.beside = beside
+    said = fly.no("hop", y=-0.1, over_cm=8, each_cm=21, drop=drop)
+    assert re.match(
+        r"What the hand held is gone, (19|20) cm on or sooner, so look from where the hop began to "
+        r"here\. Before that: closed on something thin\. ",
+        said,
+    ), said
 
 
 def test_what_slips_out_as_the_hand_stands_is_looked_for_there() -> None:

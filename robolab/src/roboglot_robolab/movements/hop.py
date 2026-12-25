@@ -306,9 +306,12 @@ def _gone(body: Body, start: np.ndarray) -> Short:
     the hand is up to 14 cm further by the time they are shut on nothing. In our practice flights
     this said 10 times that it fell over its place, since the hand was there, and 6 times it lay
     over 5 cm from there."""
-    here, held = body.arm.at, start if body.held_at is None else body.held_at
-    went, on = (100 * float(np.linalg.norm((at - start)[:2])) for at in (here, held))
+    here, held = body.arm.at, body.held_at
+    went = 100 * float(np.linalg.norm((here - start)[:2]))
     said = f"What the hand held is gone, {went:.0f} cm on"
+    if held is None:
+        return Short(f"{said} or sooner, so look from where the hop began to here.")
+    on = 100 * float(np.linalg.norm((held - start)[:2]))
     if 100 * float(np.linalg.norm((here - held)[:2])) < 1:
         return Short(f"{said}, so look there.")
     x, y = (round(float(a), 2) + 0.0 for a in held[:2])
