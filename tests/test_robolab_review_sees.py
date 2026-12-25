@@ -14,10 +14,11 @@ pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab.farend.geometry import DOWN, base_for_point, pad_forward
 from roboglot_robolab.movements import measure, over, space
+from roboglot_robolab.movements.opening import End
 from roboglot_robolab.movements.own import Own
 from tests.test_robolab_earlier import BOX, FAR, before
 from tests.test_robolab_measure import SHOULDER, Ball, Box, scene, under
-from tests.test_robolab_over import ABOVE, LOW, TABLE, found, look, room
+from tests.test_robolab_over import ABOVE, FRONT, LOW, TABLE, found, look, room
 from tests.test_robolab_verbs import FakeArm, Pilot, _loops_closed, pixel
 
 __all__ = ["_loops_closed"]
@@ -159,3 +160,46 @@ def test_where_no_grip_has_room_the_answer_begins_with_that_and_with_what_would_
         first,
     ), first
     assert second.startswith("0 by 0 mm from above, ") and not others, "and no grip is offered"
+
+
+def test_a_little_farther_along_a_thing_all_of_the_hand_may_have_room() -> None:
+    """Something tall beside a bar leaves none for the palm over its middle."""
+    bar: Box = (0.55, 0.0, 0.02), (0.24, 0.02, 0.04), 0.0
+    post: Box = (0.61, -0.05, 0.2), (0.04, 0.04, 0.4), 0.0
+    cameras = scene(bar, post, eyes=(ABOVE, FRONT))
+    seen = replace(look(LOW), cameras=cameras)
+    thing = under(cameras, (0.45, 0.0, 0.04))
+    assert over.whole_hand([seen], thing) == []
+    _, first, second, *_ = measure.words(thing).split("\n")
+    said = re.fullmatch(
+        r"With the hand at yaw -?(0|180) the pads close on 2\d mm at \((0\.\d+), -?0\.00\d\), and "
+        r"both fingers have room, (\d+) mm beside where it balances, since all of the hand has "
+        r"none there\.",
+        first,
+    )
+    assert said is not None, first
+    x, off = float(said[2]), float(said[3])
+    assert 0.55 - x == pytest.approx(off / 1000, abs=0.002) and 8 <= off <= 22
+    assert room(float(said[1]), 90, (x, 0.0, 0.021), post) > -0.005
+    assert re.match(r"Straight down at yaw -?(0|180) there is no room: the ", second), second
+
+
+@pytest.mark.parametrize("kind", ["rim", "rim that leans", "wall", "end", "part"])
+def test_nothing_is_announced_where_every_grip_is_refused(kind: str) -> None:
+    """What the answer says of a rim, a wall, an open end or a part leads up to the grip there."""
+    (grip,), spot = found(0).grips, np.array([0.6, 0.0, 0.04])
+    grip.stuck = over.NO_ROOM + "the palm would stand in what is right over it"
+    hold = measure.Hold(grip, spot, (90.0, 70.0, 90.0), ("below", "above"))
+    thing = replace(found(), slope=0.35, sides=[measure.Side(0.0, 0.0)] * 4, length=0.2, width=0.2)
+    if kind == "rim":
+        thing.grips, thing.here = [grip], True
+    elif kind == "part":
+        thing.part = measure.Piece(0.02, 0.01, 0.0, 0.05, 0.03, 0.05, [hold])
+    else:
+        thing.along, thing.here = [hold], kind == "rim that leans"
+        if kind == "end":
+            thing.end = End(np.array([1.0, 0.0]), spot, spot, np.empty((0, 3)))
+    first, *others = measure.words(thing).split("\n")
+    assert first.startswith("no grip found here has room for all of the hand: ")
+    assert not any(line.endswith(":") for line in others), others
+    assert not any("With the hand" in line or "one finger in" in line for line in others), others

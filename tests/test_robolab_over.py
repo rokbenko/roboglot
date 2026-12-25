@@ -57,32 +57,37 @@ def room(yaw: float, pitch: float, at: Sequence[float], *boxes: Box, roll: float
     return min(gaps)
 
 
-def leant(text: str) -> tuple[float, float, list[float], list[float]]:
-    """Yaw, pitch, the place before and the tool point of the lean that a sentence names."""
-    said = re.fullmatch(
-        r"All of the hand has room at pitch (\d+), yaw (-?\d+), straight in from \((.*?)\) to "
-        r"\((.*?)\)\.",
-        text,
-    )
-    assert said is not None, text
-    before, at = ([float(x) for x in said[i].split(",")] for i in (3, 4))
-    return float(said[2]), float(said[1]), before, at
+def leant(thing: measure.Thing) -> tuple[float, float, np.ndarray, np.ndarray]:
+    """Yaw, pitch, the place before and the tool point of the hand that leans over a grip."""
+    hold = thing.leant
+    assert hold is not None and hold.begins is not None and hold.grip.stuck == ""
+    yaw, pitch, roll = hold.angles
+    assert roll == 0
+    return yaw, pitch, hold.begins, hold.at
+
+
+def stuck(looks: Sequence[Seen], thing: measure.Thing) -> str:
+    """Why all of the hand has no room at the first grip, by these looks."""
+    assert over.whole_hand(looks, thing) == []
+    return thing.grips[0].stuck
 
 
 def test_where_all_of_the_hand_has_room_nothing_is_added_and_no_grip_is_turned() -> None:
     thing = found(0, 90)
     assert over.whole_hand([look(LOW)], thing) == []
     assert [math.degrees(grip.yaw) for grip in thing.grips] == [0, 90]
+    assert thing.leant is None and not any(grip.stuck for grip in thing.grips)
 
 
 def test_under_a_roof_it_says_what_is_over_it_and_names_a_lean_that_goes() -> None:
     roof: Box = (0.65, 0.0, 0.26), (0.24, 0.4, 0.02), 0.0
-    first, other = over.whole_hand([look(LOW, roof)], found(0))
-    assert re.match(r"But at yaw 0 the [a-z ]+ would stand in what is ", first), first
-    assert first.endswith("up to z 0.270, and turned by 180 degrees too."), first
+    thing = found(0)
+    said = stuck([look(LOW, roof)], thing)
+    assert re.match(r"there is no room: the [a-z ]+ would stand in what is ", said), said
+    assert said.endswith("up to z 0.270, and turned by 180 degrees too"), said
     holds = replace(look(LOW, roof), pinches=True)
-    assert over.whole_hand([holds], found(0)) == [], "it grips nothing more until that is let go"
-    yaw, pitch, before, at = leant(other)
+    assert stuck([holds], found(0)) == "", "it grips nothing more until that is let go"
+    yaw, pitch, before, at = leant(thing)
     assert pitch <= 60 and abs(yaw) < 1, "from the front, where it is open"
     assert at[:2] == pytest.approx([0.6, 0.0], abs=0.001)
     for place in (before, at):
@@ -134,9 +139,10 @@ def test_a_hand_that_leans_along_a_rim_is_turned_half_round_for_its_room_too() -
 
 def test_beside_something_tall_it_leans_away_from_it() -> None:
     near: Box = (0.6, -0.09, 0.2), (0.3, 0.1, 0.4), 0.0  # 4 cm behind the hand at yaw 90
-    first, other = over.whole_hand([look(LOW, near)], found(90))
-    assert re.match(r"But at yaw 90 the .* is [45] cm behind it, at .*, up to z 0\.4", first), first
-    yaw, pitch, before, at = leant(other)
+    thing = found(90)
+    said = stuck([look(LOW, near)], thing)
+    assert re.search(r": the .* is [45] cm behind it, at .*, up to z 0\.4", said), said
+    yaw, pitch, before, at = leant(thing)
     assert pitch >= 45 and before[1] > at[1] + 0.01, "with the fingertips towards it"
     assert room(yaw, pitch, at, near) > -0.005
 
@@ -144,30 +150,31 @@ def test_beside_something_tall_it_leans_away_from_it() -> None:
 def test_a_grip_that_goes_is_enough_and_the_other_one_is_told() -> None:
     near: Box = (0.6, -0.11, 0.12), (0.3, 0.1, 0.24), 0.0  # 6 cm to the right at yaw 0
     thing = found(0, 90)
-    (said,) = over.whole_hand([look(LOW, near)], thing)
-    assert re.match(r"But at yaw 0 the .* is [67] cm to its right, .*, up to z 0\.24", said), said
-    assert [round(math.degrees(grip.yaw)) for grip in thing.grips] == [90, 0], "that one is first"
+    said = stuck([look(LOW, near)], thing)
+    assert re.search(r": the .* is [67] cm to its right, .*, up to z 0\.24", said), said
+    assert [grip.stuck for grip in thing.grips] == [said, ""] and thing.leant is None
 
 
 def test_where_no_lean_goes_either_it_says_so() -> None:
     walls = [((0.6, y, 0.2), (0.4, 0.1, 0.4), 0.0) for y in (-0.11, 0.11)]
     walls += [((x, 0.0, 0.2), (0.1, 0.3, 0.4), 0.0) for x in (0.49, 0.71)]
     eyes = (((0.55, 0.05, 1.0), (0.6, 0.0, 0.0)), ABOVE)
-    *_, last = over.whole_hand([look(LOW, *walls, eyes=eyes)], found(0))
-    assert last == "Nor has it room when it leans to one side or the other over the same grip."
+    thing = found(0)
+    assert stuck([look(LOW, *walls, eyes=eyes)], thing) and thing.leant is None
+    assert len(thing.grips) == 1
 
 
 def test_the_arm_behind_the_hand_needs_room_too() -> None:
     tall: Box = (0.42, 0.0, 0.16), (0.1, 0.3, 0.32), 0.0  # 13 cm off, towards the robot
     assert room(90, 90, (0.6, 0.0, 0.04), tall) > 0.02, "the hand itself has it"
-    first, other = over.whole_hand([look(LOW, tall)], found(90))
-    assert re.match(r"But at yaw 90 the arm behind the hand .* 13 cm to its left", first), first
-    assert first.endswith(", up to z 0.320, and turned by 180 degrees too."), first
-    yaw, pitch, _, at = leant(other)
-    assert yaw == 90 and pitch <= 75 and room(yaw, pitch, at, tall) > 0
-    assert over.whole_hand([look(LOW, tall)], found(90, stands=0.05)) == [first], (
-        "no lean on what goes up by a centimetre only"
-    )
+    thing, low = found(90), found(90, stands=0.05)
+    said = stuck([look(LOW, tall)], thing)
+    assert re.search(r": the arm behind the hand .* 13 cm to its left", said), said
+    assert said.endswith(", up to z 0.320, and turned by 180 degrees too"), said
+    yaw, pitch, _, at = leant(thing)
+    assert yaw == pytest.approx(90) and pitch <= 75 and room(yaw, pitch, at, tall) > 0
+    assert stuck([look(LOW, tall)], low) == said
+    assert low.leant is None, "no lean on what goes up by a centimetre only"
 
 
 def test_a_hand_that_was_stopped_is_told_what_stands_there_by_the_looks_before() -> None:

@@ -42,6 +42,10 @@ UNDER_M, SHORT_M = 0.02, 0.01
 """A grip from above has room if it has it so far under the top of the thing, which is as deep as
 the pilot goes of itself, or so little before its end: there the hand closes as well."""
 LEANS_DEG = (15, 30, 45, 60, 75, 90)
+NEAR_BY_M, FAR_BY_M = (0.01, -0.01, 0.02, -0.02), (0.03, -0.03, 0.04, -0.04, 0.05, -0.05)
+"""So far ahead of a grip straight down, and behind it, another one is looked for where all of the
+hand has room. The near ones come before a hand that leans: 2 cm beside where it balances a thing
+was held as well as right there, 12 of 12 times, and from 35 mm on in 15 of 24."""
 PAD_M, LOW_M, HOLD_M = 0.011, 0.003, 0.01
 """How far a fingertip reaches to both sides along the thing, how far over what that stands on the
 lowest of a leaning hand stays, and how much of the thing it has to have between its tips there."""
@@ -81,6 +85,10 @@ GOES_ON_M = 0.02
 straight up has come up beside such a side so far, and may go on. The map has a point for each
 centimetre: at the side of something round that one camera sees, they were 9 mm apart at the most.
 """
+
+
+NO_ROOM = "there is no room: "
+"""How it begins to say of a grip what the hand would stand in there."""
 
 
 @dataclass(frozen=True)
@@ -179,38 +187,82 @@ class Over:
 
 def whole_hand(looks: Sequence[Any], thing: Any) -> list[str]:
     """Hold the grips that `measure` found on a thing against these looks, the newest first. One
-    that has room for all of the hand only with that turned half round is turned so, in `thing`,
-    and one that has none either way comes after the others there. What comes back is what there is
-    to say of it all: nothing where there is room anyway, nor while the hand holds something."""
+    that has room for all of the hand only with that turned half round is turned so, in `thing`, and
+    what comes back says why. One that has none either way gets the reason (`stuck`), and where no
+    other goes, `thing` gets one like it that does, if there is any: farther along it, or with the
+    hand leaned over it. Nothing is asked while the hand holds something."""
     looks = [seen for seen in looks if seen.state.readable]
     own = Own.of(looks[0]) if looks else None
     if own is None or own.holds or not any(True for _ in _grips(thing)):
         return []
-    over, out = Over(looks), []
-    stuck: list[Grip] = []
-    last: set[tuple[int, int]] = set()
-    goes = False
-    for grips, i, grip in _grips(thing):
-        other = grip.half_round()
-        first, second = (_stands(over, one) for one in (grip, other))
-        if not isinstance(first, Meets):
-            goes = True
-        elif second is None:
-            goes, grips[i] = True, _turned(grips[i], other)
+    over, out, told = Over(looks), [], [id(one) for one in thing.told]
+    held = [
+        (grips, i, grip, _stands(over, grip), _stands(over, grip.half_round()))
+        for grips, i, grip in _grips(thing)
+    ]
+    some, goes = False, False
+    for grips, i, _, first, second in held:
+        some |= id(grips[i]) in told and isinstance(first, Meets) and second is not None
+    stuck: list[tuple[Any, Grip]] = []
+    for grips, i, grip, first, second in held:
+        named = id(grips[i]) in told
+        if isinstance(first, Meets) and second is None:
+            goes, grips[i] = goes or named, _turned(grips[i], grip.half_round())
             out.append(f"Turned by 180 degrees, {_named(grip)}, {_words(grip, first)}.")
+        elif first is None or second is None or not some:
+            goes = goes or named
         else:
-            stuck.append(grip)
-            last.add((id(grips), i))
-            out.append(f"But {_named(grip)} {_words(grip, first)}, and turned by 180 degrees too.")
-    for grips in _lists(thing) if goes else ():
-        grips[:] = [
-            grips[i] for i in sorted(range(len(grips)), key=lambda i: (id(grips), i) in last)
-        ]
-    if goes or not stuck:
-        return out
+            its = getattr(grips[i], "grip", grips[i])
+            its.stuck = f"the arm does not hold the hand: {first}"
+            if isinstance(first, Meets):
+                by = "too" if isinstance(second, Meets) else "the arm does not hold it"
+                its.stuck = f"{NO_ROOM}{_words(grip, first)}, and turned by 180 degrees {by}"
+            if named and grip.angles[1] == 90:
+                stuck.append((its, grip))
+    if not goes:
+        _instead(over, thing, stuck)
+    return out
+
+
+def _instead(over: Over, thing: Any, stuck: Sequence[tuple[Any, Grip]]) -> None:
+    """Give `thing` a grip that has room for all of the hand in the place of these, each with how it
+    is held against the map: the same a little farther along, else the hand leaned over it, the
+    least that goes, else farther along by more, and else leaned over one a little farther along."""
     ground = thing.low if thing.stands is None else thing.stands
-    leans = [one for grip in stuck for one in over.leaning(grip, ground)]
-    return [*out, _otherwise(over, leans)] if leans else out
+    mine = [one for one in stuck if any(one[0] is own for own in thing.grips) and thing.shifted]
+
+    def found(some: Sequence[tuple[Any, Grip]], far: Sequence[float], leans: bool) -> bool:
+        """The first of these, each so far along the thing, at which all of the hand has room."""
+        ways: list[tuple[Any, float, Any, Grip]] = []
+        for (its, grip), by in product(some, far):
+            if (one := thing.shifted(its, by, False) if by else its) is not None:
+                at = _down(one, one.top) if by else grip
+                turns = over.leaning(at, ground) if leans else (at, at.half_round())
+                ways += [(its, by, one, turn) for turn in turns]
+        ways.sort(key=lambda way: (-way[3].angles[1], way[2].aside))
+        for (its, by, one, to), meets in zip(ways, over.meets([w[3] for w in ways]), strict=True):
+            if meets is not None:
+                continue
+            if by:  # and the fingers, which may move it aside
+                if (real := thing.shifted(its, by, True)) is None:
+                    continue
+                to = replace(to, at=to.at + np.array([*(real.at - one.at), 0.0]))
+                if over.meets([to])[0] is not None:
+                    continue
+                one = real
+            if over.arm_meets(to) is not None:
+                continue
+            if math.cos(math.radians(to.angles[0]) - one.yaw) < 0:
+                one = _turned(one, replace(to, angles=(to.angles[0], 90.0, 0.0)))
+            if leans:
+                thing.leant = _leant(one, to)
+            else:
+                thing.grips.insert(0, one)
+            return True
+        return False
+
+    if not (found(mine, NEAR_BY_M, False) or found(stuck, (0.0,), True)):
+        found(mine, FAR_BY_M, False) or found(mine, NEAR_BY_M, True)
 
 
 def stands(looks: Sequence[Any], at: np.ndarray, turn: np.ndarray) -> str:
@@ -603,19 +655,6 @@ def _stands(over: Over, grip: Grip) -> Meets | str | None:
     return None if None in more else first
 
 
-def _otherwise(over: Over, grips: list[Grip]) -> str:
-    """The first of these at which all of the hand has room, the least leaning one."""
-    grips.sort(key=lambda one: -one.angles[1])
-    for grip, meets in zip(grips, over.meets(grips), strict=True):
-        if meets is None and over.arm_meets(grip) is None:
-            fingers = matrix(v.rotation_of(*grip.angles))[:, 0]
-            return (
-                f"All of the hand has room {_named(grip)}, straight in from "
-                f"{v._numbers(grip.at - BACK_M * fingers)} to {v._numbers(grip.at)}."
-            )
-    return "Nor has it room when it leans to one side or the other over the same grip."
-
-
 def _lists(thing: Any) -> list[list[Any]]:
     """The grips from above that `measure` found on a thing, the one that leans along its rim,
     and those of a part of it."""
@@ -631,8 +670,12 @@ def _grips(thing: Any) -> Iterator[tuple[list[Any], int, Grip]]:
                 top = thing.top if grips is thing.along else thing.part.top
                 yield grips, i, Grip(np.asarray(one.at), one.angles, top)
             elif not hasattr(one, "angles") and one.free < 2:
-                at = np.array([*one.at, one.z])
-                yield grips, i, Grip(at, (math.degrees(one.yaw), 90.0, 0.0), thing.top)
+                yield grips, i, _down(one, thing.top)
+
+
+def _down(grip: Any, top: float) -> Grip:
+    """`measure`'s own grip from above."""
+    return Grip(np.array([*grip.at, grip.z]), (math.degrees(grip.yaw), 90.0, 0.0), top)
 
 
 def _turned(grip: Any, by: Grip) -> Any:
@@ -642,6 +685,17 @@ def _turned(grip: Any, by: Grip) -> Any:
         return replace(grip, angles=by.angles, sides=sides)
     left, right, also = grip.right, grip.left, grip.also[::-1]
     return replace(grip, yaw=math.radians(by.angles[0]), left=left, right=right, also=also)
+
+
+def _leant(its: Any, by: Grip) -> Any:
+    """`measure`'s own grip from above with the hand leaned over it like that, all of which has room
+    there: only what no camera sees of the room for its fingers is still to be told."""
+    from roboglot_robolab.movements.measure import Hold
+
+    left, right = (one if one and one.top is None else None for one in (its.left, its.right))
+    begins = by.at - BACK_M * matrix(v.rotation_of(*by.angles))[:, 0]
+    its = replace(its, left=left, right=right, stuck="")
+    return Hold(its, by.at, by.angles, ("to the left of", "to the right of"), begins)
 
 
 def _named(grip: Grip) -> str:
