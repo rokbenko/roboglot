@@ -9,9 +9,10 @@ from typing import Any
 import numpy as np
 import pytest
 
-from roboglot.verbs.registry import STOPPED
+from roboglot.verbs.registry import STOPPED, VerbContext
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import DOWN, base_for_point, pad_forward, point_ahead
+from roboglot_robolab.movements.body import Body, movement
 from roboglot_robolab.sideways import _AHEAD, HOLD, NEAR_RAD, TRY_RAD, Sideways
 from tests.test_robolab_adapter import (
     Far,
@@ -217,7 +218,7 @@ async def test_nor_where_its_way_goes_along_the_edge_of_that_ring(
     assert "felt no touch" in said
 
 
-WEAK = "It is weak to the side at this reach, and 1 cm nearer or farther it holds."
+RUNS_ON = "It is weak to the side at this reach, and 2 cm nearer or farther it holds."
 
 
 @pytest.mark.parametrize("verb", ["move_tool", "carry"])
@@ -236,7 +237,7 @@ async def test_no_place_counts_as_reached_while_the_arm_runs_on_past_it(verb: st
 
     assert abs(joints_at(0.4312, 0.0, 0.1)[1]) < 1e-3
     ok, said, arm, end = await goes(0.4312)
-    assert not ok and "NOT reached" in said and "still turns left at " in said and WEAK in said
+    assert not ok and "NOT reached" in said and "still turns left at " in said and RUNS_ON in said
     assert np.linalg.norm(arm.point - end) > 0.3  # by then
     for out in (0.4212, 0.4412):
         ok, said, arm, end = await goes(out)
@@ -244,12 +245,30 @@ async def test_no_place_counts_as_reached_while_the_arm_runs_on_past_it(verb: st
         assert np.linalg.norm(arm.point - end) < 0.002
 
 
+async def test_what_has_done_its_job_is_ok_and_says_that_the_arm_still_turns() -> None:
+    def into(share: float) -> tuple[np.ndarray, np.ndarray]:  # the middle of the ring, and on in it
+        out, angle = 0.4312 + 0.08 * max(0.0, 1 - 2 * share), 0.8 * share - 0.4
+        return np.array([out * math.cos(angle), out * math.sin(angle), 0.1]), DOWN
+
+    async def goes(body: Body, _: Any) -> str:
+        await body.way(into, 0.35, 0.0, speed=0.4, until=lambda body: body.arm.at[1] > 0.03)
+        return "It is done."
+
+    far = Far()
+    far.arm = Loose((0.5112 * math.cos(0.4), -0.5112 * math.sin(0.4), 0.1))
+    async with piloted(far) as (_, robot, _executor):
+        robot.transport._sideways.loose = True
+        result = await movement(goes)(VerbContext(transport=robot), None)
+    assert result.ok and result.summary.startswith("It is done. ")
+    assert "The arm still turns left at " in result.summary and RUNS_ON in result.summary
+
+
 async def test_a_move_that_does_not_get_there_says_that_the_arm_still_turns() -> None:
     arm = Loose((0.55, 0.2, 0.1), 0.1)  # with a tenth of its hold
     said = await moves(arm, to(0.45, 0.0, 0.1), to(0.43, 0.15, 0.1), to(0.43, -0.1, 0.1))
     late = [one for one, _ in said if "NOT reached" in one]
     assert late and "still turns left" in late[0] and "holds there" not in late[0]
-    assert WEAK in late[0]
+    assert RUNS_ON in late[0]
 
 
 class Blown(Loose):

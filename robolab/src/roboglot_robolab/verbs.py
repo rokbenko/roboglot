@@ -1476,11 +1476,12 @@ def _runs_on(last: Arm, arm: Arm, goal: _Goal) -> bool:
 def _still_turns(arm: Arm) -> str:
     """What an answer says of it. On our practice engine an arm that went at 0.4 m/s to a place 1 cm
     beside the middle of that ring came to a stand within 2 cm of it, and in the middle 8 mm it ran
-    on for up to 55."""
+    on for up to 55. It mostly stands beside that middle by then, and 1 cm to one side is the middle
+    again: of 14 moves from there by 1 cm 5 ran on too, and by 2 cm none."""
     side, fast = "left" if arm.turns > 0 else "right", abs(_drifts(arm))
     return (
         f"still turns {side} at {fast:.0f} cm a second. It is weak to the side at this reach, and "
-        "1 cm nearer or farther it holds."
+        "2 cm nearer or farther it holds."
     )
 
 

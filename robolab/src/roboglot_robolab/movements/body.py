@@ -990,8 +990,6 @@ def movement(
                 if v._drifts(body.arm):  # after a touch, say
                     await body.still()
                 said += _besides(body)
-                if v._drifts(body.arm):
-                    return await v._failed(ctx, said)
                 return VerbResult.success(f"{said} {v._line(ctx, await transport.get_state())}")
             except Short as short:
                 return await v._failed(ctx, f"{short}{_so_far(body)}")

@@ -165,8 +165,9 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
         leant, out_m, lift_cm, beside = await asyncio.to_thread(_leant, body, p, to, lift_cm, looks)
     if off > v.ARRIVED_M and not has and await body.line(to, speed=p.speed) != THERE:
         if v._drifts(body.arm):  # with little hold to the side: it would close beside the thing
-            at = v._numbers(body.arm.at)
-            raise Short(f"Not closed: the hand is not at the point, but at {at}.")
+            raise Short(
+                f"Not closed: the hand is not at the point, but at {v._numbers(body.arm.at)}."
+            )
         body.done.append(await _stopped(body, start, to, turn, looks))
     at = body.arm.at
     await body.close()
@@ -196,7 +197,7 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
         await body.let_off()
         v._memory(body.ctx).weight = None
         raise Short(f"It slipped out of the hand after the lift, took {body.took:.1f} s.")
-    if ends != THERE or pushed > STAYS_N:
+    if (ends != THERE and not v._drifts(body.arm)) or pushed > STAYS_N:
         up = f"up to {pushed:.0f} N push up on the hand after the lift and 1 cm down again"
         if beside:
             took = f"Open here, clear that first, or lean it less. Took {body.took:.1f} s."
