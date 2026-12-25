@@ -480,6 +480,38 @@ def _take(source: Path, target: Path) -> None:
     target.mkdir(parents=True, exist_ok=True)
 
 
+def without_videos(out: Path) -> list[str]:
+    """The episodes of a pack that lack one of RoboLab's two videos, or have one that breaks off:
+    what the policy saw, `INSTRUCTION_RUN.mp4`, and the view from beside,
+    `INSTRUCTION_RUN_viewport.mp4` (`eval/episode.py` at 364f1b88). It is no fault of a result,
+    since RoboLab judges without them, but whoever checks one wants to see it."""
+    output = out / "output"
+    return [
+        f"{row.env_name} run {row.run}"
+        for row in rows(output)
+        if not all(
+            any(_plays(video) for video in (output / row.env_name).glob(f"*_{row.run}{end}.mp4"))
+            for end in ("", "_viewport")
+        )
+    ]
+
+
+def _plays(video: Path) -> bool:
+    """Whether a video was finished. The table that a player reads first, its `moov` box, is written
+    last of all, so what was broken off has none."""
+    with open(video, "rb") as f:
+        while len(head := f.read(8)) == 8:
+            if head[4:] == b"moov":
+                return True
+            size, read = int.from_bytes(head[:4], "big"), 8
+            if size == 1:  # too long for four bytes, so its length stands in the next eight
+                size, read = int.from_bytes(f.read(8), "big"), 16
+            if size < read:  # as a box has that was never closed
+                return False
+            f.seek(size - read, os.SEEK_CUR)
+    return False
+
+
 def digest(path: Path) -> str:
     whole = hashlib.sha256()
     with open(path, "rb") as f:

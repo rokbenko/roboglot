@@ -350,6 +350,37 @@ def test_only_robolab_leaves_a_folder_for_its_environment(
     assert "A rehearsal, not to be sent" in (tmp_path / "out" / "form.md").read_text("utf-8")
 
 
+def video(*kinds: str, ends: bool = True) -> bytes:
+    """An MP4 of these boxes. Without `ends` the last was never closed, as when its writer died."""
+    boxes = [(16).to_bytes(4, "big") + kind.encode() + bytes(8) for kind in kinds]
+    if not ends:
+        boxes[-1] = bytes(4) + kinds[-1].encode() + bytes(100)
+    return b"".join(boxes)
+
+
+def test_an_episode_without_both_its_videos_is_named(tmp_path: Path) -> None:
+    """Named as RoboLab names them, `INSTRUCTION_RUN.mp4` and `INSTRUCTION_RUN_viewport.mp4`."""
+    flown = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=12)
+    experiment, name = flown.land(), f"{TASKS[0]}Env"
+    folder = flown.folder(TASKS[0]) / "output" / name
+    whole = video("ftyp", "moov", "mdat")
+    for run in range(12):
+        for end in ("", "_viewport"):
+            (folder / f"Stack_2_of_3_{run}{end}.mp4").write_bytes(whole)
+    pack.pack(experiment, tmp_path / "out", {})
+    assert pack.without_videos(tmp_path / "out") == []
+
+    long = (1).to_bytes(4, "big") + b"mdat" + (40).to_bytes(8, "big") + bytes(24)
+    (folder / "Stack_2_of_3_0.mp4").write_bytes(video("ftyp") + long + video("moov"))
+    (folder / "Stack_2_of_3_1.mp4").unlink()  # that of run 11 is no video of run 1
+    (folder / "Stack_2_of_3_2_viewport.mp4").unlink()
+    (folder / "Stack_2_of_3_3.mp4").write_bytes(b"")
+    (folder / "Stack_2_of_3_4_viewport.mp4").write_bytes(video("ftyp", "mdat", ends=False))
+    (folder / "Stack_2_of_3_5.mp4").write_bytes(video("ftyp", "mdat"))
+    pack.pack(experiment, tmp_path / "again", {})
+    assert pack.without_videos(tmp_path / "again") == [f"{name} run {run}" for run in range(1, 6)]
+
+
 def test_robolabs_commit_may_be_its_engines_word(tmp_path: Path) -> None:
     flown = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1, robolab={"commit": ""})
     assert any(

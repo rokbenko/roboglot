@@ -4268,15 +4268,21 @@ def test_the_terminal_says_what_was_packed_and_that_practice_is_not_to_be_sent(
         f"tasks 1 to 2: {first.count('A')} of 2",
         f"tasks 3 to 3: {1 - first.count('A')} of 1",
     ]
-    assert len(said) == 4
-    assert said[3].startswith(f"packed into {out}, and it is not to be sent: ")
-    assert "it flies 3 tasks, and the benchmark has 120; " in said[3]
-    assert "it was called practice as it began, by --practice" in said[3]
+    bare = (
+        "3 of 3 episodes lack one of RoboLab's two videos, or it breaks off: "
+        "AEnv run 0, BEnv run 0, CEnv run 0"
+    )
+    assert said[3] == bare
+    assert len(said) == 5
+    assert said[4].startswith(f"packed into {out}, and it is not to be sent: ")
+    assert "it flies 3 tasks, and the benchmark has 120; " in said[4]
+    assert "it was called practice as it began, by --practice" in said[4]
 
     monkeypatch.setattr(pack, "_practice", lambda *_: [])  # as if it were an entry
     assert cli.main(["pack", root, str(tmp_path / "entry")]) == DONE
     assert capsys.readouterr().out.splitlines() == [
         "1 of 3 episodes succeeded",
+        bare,
         f"packed into {tmp_path / 'entry'}: read form.md there before anything is sent",
     ]
 

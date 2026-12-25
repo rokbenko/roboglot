@@ -615,7 +615,7 @@ def _join(args: argparse.Namespace) -> int:
 
 
 def _pack(args: argparse.Namespace) -> int:
-    from .pack import pack
+    from .pack import pack, without_videos
 
     said = {
         name: value
@@ -629,6 +629,12 @@ def _pack(args: argparse.Namespace) -> int:
     _say(f"{numbers['successes']} of {numbers['episodes']} episodes succeeded")
     for name, group in numbers["groups"].items():
         _say(f"tasks {name}: {group['successes']} of {group['episodes']}")
+    if bare := without_videos(out):
+        more = f" and {len(bare) - 20} more" if len(bare) > 20 else ""
+        _say(
+            f"{len(bare)} of {numbers['episodes']} episodes lack one of RoboLab's two videos, or "
+            f"it breaks off: {', '.join(bare[:20])}{more}"
+        )
     if why := answers.get("not_to_be_sent"):
         _say(f"packed into {out}, and it is not to be sent: {'; '.join(why)}")
     else:
