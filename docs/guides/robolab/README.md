@@ -105,6 +105,12 @@ verbs above it in the table take the tip to a place. A movement is a small polic
 loop at the control rate, fifteen times a second, and goes by what it feels. The joints are springs,
 so how far each is from where it is due by now says how hard something pushes on the hand.
 
+There is a ring about the base, a few centimetres wide, in which RoboLab's arm is weak to the side:
+told to stop there, it runs on, for 10 cm and more. `sideways.py` has the reason and the law, from
+public recordings of that arm. By it the transport sends joints 1 and 3 farther ahead there, once
+the arm has run on in an episode, and the arm keeps to its line. An arm with hold is sent what it
+was. No push from the side is felt in the ring, and an answer says so.
+
 A job is then a chain of movements that the LLM puts together, and no program is written for a job.
 What is asked of each of them:
 

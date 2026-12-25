@@ -32,6 +32,9 @@ until then the seat is another session's. It fails at once where N is over.
                     arm itself: None in `abs_ik`, where nobody tells them
       pinches       whether the wrist tells that something thin is between fingers that read
                     wholly shut (`wrist.py`), and None while it has yet to tell: False in `abs_ik`
+      loose         whether the arm has little hold to the side as it stands (`sideways.py`), once
+                    it has shown that: False in `abs_ik`
+      turns         how fast it turns about its base there, radians a second: 0 elsewhere
       time_limit_s, seconds_left   of the episode, simulated
       step_s        how long one control step is, simulated
       episode, over, instruction, action_space
@@ -68,7 +71,9 @@ every step of it:
   above the line as it bends them, and the arm stands on the line. It stays until another is
   said, goes in by `LOAD_STEP_N` a step, and is gone with the step that opens the hand.
   Against what turns the wrist by itself while something thin is in the fingers the drives are
-  sent too, by what the joints read, and nobody has to ask for it (`wrist.py`).
+  sent too, by what the joints read, and nobody has to ask for it (`wrist.py`). Nor for what joints
+  1 and 3 are sent farther ahead where the arm has little hold to the side (`sideways.py`). That
+  hangs on what came of the step before, so there a segment goes out step by step.
   In `abs_ik` the simulator's own solver folds the arm, and a segment is refused whose end is
   out of reach by the chain here, unless `"reckoned": True` came along: a verb that has taken
   its whole line through that solver knows better than another one does.
@@ -147,6 +152,7 @@ from roboglot_robolab.farend.wirecodec import (
     encode,
     receive_async,
 )
+from roboglot_robolab.sideways import Sideways
 from roboglot_robolab.wrist import Wrist
 
 DEFAULT_PORT = 8795
@@ -700,6 +706,7 @@ class RoboLabTransport:
         self._load = self._load_told = 0.0
         """What the drives held up in the last step, newtons, and what they are to come to."""
         self._wrist = Wrist()
+        self._sideways = Sideways()
         self._told_to_close = False
         self._sent: _Segment | None = None
         """A segment that went out and whose answer has not come."""
@@ -1025,15 +1032,21 @@ class RoboLabTransport:
             self._stand(state)
 
     def _feel(self, rows: np.ndarray, trace: np.ndarray | None) -> None:
-        """Read what turns the wrist by itself off every step of a segment that was played."""
+        """Read what turns the wrist by itself off every step of a segment that was played, but
+        where the arm has little hold to the side: what joints 1 and 3 are off by there would read
+        as a push on the hand."""
         before = self._q
         for row, reading in zip(rows, () if trace is None else trace, strict=False):
             q, shut = reading[9:16], float(reading[16])  # as `State.row` has them
             if row[7] <= 0.5:
                 self._wrist.forget()
-            elif before is not None:
+            elif before is not None and not self._loose(before):
                 self._wrist.feel(before, row[:7], q, shut, self.step_s)
             before = q
+
+    def _loose(self, q: np.ndarray) -> bool:
+        """Whether the arm has little hold to the side with its joints so, as far as is known."""
+        return self._sideways.loose and self._sideways.near(q)
 
     def let_off(self, load_n: float | None = None) -> None:
         """Count the arm as sent where it stands, or where it will once what is in the air has
@@ -1091,6 +1104,8 @@ class RoboLabTransport:
             "lead_s": kinematics.LEAD_S if self.action_space == "joint" else 0.0,
             "load_n": self._load if self.action_space == "joint" else None,
             "pinches": self._wrist.pinches if self.action_space == "joint" else False,
+            "loose": self._loose(reading.q),
+            "turns": self._sideways.speed if self._loose(reading.q) else 0.0,
             "time_limit_s": limit,
             "seconds_left": max(0.0, limit - self._clock),
             "step_s": self.step_s,
@@ -1146,23 +1161,28 @@ class RoboLabTransport:
 
     async def _act(self, wanted: _Segment) -> int:
         """Send a planned segment and enter what came of it: how many of its steps were played.
-        It goes out once. Where the connection drops before the answer, the arm's own step count
-        says what was played, over the connection opened again."""
-        link, reading = self._linked(), self._reading
+        It goes out once, and in one piece but for the steps on which the arm may have little hold
+        to the side (`_next`). Where the connection drops before the answer, the arm's own step
+        count says what was played, over the connection opened again."""
+        link, reading, q = self._linked(), self._reading, self._q
         wanted.began = 0 if reading is None else reading.steps
         self._sent, self._unsure = wanted, True
+        steps, trace, played = 0, np.empty((0, STATE_WIDTH)), None
         try:
-            played = await self._once(
-                link,
-                "act",
-                {"episode": self.episode},
-                {"targets": wanted.rows},
-                answer="played",
-                within=ACT_S,
-                read=lambda message: _played_in(message, wanted.steps),
-            )
+            while played is None or not (played.over or steps == wanted.steps):
+                rows = self._next(wanted, steps, q)
+                played = await self._asked(link, rows)
+                steps, trace = steps + played.steps, np.concatenate((trace, played.trace))
+                for row, state in zip(rows, played.trace, strict=False):
+                    before, q = q, state[9:16]  # as `State.row` has them
+                    if before is not None and self.action_space == "joint":
+                        self._sideways.feel(before, row[:7], q, self.step_s)
+                if played.steps < len(rows):
+                    break
         except Refused as e:
             self._sent, self._unsure = None, False
+            if played is not None:
+                self._account(wanted, steps, played.state, trace)
             if e.code in _GONE:
                 self._over = True
                 raise EpisodeOver() from e
@@ -1175,7 +1195,8 @@ class RoboLabTransport:
             await self._open_again(link, str(e))
             if self._over:
                 raise EpisodeOver() from e
-            if (steps := await self._settle()) < wanted.steps:
+            steps = await self._settle()
+            if steps < wanted.steps:
                 raise _No(
                     "the connection to the simulator dropped on the way and is open again: "
                     f"{steps} of the {wanted.steps} steps were played, and none is sent twice. "
@@ -1184,8 +1205,33 @@ class RoboLabTransport:
             return steps
         self._sent, self._unsure = None, False
         self._over = self._over or played.over
-        self._account(wanted, played.steps, played.state, played.trace)
-        return played.steps
+        self._account(wanted, steps, played.state, trace)
+        return steps
+
+    async def _asked(self, link: _Link, rows: np.ndarray) -> _Played:
+        """Have these rows of a segment played, and what became of them."""
+        return await self._once(
+            link,
+            "act",
+            {"episode": self.episode},
+            {"targets": rows},
+            answer="played",
+            within=ACT_S,
+            read=lambda message: _played_in(message, len(rows)),
+        )
+
+    def _next(self, wanted: _Segment, played: int, q: np.ndarray | None) -> np.ndarray:
+        """Which rows go out next, once so many have been played and the arm stands at `q`: all
+        that are left, or those up to where the arm may have little hold to the side. There each
+        goes out by itself, since what it is sent hangs on what came of the one before it."""
+        rows = wanted.rows[played:]
+        if self.action_space != "joint" or q is None:
+            return rows
+        if not self._sideways.near(q, rows[0]):
+            near = (i for i, row in enumerate(rows) if self._sideways.near(row))
+            return rows[: next(near, len(rows))]
+        rows[0, :7] = self._sideways.against(rows[0, :7], q, self.step_s)
+        return rows[:1]
 
     def _plan(self, wanted: _Segment) -> None:
         """Lay the segment out as the rows that go on the wire, from the pose last sent, or raise

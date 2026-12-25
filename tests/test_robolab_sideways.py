@@ -1,0 +1,202 @@
+"""RoboLab's own arm where it has little hold to the side, and one that has hold there too."""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import numpy as np
+import pytest
+
+from roboglot_robolab.farend import kinematics
+from roboglot_robolab.farend.geometry import DOWN, base_for_point, pad_forward, point_ahead
+from roboglot_robolab.sideways import _AHEAD, HOLD, NEAR_RAD, TRY_RAD, Sideways
+from tests.test_robolab_adapter import Far, Trailing, piloted, refusing, truth
+
+STEP_S = 1 / 15
+SHARE = 1 - math.exp(-STEP_S / kinematics.LAG_S)
+
+
+def joints_at(*at: float) -> np.ndarray:
+    """The arm with its hand straight down over a place, metres."""
+    found = kinematics.inverse(base_for_point(at, DOWN, pad_forward(0.0)), kinematics.START_RAD)
+    assert isinstance(found, kinematics.Solved)
+    return found.q
+
+
+class Loose(Trailing):
+    """RoboLab's own arm: its joints follow what they are sent, but where joint 2 is near 0 all that
+    is beyond joints 1 and 3 turns by the law of `sideways.py`, here in a hundred small steps, with
+    so many times the hold."""
+
+    def __init__(self, at: tuple[float, float, float], times: float = 1.0) -> None:
+        super().__init__("joint")
+        self.q = joints_at(*at)
+        self.tool = kinematics.forward(self.q)
+        self.times, self.turns = times, 0.0
+        self.way = [self.point]
+
+    @property
+    def point(self) -> np.ndarray:
+        return point_ahead(self.tool, pad_forward(0.0))
+
+    def step(self, row: np.ndarray) -> np.ndarray:
+        there, at, tick = self.q + SHARE * (row[:7] - self.q), self.q[0] + self.q[2], STEP_S / 100
+        for n in range(100):
+            q2 = self.q[1] + (there[1] - self.q[1]) * (n + 0.5) / 100
+            pull = self.times * HOLD * q2**2 * tick
+            drives = (row[0] + row[2] - at) / kinematics.LAG_S
+            self.turns = (self.turns + pull * drives) / (1 + pull)
+            at += tick * self.turns
+        there[2] = at - there[0]
+        said = super(Trailing, self).step(np.append(there, row[7]))
+        self.way.append(self.point)
+        return said
+
+    def beside(self, since: int, until: int) -> float:
+        """How far the tool point went beside the straight line between two steps, metres."""
+        way = np.array(self.way[since : until + 1])
+        line = way[-1] - way[0]
+        shares = np.clip((way - way[0]) @ line / (line @ line), 0, 1)
+        return float(np.linalg.norm(way - way[0] - shares[:, None] * line, axis=1).max())
+
+
+async def moves(arm: Trailing, *calls: tuple[str, dict[str, Any]]) -> list[tuple[str, int]]:
+    """What the tools answer that are called one after the other, and after how many steps."""
+    far, said = Far(), []
+    far.arm = arm
+    async with piloted(far) as (_, _, executor):
+        for verb, params in calls:
+            said.append(((await executor.run_verb(verb, params)).summary, arm.steps))
+    return said
+
+
+def to(*at: float) -> tuple[str, dict[str, Any]]:
+    return "move_tool", dict(zip("xyz", at, strict=True))
+
+
+def test_the_hand_straight_down_goes_through_a_ring_in_which_joint_2_is_near_0() -> None:
+    for out, up in ((0.44, 0.1), (0.52, 0.2)):
+        assert abs(joints_at(out, 0.0, up)[1]) < 0.03
+        assert abs(joints_at(out + 0.06, 0.0, up)[1]) > NEAR_RAD
+
+
+@pytest.mark.parametrize("times", [0.5, 1.0, 2.0])
+async def test_an_arm_that_ran_on_once_keeps_to_its_line_from_then_on(times: float) -> None:
+    """With the hold that was read off RoboLab's arm, with half of it and with twice as much."""
+    arm = Loose((0.55, 0.2, 0.1), times)
+    said = await moves(arm, to(0.45, 0.0, 0.1), to(0.46, -0.12, 0.1), to(0.45, 0.1, 0.1))
+    assert all(one.startswith("Reached") for one, _ in said)
+    (_, first), (_, second), (_, third) = said
+    assert arm.beside(first, second) < 0.02 and arm.beside(second, third) < 0.02
+
+
+async def test_an_arm_with_hold_is_sent_what_it_always_was(monkeypatch: Any) -> None:
+    async def sent() -> np.ndarray:
+        far = Far()
+        far.arm = Trailing("joint")
+        far.arm.q = joints_at(0.55, 0.2, 0.1)
+        far.arm.tool = kinematics.forward(far.arm.q)
+        async with piloted(far) as (_, _, executor):
+            for verb, params in (to(0.45, 0.0, 0.1), to(0.46, -0.12, 0.1), to(0.6, -0.1, 0.2)):
+                assert (await executor.run_verb(verb, params)).ok
+        return np.concatenate(far.acts)
+
+    rows = await sent()
+    monkeypatch.setattr(Sideways, "against", lambda self, row, now, step_s: row)
+    assert np.array_equal(rows, await sent())
+
+
+NEAR = joints_at(0.45, 0.0, 0.1)
+
+
+def flown(knows: Sideways, targets: np.ndarray, turns: Any) -> list[np.ndarray]:
+    """What an arm with hold is sent for these targets of joint 1, near 0 all the way, when besides
+    what its drives do something turns it by so much in each step."""
+    q, sent = NEAR.copy(), []
+    for n, target in enumerate(targets):
+        row = NEAR.copy()
+        row[0] += target
+        out = knows.against(row, q, STEP_S)
+        sent.append(out - row)
+        before = q.copy()
+        q = q + SHARE * (out - q)
+        q[0] += turns(n, q[0] - before[0])
+        knows.feel(before, out, q, STEP_S)
+    return sent
+
+
+LINE = np.concatenate((np.linspace(0, 0.6, 20), np.full(20, 0.6), np.linspace(0.6, 0, 20)))
+"""Out to a side, a stand and back, radians of joint 1."""
+
+
+@pytest.mark.parametrize(
+    "turns",
+    [
+        lambda n, went: 0.0,
+        lambda n, went: -went,  # held fast
+        lambda n, went: -went if n < 12 else 0.0,  # and let go
+        lambda n, went: -0.02 if n > 5 else 0.0,  # pushed back
+    ],
+)
+def test_an_arm_with_hold_that_something_stops_is_sent_what_it_always_was(turns: Any) -> None:
+    knows = Sideways()
+    assert not np.any(flown(knows, LINE, turns)) and not knows.loose
+
+
+@pytest.mark.parametrize("push", [0.005, 0.01, 0.02, 0.03])
+@pytest.mark.parametrize("since", [0, 5, 21, 25, 30])
+def test_one_that_something_pushes_along_is_tried_with_little_at_the_most(
+    push: float, since: int
+) -> None:
+    knows = Sideways()
+    sent = flown(knows, LINE, lambda n, went: push if n >= since else 0.0)
+    assert np.abs(sent).max() <= TRY_RAD / 2 + 1e-9 and not knows.loose
+    assert np.count_nonzero(np.abs(sent).max(axis=1)) <= 6
+
+
+def test_an_arm_that_has_hold_after_all_is_told_by_one_step() -> None:
+    knows = Sideways()
+    knows.loose = True  # as after a mistake, or where joint 2 is not what it reads
+    sent = flown(knows, LINE, lambda n, went: 0.0)
+    assert not knows.loose
+    assert np.count_nonzero(np.abs(sent).max(axis=1)) == 1
+
+
+def test_no_joint_is_sent_farther_ahead_than_it_trails_by_at_its_top_speed() -> None:
+    some = np.random.default_rng(1)
+    knows = Sideways()
+    knows.loose = True
+    for _ in range(500):
+        now = NEAR + some.uniform(-0.1, 0.1, 7)
+        knows.speed = float(some.uniform(-3, 3))
+        out = knows.against(now + some.uniform(-0.3, 0.3, 7), now, STEP_S)
+        assert np.all(np.abs(out - now)[[0, 2]] <= np.array(_AHEAD)[[0, 2]] + 1e-9)
+
+
+async def test_no_push_is_read_from_an_arm_that_lags_and_runs_on_by_itself() -> None:
+    arm = Loose((0.55, 0.2, 0.1))
+    carry = ("carry", {"x": 0.46, "y": -0.12, "z": 0.1, "speed": 0.3})
+    _, (said, _) = await moves(arm, to(0.45, 0.0, 0.1), carry)
+    assert "felt no touch" in said
+    assert "cm of its way the arm was weak to the side, and felt no push from there" in said
+
+
+async def test_a_move_that_does_not_get_there_says_that_the_arm_still_turns() -> None:
+    arm = Loose((0.55, 0.2, 0.1), 0.1)  # with a tenth of its hold
+    said = await moves(arm, to(0.45, 0.0, 0.1), to(0.43, 0.15, 0.1), to(0.43, -0.1, 0.1))
+    late = [one for one, _ in said if "NOT reached" in one]
+    assert late and all("still turns" in one and "holds there" not in one for one in late)
+    assert "It is weak to the side at this reach." in late[0]
+
+
+async def test_a_segment_that_is_refused_on_its_way_leaves_the_books_right() -> None:
+    far = Far()
+    far.arm = arm = Loose((0.45, 0.1, 0.1))
+    async with piloted(far) as (_, robot, executor):
+        far.script["act"] = [truth, truth, refusing("busy", "another one moves it")]
+        result = await executor.run_verb(*to(0.46, -0.1, 0.1))
+        assert not result.ok
+        state = await robot.transport.get_state()
+        assert state.t == pytest.approx(2 * STEP_S) and arm.steps == 2
+        assert np.allclose(state.extras["q"], arm.q)

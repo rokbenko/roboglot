@@ -83,6 +83,8 @@ still."""
 FINGER_M = 0.01
 """How far a finger reaches beyond the face of its pad, about, which is what goes down with the pad
 as the hand leans."""
+NUMB_M = 0.02
+"""From how far on an answer says that the arm went to a side where it has little hold to it."""
 OFF_M, OFF_M_S = 0.03, 0.1
 """How far and how fast at the most something is lifted before the arm knows its weight: it comes
 off what it stands on, which pushes too. Of what weighed over 600 g in those recordings 12 of 14
@@ -158,6 +160,8 @@ class Body:
     """For how many steps running a way has gone on, and round, by as much as in the one before."""
     free: deque[np.ndarray] = field(default_factory=lambda: deque(maxlen=FREE_STEPS))
     """What the hand read in the last of these steps, newtons along x, y and z."""
+    numb_m: float = 0.0
+    """How far it went to a side with little hold to that side, metres. It feels no push there."""
     _off: tuple[np.ndarray, np.ndarray] = field(default_factory=lambda: (np.zeros(10),) * 2)
     """How far the arm was off where it was due, one step ago and now: the tool point along x, y and
     z, metres, and then each joint, radians."""
@@ -501,10 +505,10 @@ class Body:
                     speeds /= max(1.0, float(np.abs(speeds / kinematics.SPEED_RAD_S).max()))
                 intent = v._pose_intent(mount, last.closed, 1, joints, speeds, v._dropped(last))
                 self.arm = await v._played(self.ctx, intent)
-                self._moved = self.arm.at - last.at
+                self._went(last)
                 if joints is not None and speeds is not None:
                     sent = np.clip(joints + last.lead_s * speeds, *kinematics.LIMITS_RAD.T)
-                    due = v._driven(due, sent, self.step_s)
+                    due = self.arm.due(v._driven(due, sent, self.step_s))
                     self._off = (self._off[1], self._behind(due))
                 if held and not self.arm.holds:
                     return await self._end(LOST)
@@ -591,9 +595,10 @@ class Body:
             row = min(i, len(leg.parts) - 1)
             beside = self._beside(leg, row)
             last, self.arm = self.arm, await self._step(leg, row, beside)
-            self._moved = self.arm.at - last.at
+            self._went(last)
             if sends is not None:
                 due = v._driven(due, sends[row : row + 1] + beside, self.step_s)
+                due = self.arm.due(due)
                 self._off = (self._off[1], self._behind(due))
             elif leg.curve is not None:
                 sent = leg.curve[0][row] + self.aside
@@ -622,6 +627,13 @@ class Body:
                 still += 1
             i += 1
         return THERE if self._there(goal) else await self._end(BLOCKED)
+
+    def _went(self, last: v.Arm) -> None:
+        """Take in how far the last step went, and how much of it to a side without hold there."""
+        self._moved = self.arm.at - last.at
+        if self.arm.loose:
+            aside = _one(np.cross(v._Z, self.arm.at))
+            self.numb_m += abs(float(self._moved @ aside))
 
     def _there(self, goal: v._Goal) -> bool:
         """Whether the arm has arrived, or stands as far aside as what it presses on lets it."""
@@ -713,7 +725,10 @@ class Body:
             intent = v._held(last, goal, v._dropped(last))
             self.arm = await v._played(self.ctx, intent)
             if self.joint and self.arm.q_sent is not None:
-                self._off = (self._behind(self.arm.q_sent, last), self._behind(self.arm.q_sent))
+                self._off = (
+                    self._behind(last.due(self.arm.q_sent), last),
+                    self._behind(self.arm.due(self.arm.q_sent)),
+                )
             shuts = abs(self.arm.closure - last.closure) >= v.GRIP_STILL
             if not shuts and float(np.linalg.norm(self.arm.at - last.at)) < STILL_M:
                 break
@@ -983,4 +998,7 @@ def _besides(body: Body) -> str:
         said += f" It went anyway, though by the looks {body.shown.partition('. ')[0].rstrip('.')}."
     if body.slower:
         said += f" It went slower than speed {body.named:g}, so that the arm could follow."
+    if body.numb_m >= NUMB_M:
+        said += f" For {100 * body.numb_m:.0f} cm of its way the arm was weak to the side,"
+        said += " and felt no push from there."
     return said

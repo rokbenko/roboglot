@@ -211,6 +211,8 @@ TWIST_RAD = math.radians(15.0)
 """A hand this near to the turn the pilot asked for was only pushed off it by what it touched, and
 the next move takes it back there. One further off never got there, and the next move keeps it as
 it is."""
+RUNS_CM_S = 1.0
+"""An arm with little hold to the side that turns faster than this has not stopped."""
 LIMIT_RAD = 0.03
 """A joint this near to a limit stands at it: 1.7 degrees, more than a reading strays from a hard
 stop."""
@@ -514,6 +516,10 @@ class Arm:
     pinches: bool | None = False
     """Whether something thin is between fingers that read wholly shut, as the wrist tells it
     (`wrist.py`), or None while it has yet to tell."""
+    loose: bool = False
+    """Whether it has little hold to the side as it stands (`sideways.py`), once it has shown it."""
+    turns: float = 0.0
+    """How fast it turns about its base there, radians a second, to its left above 0."""
 
     @classmethod
     def of(cls, state: RobotState) -> Arm | None:
@@ -537,6 +543,8 @@ class Arm:
             lead_s=float(state.extras.get("lead_s") or 0.0),
             load_n=state.extras.get("load_n"),
             pinches=state.extras.get("pinches", False),
+            loose=bool(state.extras.get("loose")),
+            turns=float(state.extras.get("turns") or 0.0),
         )
 
     @property
@@ -609,6 +617,14 @@ class Arm:
         told = self.sent_turn if like is None else rotation_of(*like)
         near = angle_between(self.turn, told) <= TWIST_RAD
         return np.where(there, self.sent_at, self.at), told if near else self.turn
+
+    def due(self, joints: np.ndarray) -> np.ndarray:
+        """These joints, at which it is due, where what it is off by is to tell a push. With little
+        hold to the side joints 1 and 3 lag and run on by themselves, so they are due where they
+        are."""
+        if not self.loose:
+            return joints
+        return np.where([n in (0, 2) for n in range(7)], self.q, joints)
 
     def off(self, at: np.ndarray, turn: np.ndarray) -> tuple[float, float]:
         """How far the measured tool point is from `at`, metres, and the hand from `turn`,
@@ -1438,7 +1454,8 @@ def _sags(last: Arm, arm: Arm, goal: _Goal, step: float) -> tuple[float, bool]:
     rest, bend = last.at + (arm.at - last.at) / share - goal.at, arm.bend
     if arm.tells < 7 and arm.q_sent is not None:  # as if the wrist were stiff
         moves = kinematics.levers(arm.q, pad_forward(arm.closure))[:, : arm.tells]
-        off = last.q + np.subtract(arm.q, last.q) / share - np.asarray(arm.q_sent)
+        was, now = (np.subtract(one.q, one.due(np.asarray(arm.q_sent))) for one in (last, arm))
+        off = was + (now - was) / share
         rest, bend = moves @ off[: arm.tells], -(moves @ moves[2]) / kinematics.STIFFNESS_NM
     more = float(rest[2] / bend[2])
     beside = float(np.linalg.norm(_without(rest[:2], more * bend[:2])))
@@ -1605,7 +1622,7 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
         arm = kept.after(await _played(ctx, told))
         by_now = arm.sent_at, arm.sent_turn
         if due is not None and sends is not None:
-            due = _driven(due, sends[row], step)
+            due = arm.due(_driven(due, sends[row], step))
             pose = kinematics.forward(due)
             by_now = point_ahead(pose, pad_forward(arm.closure)), pose[3:]
         now, trails = arm.off(goal.at, goal.turn), _behind(last, arm, was, by_now)
@@ -1798,9 +1815,15 @@ def _not_reached(
         if angle_between(turn, goals[i].turn) > ARRIVED_RAD
         else ""
     )
+    runs = 100.0 * arm.turns * math.hypot(arm.at[0], arm.at[1])
+    stands, how = "stopped", ", and holds there"
+    if abs(runs) >= RUNS_CM_S:  # nothing holds it up, and it does not hold itself
+        stands, how = "is", f", and still turns {'left' if runs > 0 else 'right'}"
+        how += f" at {abs(runs):.0f} cm a second"
+    weak = " It is weak to the side at this reach." if arm.loose else ""
     return (
-        f"{named}, took {arm.t - began.t:.1f} s: the arm stopped "
-        f"{_apart(arm.at, arm.turn, goals[i])}, and holds there.{unasked}{bears}"
+        f"{named}, took {arm.t - began.t:.1f} s: the arm {stands} "
+        f"{_apart(arm.at, arm.turn, goals[i])}{how}.{weak}{unasked}{bears}"
         f"{askew}{'' if joint else _folded(arm)}{_untried(goals, i)}{_before(done)}"
     )
 
