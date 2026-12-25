@@ -122,7 +122,7 @@ def test_the_arms_own_weight_and_what_it_carries_are_no_touch(
     fly.ok("move_tool", z=0.25)
     for x, y, z, speed in ((0.6, 0.2, 0.15, 0.2), (0.45, -0.2, 0.35, 0.1), (0.5, 0.1, 0.2, 0.05)):
         said = fly.no("feel", x=x, y=y, z=z, speed=speed)
-        assert said.startswith("Touched nothing on "), said
+        assert said.startswith("Felt no push of 5 N on "), said
         assert fly.arm.point == pytest.approx([x, y, z], abs=max(verbs.ARRIVED_M, speed / 15))
 
 
@@ -156,7 +156,7 @@ def test_joints_that_run_as_fast_as_they_can_are_no_touch(speed: float) -> None:
     than they can at the beginning of a step and not at its end."""
     fly = Pilot(SolvedArm("joint", q=np.radians([-43, -5, 53, -157, 19, 183, -9])))
     said = fly.no("feel", x=0.55, y=0.038, z=0.085, speed=speed)
-    assert said.startswith("Touched nothing on 9 cm, "), said
+    assert said.startswith("Felt no push of 5 N on 9 cm, "), said
 
 
 def test_feeling_ends_where_what_was_held_is_gone() -> None:
@@ -1088,7 +1088,7 @@ def test_at_a_height_that_was_named_too_high_it_is_not_let_go() -> None:
     foot = float(fly.arm.point[2])
     fly.ok("move_tool", z=foot + 0.15)
     said = fly.no("set_down", z=foot + 0.06)
-    assert said.startswith("Not let go: it touched nothing on 13 cm down. Something thin may have ")
+    assert said.startswith("Not let go: it felt no touch on 13 cm down. Something thin may have ")
     assert " slid up between the fingers, so look where its lower end is. Tool point (" in said
     said = fly.no("set_down", z=foot + 0.08)
     assert said.startswith("Not moved: the tool point is more than 4 cm under this z.")
@@ -1153,7 +1153,7 @@ def test_where_the_arm_gets_no_lower_it_says_so_before_it_moves_and_names_what_g
     # and where it gets as low as that, it looks no lower than it can
     for asked in ({"z": low + 0.04}, {"down_cm": 30}):
         said = held().no("set_down", **asked)
-        nothing = r"Not let go: it touched nothing on 1[3-6] cm down, and the arm gets no lower "
+        nothing = r"Not let go: it felt no touch on 1[3-6] cm down, and the arm gets no lower "
         assert re.match(rf"{nothing}there\. Something thin may ", said), said
 
 
@@ -1190,7 +1190,7 @@ def test_what_touches_nothing_is_not_let_go() -> None:
     fly = holding(0.5)
     fly.ok("move_tool", z=0.25)
     said = fly.no("set_down", down_cm=6)
-    assert said.startswith("Not let go: it touched nothing on 6 cm down. Something thin may have ")
+    assert said.startswith("Not let go: it felt no touch on 6 cm down. Something thin may have ")
     assert "gripper closed at 36 mm" in said
 
 
@@ -2160,7 +2160,7 @@ def test_a_hand_that_leans_and_touches_nothing_does_not_let_go() -> None:
     fly.ok("carry", y=0.2, z=0.25)
     fly.arm.wall = floor(-0.5)
     said = fly.no("set_down", z=0.14)
-    assert said.startswith("Not let go: it touched nothing on ") and "gripper closed" in said
+    assert said.startswith("Not let go: it felt no touch on ") and "gripper closed" in said
 
 
 def test_a_leaning_hand_that_is_stopped_far_too_high_says_that_it_leans() -> None:

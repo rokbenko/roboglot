@@ -44,7 +44,8 @@ async def run(body: Body, p: Params) -> str:
     if end == LOST:
         raise Short(f"What the hand held is gone, after {went:z.0f} cm.")
     if end == THERE:
-        raise Short(f"Touched nothing on {went:z.0f} cm, took {body.took:.1f} s.")
+        what = f"Felt no push of {p.newtons:g} N on {went:z.0f} cm"
+        raise Short(f"{what}, took {body.took:.1f} s.")
     way = (to - start) / float(np.linalg.norm(to - start))
     hard = f"with {-float(body.felt @ way):z.0f} N, " if end != BLOCKED else ""
     how = f"after {went:z.1f} cm, {hard}took {body.took:.1f} s"

@@ -111,7 +111,7 @@ async def run(body: Body, p: Params) -> str:
         went = f"{100 * float((body.arm.at - start) @ way):z.1f} cm, took {body.took:.1f} s"
         if end == LOST:
             raise Short(f"What the hand held is gone, after {went}.")
-        ends = "Stopped, it goes no further: after" if end == BLOCKED else "Touched nothing on"
+        ends = "Stopped, it goes no further: after" if end == BLOCKED else "Felt no touch on"
         raise Short(f"{ends} {went}.")
 
     at, now, _ = body.arm.leaves()  # turned as the touch left it: turning back would press too

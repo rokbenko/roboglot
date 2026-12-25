@@ -237,20 +237,28 @@ async def run(body: Body, p: Params) -> str:
     body.done.append(f"closed on {wide}")
     if p.drop:
         return await _drops(body, to, p, start)
-    stood = await _hop(body, to, turn, p, start, light)
+    closed, stood = body.arm, await _hop(body, to, turn, p, start, light)
     if grip is not None:
         memory.hopped = grip, body.arm.leaves()[:2]
-    over_m = float(stood[2] - to[2])
+    over_m, slipped = float(stood.at[2] - to[2]), v._slipped(closed, stood)
     early = f", {1000 * over_m:.0f} mm over that height: it slid down so far, or stands higher"
     body.done += [
-        f"{100 * float(np.linalg.norm((stood - start)[:2])):.0f} cm on",
-        f"stood with the tool point at {v._numbers(stood)}{early if over_m > v.ARRIVED_M else ''}",
+        f"{100 * float(np.linalg.norm((stood.at - start)[:2])):.0f} cm on",
+        *([slipped] if slipped else []),
+        "stood with the tool point at "
+        f"{v._numbers(stood.at)}{early if over_m > v.ARRIVED_M else ''}",
         f"opened to {body.arm.gap_mm:.0f} mm",
         f"took {body.took:.1f} s",
     ]
-    said = f"{v._capital(', '.join(body.done))}. The hand is open round it still"
+    round_it = "" if slipped else " round it still"
+    said = f"{v._capital(', '.join(body.done))}. The hand is open{round_it}"
     if (pushed := float(body.felt[2])) >= TOUCH_N:
         said += f", and was pushed up with {pushed:.0f} N as it went back down round it"
+    if slipped:
+        # So it was after 41 of the 112 hops of our practice flights that said that it stood, and 22
+        # of these times it leaned, or had stayed over 3 cm behind. After the other 71 it was so 5
+        # times.
+        return f"{said}: look, for by that gap the thing may lean, or stand where it was."
     return f"{said}: look whether it stands."
 
 
@@ -293,13 +301,21 @@ async def _stands(body: Body) -> None:
         body.done.append(f"lowered it {down:.0f} cm until it stood")
 
 
-def _gone(here: np.ndarray, start: np.ndarray, to: np.ndarray) -> Short:
-    """What is lost over its place has fallen onto it, or beside it: only a look can tell."""
-    went, beside = (float(np.linalg.norm((here - at)[:2])) for at in (start, to))
-    there = (
-        ", over its place: it fell there or shortly before, so look" if beside <= BESIDE_M else ""
+def _gone(body: Body, start: np.ndarray) -> Short:
+    """What is lost falls from where the fingers begin to shut, or flies on a little from there, and
+    the hand is up to 14 cm further by the time they are shut on nothing. In our practice flights
+    this said 10 times that it fell over its place, since the hand was there, and 6 times it lay
+    over 5 cm from there."""
+    here, held = body.arm.at, start if body.held_at is None else body.held_at
+    went, on = (100 * float(np.linalg.norm((at - start)[:2])) for at in (here, held))
+    said = f"What the hand held is gone, {went:.0f} cm on"
+    if 100 * float(np.linalg.norm((here - held)[:2])) < 1:
+        return Short(f"{said}, so look there.")
+    x, y = (round(float(a), 2) + 0.0 for a in held[:2])
+    return Short(
+        f"{said}. Its fingers began to shut {on:.0f} cm on, at ({x:.2f}, {y:.2f}), so look from "
+        "there to here."
     )
-    return Short(f"What the hand held is gone, {100 * went:.0f} cm on{there}.")
 
 
 async def _drops(body: Body, to: np.ndarray, p: Params, start: np.ndarray) -> str:
@@ -307,7 +323,7 @@ async def _drops(body: Body, to: np.ndarray, p: Params, start: np.ndarray) -> st
     end = await body.way(*_way(to, p)(body.arm.leaves()), speed=p.speed)
     here = body.arm.at
     if end == LOST or not body.arm.holds:
-        raise _gone(here, start, to)
+        raise _gone(body, start)
     went, beside = (float(np.linalg.norm((here - at)[:2])) for at in (start, to))
     if beside > BESIDE_M:
         raise Short(f"{body.stopped(f'{100 * went:.0f} cm on')}.")
@@ -332,14 +348,14 @@ async def _borne(body: Body) -> bool:
 
 async def _hop(
     body: Body, to: np.ndarray, turn: np.ndarray, p: Params, start: np.ndarray, light: bool
-) -> np.ndarray:
-    """Over to its place with what the hand has closed on, and where the tool point was as it stood.
-    After it the hand is open round it, as low and turned as it is to close the next time."""
+) -> v.Arm:
+    """Over to its place with what the hand has closed on, and how the arm was as it stood. After it
+    the hand is open round it, as low and turned as it is to close the next time."""
     end = await body.way(*_way(to, p)(body.arm.leaves()), speed=p.speed)
     here = body.arm.at
     went = f"{100 * float(np.linalg.norm((here - start)[:2])):.0f} cm on"
     if end == LOST:
-        raise _gone(here, start, to)
+        raise _gone(body, start)
     if float(np.linalg.norm((here - to)[:2])) > BESIDE_M:
         raise Short(f"{body.stopped(went)}.")
     if end == THERE or here[2] < to[2] + NEAR_M + HELD_M:
@@ -351,9 +367,9 @@ async def _hop(
             end = await body.seek(np.array([*body.arm.at[:2], to[2] - UNDER_M]), speed=DOWN_M_S)
             await body.still()
     if end == LOST or not body.arm.holds:
-        raise _gone(body.arm.at, start, to)
-    stood = body.arm.at
-    over_m, there = float(stood[2] - to[2]), f"with the tool point at {v._numbers(stood)}"
+        raise _gone(body, start)
+    stood = body.arm
+    over_m, there = float(stood.at[2] - to[2]), f"with the tool point at {v._numbers(stood.at)}"
     if end == THERE:
         raise Short(f"Not let go: nothing stopped it from below, {there}. `set_down` goes on down.")
     if over_m > HIGH_M:
@@ -365,7 +381,7 @@ async def _hop(
     # The pads draw back as they open. And the weight has bent the arm: left so, the hand would
     # lean a little more with every hop, until what is tall falls over.
     at, _, _ = body.arm.leaves()
-    await body.line(np.array([*stood[:2], min(at[2], to[2])]), turn, speed=OVER_M_S)
+    await body.line(np.array([*stood.at[:2], min(at[2], to[2])]), turn, speed=OVER_M_S)
     return stood
 
 

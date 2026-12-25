@@ -169,7 +169,7 @@ def test_a_press_at_nothing_says_so_and_one_that_cannot_be_gone_moves_nothing() 
     assert fly.no("press", x=1.4).startswith("Not moved: ")
     assert len(fly.arm.sent) == sent
     said = fly.no("press", z=0.3)
-    assert re.match(r"Touched nothing on 4\.\d cm, took \d\.\d s\. Tool point \(", said), said
+    assert re.match(r"Felt no touch on 4\.\d cm, took \d\.\d s\. Tool point \(", said), said
 
 
 def test_an_arm_whose_joints_nobody_knows_presses_no_named_push() -> None:
@@ -348,7 +348,7 @@ def test_a_wipe_over_nothing_says_so_and_one_that_cannot_be_gone_moves_nothing()
     assert fly.no("wipe", x=1.4).startswith("Not moved: ")
     assert len(fly.arm.sent) == sent
     said = fly.no("wipe", y=0.1)
-    assert re.match(r"Touched nothing on [45]\.\d cm along the fingers, took \d", said), said
+    assert re.match(r"Felt no touch on [45]\.\d cm along the fingers, took \d", said), said
 
 
 def test_a_wipe_with_something_held_says_that_the_tips_may_have_pressed() -> None:

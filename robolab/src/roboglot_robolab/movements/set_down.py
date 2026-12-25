@@ -257,7 +257,7 @@ async def put(
     if end == THERE:
         no_lower = ", and the arm gets no lower there" if lowest > whole else ""
         raise Short(
-            f"Not let go: it touched nothing on {went:z.0f} cm down{no_lower}. Something thin may "
+            f"Not let go: it felt no touch on {went:z.0f} cm down{no_lower}. Something thin may "
             "have slid up between the fingers, so look where its lower end is."
         )
     await body.still()
