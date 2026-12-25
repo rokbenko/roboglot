@@ -1826,6 +1826,18 @@ def test_a_carry_asks_the_looks_with_the_slide_of_what_is_heavy(
     assert len(asked) == 1 and least <= asked[0] <= most, asked
 
 
+@pytest.mark.parametrize(("kilos", "hops"), [(0.4, False), (0.9, True)])
+def test_a_carry_that_stays_names_the_hop_for_what_is_heavy(
+    kilos: float, hops: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("roboglot_robolab.movements.carry.in_the_way", lambda *_, **__: "A wall.")
+    fly = above(kilos=kilos, thing_mm=36, stands=True)
+    fly.ok("take", z=0.04, lean=30)
+    said = fly.no("carry", y=0.2, z=0.3, speed=0.4)
+    assert "Not moved: A wall." in said and "With anyway true" in said
+    assert ("beside that, and go over it in one `hop`." in said) is hops, said
+
+
 def test_a_carry_with_no_way_across_turns_the_hand_at_the_top() -> None:
     fly = holding(0.3)
     said = fly.ok("carry", z=0.25, yaw=-45)

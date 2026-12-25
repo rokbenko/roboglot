@@ -96,6 +96,9 @@ STARTS_S, SLID_M = 1.0, 0.05
 """What a way takes over its length by its speed: seven with 0.8 kg and more in our practice flights
 took 0.6 to 1.1 s more. And how far a thing may slide down in the hand and still get there: on our
 strict engine it was 4.3 cm at the most in the 8 of 13 such ways that got there."""
+HOPS = " Or stand it 5 to 10 cm beside that, and go over it in one `hop`."
+"""What is heavy slides by the second, and one quick hop is over sooner than any way at this pace:
+22 of 24 with 1 kg came over a wall of 19 cm that began 7 cm beside it (`hop`)."""
 ANGLES = ("yaw", "pitch", "roll")
 
 
@@ -287,7 +290,7 @@ async def run(body: Body, p: Params) -> str:
     slides = _slides(body, way, p.speed)
     met = await asyncio.to_thread(in_the_way, body, way, slides=slides)
     if met and not p.anyway:
-        raise Short(f"Not moved: {met} {ANYWAY}")
+        raise Short(f"Not moved: {met}{HOPS if slides else ''} {ANYWAY}")
     body.shown = met
     first, last = (lower_side(part.turn) for part in parts)
     leans = f"leaning {p.lean:g} degrees {first}{'' if last == first else f' and then {last}'}"
