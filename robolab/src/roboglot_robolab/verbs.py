@@ -330,8 +330,8 @@ was wider by 1, 5 and 10 mm at 26, 31 and 39. It holds no worse for that. In oth
 340 grips 35 to 60 mm deep held for a second, and 125 of 137 at 15 to 35 mm.
 
 With less behind the point than the second number it often slips out. In our practice flights that
-was so for 14 of 46, and for 5 of 188 that were gripped deeper, drills and hammers left aside. What
-is round and lies across the pads fits with its axis at the tool point."""
+was so for 14 of 46, and for 5 of 188 that were gripped deeper, what has one heavy end left aside.
+What is round and lies across the pads fits with its axis at the tool point."""
 
 # ── looking ──────────────────────────────────────────────────────────────────────────────────
 
