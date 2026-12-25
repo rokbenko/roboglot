@@ -1075,7 +1075,8 @@ def _settled() -> dict[str, str]:
         "turn it ends there, the hand still closed, and the answer may name the two calls that can "
         "go on from there.",
         "lay_down": "To which side the thing leans it tells by the push on the hand, and goes "
-        "round its end that way.",
+        "round its end that way. Where it ends too high to let go, the answer names the call that "
+        "lets go there even so, which the LLM may send or not.",
         "stand_up": "It turns the hand aside on its way, by as little as it needs, where the wrist "
         "has no way without that. Where the foot presses on the ground meanwhile it gives way "
         f"upwards, by up to {100 * stand_up.GIVES_M:g} cm.",

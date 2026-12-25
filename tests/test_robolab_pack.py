@@ -753,7 +753,7 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
     offers = {path.stem for path in own.glob("*.py") if sends.search(path.read_text("utf-8"))}
     offers -= {"body"}
     told = {name for name, said in settled.items() if re.search(r"answer (?:may )?names?", said)}
-    assert offers == told == {"take", "carry", "set_down", "hop"}
+    assert offers == told == {"take", "carry", "set_down", "lay_down", "hop"}
     # only of what the contract allows
     few = pack._whats_new(settings(verbs=["observe", "take", "press", "stop"]))
     assert few.count("SETTLED BY OUR CODE: ") == 1 and settled["take"] in few
