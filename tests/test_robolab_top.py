@@ -72,7 +72,7 @@ def its_top(thing: measure.Thing) -> list[str]:
     return [line for line in measure.words(thing).split("\n") if line.startswith("Its top is ")]
 
 
-@pytest.mark.parametrize(("by", "towards"), [(3, 45), (5, -120), (12, 170), (25, 80)])
+@pytest.mark.parametrize(("by", "towards"), [(4, 45), (6, -120), (12, 170), (25, 80)])
 @pytest.mark.parametrize(
     ("things", "point"),
     [([BLOCK], (0.5, 0.0, 0.1)), ([*RIM, FLOOR, GRIP], (0.5, -0.0675, 0.0895))],
@@ -176,7 +176,7 @@ def test_beside_the_hand_nothing_is_said_and_between_level_and_leaning_neither()
     thing = under(scene(BLOCK, eyes=(SHOULDER, ABOVE)), (0.5, 0.0, 0.1), "eye1")
     assert its_top(thing) and not its_top(replace(thing, handed=True))
     assert thing.level is not None
-    for by, said in ((1.4, "Its top is level."), (1.6, ""), (2.4, ""), (2.6, "Its top is 3 deg")):
+    for by, said in ((1.4, "Its top is level."), (1.6, ""), (2.9, ""), (3.1, "Its top is 3 deg")):
         one = replace(thing, level=replace(thing.level, off=math.radians(by)))
         assert "".join(its_top(one)).startswith(said) and bool(its_top(one)) == bool(said)
 

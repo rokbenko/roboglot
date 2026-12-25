@@ -143,8 +143,10 @@ NEXT_M = 0.01
 """What is no farther off than this may touch it, or be a part of it."""
 SEEN_M = 0.005
 """What is hidden beyond an edge for less than this is not worth a word."""
-LEVEL_DEG, TILTS_DEG = 1.5, 2.5
-"""Up to the first a top is told to be level, and from the second on to be off that."""
+LEVEL_DEG, TILTS_DEG = 1.5, 3.0
+"""Up to the first a top is told to be level, and from the second on to be off that. The plane is
+right to within a degree. But the top of a box, a mug or a bottle that stands as it should, with
+nobody having touched it, is up to 2.8 degrees off level by itself."""
 COARSE, NEW, NEW_M = 4, 0.01, 0.01
 """Whether an earlier picture counts is seen at every so many pixels each way. It does if this share
 of what it shows is not in any later one, where something is in front of it by more than so far."""
