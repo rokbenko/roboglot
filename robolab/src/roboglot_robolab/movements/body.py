@@ -150,10 +150,9 @@ class Body:
     slower: bool = False
     """Whether a way at that speed took markedly longer, so that the arm could follow."""
     bare: bool = False
-    """Whether the hand was shut on nothing as the movement began. A push on its tips turns the
-    wrist as something thin between them does (`wrist.py`), and nothing gets in there while they are
-    shut: 3 of 54 `tip_over` in our practice flights ended at once with something "gone" that was
-    never there."""
+    """Whether the hand was shut on nothing as the movement began (`verbs._Memory.bare`), or holds
+    nothing by the movement's own rule. 3 of 54 `tip_over` in our practice flights ended at once
+    with something "gone" that was never there."""
     aside: np.ndarray = field(default_factory=lambda: np.zeros(3))
     """How far beside its way the tool point is sent, metres. The arm gives way by about 1 mm to a
     newton, so this is how a movement presses to a side while it goes: it sets it anew in `until`,
@@ -183,7 +182,7 @@ class Body:
             arm = await v._let_off(ctx)
         extras = (await transport.get_state()).extras
         joint = arm.q is not None and extras.get("action_space") == "joint"
-        return cls(ctx, arm, arm, joint, bare=arm.closed and not arm.holds and not arm.asks)
+        return cls(ctx, arm, arm, joint, bare=arm.bare)
 
     @property
     def step_s(self) -> float:
