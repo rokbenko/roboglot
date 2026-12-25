@@ -56,7 +56,7 @@ from roboglot_robolab.movements.body import (
     movement,
     straight,
 )
-from roboglot_robolab.movements.over import Pose, in_the_way
+from roboglot_robolab.movements.over import ANYWAY, Pose, in_the_way
 
 UP_M_S, FALL_M_S = 0.5, 0.4
 NEAR_M, DOWN_M_S, HELD_M = 0.006, 0.05, 0.003
@@ -94,14 +94,15 @@ class Params(v._Params):
     over_cm: float = Field(3.0, ge=1.0, le=25.0)
     drop: bool = False
     speed: float = Field(v.SPEED_MAX_M_S, ge=0.2, le=v.SPEED_MAX_M_S)
+    anyway: bool = False
 
 
 CARD = (
-    "Set over what is too heavy to carry, from where the hand is round it, open or closed, in one "
-    "quick hop to x, y: it closes, goes over_cm, 3 if left out, over the higher place, across, "
-    "down until it stands, and opens round it. One goes each_cm at most, 8 if left out; for more "
-    "send several in one `robot_run_verbs`. z: the tool point's height there; left out, as now. "
-    "drop true lets go up there. In the air it feels nothing: look."
+    "Set over what is too heavy to carry, the hand round it, open or closed, in one hop to x, y: "
+    "it closes, goes over_cm, 3 if left out, over the higher place, across, down until it stands, "
+    "and opens. One goes each_cm at most, 8 if left out; for more, several in one "
+    "`robot_run_verbs`. z: the tool point there, as now if left out. drop lets go up there. If the "
+    "looks show something in the way it stays, unless anyway. In the air it feels nothing: look."
 )
 
 
@@ -121,7 +122,7 @@ def ready(start: np.ndarray, p: Params) -> str:
         last = far if far < min(last + EACH_CM / 200, LONGEST_CM / 100) else last
     many = math.ceil((far - last) / each - 0.01)  # so many of the same length
     shares = [n / many * (1 - last / far) for n in range(1, many + 1)] + [1.0] * bool(last)
-    kept = p.model_dump(include={"each_cm", "over_cm", "speed"}, exclude_defaults=True)
+    kept = p.model_dump(include={"each_cm", "over_cm", "speed", "anyway"}, exclude_defaults=True)
     steps: list[dict[str, Any]] = []
     for share in shares:
         x, y = (round(float(a), 3) + 0.0 for a in (start + share * (to - start))[:2])
@@ -204,14 +205,16 @@ async def run(body: Body, p: Params) -> str:
 
     way = [start, np.array([*start[:2], top]), np.array([*to[:2], top]), to][: 3 if p.drop else 4]
     way_there = [(at, turn) for at in way]
-    if met := await asyncio.to_thread(in_the_way, body, way_there, over, low=True):
+    met = await asyncio.to_thread(in_the_way, body, way_there, over, low=True)
+    if met and not p.anyway:
         if not had:  # what it had before may not be let go of
             await body.open()
             await body.line(start, turn, speed=OVER_M_S)  # the pads draw back as they open
             memory.looks, memory.touched, memory.grip, memory.hopped = known  # it stands as before
         stand = "" if p.drop else " If it is to stand on that, name z for there."
         stand += "" if had else " It had closed on it, and opened again."
-        raise Short(f"{no}: {met}{stand}")
+        raise Short(f"{no}: {met}{stand} {ANYWAY}")
+    body.shown = met
     wide = "something thin" if body.arm.thin else f"{body.arm.gap_mm:.0f} mm"
     body.done.append(f"closed on {wide}")
     if p.drop:

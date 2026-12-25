@@ -1045,7 +1045,8 @@ def _settled() -> dict[str, str]:
         f"the arm has a way. With {take.HEAVY_KG:g} kg or more in a hand that does not lean it "
         "does not set out, by our rule, unless the LLM has said in the call how far to lean, which "
         "may be not at all. Nor does it where the cameras' depth has shown something on its way, "
-        "and then it says from which height on it would go over that.",
+        "and then it says from which height on it would go over that, unless the LLM has said in "
+        "the call to go there even so.",
         "set_down": "`set_down` turns a hand that leans level before it opens. Where something "
         "stops that turn it ends there, the hand still closed.",
         "stand_up": "`stand_up` turns the hand aside on its way, by as little as it needs, where "
@@ -1056,7 +1057,8 @@ def _settled() -> dict[str, str]:
         "it turns level first, and then it lowers what hangs there until that stands, by up to "
         f"{100 * hop.STANDS_M:g} cm, unless the LLM has said in the call to let go up there. Where "
         "the cameras' depth shows something in the way, which it can tell once it has closed, it "
-        "goes nowhere, and a hand that was open before opens again.",
+        "goes nowhere, and a hand that was open before opens again, unless the LLM has said in "
+        "the call to go there even so.",
         "push": "`push` does not set out, by our rule, where the cameras' depth shows that the "
         "thing would come over the end of the ground by half, unless the LLM has said in the call "
         "to go there even so.",

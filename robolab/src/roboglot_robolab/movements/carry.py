@@ -57,7 +57,7 @@ from roboglot_robolab.movements.body import (
 )
 from roboglot_robolab.movements.hop import Params as Hop
 from roboglot_robolab.movements.hop import ready
-from roboglot_robolab.movements.over import in_the_way
+from roboglot_robolab.movements.over import ANYWAY, in_the_way
 from roboglot_robolab.movements.take import HEAVY_KG
 
 SPEED_M_S = 0.2
@@ -103,14 +103,15 @@ class Params(v._Params):
     roll: float | None = Field(None, ge=-180, le=180)
     speed: float = Field(SPEED_M_S, ge=0.05, le=0.5)
     lean: float | None = Field(None, ge=0.0, le=45.0)
+    anyway: bool = False
 
 
 CARD = (
-    "Carry what the hand holds: straight up to z, then level to x, y, turning to yaw, pitch, roll; "
-    "what you leave out stays. It stops at the first touch and says where and how hard. What is "
-    "light gives way unfelt, as does the lower end of what is long or swings in the hand: "
-    "choose z to clear all, and look afterwards. speed: 0.2 if left out; faster, its first 5 cm "
-    "feel nothing. lean: as `take` leaned if left out. Over 0.6 kg name one, 0 too, or `hop`."
+    "Carry what the hand holds: straight up to z, then to x, y, turning to yaw, pitch, roll; what "
+    "you leave out stays. It stops at the first touch. What is light gives way unfelt, as does the "
+    "low end of what is long: choose z to clear all, and look after. If the looks show something "
+    "in the way it stays, unless anyway. speed: 0.2 if left out; faster, its first 5 cm feel "
+    "nothing. lean: as `take` leaned if left out. Over 0.6 kg name one, 0 too, or `hop`."
 )
 
 
@@ -267,8 +268,10 @@ async def run(body: Body, p: Params) -> str:
         if half_round(way[-1][1], part.turn):  # by the side on which it will be flown
             way.append(part.lay((*way[-1], None))[0](0.5))
         way.append((part.at, part.turn))
-    if met := await asyncio.to_thread(in_the_way, body, way):
-        raise Short(f"Not moved: {met}")
+    met = await asyncio.to_thread(in_the_way, body, way)
+    if met and not p.anyway:
+        raise Short(f"Not moved: {met} {ANYWAY}")
+    body.shown = met
     first, last = (lower_side(part.turn) for part in parts)
     leans = f"leaning {p.lean:g} degrees {first}{'' if last == first else f' and then {last}'}"
     held = body.arm.holds

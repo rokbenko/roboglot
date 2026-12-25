@@ -369,7 +369,7 @@ def test_it_does_not_set_out_where_the_looks_show_something_on_its_way(
     assert said.startswith(
         "Not moved: it is 0.12 m high. Go over it with over_cm 9, or with `take`, lean 30, and "
         "`carry`. If it is to stand on that, name z for there. It had closed on it, and opened "
-        "again. Tool point (0.500, 0.100, "
+        "again. With anyway true it goes there even so. Tool point (0.500, 0.100, "
     ), said
     assert not fly.arm.closed and memory.shown is shown and not memory.touched
     assert fly.arm.point == pytest.approx([0.5, 0.1, GRIP], abs=0.006), "to grip it as deep again"

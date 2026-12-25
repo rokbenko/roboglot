@@ -346,3 +346,22 @@ def test_a_hand_that_something_keeps_from_levelling_does_not_hop() -> None:
     said = fly.no("hop", y=0.1, z=0.2, each_cm=30)
     assert said.startswith("Not set over: something kept the hand from levelling, "), said
     assert fly.arm.closed and fly.arm.grips
+
+
+@pytest.mark.parametrize(("verb", "asked"), [("hop", {"each_cm": 30}), ("carry", {"z": 0.2})])
+def test_where_the_looks_show_something_in_the_way_the_pilot_can_have_it_go_anyway(
+    verb: str, asked: dict[str, float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """They can be wrong, or what stands there may give way. The refusal was a rule of ours that
+    left the LLM no way to insist."""
+    seen = "what stands at (0.50, 0.00) is 0.20 m high, 12 cm higher than the fingertips."
+    for movement in (carry, hop):
+        monkeypatch.setattr(movement, "in_the_way", lambda *_, **__: f"{seen} Go round it.")
+    fly = round_it(slides=0.0, kilos=0.3)
+    fly.ok("gripper", action="close")
+    said = fly.no(verb, y=-0.1, **asked)
+    assert said.startswith(f"Not moved: {seen} Go round it.") and "It went" not in said, said
+    assert ". With anyway true it goes there even so. Tool point (" in said, said
+    said = fly.ok(verb, y=-0.1, anyway=True, **asked)
+    assert f" It went anyway, though by the looks {seen} Tool point (" in said, said
+    assert fly.arm.point[1] == pytest.approx(-0.1, abs=0.02)

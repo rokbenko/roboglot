@@ -143,6 +143,8 @@ class Body:
     """What has been done so far, in the words of the answer."""
     named: float | None = None
     """The speed that the call names, metres a second, if it does."""
+    shown: str = ""
+    """What the looks showed in its way where it was told to go anyway (`over.in_the_way`)."""
     slower: bool = False
     """Whether a way at that speed took markedly longer, so that the arm could follow."""
     aside: np.ndarray = field(default_factory=lambda: np.zeros(3))
@@ -956,7 +958,7 @@ def movement(
             try:
                 body = await Body.of(ctx)
                 body.named = p.speed if "speed" in getattr(p, "model_fields_set", ()) else None
-                said = f"{await run(body, p)}{_slowly(body)}"
+                said = f"{await run(body, p)}{_besides(body)}"
                 return VerbResult.success(f"{said} {v._line(ctx, await transport.get_state())}")
             except Short as short:
                 return await v._failed(ctx, f"{short}{_so_far(body)}")
@@ -971,10 +973,14 @@ def movement(
 
 
 def _so_far(body: Body | None) -> str:
-    return "" if body is None else f"{v._before(body.done)}{_slowly(body)}"
+    return "" if body is None else f"{v._before(body.done)}{_besides(body)}"
 
 
-def _slowly(body: Body) -> str:
-    if not body.slower:
-        return ""
-    return f" It went slower than speed {body.named:g}, so that the arm could follow."
+def _besides(body: Body) -> str:
+    """What an answer says at its end, however the movement went."""
+    said = ""
+    if body.shown:  # and not what would have gone instead
+        said += f" It went anyway, though by the looks {body.shown.partition('. ')[0].rstrip('.')}."
+    if body.slower:
+        said += f" It went slower than speed {body.named:g}, so that the arm could follow."
+    return said

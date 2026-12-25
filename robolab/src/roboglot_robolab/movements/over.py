@@ -330,6 +330,10 @@ Pose = tuple[np.ndarray, np.ndarray]
 """Where the tool point is, and how the hand is turned."""
 
 
+ANYWAY = "With anyway true it goes there even so."
+"""How a movement ends that does not set out by these words: the caller may know better."""
+
+
 def _from(z: float) -> str:
     return f"from z {z:.2f}"
 
