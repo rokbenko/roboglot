@@ -6,9 +6,9 @@ What Roboglot needs on the machine that runs it is in this folder.
 > [!WARNING]
 > Nothing here has met an NVIDIA card, its driver, NVIDIA's image or an episode yet, and each block
 > says so until somebody has run it there. What has met a real Ubuntu, 22.04 and 24.04 on GitHub's
-> machines on 22 December 2026, is `check`, `claude`, `roboglot`, `docker` up to where a card is
-> needed, and `python` with a small image in the place of RoboLab's. The rest of `setup_box.sh` has
-> run on a Windows PC alone, against stand-ins for the commands it calls.
+> machines on 25 December 2026, is `check`, `claude`, `roboglot`, `version`, `docker` up to where a
+> card is needed, and `python` with a small image in the place of RoboLab's. The rest of
+> `setup_box.sh` has run on a Windows PC alone, against stand-ins for the commands it calls.
 
 ## Why it exists
 
