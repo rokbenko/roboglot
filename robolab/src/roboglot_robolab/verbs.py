@@ -1498,8 +1498,9 @@ our practice flights 25 were of a hand that had held nothing, and of 46 with a w
 
 def _sticks(memory: _Memory, arm: Arm) -> bool:
     """Whether the fingers may only have stuck, as far as is known: what they hold has shown no
-    weight that an answer tells. In `abs_ik` nobody knows weights, and nothing is said of them."""
-    if not arm.holds or arm.load_n is None:
+    weight that an answer tells. Not where they read wholly shut, on something thin of which the
+    wrist tells. In `abs_ik` nobody knows weights, and nothing is said of them."""
+    if not arm.holds or arm.thin or arm.load_n is None:
         return False
     return memory.weight is None or round(memory.weight[1] / G_M_S2, 1) < 0.1
 

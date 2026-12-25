@@ -1908,6 +1908,17 @@ def test_what_had_shown_no_weight_may_never_have_been_held() -> None:
     assert "Nothing is held any more" in said and "stuck" not in said, said
 
 
+@pytest.mark.parametrize("verb", ["move_tool", "carry"])
+def test_fingers_that_read_shut_on_something_thin_did_not_only_stick(verb: str) -> None:
+    """They have closed all the way, and what the wrist told of there weighs little."""
+    fly = Pilot(Loses("joint", thing_mm=1, wrist=THIN))
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.05)
+    assert "Closed on something thin" in fly.ok("gripper", action="close")
+    said = fly.no(verb, x=0.5, y=0.1, z=0.4)
+    assert re.match("Nothing is held any more|What the hand held is gone", said), said
+    assert "stuck" not in said, said
+
+
 def test_a_rim_of_three_millimetres_is_held() -> None:
     fly = Pilot(FakeArm(thing_mm=3))
     said = fly.ok("move_tool_path", waypoints=[{"z": 0.05, "grip": "close"}, {"z": 0.3}])
