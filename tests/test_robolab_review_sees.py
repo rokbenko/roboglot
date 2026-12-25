@@ -184,6 +184,32 @@ def test_a_little_farther_along_a_thing_all_of_the_hand_may_have_room() -> None:
     assert re.match(r"Straight down at yaw -?(0|180) there is no room: the ", second), second
 
 
+def test_a_grip_with_no_room_for_a_finger_is_not_offered_either() -> None:
+    """The answer gave its place and its width, and that a finger would come down on something. Of
+    32 such grips that were taken all the same 18 were stopped on the way, and 7 held."""
+    block: Box = (0.6, 0.0, 0.03), (0.09, 0.05, 0.06), 0.0
+    stick: Box = (0.6, 0.052, 0.04), (0.006, 0.006, 0.08), 0.0
+    cameras = scene(block, stick, eyes=(ABOVE, FRONT))
+    seen, thing = replace(look(LOW), cameras=cameras), under(cameras, (0.6, 0.0, 0.06))
+    assert [grip.free for grip in thing.grips] == [2]
+    refused = r"a finger would come down on what stands 2\d mm to its left, up to z 0\.08\d\."
+    first = measure.words(thing).split("\n")[0]
+    assert re.match(
+        r"no grip found here has room for all of the hand: straight down at yaw 0 " + refused, first
+    ), first
+    assert over.whole_hand([seen], thing) == []
+    _, first, second, *_ = measure.words(thing).split("\n")
+    said = re.fullmatch(
+        r"With the hand at yaw -?(0|180) the pads close on 5\d mm at \((0\.\d+), -?0\.00\d\), and "
+        r"both fingers have room, [12]\d mm beside where it balances, since all of the hand has "
+        r"none there\.",
+        first,
+    )
+    assert said is not None, first
+    assert room(float(said[1]), 90, (float(said[2]), 0.0, 0.04), stick) > 0, "beside the stick"
+    assert re.fullmatch(r"Straight down at yaw 0 there is no room: " + refused, second), second
+
+
 @pytest.mark.parametrize("kind", ["rim", "rim that leans", "wall", "end", "part"])
 def test_nothing_is_announced_where_every_grip_is_refused(kind: str) -> None:
     """What the answer says of a rim, a wall, an open end or a part leads up to the grip there."""
