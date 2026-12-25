@@ -746,8 +746,10 @@ def test_the_default_prompt_has_every_tool_it_speaks_of(recipe: pilot.Recipe) ->
     from roboglot_robolab.verbs import robolab_verbs
 
     said, message = cli.default_prompt(), cli.PROMPT.read_text("utf-8").rstrip()
-    assert said.startswith(message + "\n\n# Tools\n\n")
-    below = said.rpartition("\n# Tools\n\n")[2]
+    before, end = message.split("\n# The end\n")
+    assert said.startswith(before.rstrip() + "\n\n# Tools\n\n")
+    below = said.removesuffix("\n\n# The end\n" + end).rpartition("\n# Tools\n\n")[2]
+    assert "# The end" not in below
     names = [name for name in robolab_verbs() if f"`{name}`" in message]
     assert len(names) > 5
     assert [name for name in names if f"\n{name} {{" not in f"\n{below}"] == []
@@ -784,6 +786,7 @@ def test_the_prompt_has_a_pilot_put_right_the_flaw_that_it_sees() -> None:
     assert go_on.startswith("Keep working until a tool says that the episode is over. Every reply ")
     assert "one without ends your work for good" in go_on
     assert "waiting the time out mends nothing" in go_on
+    assert cli.default_prompt().endswith(go_on), "the cards stand before it, and nothing after it"
 
 
 def test_the_prompt_has_the_cards_of_what_the_contract_allows(tmp_path: Path) -> None:

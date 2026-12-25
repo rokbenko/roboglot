@@ -108,12 +108,15 @@ once our tools had learned to work that solver out (docs/adr/0085)."""
 
 def default_prompt(glotfile: Path = CONTRACT) -> str:
     """The system prompt a pilot flies by unless `--pilot-prompt` names another: `pilot.md`, which
-    speaks of the tools "described below", and below them the cards of those that the task contract
-    allows. So the same code flies with fewer verbs by a shorter contract alone."""
+    speaks of the tools "described below", and the cards of those that the task contract allows. So
+    the same code flies with fewer verbs by a shorter contract alone. The part of `pilot.md` on the
+    end stands behind the cards, since they are longer than all of it: what a pilot reads last,
+    right before its job, is that every reply has a call in it until the episode is over."""
     from roboglot_robolab.verbs import cards
 
-    said = _text(PROMPT, "the pilot's prompt", "--pilot-prompt")
-    return f"{said.rstrip()}\n\n# Tools\n\n{cards(allowed_by(glotfile))}"
+    said = _text(PROMPT, "the pilot's prompt", "--pilot-prompt").rstrip()
+    before, heading, end = said.partition("\n# The end\n")
+    return f"{before.rstrip()}\n\n# Tools\n\n{cards(allowed_by(glotfile))}\n{heading}{end}"
 
 
 def _say(line: str) -> None:
