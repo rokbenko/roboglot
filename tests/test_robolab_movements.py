@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from collections.abc import Callable, Sequence
@@ -871,25 +872,23 @@ class Stays(SolvedArm):
         return np.array([*point[:2], self.before[2] + went])
 
 
+PUSHED = r"It does not hang free: up to \d+ N push up on the hand after the lift and 1 cm down "
+
+
 @pytest.mark.parametrize(
-    ("rubs", "why"),
+    ("rubs", "why", "goes_on"),
     [
-        (
-            0.00125,
-            r"It does not hang free: up to \d N push up on the hand after the lift and 1 cm down ",
-        ),
-        (
-            0.006,
-            r"It does not hang free: up to \d+ N push up on the hand after the lift and 1 cm down ",
-        ),
+        (0.00125, PUSHED, "Do not carry it on. If it is long and its other end is still in "),
+        (0.006, PUSHED, "It weighs about 0.7 kg, if not more, and it or an end of it still "),
         (
             0.012,
-            r"It does not come along: the hand got no further than 4 cm up\. Do not carry it on",
+            r"It does not come along: the hand got no further than 4 cm up\.",
+            "Do not carry it on. If it is long and its other end is still in something, go ",
         ),
     ],
 )
 def test_fingers_that_slide_on_something_that_stays_have_taken_nothing(
-    rubs: float, why: str
+    rubs: float, why: str, goes_on: str
 ) -> None:
     """On the way up it reads as a weight, which only the way down tells from one. What rubs with
     little more than 1 N is told by the hand that stands: on its way down it trails by more."""
@@ -899,7 +898,43 @@ def test_fingers_that_slide_on_something_that_stays_have_taken_nothing(
     said = fly.no("take", z=0.04, lean=0)
     assert re.match(why, said), said
     assert "Before that: closed on 16 mm at (" in said and "gripper closed at 16 mm" in said
-    assert "Do not carry it on. If it is long and its other end is still in something, go " in said
+    assert goes_on in said, said
+
+
+def stays(rubs: float) -> Pilot:
+    """The open hand over something that does not come along, and pushes up on it by so much."""
+    fly = Pilot(Stays("joint", thing_mm=16))
+    fly.arm.rubs = rubs
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
+    return fly
+
+
+def test_the_far_end_of_what_is_light_comes_up_by_the_call_that_the_answer_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("roboglot_robolab.movements.take.LIGHT_N", 7.0)  # this arm says 5
+    fly = stays(0.00125)
+    said = fly.no("take", z=0.04, lean=0)
+    assert "So little says that only its far end still stands. What is light mostly comes " in said
+    [params] = map(json.loads, re.findall(r"`move_tool` (\{[^}]*\})", said))
+    assert list(params) == ["z"]
+    stood = fly.arm.point.copy()
+    fly.ok("move_tool", **params)
+    assert fly.arm.point == pytest.approx([*stood[:2], stood[2] + 0.2], abs=0.01)
+
+
+def test_the_grip_counts_though_the_answer_names_what_goes_next(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One advice at once: that it is the third grip here is said where nothing else is known."""
+    fly = stays(0.00125)
+    with monkeypatch.context() as light:
+        light.setattr("roboglot_robolab.movements.take.LIGHT_N", 7.0)
+        for _ in range(2):
+            assert "grips here" not in fly.no("take", z=0.04, lean=0)
+            fly.ok("gripper", action="open")
+    said = fly.no("take", z=0.04, lean=0)
+    assert "nearer to the side that stayed down, " in said and "That makes 3 grips here, " in said
 
 
 def test_what_hardly_comes_up_is_heavy_or_held_down_and_the_answer_says_both() -> None:
