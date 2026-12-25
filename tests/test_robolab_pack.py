@@ -814,7 +814,8 @@ def test_every_movement_is_told_by_its_own_card(scored: SimpleNamespace) -> None
     [box] = [one for one in scored.told["boxes"] if one["box"].startswith("No scripted actions")]
     assert "A person has to know: is any of the movements one of these?" in box["what_there_is"]
     [box] = [one for one in scored.told["boxes"] if one["box"].startswith("No task-specific")]
-    assert "the library of movements and the message for a pilot" in box["what_there_is"]
+    shaped = "its advice on gripping, some of its tools' defaults and the library of movements, as"
+    assert shaped in box["what_there_is"]
 
 
 def test_where_the_movements_come_from_is_the_protocols_log(scored: SimpleNamespace) -> None:
@@ -1205,7 +1206,6 @@ def test_the_practice_that_is_told_is_the_protocols(scored: SimpleNamespace) -> 
     # and what the harness does since then has its row in the page's log
     log = [row for row in page.splitlines() if "| Read in others' episodes" in row]
     assert any("LLM ends its turn while the episode still runs" in row for row in log)
-    assert "The message for a pilot that ends its turn too early is one of" in pack.READ
     notes, disclosed = scored.told["answers"]["notes"], scored.told["disclosures"]
     for one in (pack.PRACTICE, pack.READ):
         assert one in notes and one in disclosed
@@ -1399,6 +1399,10 @@ def test_what_the_runner_says_to_a_pilot_that_stops_too_early_is_told_word_for_w
     assert words in said
     assert said.endswith("It was sent 3 times, in 2 of 3 sessions. 1 session had no count of this.")
     assert said in told["answers"]["notes"]
+    ends = "Where it ends its turn before that, it is told that the episode still runs, as Harness"
+    assert ends in told["answers"]["lm_context"]
+    [box] = [one for one in told["boxes"] if one["box"].startswith("No task-specific")]
+    assert " and the message for a pilot that ends its turn too early, as" in box["what_there_is"]
 
 
 def test_a_run_in_which_no_pilot_stopped_too_early_says_so(tmp_path: Path) -> None:
@@ -1418,3 +1422,15 @@ def test_a_pilot_that_is_told_nothing_is_not_said_to_be(
     told = pack.pack(experiment, tmp_path / "out", {})
     assert told["answers"]["lm_harness_name"].endswith("over MCP.")
     assert not any(said.startswith("Turns that ended too early.") for said in told["disclosures"])
+    said = told["answers"]["lm_context"]
+    assert "No result of a success check reaches the LLM in any form while the episode runs" in said
+    ends = "Where it ends its turn before that, its session is over, and nobody tells it that the "
+    assert f"{ends}episode still runs.\n\n" in said
+    assert "the message for a pilot" not in json.dumps(told)
+
+
+def test_the_prompt_says_of_its_own_success_what_the_form_is_told() -> None:
+    said = Path(roboglot_robolab.__file__).with_name("pilot.md").read_text("utf-8")
+    assert "Nobody tells you whether the job counts as done" in said
+    told = pack._context(settings(), [], {})
+    assert "The prompt says that nobody tells it whether the job counts as done." in told

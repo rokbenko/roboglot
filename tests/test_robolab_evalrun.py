@@ -103,11 +103,15 @@ def frozen(**changes: Any) -> dict[str, Any]:
             "own_sign_in": False,
             "flags": ["--effort", "high"],
             "environment": {},
-            "send_on": pilot.SEND_ON,
+            "send_on": "",
         },
         "session_minutes": 90.0,
         **changes,
     }
+
+
+SENT_ON = {**frozen()["session"], "send_on": pilot.SEND_ON}
+"""A session of practice that is told so where its pilot stops too early (`--send-on`)."""
 
 
 # ── what one function says of one thing ───────────────────────────────────────────────────────
@@ -751,6 +755,17 @@ def test_the_default_prompt_has_every_tool_it_speaks_of(recipe: pilot.Recipe) ->
     assert len(said) < pilot.command_length(whole) < pilot.LONGEST_COMMAND
 
 
+def test_the_prompt_does_not_say_what_ends_an_episode() -> None:
+    """RoboLab ends one the moment its success check passes. A pilot that knows of that can read the
+    check off the clock: it still runs, so something is missing. The form wants nothing of the
+    simulator in a policy."""
+    said = cli.default_prompt()
+    assert "Nobody tells you whether the job counts as done: judge that yourself" in said
+    assert "Keep working until a tool says that the episode is over." in said
+    for word in ("ends by itself", "still run", "while it run", "goes on running", "job is done"):
+        assert word not in said, word
+
+
 def test_the_prompt_has_the_cards_of_what_the_contract_allows(tmp_path: Path) -> None:
     """So the same code flies the same tasks with fewer verbs, by a shorter contract alone."""
     from roboglot_robolab.movements import MOVEMENTS
@@ -785,9 +800,11 @@ def test_the_robots_tools_are_the_servers() -> None:
 
 
 def test_the_sessions_command_line(recipe: pilot.Recipe, tmp_path: Path) -> None:
-    """Where it is sent on it reads what it is told, and otherwise its one prompt is on the line."""
+    """Its one prompt is on the line, and where it is sent on it reads what it is told. That is for
+    practice, so nothing that is forgotten brings it about."""
     air = pilot.Air(tmp_path / "air")
-    first = recipe.command(air, "Do it.", "an-id", resume=False)
+    told = dataclasses.replace(recipe, send_on=True)
+    first = told.command(air, "Do it.", "an-id", resume=False)
     assert first == [
         "claude",
         "-p",
@@ -823,7 +840,7 @@ def test_the_sessions_command_line(recipe: pilot.Recipe, tmp_path: Path) -> None
         "stream-json",
         "--verbose",
     ]
-    resumed = recipe.command(air, "Go on.", "an-id", resume=True)
+    resumed = told.command(air, "Go on.", "an-id", resume=True)
     assert resumed[1:4] == ["-p", "--resume", "an-id"]
     assert resumed[4:] == first[4:]
     assert json.loads(pilot.message("Do it, \u00e9.\n")) == {
@@ -833,12 +850,11 @@ def test_the_sessions_command_line(recipe: pilot.Recipe, tmp_path: Path) -> None
     }
     assert pilot.message("a\nb").count(b"\n") == 1
 
-    once = dataclasses.replace(recipe, send_on=False)
     for words, which in (("Do it.", "--session-id"), (pilot.RESUME_PROMPT, "--resume")):
-        command = once.command(air, words, "an-id", resume=which == "--resume")
+        command = recipe.command(air, words, "an-id", resume=which == "--resume")
         assert command[1:5] == ["-p", words, which, "an-id"]
         assert command[5:] == [*first[4:-5], *first[-3:]]
-    assert (recipe.said()["send_on"], once.said()["send_on"]) == (pilot.SEND_ON, "")
+    assert (recipe.said()["send_on"], told.said()["send_on"]) == ("", pilot.SEND_ON)
     assert pilot.SEND_ON.count("N s") == 1
 
 
@@ -1954,21 +1970,26 @@ def test_a_run_from_its_first_episode_to_its_last(sims: Callable[..., Sim]) -> N
     assert len(sim.sessions) == 4
 
 
-@pytest.mark.parametrize("lingers", [True, False])
+@pytest.mark.parametrize(
+    ("lingers", "session"),
+    [(True, frozen()["session"]), (False, frozen()["session"]), (True, SENT_ON)],
+    ids=["as scored", "as scored, the computer dies", "sent on"],
+)
 def test_a_runner_that_dies_at_any_instant_flies_nothing_twice_and_drops_nothing(
-    sims: Callable[..., Sim], lingers: bool
+    sims: Callable[..., Sim], lingers: bool, session: dict[str, Any]
 ) -> None:
     """Killed at every instant there is, once in each run: with an engine that writes its row
     after the runner's death, and with one that dies with the computer. The first of them also
     leaves at once after its last row. A session that could not act is among the sessions, one that
-    goes on after an outage, and one that is sent on until its word stands."""
+    goes on after an outage, and one whose pilot stops, which is sent on until its word stands
+    where practice asks for that."""
     plans = [[DOWN], [None, "act", "outage", "win"], [None, "act"]]
     quick = {"backoff_s": (3.0,)}
-    undisturbed = sims(plans=[*plans], leaves=lingers)
+    undisturbed = sims(plans=[*plans], leaves=lingers, session=session)
     assert undisturbed.fly(**quick) == DONE
     assert undisturbed.instants > 60
     for at in range(1, undisturbed.instants + 1):
-        sim = sims(plans=[*plans], crash_at=at, lingers=lingers, leaves=lingers)
+        sim = sims(plans=[*plans], crash_at=at, lingers=lingers, leaves=lingers, session=session)
         with pytest.raises(Crash):
             sim.fly(**quick)
         assert sim.fly(**quick) in (DONE, LOST), (at, sim.said)
@@ -2051,10 +2072,8 @@ def told_on(left: float) -> str:
 def test_a_pilot_that_stops_while_its_episode_runs_is_sent_on(sims: Callable[..., Sim]) -> None:
     """In the same session and the same process, by the same message each time, and what it came to
     is one account. The simulator plays 15 steps a second."""
-    acts = ["act"] * 15
-    sim = sims(
-        episodes=1, steps=60, plans=[[None, *acts, "stop", "think", *acts, "stop", "act", "win"]]
-    )
+    plan = [None, *["act"] * 15, "stop", "think", *["act"] * 15, "stop", "act", "win"]
+    sim = sims(episodes=1, steps=60, plans=[plan], session=SENT_ON)
     assert sim.fly() == DONE
     sim.check()
     [session] = sim.sessions
@@ -2087,7 +2106,7 @@ def test_a_pilots_word_stands_once_it_was_sent_on_three_times_for_nothing(
     sims: Callable[..., Sim], plan: list[str], often: int, how: str
 ) -> None:
     """The count begins anew once the robot has moved, and an episode that is over needs no more."""
-    sim = sims(episodes=1, steps=30, plans=[[None, *plan]])
+    sim = sims(episodes=1, steps=30, plans=[[None, *plan]], session=SENT_ON)
     assert sim.fly() == DONE
     flight = sim.flight(0)
     [session] = sim.sessions
@@ -2096,6 +2115,7 @@ def test_a_pilots_word_stands_once_it_was_sent_on_three_times_for_nothing(
         assert flight.why == "completed, and told 3 times in a row to go on it moved nothing"
 
 
+@pytest.mark.parametrize("session", [frozen()["session"], SENT_ON], ids=["as scored", "sent on"])
 @pytest.mark.parametrize(
     ("what", "how", "told"),
     [
@@ -2108,13 +2128,14 @@ def test_a_pilots_word_stands_once_it_was_sent_on_three_times_for_nothing(
     ],
 )
 def test_nothing_but_a_pilot_that_stops_is_sent_on(
-    sims: Callable[..., Sim], what: str, how: str, told: list[str]
+    sims: Callable[..., Sim], session: dict[str, Any], what: str, how: str, told: list[str]
 ) -> None:
-    sim = sims(episodes=1, steps=30, plans=[[None, "act", what, "win"]])
+    """What a limit, an outage or a crash broke off goes on in either, by Claude Code's words."""
+    sim = sims(episodes=1, steps=30, plans=[[None, "act", what, "win"]], session=session)
     sim.fly()
     flight = sim.flight(0)
-    [session] = sim.sessions
-    assert (flight.how, session.told[1:], flight.told["sent_on"]) == (how, told, 0)
+    [flown] = sim.sessions
+    assert (flight.how, flown.told[1:], flight.told["sent_on"]) == (how, told, 0)
     if what == "refuse":
         assert flight.why == "the LLM declined to answer: I can't."
 
@@ -2124,7 +2145,8 @@ def test_a_turn_is_not_judged_by_the_one_before(sims: Callable[..., Sim]) -> Non
     was resumed. What it came to is counted from its answers then, since the last account knows
     nothing of the second turn."""
     crashes = ["crash"] * 3
-    sim = sims(episodes=1, steps=30, plans=[[None, "act", "stop", "act", "act", *crashes]])
+    plan = [None, "act", "stop", "act", "act", *crashes]
+    sim = sims(episodes=1, steps=30, plans=[plan], session=SENT_ON)
     assert sim.fly() == LOST
     flight = sim.flight(0)
     assert (flight.how, flight.told["sent_on"]) == ("session_failed", 1)
@@ -2140,7 +2162,7 @@ def test_a_process_that_leaves_with_its_turn_is_resumed_to_be_told(
 ) -> None:
     """Claude Code's pages say it stays for as long as it is listened to. Where it does not, its
     session goes on in another process and is told the same, also where it left as it was told."""
-    sim = sims(episodes=1, steps=30, plans=[[None, "act", *plan, "win"]])
+    sim = sims(episodes=1, steps=30, plans=[[None, "act", *plan, "win"]], session=SENT_ON)
     assert sim.fly() == DONE
     sim.check()
     [session] = sim.sessions
@@ -2156,7 +2178,8 @@ def test_a_turn_that_opens_without_the_robots_server_goes_on_in_a_new_process(
 ) -> None:
     """The server died with the pilot sitting there. That is this session's own trouble, and no sign
     that every session would open wrong."""
-    sim = sims(episodes=1, steps=30, plans=[[None, "act", "stop", "down", "act", "win"]])
+    plan = [None, "act", "stop", "down", "act", "win"]
+    sim = sims(episodes=1, steps=30, plans=[plan], session=SENT_ON)
     assert sim.fly() == DONE
     sim.check()
     [session] = sim.sessions
@@ -2164,16 +2187,18 @@ def test_a_turn_that_opens_without_the_robots_server_goes_on_in_a_new_process(
     assert [wait["why"] for wait in sim.events("wait")] == ["the robot's server did not come up"]
 
 
-def test_a_pilot_ends_where_it_stops_where_the_experiment_has_it_so(
+def test_a_pilot_that_stops_has_stopped_where_nobody_asked_for_more(
     sims: Callable[..., Sim],
 ) -> None:
-    session = {**frozen()["session"], "send_on": ""}
-    sim = sims(episodes=1, plans=[[None, "act", "stop", "win"]], session=session)
+    """As in the scored run. The far end is told that nobody flies any more, RoboLab goes on to its
+    own limit and writes the row, and the pilot hears nothing."""
+    sim = sims(episodes=1, plans=[[None, "act", "stop", "win"]])
     assert sim.fly() == DONE
     sim.check()
     flight = sim.flight(0)
     assert (flight.how, flight.why, flight.success) == ("pilot_done", "completed", False)
     assert (sim.sessions[0].told, flight.told["sent_on"]) == (["Do it."], 0)
+    assert (sim.ends, flight.steps, sim.sessions[0].starts) == ([0], sim.steps, [False])
 
 
 def test_a_session_that_does_not_leave_is_ended_and_judged_by_its_last_turn(
@@ -2187,7 +2212,7 @@ def test_a_session_that_does_not_leave_is_ended_and_judged_by_its_last_turn(
     monkeypatch.setattr(SimSession, "waits", property(lambda one: one.idle and one not in finished))
 
     def flown(**quiet: int) -> Sim:
-        sim = sims(episodes=1, steps=30, plans=[[None, "act"]], **quiet)
+        sim = sims(episodes=1, steps=30, plans=[[None, "act"]], session=SENT_ON, **quiet)
         assert sim.fly(grace_s=20.0) == DONE
         [session] = sim.sessions
         assert (session.starts, sim.flight(0).how) == ([False], "pilot_done"), quiet
@@ -3329,12 +3354,12 @@ def test_a_small_experiment_from_its_first_start_to_its_submission(
 ) -> None:
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-of-somebody")
     monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
-    field.plan([LOOK, MOVE, ["stop"], WIN], [CHAIN, LOOK])
+    field.plan([LOOK, MOVE, WIN], [CHAIN, LOOK])
     assert cli.main([*field.first("--tasks", "A", "B", "--slots", "2")]) == DONE
     capsys.readouterr()
 
     # one session for each episode, in an empty folder of its own, by the one credential, and one
-    # process for each session, however often its pilot stopped
+    # process for each session
     calls = field.calls()
     assert len(calls) == len({call["session"] for call in calls}) == 4
     assert len({call["cwd"] for call in calls}) == 4
@@ -3351,16 +3376,11 @@ def test_a_small_experiment_from_its_first_start_to_its_submission(
         ("B", 0, "episode_over", True),
         ("B", 1, "pilot_done", False),
     ]
-    # one of them stopped once and went on to win, and one did nothing more: 10 steps of 30, and
-    # 15 steps are a second
+    # one of them won, and one stopped after 10 steps of 30, and nobody told it to go on
     for flight in flights:
         [call] = [one for one in calls if one["session"] == flight.session]
-        done, often = (5, 1) if flight.success else (10, 3)
-        assert call["told"] == [
-            f"Do what the test asks, run {flight.run}.",
-            *[told_on((30 - done) / 15)] * often,
-        ]
-        assert (flight.told["sent_on"], flight.told["whole"]) == (often, True)
+        assert call["told"] == [f"Do what the test asks, run {flight.run}."]
+        assert (flight.told["sent_on"], flight.told["whole"]) == (0, True)
         rows = [r for r in field.farend(flight.task) if r["episode"] == flight.episode]
         seats = [r["wall"] - r["seated_s"] for r in rows if r["kind"] in ("act", "observe")]
         assert max(seats) - min(seats) < 0.5, "one server had the seat all along"
@@ -3458,7 +3478,7 @@ def test_the_small_world_is_flown_through_the_real_server(
         *("run", str(field.experiment), "--max-sessions", "1", "--poll-s", "0.05"),
         *("--llm", LLM, "--effort", "high", "--claude", json.dumps(field.claude)),
         *("--engine", "world --time-limit 3", "--tasks", "one-in-the-tray"),
-        *("--episodes", "1", "--default-layouts", "--practice"),
+        *("--episodes", "1", "--default-layouts", "--practice", "--send-on"),
     ]
     code = cli.main(flags)
     said = capsys.readouterr()
@@ -3750,13 +3770,13 @@ def test_a_dry_run_shows_what_a_session_would_get_and_starts_nothing(
         assert "SOMETHING_OF_THIS_SHELL" not in said
         assert TOKEN not in said
         assert "sk-of-somebody" not in said
-        assert pilot.message("<the task's instruction>").decode() in said
-        assert pilot.message(pilot.SEND_ON).decode() in said
+        assert "'<the task'\"'\"'s instruction>'" in said
+        assert "still running" not in said
         assert f"started in   {field.experiment / 'air' / 'ID' / 'work'}\n" in said
-    assert cli.main([*flags, "--no-send-on"]) == DONE
+    assert cli.main([*flags, "--send-on"]) == DONE
     said = capsys.readouterr().out
-    assert "'<the task'\"'\"'s instruction>'" in said
-    assert "still running" not in said
+    assert pilot.message("<the task's instruction>").decode() in said
+    assert pilot.message(pilot.SEND_ON).decode() in said
     assert cli.main([*flags, "--air", str(field.folder / "plain")]) == DONE
     assert f"started in   {field.folder / 'plain'}" in capsys.readouterr().out
     assert not field.experiment.exists()
@@ -3791,7 +3811,7 @@ def test_a_later_start_with_other_settings_is_refused(
         (("--action-space", "abs_ik"), 'action_space: it has "joint"'),
         (("--seed", "1"), "seed: it has 0"),
         (("--billing", "api"), "session.billing: it has"),
-        (("--no-send-on",), 'session.send_on: it has "The episode is still running, N s'),
+        (("--send-on",), 'session.send_on: it has "", and this start has "The episode is still'),
         (("--session-minutes", "5"), "session_minutes: it has 90.0"),
         (("--engine", "world"), "engine.command: it has"),
         (("--robolab-commit", "c" * 40), "robolab.commit: it has"),
@@ -4052,16 +4072,16 @@ def test_an_experiment_that_may_not_be_sent(sims: Callable[..., Sim]) -> None:
 def test_probe_says_whether_a_session_may_fly(
     field: Field, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """And whether a pilot can be sent on in it: it is asked for its word twice, and the turns it
-    took and what they opened with are told."""
+    """And whether a pilot can be sent on in it, where that is asked for: it is asked for its word
+    twice then, and the turns it took and what they opened with are told."""
     tools = [f"mcp__robot__{name}" for name in pilot.OFFERED]
     more = {"tools": [*tools, "Bash"]}
-    well = "this session may fly"
+    well, on = "this session may fly", ["--send-on"]
     for plan, flags, code, words, asked in (
-        ({}, [], DONE, (well, "2 in one process, with 2 opening events"), 2),
-        ({"opens_once": True}, [], DONE, (well, "2 in one process, with 1 opening"), 2),
-        ({"leaves": True}, [], WRONG, ("MAY NOT FLY", "left after its first turn"), 1),
-        ({}, ["--no-send-on"], DONE, (well,), 1),
+        ({}, [], DONE, (well,), 1),
+        ({}, on, DONE, (well, "2 in one process, with 2 opening events"), 2),
+        ({"opens_once": True}, on, DONE, (well, "2 in one process, with 1 opening"), 2),
+        ({"leaves": True}, on, WRONG, ("MAY NOT FLY", "left after its first turn"), 1),
         ({"opens": more}, [], WRONG, ("it has tools that are not the robot's: Bash",), 1),
     ):
         field.script.write_text(json.dumps({"sessions": [plan]}), "utf-8")

@@ -43,8 +43,9 @@ one request.
 episode, with one MCP server, `roboglot serve-mcp --robot robolab:sim`, and no tool but that
 server's. So the allow-list, the budgets, the brake and the record of every call stand between the
 LLM and this arm as they do on a real one, and nothing new was written for them. Where the pilot
-ends its turn while the episode still runs, the runner tells the same session so, in one message
-that is the same for every task. `--no-send-on` leaves that out.
+ends its turn while the episode still runs, its session is over. For practice, `--send-on` has the
+runner tell the same session that the episode runs on, in one message that is the same for every
+task.
 
 **The arm is sent joint angles.** RoboLab takes them, which is its own default for this arm, or it
 takes poses of the hand, for which Isaac Lab's solver finds the joints. The code calls the two

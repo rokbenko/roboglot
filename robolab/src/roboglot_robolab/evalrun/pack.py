@@ -1234,6 +1234,14 @@ def _pilot(
     }
 
 
+def _when_it_stops(frozen: Mapping[str, Any]) -> str:
+    """What becomes of a session whose LLM ends its turn before the episode is over."""
+    stops = "Where it ends its turn before that,"
+    if _sent_on(frozen):
+        return f"{stops} it is told that the episode still runs, as Harness name tells."
+    return f"{stops} its session is over, and nobody tells it that the episode still runs."
+
+
 def _sent_on(frozen: Mapping[str, Any]) -> str:
     """The one thing the runner itself says to a session that has not broken off, word for word, and
     nothing where the experiment has it say none."""
@@ -1374,12 +1382,11 @@ def _context(
         "Text history: all earlier text, tool calls and results stay in the session.\n\n"
         f"Feedback: whether a move arrived, {arrived}; how far short of its target a move "
         f"stopped that did not arrive{felt}; the gripper's gap; and the simulated seconds "
-        "left. No success check, score, subtask progress or object state is sent. RoboLab ends an "
-        "episode at the step its success check passes, so that an episode still runs, or is over "
-        "early, shows in what the LLM is told, as it does to any policy on RoboLab. The system "
-        "prompt says so: that the episode ends by itself when the job is done, and that while it "
-        "runs something is not yet as it was meant. When it is over the LLM is told that, and not "
-        "why.\n\n"
+        "left. No result of a success check reaches the LLM in any form while the episode runs, "
+        "nor does a score, subtask progress or object state. The prompt says that nobody tells it "
+        "whether the job counts as done. RoboLab ends an episode at the step its success check "
+        "passes, or when the time is up. The LLM is told then that it is over, and not why, and "
+        f"nothing that it does after that counts. {_when_it_stops(frozen)}\n\n"
         "External memory: none. Roboglot's own memory and Claude Code's are both off.\n\n"
         f"Limits: {_summed_up(frozen, whole)} Nothing carries over between episodes: each has a "
         f"new session{folders}. {_gone_on(whole)}"
@@ -1584,7 +1591,7 @@ READ = (
     "closes, holds and lets go, and for what made their pilots fail. So counts over the same "
     f"{TASKS} tasks have shaped the prompt's advice on gripping and some of the tools' defaults. "
     "Only what holds for any object was taken from there, and the same log names each change that "
-    "came of it. The message for a pilot that ends its turn too early is one of them."
+    "came of it."
 )
 """Both are that page's word and nothing this program can see, so a person holds the first of them
 to how it went."""
@@ -1633,6 +1640,9 @@ def _boxes(
     ways = ", or the way of a movement" if library else ""
     if _plans(frozen):
         ways += f", or the way that `{PLANNER}` found by its path planner"
+    shaped = ["its advice on gripping", "some of its tools' defaults"]
+    shaped += ["the library of movements"] if library else []
+    shaped += ["the message for a pilot that ends its turn too early"] if _sent_on(frozen) else []
     lost = sum(bool(flight.fault) for flight, _row in whole)
     layouts = "moved" if frozen["init_pose_noise"] else "default"
     commit = str(frozen["roboglot"]["commit"]) or "a commit nobody knows"
@@ -1651,9 +1661,7 @@ def _boxes(
         "task's name and gives it to no session.",
         f"`tests/test_robolab_task_words.py` at {commit} keeps the names of the benchmark's tasks, "
         "scenes and objects out of the package. Counts over other entries' episodes on the same "
-        "tasks have shaped its advice on gripping, some of its tools' defaults"
-        f"{', the library of movements' if library else ''} and the message for "
-        "a pilot that ends its turn too early, as the notes say. A person has to know: was any "
+        f"tasks have shaped {_listed(shaped)}, as the notes say. A person has to know: was any "
         f"change in the log of {PROTOCOL} made for one of them?{_told_of_robolab(experiment)}",
         "The LLM chose every target, and our code laid out the way there: a straight line, or home "
         f"by the joints{ways}, as Action generator name tells. The runner commands the arm "

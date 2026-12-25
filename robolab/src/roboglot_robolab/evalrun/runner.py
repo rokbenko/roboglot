@@ -13,13 +13,16 @@ Everything after that counts as it stands, whoever is to blame, and RoboLab's ro
 session that a limit, an outage, a lost connection or a crash of Claude Code's own broke off has not
 ended: it is resumed where it was, in the same episode.
 
-**A pilot that stops while its episode runs on is sent on.** Its turn has ended by itself, and
-RoboLab ends an episode the moment it counts, so it stopped too early. The same session is told so
-in one fixed message (`pilot.SEND_ON`) and goes on, with its robot's server and its seat as they
-were. It is not told so before its opening event has been held to what was asked for, since one that
-has no tools has not stopped but never could begin. Nor is it after a refusal, a limit, a lost
-connection or an error, nor once it has been told three times in a row and the robot has not moved
-since: then its word stands.
+**A pilot that stops while its episode runs on has stopped.** Its session is over. The far end holds
+the arm where it is until the task's time limit, and RoboLab writes its row. Nobody tells the pilot
+that the episode runs on: RoboLab ends one the moment its success check passes, so that would tell
+it what the check says.
+
+**For practice `--send-on` tells it so,** in one fixed message (`pilot.SEND_ON`), and the same
+session goes on, with its robot's server and its seat as they were. It is not told so before its
+opening event has been held to what was asked for, since one that has no tools has not stopped but
+never could begin. Nor is it after a refusal, a limit, a lost connection or an error, nor once it
+has been told three times in a row and the robot has not moved since: then its word stands.
 
 **An episode whose engine died** (or whose machine did) has no row, and no hand writes one. RoboLab
 begins such a run again when it is started again, as it does for anyone. This runner then says `end`

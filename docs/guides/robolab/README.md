@@ -28,7 +28,7 @@ One episode is one session of Claude Code, which has Roboglot's MCP tools and no
 
 ```text
 Claude Code                          one session an episode
-  | MCP over stdio                   Roboglot's ten robot_* tools
+  | MCP over stdio                   four of Roboglot's ten robot_* tools
 roboglot serve-mcp                   the executor: allow-list, budgets, brake, record
   | roboglot_robolab.transport       Python 3.12 or newer
   | TCP on the loopback
@@ -42,9 +42,10 @@ RoboLab                              15 control steps a second, while a move pla
 - **What crosses the wire** is the instruction, the pictures with their depth, where each camera
   stands and what lens it has, the arm's own reading and the time left.
 - **The simulator's ground truth and the task's name never cross it.** No verdict, score or progress
-  is sent. RoboLab ends an episode the moment its success check passes, so whether it is over or
-  still running is visible to the pilot, as it is to every policy on RoboLab. The prompt tells it
-  what that means: while the episode runs, something is not yet as it was meant.
+  is sent. RoboLab ends an episode the moment its success check passes, or when the time is up. The
+  pilot is told then that it is over, and not why. The prompt does not say what ends an episode. It
+  says that nobody tells the pilot whether the job counts as done, so that it has to judge that
+  itself, from the pictures.
 - **The wire has no password,** so both of its ends keep to one computer: the far end listens on the
   loopback and nowhere else, and Roboglot connects to nothing but that
   ([SECURITY.md](../../../SECURITY.md#robolabs-far-end)).
@@ -376,11 +377,12 @@ uv run --no-sync roboglot-robolab status scored --groups 20261222:40,24,56
 - **No episode is flown twice.** Once its session could act it counts, however that session ends,
   and only one that never could is begun again. A session that an outage or a crash of Claude Code
   breaks off is resumed where it was, in the same episode.
-- **A pilot that stops too early is sent on.** RoboLab ends an episode the moment its success check
-  passes, so a pilot whose turn ends before that has stopped too early. The same session is then
-  told one thing, which is the same for every task: "The episode is still running, N s are left.
-  Look and go on until a tool says that it is over." After three times in a row without a move or
-  a wait it ends. `--no-send-on` leaves this out.
+- **A pilot that stops has stopped.** Nobody tells it that the episode still runs, since that would
+  tell it that RoboLab's success check has not passed. The arm stands still until the time is up.
+  `--send-on` is for practice, and takes a word to the same session, the same for every task: "The
+  episode is still running, N s are left. Look and go on until a tool says that it is over." After
+  three times in a row without a move or a wait it ends. In our practice flights 3 of 97 pilots
+  that were sent on won after it.
 - **Practice and score are told apart.** `--init-pose-noise` moves the layouts, for practice, and
   `--default-layouts` are the ones that are scored. The first `run` in a folder is refused where it
   is given neither. It is refused too where its settings could be no entry for the leaderboard, such

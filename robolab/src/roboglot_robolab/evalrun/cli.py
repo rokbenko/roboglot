@@ -297,7 +297,7 @@ def _recipe(args: argparse.Namespace, root: Path, there: Mapping[str, Any]) -> R
         billing=args.billing or session.get("billing", "subscription"),
         own_sign_in=args.own_sign_in or bool(session.get("own_sign_in")),
         wait_s=args.max_wait_hours * 3600,
-        send_on=not args.no_send_on and bool(session.get("send_on", True)),
+        send_on=args.send_on or bool(session.get("send_on")),
     )
 
 
@@ -613,7 +613,7 @@ def _probe(args: argparse.Namespace) -> int:
         billing=args.billing or "subscription",
         own_sign_in=args.own_sign_in,
         wait_s=600.0,
-        send_on=not args.no_send_on,
+        send_on=args.send_on,
     )
     base = dict(os.environ)
     missing = recipe.sign_in_missing(base) or too_long(recipe)
@@ -757,10 +757,11 @@ def _session_flags(asked: argparse._ActionsContainer) -> None:
         help="use the sign-in Claude Code has on this computer, for trying things out",
     )
     asked.add_argument(
-        "--no-send-on",
+        "--send-on",
         action="store_true",
-        help="let a pilot that stops while its episode runs end there. By default it is told that "
-        "the episode runs on, up to three times in a row without a move or a wait in between",
+        help="for practice: tell a pilot that stops while its episode runs that it runs on, up to "
+        "three times in a row without a move or a wait in between. By default it has stopped, "
+        "since what it is told so says that the success check has not passed",
     )
 
 
