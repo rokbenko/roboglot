@@ -534,9 +534,11 @@ class Arm:
     turns: float = 0.0
     """How fast it turned about its base there in the last step, radians a second, to its left above
     0."""
+    bare: bool = False
+    """Whether the hand was shut on nothing before (`_Memory.bare`)."""
 
     @classmethod
-    def of(cls, state: RobotState) -> Arm | None:
+    def of(cls, state: RobotState, bare: bool = False) -> Arm | None:
         """None where the simulator's numbers for the arm are none."""
         tool, closure = state.extras.get("tool"), state.extras.get("gripper")
         if tool is None or closure is None:
@@ -559,6 +561,7 @@ class Arm:
             pinches=state.extras.get("pinches", False),
             loose=bool(state.extras.get("loose")),
             turns=float(state.extras.get("turns") or 0.0),
+            bare=bare,
         )
 
     @property
@@ -568,7 +571,8 @@ class Arm:
     @property
     def holds(self) -> bool:
         """Whether something is between the pads, as far as their reading tells, or the wrist's."""
-        return self.closed and (self.gap_mm > NOTHING_MM or bool(self.pinches))
+        reads = self.gap_mm > NOTHING_MM or bool(self.pinches)
+        return self.closed and reads and not self.bare
 
     @property
     def thin(self) -> bool:
@@ -578,7 +582,8 @@ class Arm:
     @property
     def asks(self) -> bool:
         """Whether the wrist has yet to tell if something thin is there."""
-        return self.closed and self.gap_mm <= NOTHING_MM and self.pinches is None
+        shut = self.closed and self.gap_mm <= NOTHING_MM
+        return shut and self.pinches is None and not self.bare
 
     @property
     def tells(self) -> int:
@@ -672,10 +677,10 @@ def _left(state: RobotState) -> str:
     return f"{max(0.0, float(left)):.1f} of {float(limit):g} s left"
 
 
-def state_line(state: RobotState, like: Angles | None = None) -> str:
+def state_line(state: RobotState, like: Angles | None = None, bare: bool = False) -> str:
     """The line every answer ends with: where the arm is, all of it measured, and how much time is
     left. The hand's turn goes by the name that is nearer to `like` (`angles_of`)."""
-    arm = Arm.of(state)
+    arm = Arm.of(state, bare)
     if arm is None:
         return f"The arm's reading is not a number now; {_left(state)}."
     return (
@@ -729,6 +734,12 @@ class _Memory:
     """How a hand that leans for what is heavy is to be turned where it lets go of that, which name
     that turn goes by, and how the hand leans now. `take` and `carry` lean it, `set_down` levels
     it."""
+    bare: bool = False
+    """Whether the hand has been shut on nothing, and neither opened nor closed since. Nothing gets
+    in between its fingers then, so it holds nothing and has nothing to lose, whatever it reads. A
+    push on the tips turns the wrist as something thin between them does (`wrist.py`), and so does a
+    fast way through free air. In our practice flights 7 calls with such a hand ended on the way,
+    with something "gone", 4 of them by what it had read since the call before."""
 
 
 _MEMORIES: WeakKeyDictionary[asyncio.Lock, _Memory] = WeakKeyDictionary()
@@ -752,7 +763,8 @@ def _touched(ctx: VerbContext, grip: tuple[np.ndarray, np.ndarray] | None = None
 
 
 def _line(ctx: VerbContext, state: RobotState) -> str:
-    return state_line(state, _memory(ctx).angles)
+    memory = _memory(ctx)
+    return state_line(state, memory.angles, memory.bare)
 
 
 # ── what ends a tool early ───────────────────────────────────────────────────────────────────
@@ -807,10 +819,17 @@ UNREADABLE = (
 
 
 async def _read(ctx: VerbContext) -> Arm:
-    arm = Arm.of(await ctx.transport.get_state())
+    """The arm as a call finds it, or as a stop has left it, which is where it shows that the hand
+    is shut on nothing. Fingers that something has forced apart since do not count as shut."""
+    memory = _memory(ctx)
+    arm = Arm.of(await ctx.transport.get_state(), memory.bare)
     if arm is None:
         raise _Cut(UNREADABLE)
-    return arm
+    if arm.bare:
+        memory.bare = arm.closed and arm.gap_mm < NOTHING_MM + SLIPPED_MM
+    else:
+        memory.bare = arm.closed and not arm.holds and not arm.asks
+    return replace(arm, bare=memory.bare)
 
 
 def _go_on(ctx: VerbContext) -> None:
@@ -837,7 +856,7 @@ async def _sent(ctx: VerbContext, intent: Intent) -> RobotState:
 
 async def _played(ctx: VerbContext, intent: Intent) -> Arm:
     """Send one segment and read the arm after it."""
-    arm = Arm.of(await _sent(ctx, intent))
+    arm = Arm.of(await _sent(ctx, intent), _memory(ctx).bare)
     if arm is None:
         raise _Cut(UNREADABLE)
     return arm
@@ -1462,6 +1481,20 @@ def _carries(weight: tuple[float, float] | None, arm: Arm, since: float) -> str 
     return f"{said}, which slides {out}"
 
 
+STUCK = " It had shown no weight: the fingers may only have stuck, with nothing between them."
+"""What an answer adds where something is lost that has shown no weight since the hand closed. Some
+fingers stop on nothing and read as a grip until the arm moves (`_gripped`). Of 83 such answers in
+our practice flights 25 were of a hand that had held nothing, and of 46 with a weight told 3."""
+
+
+def _sticks(memory: _Memory, arm: Arm) -> bool:
+    """Whether the fingers may only have stuck, as far as is known: what they hold has shown no
+    weight that an answer tells. In `abs_ik` nobody knows weights, and nothing is said of them."""
+    if not arm.holds or arm.load_n is None:
+        return False
+    return memory.weight is None or round(memory.weight[1] / G_M_S2, 1) < 0.1
+
+
 def _slides(newtons: float) -> float:
     """How fast what weighs so much slides out of the hand while that moves, metres a second."""
     return sum(rate * max(0.0, newtons - over) for over, rate in SLIDES)
@@ -1599,7 +1632,7 @@ async def _let_off(ctx: VerbContext) -> Arm:
     up no weight that the hand has lost: the arm would rise by it."""
     transport: Any = ctx.transport
     _touched(ctx)
-    arm = Arm.of(await transport.get_state())
+    arm = Arm.of(await transport.get_state(), _memory(ctx).bare)
     transport.let_off(None if arm is None else _dropped(arm))
     return await _read(ctx)
 
@@ -1813,6 +1846,7 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
     async with transport.move_lock:
         try:
             began = arm = grip = await _read(ctx)
+            sticks = _sticks(memory, arm)
             joint = (await transport.get_state()).extras.get("action_space") == "joint"
             work = (memory.angles, step, joint)
             try:  # in a thread, so that a heartbeat need not wait for the sums
@@ -1829,9 +1863,10 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
                 try:
                     arm, there = await _go(ctx, arm, legs[i])
                 except _Lost as lost:
+                    sticks = sticks and _sticks(memory, began)
                     memory.weight = None
                     await _let_off(ctx)
-                    said = _lost(goals, i, grip, lost, began, done, path=path)
+                    said = _lost(goals, i, grip, lost, began, done, path=path, sticks=sticks)
                     return await _failed(ctx, said)
                 if (goal.to_rest or not there) and (slipped := _slipped(grip, arm)) is not None:
                     done.append(slipped)
@@ -1851,6 +1886,7 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
                     where = f" at waypoint {i + 1}"
                     before, arm = arm, await _grip(ctx, arm, opened=goal.grip == "open")
                     grip, empty = arm, arm is not before and arm.closed and not arm.holds
+                    sticks = sticks and arm is before  # else the answer tells of the closing too
                     if empty and i < len(goals) - 1:
                         return await _failed(ctx, _missed(goals, i, arm, began, done))
                     said = f"{_gripped(arm)} at {i + 1}{_why_there(arm) if empty else ''}"
@@ -1931,6 +1967,7 @@ def _lost(
     done: Sequence[str],
     *,
     path: bool,
+    sticks: bool,
 ) -> str:
     """What a move says that ends since what it held is gone, or was never there: fingers that stop
     on nothing for a while read as a grip until the arm has moved."""
@@ -1941,7 +1978,8 @@ def _lost(
     return (
         f"Nothing is held any more, took {lost.arm.t - began.t:.1f} s:{way} "
         f"{gone} just past {_numbers(lost.firm.at)}, so the "
-        f"{'path' if path else 'move'} ends there.{_untried(goals, i)}{_before(done)}"
+        f"{'path' if path else 'move'} ends there.{STUCK if sticks else ''}"
+        f"{_untried(goals, i)}{_before(done)}"
     )
 
 
@@ -2064,7 +2102,8 @@ async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
     and the palm comes no nearer to it."""
     if arm.closed is not opened and (arm.closed or arm.gap_mm > OPEN_MM):
         return arm
-    _memory(ctx).weight = _memory(ctx).level = None
+    memory = _memory(ctx)
+    memory.weight, memory.level, memory.bare = None, None, False
     _touched(ctx, None if opened else (arm.at, arm.turn))
     half_a_step = _step_s(ctx) / 2  # so that no bound turns on a rounding
     first, still, hand = arm, 0, None if opened else _Drawn(arm)

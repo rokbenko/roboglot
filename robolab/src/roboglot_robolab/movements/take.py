@@ -65,6 +65,10 @@ before or after, says that the thing does not come along. On our practice engine
 to 0.9 kg, left 0 to 1 N down on it. What stayed where it was had read as a weight of up to 1.8 kg
 on the lift, and pushed up with 4 to 13 N: blocks of 1.5 to 4 kg, a fixed rim, a bar whose far end
 was caught."""
+FREE_N = 1.0
+"""What hangs free leaves no more than so much there, either way. Between this and `STAYS_N` a take
+counts as done, and its answer says what pushes. In our practice flights an end still stood in 30 of
+250 told as done. 18 of these were lost before the hand opened, and 33 of the 220 others."""
 LIGHT_N, RISES_M = 2.5, (0.2, 0.15, 0.1)
 """Under so much push up something light has its far end on the ground still, and that comes up too
 as the hand goes on, so far or as far as the arm gets. On our practice engine 12 things of up to 0.5
@@ -108,6 +112,12 @@ AGAIN_M, AGAIN_DEG = 0.03, 20.0
 """What counts as the same grip. In our practice flights the next `take` after one that failed went
 that near to it in 26 of 70 cases and brought something up in 4 of them, and the others in 17 of
 44."""
+
+
+ENDS = (
+    " But {:.0f} N still push up on it, as where an end of it stands on something: look how it "
+    "hangs before it goes across."
+)
 
 
 class Params(v._Params):
@@ -221,7 +231,8 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     took = f"took {body.took:.1f} s"
     leans = f"leaning {p.lean:g} degrees {lower_side(leant)}" if leant is not None else None
     said = [*body.done, f"lifted {lift_cm:g} cm", leans, v._slipped(closed, body.arm), weighs, took]
-    return v._capital(", ".join(filter(None, said))) + "."
+    stands = ENDS.format(pushed) if pushed > FREE_N else ""
+    return v._capital(", ".join(filter(None, said))) + f".{stands}"
 
 
 def _over(newtons: float) -> str:

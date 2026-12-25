@@ -23,6 +23,7 @@ from tests.test_robolab_verbs import (
     _loops_closed,
     floor,
     holding,
+    misreads,
 )
 
 __all__ = ["_loops_closed"]
@@ -142,6 +143,19 @@ def test_it_ends_where_what_was_held_is_gone() -> None:
     fly.ok("observe")
     said = fly.no("look_at", x=0.5, y=0.0, z=0.4, yaw=0, pitch=60)
     assert said.startswith("Stopped on the way: what the hand held is gone.")
+
+
+def test_nothing_is_gone_from_a_hand_that_was_shut_on_nothing() -> None:
+    """Two of our practice flights had this answer, after a move whose own had something thin in the
+    hand, which had been shut on nothing."""
+    fly = pilot()
+    fly.ok("gripper", action="close")
+    misreads(fly.arm, range(4, 1000))
+    assert "thin" not in fly.ok("move_tool", x=0.45, z=0.35)
+    misreads(fly.arm, range(4))
+    fly.ok("observe")
+    said = fly.ok("look_at", x=0.5, y=0.0, z=0.1, yaw=0, pitch=60)
+    assert "gone" not in said and "thin" not in said, said
 
 
 def test_how_much_nearer_the_fingertips_come_is_what_the_card_says() -> None:

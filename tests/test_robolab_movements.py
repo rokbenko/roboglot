@@ -167,6 +167,40 @@ def test_feeling_ends_where_what_was_held_is_gone() -> None:
     assert fly.arm.point[2] < 0.25, "it was gone at 0.2, and the hand had not shut before 0.23"
 
 
+WAYS: list[tuple[str, dict[str, Any]]] = [
+    ("carry", {"x": 0.5, "y": 0.1, "z": 0.3}),
+    ("swing", {"x": 0.4, "y": -0.1, "z": 0.15, "yaw": 90, "degrees": -60}),
+    ("feel", {"z": 0.3}),
+]
+
+
+@pytest.mark.parametrize(("verb", "asked"), WAYS)
+@pytest.mark.parametrize("kilos", [0.0, 0.5])
+def test_what_is_gone_and_had_shown_no_weight_may_never_have_been_held(
+    verb: str, asked: dict[str, Any], kilos: float
+) -> None:
+    fly = holding(kilos, Loses)
+    fly.ok("move_tool", z=0.15)
+    said = fly.no(verb, **asked)
+    assert "What the hand held is gone, " in said, said
+    stuck = " It had shown no weight: the fingers may only have stuck, with nothing between them. T"
+    assert (stuck in said) is (kilos == 0.0), said
+
+
+@pytest.mark.parametrize(("verb", "asked"), WAYS)
+def test_a_gap_that_changed_on_the_way_is_said_of_every_movement(
+    verb: str, asked: dict[str, Any]
+) -> None:
+    """It slides, or turns in the hand, or something forces the fingers apart. In our practice
+    flights that came up in 34 calls of seven movements, and no answer had a word of it."""
+    fly = holding(0.5, Loses)
+    fly.ok("move_tool", z=0.15)
+    fly.arm.left = (0.5, 24.0)  # type: ignore[attr-defined]
+    said = fly(verb, **asked).summary
+    assert " On the way the gap went from 36 to 24 mm. Tool point (" in said, said
+    assert "the gap went" not in fly(verb, **{**asked, "z": 0.25}).summary, "it said so before"
+
+
 def test_a_way_that_cannot_be_gone_is_refused_before_anything_moves() -> None:
     fly = Pilot(SolvedArm("joint"))
     sent = len(fly.arm.sent)
@@ -964,6 +998,21 @@ def test_the_far_end_of_what_is_light_comes_up_by_the_call_that_the_answer_names
     stood = fly.arm.point.copy()
     fly.ok("move_tool", **params)
     assert fly.arm.point == pytest.approx([*stood[:2], stood[2] + 0.2], abs=0.01)
+
+
+def test_what_counts_as_taken_and_is_still_pushed_up_is_said(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In our practice flights an end still stood in 30 of 250 takes that were told as done, and no
+    answer had a word of it."""
+    monkeypatch.setattr("roboglot_robolab.movements.take.STAYS_N", 7.0)  # this arm says 5
+    said = stays(0.00125).ok("take", z=0.04, lean=0)
+    assert re.search(
+        r", took \d\.\d s\. But [4-6] N still push up on it, as where an end of it stands on "
+        r"something: look how it hangs before it goes across\. Tool point \(",
+        said,
+    ), said
+    assert " push up on it" not in above(kilos=0.4, thing_mm=36, stands=True).ok("take", z=0.04)
 
 
 def test_the_grip_counts_though_the_answer_names_what_goes_next(
