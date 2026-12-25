@@ -41,6 +41,7 @@ from roboglot_robolab.movements.body import (
     rolling,
     straight,
 )
+from roboglot_robolab.movements.hop import CLOSE_M, EACH_CM
 from roboglot_robolab.movements.over import Between, stands
 
 LIFT_M_S = 0.1
@@ -77,9 +78,10 @@ back by so much. In our practice flights 133 of 193 takes that nothing had stopp
 up, 18 of 48 that were stopped later than that, and none of 14 that were stopped so early: the pads
 had nothing between them there, or something that did not come along."""
 HOPS = (
-    '`hop` {"x": .., "y": ..}, with the tool point where it is to stand, in low hops on level '
-    'ground. Onto something or into it, hop close to that first and then in one, {"x": .., "y": '
-    '.., "z": .., "each_cm": 30}, over a wall with "drop": true.'
+    '`hop` {"x": .., "y": ..}, with the tool point where it is to stand. One hop goes '
+    f"{EACH_CM:g} cm at most, so name the places in between, several `hop` in one "
+    "`robot_run_verbs`. Onto something or into it, hop close to that first and then in one, "
+    f'{{"x": .., "y": .., "z": .., "each_cm": {100 * CLOSE_M:.0f}}}, over a wall with "drop": true.'
 )
 """How something heavy is set over from where the hand is round it. Where to, the pilot knows."""
 AGAIN_M, AGAIN_DEG = 0.03, 20.0
@@ -222,8 +224,8 @@ async def _weigh(body: Body) -> str | None:
         f"{v._capital(', '.join(body.done))}, not lifted: it weighs about "
         f"{newtons / v.G_M_S2:.1f} kg, if not more, or something holds it down, and on the way it "
         "would slide out of a hand that does not lean. It is back where it was, in the closed "
-        f"hand. From right here it can be set over by {HOPS} With a lean named `take` lifts it all "
-        f"the same. Took {body.took:.1f} s."
+        f"hand. From right here it can be set over by {HOPS} `take` with lean 0 lifts it all the "
+        f"same. Took {body.took:.1f} s."
     )
 
 

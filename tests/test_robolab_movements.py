@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from collections.abc import Callable, Sequence
@@ -24,6 +23,7 @@ from roboglot_robolab.farend.geometry import (
 )
 from roboglot_robolab.movements import MOVEMENTS
 from roboglot_robolab.movements.body import Body, movement, straight
+from tests.test_robolab_hop import ready
 from tests.test_robolab_measure import scene
 from tests.test_robolab_over import ABOVE, FRONT
 from tests.test_robolab_verbs import (
@@ -41,13 +41,6 @@ from tests.test_robolab_verbs import (
 )
 
 __all__ = ["_loops_closed"]
-
-
-def named(said: str) -> tuple[str, dict[str, Any]]:
-    """The one call that an answer gives ready to send."""
-    calls = re.findall(r"`(\w+)` (\{[^}]*\})", said)
-    [(verb, params)] = [(verb, params) for verb, params in calls if ".." not in params]
-    return verb, json.loads(params)
 
 
 def beside(y: float) -> Callable[[np.ndarray], np.ndarray]:
@@ -645,7 +638,8 @@ def test_what_is_heavy_stays_where_it_stands_until_somebody_names_a_lean() -> No
         said,
     ), said
     assert 'From right here it can be set over by `hop` {"x": .., "y": ..}, with the tool ' in said
-    assert "With a lean named `take` lifts it all the same. " in said
+    assert "One hop goes 8 cm at most, so name the places in between, several `hop` in one " in said
+    assert "`take` with lean 0 lifts it all the same. " in said
     assert fly.arm.grips and fly.arm.point == pytest.approx([0.5, -0.1, 0.04], abs=0.003)
     assert fly.no("take", x=0.6, z=0.04).startswith("Not moved: the hand is closed. Open it first")
     said = fly.ok("take", z=0.04, lean=30)
@@ -1400,7 +1394,11 @@ def test_what_would_slide_out_on_the_way_is_not_carried_and_the_answer_names_the
     stood = fly.arm.point.copy()
     said = fly.no("carry", x=0.6, y=0.1, z=0.2)
     assert said.startswith("Not moved: it weighs about 0.9 kg, and that slides out of a hand that ")
-    assert named(said) == ("hop", {"x": 0.6, "y": 0.1})
+    assert ready(said) == [
+        {"x": 0.533, "y": -0.033},
+        {"x": 0.567, "y": 0.033},
+        {"x": 0.6, "y": 0.1},
+    ]
     assert "With lean 0 it goes all the same. In low hops it stands in between" in said
     said = fly.no("carry", z=0.2)
     assert "`hop`" not in said and "With lean 0 it goes all the same." in said, "straight up"

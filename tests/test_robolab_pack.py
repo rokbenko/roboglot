@@ -685,24 +685,22 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
 
 def test_a_movement_that_grips_more_than_once_says_so(tmp_path: Path) -> None:
     """The form takes no retry that a hand-written rule sets off. Our code starts none again that
-    has failed. But `hop` and `twist` close the hand anew on their way, and whoever judges the entry
-    reads it from us: of each that the contract allows, and of no other."""
+    has failed. But `twist` closes the hand anew on its way, and whoever judges the entry reads it
+    from us: of each that the contract allows, and of no other. `hop` did it too, until the LLM
+    named each hop of a longer way itself."""
     again = "may close the hand several times in one call, by our rule"
     said = {name for name, words in pack._settled().items() if again in words}
-    assert said == {"hop", "twist"}
+    assert said == {"twist"}
     own = Path(roboglot_robolab.__file__).parent / "movements"
     closes = {
         path.stem: len(re.findall(r"^( *)await body\.close\(\)$", path.read_text("utf-8"), re.M))
         for path in own.glob("*.py")
         if path.stem != "body"
     }
-    # `hop` does it in its loop over the hops, `twist` in a place of its own after the first one
-    loop = re.search(
-        r"^    for .+:\n(?:(?:     .*)?\n)*?        +await body\.close\(\)$",
-        (own / "hop.py").read_text("utf-8"),
-        re.M,
-    )
-    assert loop and {name for name, count in closes.items() if count > 1} == {"twist"}
+    # `twist` does it in a place of its own after the first one, and none has a loop for it
+    loop = r"^( +)(?:for|while) .+:\n(?:(?:\1 .*)?\n)*?\1 +await body\.close\(\)$"
+    loops = [one.stem for one in own.glob("*.py") if re.search(loop, one.read_text("utf-8"), re.M)]
+    assert not loops and {name for name, count in closes.items() if count > 1} == {"twist"}
     for number, allows in enumerate((["hop"], ["twist"], ["hop", "twist", "set_down"], [])):
         verbs_ = ["observe", "move_tool", "take", *allows, "stop"]
         told = pack.pack(
@@ -711,8 +709,8 @@ def test_a_movement_that_grips_more_than_once_says_so(tmp_path: Path) -> None:
             {},
         )
         how = told["answers"]["lm_action_gen_name"]
-        for name in ("hop", "twist"):
-            assert (f"`{name}` {again}" in how) == (name in allows)
+        assert (f"`twist` {again}" in how) == ("twist" in allows)
+        assert ("`hop` makes one hop a call." in how) == ("hop" in allows)
         levels = "stops that turn it ends there, the hand still closed"
         assert (levels in how) == ("set_down" in allows)
         assert "and our code does not start it again" in how

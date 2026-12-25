@@ -343,6 +343,6 @@ def test_a_hop_levels_a_hand_that_leans_before_it_sets_down_what_that_holds(
 def test_a_hand_that_something_keeps_from_levelling_does_not_hop() -> None:
     fly = holding(0.3, Jams)
     assert "The hand is leaning 30 degrees" in fly.no("carry", z=0.2, yaw=180, lean=30)
-    said = fly.no("hop", y=0.1, z=0.2)
+    said = fly.no("hop", y=0.1, z=0.2, each_cm=30)
     assert said.startswith("Not set over: something kept the hand from levelling, "), said
     assert fly.arm.closed and fly.arm.grips

@@ -44,7 +44,6 @@ from roboglot_robolab.movements.body import (
     Body,
     Lay,
     Short,
-    call,
     half_round,
     leaning,
     lower_side,
@@ -56,6 +55,8 @@ from roboglot_robolab.movements.body import (
     turning,
     ways_of,
 )
+from roboglot_robolab.movements.hop import Params as Hop
+from roboglot_robolab.movements.hop import ready
 from roboglot_robolab.movements.over import in_the_way
 from roboglot_robolab.movements.take import HEAVY_KG
 
@@ -234,8 +235,8 @@ def _too_heavy(body: Body, p: Params) -> str | None:
     here, hops = body.arm.leaves()[0], ""
     x, y = (float(now if to is None else to) for now, to in zip(here, (p.x, p.y), strict=False))
     if math.hypot(x - here[0], y - here[1]) > OFF_M:
-        ready = call("hop", x=round(x, 3), y=round(y, 3))
-        hops = f" In low hops it stands in between, and loses less: from right here {ready}."
+        there = ready(here, Hop.model_validate({"x": x, "y": y}))
+        hops = f" In low hops it stands in between, and loses less: from right here {there}."
     return (
         f"Not moved: it weighs about {weight[1] / v.G_M_S2:.1f} kg, and that slides out of a hand "
         "that does not lean: in practice 22 of 27 such ways lost it, most of them within 15 cm. "

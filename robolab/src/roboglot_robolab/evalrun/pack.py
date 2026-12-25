@@ -1047,13 +1047,13 @@ def _settled() -> dict[str, str]:
         "stops that turn it ends there, the hand still closed.",
         "stand_up": "`stand_up` turns the hand aside on its way, by as little as it needs, where "
         "the wrist has no way without that.",
-        "hop": "`hop` may close the hand several times in one call, by our rule: it goes the way "
-        "that the LLM named in short hops, and in each it closes, lifts, crosses, sets down and "
-        "opens. A hand that leans it turns level first, and then it lowers what hangs there until "
-        f"that stands, by up to {100 * hop.STANDS_M:g} cm, unless the LLM has said in the call to "
-        "let go up there. With the first hop that loses the thing it ends. Where the "
-        "cameras' depth shows something in the way, which it can tell once it has closed, it goes "
-        "nowhere, and a hand that was open before opens again.",
+        "hop": "`hop` makes one hop a call. Where the way is longer than the LLM allows for one, "
+        f"or than {hop.EACH_CM:g} cm where it says nothing of that, nothing moves, and the answer "
+        "names the shorter hops that lead there, which the LLM may call or not. A hand that leans "
+        "it turns level first, and then it lowers what hangs there until that stands, by up to "
+        f"{100 * hop.STANDS_M:g} cm, unless the LLM has said in the call to let go up there. Where "
+        "the cameras' depth shows something in the way, which it can tell once it has closed, it "
+        "goes nowhere, and a hand that was open before opens again.",
         "twist": "`twist` may close the hand several times in one call, by our rule: where the "
         "wrist runs out before the turn is done that the LLM asked for, it lets go, draws back, "
         "turns back and closes again. Where the thing stops turning it ends.",
