@@ -30,6 +30,7 @@ from roboglot_robolab.movements.earlier import Earlier, before, same
 from roboglot_robolab.movements.opening import End, open_end
 from roboglot_robolab.movements.over import NO_ROOM, whole_hand
 from roboglot_robolab.movements.own import Own
+from roboglot_robolab.movements.top import Top, top_of
 
 SPANS_M, FINE = (0.1, 0.2, 0.4), 100
 """How far from the pixel's point, each way, a thing is looked for, farther when it goes on there;
@@ -142,6 +143,8 @@ NEXT_M = 0.01
 """What is no farther off than this may touch it, or be a part of it."""
 SEEN_M = 0.005
 """What is hidden beyond an edge for less than this is not worth a word."""
+LEVEL_DEG, TILTS_DEG = 1.5, 2.5
+"""Up to the first a top is told to be level, and from the second on to be off that."""
 COARSE, NEW, NEW_M = 4, 0.01, 0.01
 """Whether an earlier picture counts is seen at every so many pixels each way. It does if this share
 of what it shows is not in any later one, where something is in front of it by more than so far."""
@@ -895,6 +898,8 @@ class Thing:
     """One of its grips from above so far ahead along it (`_shifted`)."""
     leant: Hold | None = None
     """The hand leaned over such a grip, if all of it has room there and at none of the others."""
+    level: Top | None = None
+    """How far off level its top is, if that is seen."""
 
     @property
     def told(self) -> list[Grip | Hold]:
@@ -960,6 +965,7 @@ def grow(
     parts, heights, first, masks, more, (ours, small, crease), moved, head = whole
     eyes = [*((eye, own) for eye in cameras.values()), *((one.camera, one.own) for one in more)]
     out = _measured(eyes, parts, masks, heights, point)
+    out.level = _level(parts, masks)
     out.crease, out.moved, out.head = crease, moved, head
     out.grips = [_named(grip, own) for grip in out.grips if not _slides(grip, out)]
     low = out.low if out.stands is None else out.stands
@@ -1054,6 +1060,16 @@ def _taken(
         if out is not None and not out[2]:
             break
     return out
+
+
+def _level(parts: Mapping[str, Part], masks: Mapping[str, np.ndarray]) -> Top | None:
+    """The plane of a thing's top, by the last look alone if that shows it: what leans a little may
+    lean more by now than it did in the looks before."""
+    seen = [(part.look, part.at[masks[name]]) for name, part in parts.items()]
+    now = np.concatenate([at for look, at in seen if not look])
+    if (found := top_of(now)) is not None or not any(look and len(at) for look, at in seen):
+        return found
+    return top_of(np.concatenate([at for _, at in seen]))
 
 
 def _measured(
@@ -2011,11 +2027,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "The size of the thing under one pixel of the last look, from depth alone: length and width "
-    "from above, the yaw of its length, middle, top, what it stands on, and how a hand grips it "
+    "The thing under one pixel of the last look, from depth alone: length and width from above, "
+    "the yaw of its length, middle, top, how level that is, what it stands on, and how to grip it "
     "with room: from above, along a leaning wall, or at the open end of what lies. Takes no time. "
-    "A thing ends at a step or crease: two that touch flush are one, a deep crease makes two. Says "
-    "what is hidden: looks from other sides add up until a touch. camera as in locate."
+    "It ends at a step or crease: two that touch flush are one, a deep crease makes two. Says what "
+    "is hidden: looks from other sides add up until a touch. camera as in locate."
 )
 
 
@@ -2058,6 +2074,17 @@ def _where(two: Sequence[Beside | None], *between: bool) -> str:
         for name, one in zip(("left", "right"), two, strict=True)
         if one is not None and one.top is not None and one.between in between
     )
+
+
+def _level_words(top: Top) -> str:
+    """How far off level a top is, if that is surely one or the other."""
+    off = math.degrees(top.off)
+    if off < LEVEL_DEG:
+        return "Its top is level."
+    if off < TILTS_DEG:
+        return ""
+    towards = round(v._wrapped(top.towards))
+    return f"Its top is {off:.0f} degrees off level, lowest towards yaw {towards}."
 
 
 def _far(thing: Thing, one: Grip | Hold) -> str:
@@ -2220,6 +2247,8 @@ def words(thing: Thing) -> str:
             "The robot's own hand is right at it, so these sizes and grips may be partly the "
             "hand's, and what it hides is left out."
         )
+    elif thing.level is not None and (said_ := _level_words(thing.level)):
+        lines.append(said_)
     if thing.head is not None:
         begins, long, wide = thing.head
         lines.append(
