@@ -958,6 +958,13 @@ def test_every_movement_is_told_by_its_own_card(scored: SimpleNamespace) -> None
     [box] = [one for one in scored.told["boxes"] if one["box"].startswith("No task-specific")]
     shaped = "its advice on gripping, some of its tools' defaults and the library of movements, as"
     assert shaped in box["what_there_is"]
+    # and what it is fitted to, which is the robot and nothing around it
+    known = "What the tools know of RoboLab is its robot, as every controller knows its arm: "
+    assert known in box["what_there_is"]
+    ends = "None of that hangs on a task, an object or a scene."
+    assert f" and where its arm has little hold to the side. {ends}" in box["what_there_is"]
+    bare = pack._of_its_robot(settings(action_space="abs_ik"))
+    assert bare.startswith(known) and bare.endswith(f" and how the camera sits on the hand. {ends}")
 
 
 def test_where_the_movements_come_from_is_the_protocols_log(scored: SimpleNamespace) -> None:

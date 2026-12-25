@@ -1796,6 +1796,22 @@ def _told_of_robolab(experiment: Experiment, events: Iterable[Mapping[str, Any]]
     )
 
 
+def _of_its_robot(frozen: Mapping[str, Any]) -> str:
+    """What our code is fitted to that is RoboLab's own. The form's instructions want nothing of
+    RoboLab's in a policy, so a strict reader has to find it told, and what it is not."""
+    fitted = ["the measures and limits of its arm and its hand", "how the camera sits on the hand"]
+    if _by_joints(frozen):
+        fitted += [
+            "how its drives trail and give way",
+            "how fast things slide out of its hand",
+            "where its arm has little hold to the side",
+        ]
+    return (
+        "What the tools know of RoboLab is its robot, as every controller knows its arm: "
+        f"{_listed(fitted)}. None of that hangs on a task, an object or a scene."
+    )
+
+
 def _scored(whole: Sequence[tuple[Flight, Row]]) -> str:
     """Whether RoboLab's subtask checks were on, by its own rows: the form's instructions give an
     entry without them no score."""
@@ -1850,9 +1866,9 @@ def _boxes(
         f"{frozen['glotfile_sha256']}) and the same tools for every task. The runner knows a "
         "task's name and gives it to no session.",
         f"`tests/test_robolab_task_words.py` at {commit} keeps the names of the benchmark's tasks, "
-        "scenes and objects out of the package. Counts over other entries' episodes on the same "
-        f"tasks have shaped {_listed(shaped)}, as the notes say. A person has to know: was any "
-        f"change in the log of {PROTOCOL} made for one of them?"
+        f"scenes and objects out of the package. {_of_its_robot(frozen)} Counts over other "
+        f"entries' episodes on the same tasks have shaped {_listed(shaped)}, as the notes say. A "
+        f"person has to know: was any change in the log of {PROTOCOL} made for one of them?"
         f"{_told_of_robolab(experiment, events)}",
         "The LLM chose every target, and our code laid out the way there: a straight line, or home "
         f"by the joints{ways}, as What's new tells. For the first second of an episode the arm was "
