@@ -767,21 +767,23 @@ def test_the_prompt_does_not_say_what_ends_an_episode() -> None:
 
 
 def test_the_prompt_has_a_pilot_put_right_the_flaw_that_it_sees() -> None:
-    """Three pilots in our practice flights named one in their last reply, a thing that leaned or
-    stood at the very edge, and ended their work with a third of the time left or more. A fourth
-    waited its last minute out and named it then. All four lost. So a pilot is to write that reply
-    beside a call, while it can still do something about it, and what stands well stays."""
+    """Four pilots in our practice flights named one in a last reply without a call, a thing that
+    leaned or stood at the very edge, and gave a third of the time away or more. A fifth waited its
+    last minute out and named it then. All five lost. So a pilot is to write that reply beside a
+    call, while it can still do something about it. What stands well stays, and the last thing that
+    the part says is what a reply without a call does."""
     end = cli.PROMPT.read_text("utf-8").partition("\n# The end\n\n")[2]
-    first, last = end.strip().split("\n\n")
-    assert first.startswith("Keep working until a tool says that the episode is over. A reply ")
-    assert "ends your work for good, and to wait the time out mends nothing: do neither" in first
-    assert first.endswith("Once a tool says that it is over, write one closing sentence and stop.")
-    assert "write that sentence now, beside your next call. Each " in last
-    flaws = last.index("in it is your next piece of work: ")
-    new_grip, well = last.index("worth a new grip"), last.index("Leave alone what lies flat or")
+    judge, mend, go_on = end.strip().split("\n\n")
+    assert judge.startswith("Nobody tells you whether the job counts as done: judge that yourself")
+    assert "write your closing sentence now, beside your next call. Each " in mend
+    flaws = mend.index("in it is your next piece of work: ")
+    new_grip, well = mend.index("worth a new grip"), mend.index("Leave alone what lies flat or")
     assert flaws < new_grip < well
     for seen in ("leans", "sticks out", "on a rim", "at the very edge", "with one end"):
-        assert seen in last[flaws:new_grip], seen
+        assert seen in mend[flaws:new_grip], seen
+    assert go_on.startswith("Keep working until a tool says that the episode is over. Every reply ")
+    assert "one without ends your work for good" in go_on
+    assert "waiting the time out mends nothing" in go_on
 
 
 def test_the_prompt_has_the_cards_of_what_the_contract_allows(tmp_path: Path) -> None:
