@@ -72,19 +72,24 @@ PATCH_PX, PATCH_M = 8, 0.010
 are that much nearer or further than they were. An edge that flickers is too thin for one."""
 RING_RAD = 0.06
 """Within this of 0 at joint 2, joints 1 and 3 turn about one line, and the simulator's arm has next
-to no hold to the side: it may swing off while its target stands still. RoboLab's makers know of it
-(NVlabs/RoboLab, issue 60). With the fingers straight down that is a ring about the arm's base some
-4 cm wide, further out the higher the hand is."""
+to no hold to the side: it runs on while its target stands still. RoboLab's makers know of it
+(NVlabs/RoboLab, issue 60), and `sideways.py` makes up for it. With the fingers straight down that
+is a ring about the arm's base some 4 cm wide, further out the higher the hand is."""
 RING_HIGH_M = (0.20, 0.25, 0.30)
 """How high over the table the pads are in the moves that end in it: as clear of what stands there
 as in `BOX_M`."""
-SIDEWAYS_M, BEYOND_M = 0.20, 0.05
-"""How long such a move is, and how much further out the same one ends, where the arm has its
-hold."""
+SIDEWAYS_M, INSIDE_M, BEYOND_M = 0.20, -0.02, 0.05
+"""How long such a move is, and how much further out than the middle of the ring it ends: in the
+ring, 2 cm nearer to the base, so that it crosses the middle on its way, and beside the ring, where
+the arm has its hold. None ends in the middle itself: over some 8 mm there the drives have no pull
+at all, and nothing that they are sent holds the arm."""
 STAND_S = 1.5
 """How long the arm is held at the end of one."""
 RAN_ON_MM = 10.0
-"""How far past its end the hand may run where the arm has its hold."""
+"""How far past its end the hand may run. In the ring it is 1 mm at the most on our practice arm,
+which is held there as badly as RoboLab's is in public recordings, and 28 to 30 without
+`sideways.py`. The worst of three is 14 mm on one held half as well, and 22 where it is not known
+from the start that it is weak."""
 CLEAR_M = 0.06
 FLAT_M = 0.004
 """A spot of the table is flat enough to touch when everything seen within `CLEAR_M` of it is
@@ -565,7 +570,7 @@ async def measure(
             say("the touch")
             await _touch(robot, arm, report)
         # last, since nobody knows where an arm without its hold is after them
-        say("sideways, to where the arm may have no hold and beside it")
+        say("sideways, to where the arm has little hold and beside it")
         await _sideways(arm, report, table, np.asarray(first["q"]))
     except Over:
         report.add("time", 0, "", "", False, "the episode ended first: give it a longer one")
@@ -668,47 +673,56 @@ async def _gripper(arm: Arm, report: Report) -> None:
 
 
 async def _sideways(arm: Arm, report: Report, table: float, near: np.ndarray) -> None:
-    """The arm's hold to the side. Three moves of the hand end where joint 2 is 0, and three like
-    them a little further out, where nothing of the kind is known."""
-    flown: dict[float, list[dict[str, Any]]] = {0.0: [], BEYOND_M: []}
+    """The arm's hold to the side. Three moves of the hand end where RoboLab's arm has little of it
+    and `sideways.py` has to make up for that, and three like them further out, where nothing of the
+    kind is known. And whether the package takes the arm for one that is weak there, as it does
+    until it has seen that it is not."""
+    flown: dict[float, list[dict[str, Any]]] = {INSIDE_M: [], BEYOND_M: []}
+    joint = (await arm.extras()).get("action_space") == "joint"  # in the other nobody can help it
     side = SIDEWAYS_M
     for high in RING_HIGH_M:
         height = table + high + geo.pad_forward(0)
         ring = ring_at(height, near)
-        for beyond, done in flown.items():
-            end = np.array([ring + beyond, 0.0, height, *geo.DOWN])
+        for out, done in flown.items():
+            end = np.array([ring + out, 0.0, height, *geo.DOWN])
             start = end.copy()
             start[1] += side
-            done.append({"pads_up_m": high, "out_m": round(ring + beyond, 3)})
+            done.append({"pads_up_m": high, "out_m": round(ring + out, 3)})
             done[-1] |= await _one_way(arm, start, end)
             side = -side
     report.raw["sideways"] = [one for done in flown.values() for one in done]
-    for beyond, done in flown.items():
-        where = f"{100 * beyond:.0f} cm further out" if beyond else "joint 2 at 0"
+    for out, done in flown.items():
+        inside = out == INSIDE_M
+        where = "in the ring" if inside else f"{100 * out:.0f} cm further out"
         for what, name, most in (
             ("ran_on_mm", "ran on", RAN_ON_MM),
             ("off_mm", f"off after {STAND_S:g} s", 5.0),
         ):
             each = [one[what] for one in done]
             told = "each of the three: " + ", ".join(f"{mm:.0f}" for mm in each)
-            if not beyond:
-                told += ". RoboLab's own arm is known to swing aside there"
-            bound = f"under {most:g}" if beyond else ""
-            good = max(each) < most if beyond else None
+            good = max(each) < most if joint or not inside else None
+            bound = "" if good is None else f"under {most:g}"
             report.add(f"sideways, {where}, {name}", max(each), "mm", bound, good, told)
+    if joint:
+        weak = [one["weak"] for one in flown[INSIDE_M]]
+        why = "" if all(weak) else "this arm is another one than the package was made for"
+        told, much = f"of {len(weak)}", f"{len(weak)}"
+        report.add("sideways, in the ring, taken for weak", sum(weak), told, much, all(weak), why)
 
 
 async def _one_way(arm: Arm, start: np.ndarray, end: np.ndarray) -> dict[str, Any]:
     """One straight move, held at its end: how far the hand ran on past that, how far off it is at
-    last, and where joints 1 and 2 are then."""
+    last, where joints 1 and 2 are then, and whether the arm is taken for a weak one there."""
     await arm.go(start, closed=False, steps=arm.steps_for(await arm.commanded(), start))
     await arm.go(start, closed=False, steps=round(SETTLE_S / arm.step_s))
     going = await arm.go(end, closed=False, steps=arm.steps_for(start, end))
     held = await arm.go(end, closed=False, steps=round(STAND_S / arm.step_s))
     off = np.concatenate((going, held))[:, 2:5] - end[:3]
     way = (end[:3] - start[:3]) / np.linalg.norm(end[:3] - start[:3])
-    sent = (await arm.extras()).get("q_sent")
+    now = await arm.extras()
+    sent = now.get("q_sent")
     return {
+        "weak": bool(now.get("loose")),
         "ran_on_mm": round(1000 * max(0.0, float(np.max(off @ way))), 2),
         "off_mm": round(1000 * float(np.linalg.norm(off[-1])), 2),
         "joint_1_off_rad": None if sent is None else round(float(held[-1, 9]) - sent[0], 4),

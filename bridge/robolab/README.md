@@ -194,10 +194,10 @@ the first thing to do on a new machine, before an LLM flies there. With one of t
 * **It needs a folder of its own each time,** and a task with the shortest time limit, 60 seconds,
   is over soonest. The program needs some 50 of them.
 * **It says what the hours hang on:** how long a start, a look, a control step and the way out take.
-* **The lines `sideways, joint 2 at 0` have no word behind them.** Where joint 2 of the arm is near
-  0, the simulator's arm has next to no hold to the side, as RoboLab's makers say in
-  [issue 60](https://github.com/NVlabs/RoboLab/issues/60). These lines show how far it swings there.
-  5 cm further out it has to stay where it is sent, and those lines have one.
+* **The lines `sideways, in the ring` are about RoboLab's own arm.** Where its joint 2 is near 0 it
+  has next to no hold to the side, as RoboLab's makers say in
+  [issue 60](https://github.com/NVlabs/RoboLab/issues/60), and `sideways.py` makes up for that.
+  `LOOK` by one of these lines means that the arm is another one than the package was made for.
 
 To measure a simulator that runs already, or RoboLab's other action space, do the same by hand. In
 one terminal RoboLab serves one practice episode:
@@ -220,7 +220,7 @@ cd ~/robolab-run/roboglot
 
 The arm is flown in joint positions, which is RoboLab's own default for it, so this measurement
 decides. The same two with `--action-space abs_ik` on the first, and folders of their own, only
-compare, and can wait.
+compare, and can wait. There nothing can make up for a weak arm, so those lines have no word.
 
 A submission has to say what it ran on. These four lines say it:
 

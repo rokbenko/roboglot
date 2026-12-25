@@ -416,15 +416,18 @@ def test_an_edge_that_flickers_is_nothing_that_moved() -> None:
 
 
 def test_the_moves_beside_the_ring_stay_beside_it_and_the_others_end_in_it() -> None:
-    """By the arm's chain alone, whatever a simulator makes of it."""
+    """By the arm's chain alone, whatever a simulator makes of it. In its very middle nothing holds
+    an arm like RoboLab's, so the ones that end in it end beside that."""
     rings = []
     for high in gate0.RING_HIGH_M:
         height = high + geo.pad_forward(0)
         rings.append(gate0.ring_at(height, START))
-        end = np.array([rings[-1], 0.0, height, *geo.DOWN])
-        found = gate0.joint_2(end, START)
+        middle = np.array([rings[-1], 0.0, height, *geo.DOWN])
+        found = gate0.joint_2(middle, START)
         assert found is not None and abs(found) < 0.005
-        end[0] += gate0.BEYOND_M
+        found = gate0.joint_2(middle + np.eye(7)[0] * gate0.INSIDE_M, START)
+        assert found is not None and 0.04 < abs(found) < gate0.RING_RAD
+        end = middle + np.eye(7)[0] * gate0.BEYOND_M
         for side in (gate0.SIDEWAYS_M, -gate0.SIDEWAYS_M):
             start = end + np.array([0, side, 0, 0, 0, 0, 0])
             for pose in (start, *geo.segment(start, end, 8)):
@@ -449,8 +452,9 @@ class Loose:
     step_s = STEP
     steps_for = gate0.Arm.steps_for
 
-    def __init__(self, loose: float) -> None:
+    def __init__(self, loose: float, weak: bool, space: str) -> None:
         self.loose = loose
+        self.said = {"loose": weak, "action_space": space}
         self.q, self.sent = START.copy(), START.copy()
         self.told, self.turning = np.asarray(kinematics.forward(START)), 0.0
 
@@ -458,7 +462,7 @@ class Loose:
         return self.told
 
     async def extras(self) -> dict[str, Any]:
-        return {"q_sent": self.sent.tolist()}
+        return {"q_sent": self.sent.tolist(), **self.said}
 
     async def go(self, target: np.ndarray, *, closed: bool, steps: int) -> np.ndarray:
         way = kinematics.follow(geo.segment(self.told, target, steps), self.sent)
@@ -475,27 +479,42 @@ class Loose:
         return rows
 
 
+WEAK = "in the ring, taken for weak"
+
+
 @pytest.mark.parametrize(
-    "loose, swings, good",
-    [(0.0, False, True), (gate0.RING_RAD, True, True), (0.4, True, False)],
-    ids=["an arm that holds", "none in the ring", "none beside it either"],
+    "loose, weak, space, wrong",
+    [
+        (0.0, True, "joint", set()),
+        (gate0.RING_RAD, True, "joint", {"in the ring"}),
+        (0.4, True, "joint", {"in the ring", "5 cm further out"}),
+        (0.0, False, "joint", {WEAK}),
+        (gate0.RING_RAD, False, "abs_ik", set()),
+    ],
+    ids=[
+        "held in the ring, where it is weak",
+        "not held there",
+        "nor beside it",
+        "an arm that is not weak there",
+        "where nobody can hold it",
+    ],
 )
-async def test_an_arm_that_swings_beside_the_ring_too_is_one_to_look_at(
-    loose: float, swings: bool, good: bool
+async def test_an_arm_that_is_not_held_or_not_the_one_we_know_is_one_to_look_at(
+    loose: float, weak: bool, space: str, wrong: set[str]
 ) -> None:
-    """In the ring it is known to, so there it is told and no reason to stop."""
     report = gate0.Report()
-    arm: Any = Loose(loose)
+    arm: Any = Loose(loose, weak, space)
     await gate0._sideways(arm, report, 0.0, START)
-    checks = {check.name: check for check in report.checks}
-    late = f"off after {gate0.STAND_S:g} s"
-    inside = checks[f"sideways, joint 2 at 0, {late}"]
-    assert (inside.measured > 50) is swings and inside.ok is None, report.lines()
-    beside = [checks[f"sideways, 5 cm further out, {what}"] for what in ("ran on", late)]
-    assert all(check.ok for check in beside) is good, report.lines()
-    assert report.verdict()[-1] == ("GOOD" if good else "LOOK")
+    lines = {check.name.removeprefix("sideways, "): check for check in report.checks}
+    bad = [name for name, line in lines.items() if line.ok is False]
+    # which of its two lines says so is the arm's own way of not being held
+    assert {name if name == WEAK else name.rpartition(", ")[0] for name in bad} == wrong
+    assert report.verdict()[-1] == ("LOOK" if wrong else "GOOD")
+    if space == "abs_ik":
+        assert WEAK not in lines
+        assert lines[f"in the ring, off after {gate0.STAND_S:g} s"].measured > 50
     flown = report.raw["sideways"]
-    assert len(flown) == 6
+    assert len(flown) == 6 and {one["weak"] for one in flown} == {weak}
     if loose <= gate0.RING_RAD:
-        assert all(abs(one["joint_2_rad"]) < 0.01 for one in flown[:3]), flown
-    assert any(abs(one["joint_1_off_rad"]) > 0.1 for one in flown[:3]) is swings, flown
+        assert all(abs(one["joint_2_rad"]) < gate0.RING_RAD for one in flown[:3]), flown
+    assert any(abs(one["joint_1_off_rad"]) > 0.1 for one in flown[:3]) is (loose > 0), flown
