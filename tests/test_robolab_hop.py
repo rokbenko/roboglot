@@ -204,6 +204,7 @@ def test_what_take_left_standing_is_not_lowered_along_the_hand_first() -> None:
     fly = round_it(held=Along, slides=0.005)
     said = fly.ok("take")
     assert "not lifted: it weighs about 1.0 kg" in said, said
+    assert 'over a wall with "over_cm" 3 more than that is high.' in said and "drop" not in said
     was = fly.arm.point.copy()
     lowest = [was[2]]
 
@@ -219,6 +220,19 @@ def test_what_take_left_standing_is_not_lowered_along_the_hand_first() -> None:
     fly.ok("take", lean=0)
     said = fly.ok("hop", y=-0.04)
     assert re.match(r"Lowered it [23] cm until it stood, closed on 36 mm, [6-8] cm ", said), said
+
+
+def test_what_was_weighed_as_light_is_lowered_until_something_bears_it() -> None:
+    """In the air it hangs with as little as what is heavy bears once it stands. So a hop let go of
+    0.3 kg 2 cm over a lower ground, or 6 cm over the one that z was named too high for."""
+    fly = round_it(lambda point: -0.02 if point[1] < 0.06 else 0.0, kilos=0.3, slides=0.0)
+    assert "lifted" in fly.ok("take")
+    fly.ok("hop", y=0.03)
+    assert not fly.arm.closed and fly.arm.point[2] == pytest.approx(GRIP - 0.02, abs=0.014)
+    fly = round_it(kilos=0.3, slides=0.0)
+    fly.ok("take")
+    said = fly.no("hop", y=0.03, z=GRIP + 0.06, each_cm=20)
+    assert "Not let go: nothing stopped it from below" in said and fly.arm.closed, said
 
 
 def test_what_nothing_bears_does_not_hop() -> None:

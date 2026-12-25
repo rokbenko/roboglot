@@ -1826,15 +1826,23 @@ def test_a_carry_asks_the_looks_with_the_slide_of_what_is_heavy(
     assert len(asked) == 1 and least <= asked[0] <= most, asked
 
 
-@pytest.mark.parametrize(("kilos", "hops"), [(0.4, False), (0.9, True)])
+@pytest.mark.parametrize(
+    ("kilos", "met", "hops"),
+    [
+        (0.4, "what stands at (0.50, 0.10) is 0.30 m high.", False),
+        (0.9, "what stands at (0.50, 0.10) is 0.30 m high.", True),
+        (0.9, "on the way up the hand, or what it holds, would meet what is there.", False),
+    ],
+)
 def test_a_carry_that_stays_names_the_hop_for_what_is_heavy(
-    kilos: float, hops: bool, monkeypatch: pytest.MonkeyPatch
+    kilos: float, met: str, hops: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("roboglot_robolab.movements.carry.in_the_way", lambda *_, **__: "A wall.")
+    """Over what stands ahead, and not past what it would meet as it goes up."""
+    monkeypatch.setattr("roboglot_robolab.movements.carry.in_the_way", lambda *_, **__: met)
     fly = above(kilos=kilos, thing_mm=36, stands=True)
     fly.ok("take", z=0.04, lean=30)
     said = fly.no("carry", y=0.2, z=0.3, speed=0.4)
-    assert "Not moved: A wall." in said and "With anyway true" in said
+    assert f"Not moved: {met}" in said and "With anyway true" in said
     assert ("beside that, and go over it in one `hop`." in said) is hops, said
 
 

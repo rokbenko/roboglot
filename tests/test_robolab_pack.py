@@ -378,7 +378,10 @@ def test_an_episode_without_both_its_videos_is_named(tmp_path: Path) -> None:
     (folder / "Stack_2_of_3_4_viewport.mp4").write_bytes(video("ftyp", "mdat", ends=False))
     (folder / "Stack_2_of_3_5.mp4").write_bytes(video("ftyp", "mdat"))
     pack.pack(experiment, tmp_path / "again", {})
-    assert pack.without_videos(tmp_path / "again") == [f"{name} run {run}" for run in range(1, 6)]
+    unread = tmp_path / "again" / "output" / name / "Stack_2_of_3_6.mp4"
+    unread.unlink()
+    unread.mkdir()  # which no system opens as a file
+    assert pack.without_videos(tmp_path / "again") == [f"{name} run {run}" for run in range(1, 7)]
 
 
 def test_robolabs_commit_may_be_its_engines_word(tmp_path: Path) -> None:

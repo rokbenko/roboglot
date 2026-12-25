@@ -34,6 +34,7 @@ import shutil
 import textwrap
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -498,8 +499,8 @@ def without_videos(out: Path) -> list[str]:
 
 def _plays(video: Path) -> bool:
     """Whether a video was finished. The table that a player reads first, its `moov` box, is written
-    last of all, so what was broken off has none."""
-    with open(video, "rb") as f:
+    last of all, so what was broken off has none. One that cannot be read does not play either."""
+    with suppress(OSError), open(video, "rb") as f:
         while len(head := f.read(8)) == 8:
             if head[4:] == b"moov":
                 return True

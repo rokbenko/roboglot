@@ -290,7 +290,8 @@ async def run(body: Body, p: Params) -> str:
     slides = _slides(body, way, p.speed)
     met = await asyncio.to_thread(in_the_way, body, way, slides=slides)
     if met and not p.anyway:
-        raise Short(f"Not moved: {met}{HOPS if slides else ''} {ANYWAY}")
+        hops = HOPS if slides and met.startswith("what stands") else ""
+        raise Short(f"Not moved: {met}{hops} {ANYWAY}")
     body.shown = met
     first, last = (lower_side(part.turn) for part in parts)
     leans = f"leaning {p.lean:g} degrees {first}{'' if last == first else f' and then {last}'}"

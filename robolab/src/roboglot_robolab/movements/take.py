@@ -89,7 +89,8 @@ HOPS = (
     '`hop` {"x": .., "y": ..}, with the tool point where it is to stand. One hop goes '
     f"{EACH_CM:g} cm at most, so name the places in between, several `hop` in one "
     "`robot_run_verbs`. Onto something or into it, hop close to that first and then in one, "
-    f'{{"x": .., "y": .., "z": .., "each_cm": {100 * CLOSE_M:.0f}}}, over a wall with "drop": true.'
+    f'{{"x": .., "y": .., "z": .., "each_cm": {100 * CLOSE_M:.0f}}}, over a wall with "over_cm" 3 '
+    "more than that is high."
 )
 """How something heavy is set over from where the hand is round it. Where to, the pilot knows."""
 AGAIN_M, AGAIN_DEG = 0.03, 20.0

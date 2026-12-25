@@ -231,6 +231,17 @@ def test_a_hand_leans_along_what_is_thin_from_the_end_that_has_room_and_from_non
     assert shut.leant is None and [grip.goes for grip in shut.grips] == [True], "as it was"
 
 
+def test_no_hand_leans_along_what_is_thin_where_a_finger_would_come_down_on_a_neighbour() -> None:
+    """Its fingers are where those of the one that points straight down would be, and that one had
+    no room there. The lean was named first, and all of its hand had room."""
+    a, off = math.radians(70), 0.042  # 2.2 cm between the two
+    beside = 0.5 - off * math.sin(a), -0.2 + off * math.cos(a), 0.006
+    thing = lying(0.007, (beside, (0.2, 0.02, 0.012), 70.0))
+    assert thing.leant is None and [grip.free for grip in thing.grips] == [2]
+    said = measure.words(thing)
+    assert "pitch" not in said and "a finger would come down on what stands 22 mm" in said, said
+
+
 def test_what_is_higher_or_has_no_clear_length_is_named_straight_down_as_before() -> None:
     for thing in (lying(0.02), lying(0.007, long=0.06, wide=0.058)):
         assert thing.leant is None and thing.grips and all(grip.goes for grip in thing.grips)
@@ -314,6 +325,21 @@ def test_what_slides_down_in_the_hand_on_its_way_may_meet_what_it_would_have_pas
     assert over.in_the_way(carries(HELD), across(passes), slides=0.04) == "", "nothing is there"
     alone = carries(WALL, wide=0.0)
     assert over.in_the_way(alone, across(0.36), slides=0.04) == "", "the hand itself stays"
+
+
+def test_what_slides_down_onto_the_bare_table_meets_nothing_there(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`carry` set out with nothing that may slide by more than it hangs over the table: that was
+    "0.00 m high" then, and to go round it. What stands on the table counts as before."""
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    low: Box = (0.5, 0.25, 0.09), (0.05, 0.05, 0.12), 0.0  # its lower side 3 cm over the table
+    rim: Box = (0.5, 0.0, 0.01), (0.3, 0.05, 0.02), 0.0
+    way = [(np.array([0.5, y, 0.13]), g.DOWN) for y in (0.25, -0.25)]
+    assert over.in_the_way(carries(low, z=0.13), way, slides=0.05) == ""
+    assert over.in_the_way(carries(low, rim, z=0.13), way) == ""
+    said = over.in_the_way(carries(low, rim, z=0.13), way, slides=0.05)
+    assert " is 0.02 m high, " in said and " if that slides down in the hand by " in said, said
 
 
 def test_after_a_grip_and_nothing_else_the_look_before_it_still_says_what_stands_there(

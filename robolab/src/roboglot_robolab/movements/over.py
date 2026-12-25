@@ -269,8 +269,8 @@ def _over_thin(over: Over, thing: Any) -> Any:
         return None
     for its in thing.grips:
         by = its.yaw - thing.yaw
-        if abs(math.cos(by)) < abs(math.sin(by)) or any(its.also):
-            continue
+        if abs(math.cos(by)) < abs(math.sin(by)) or any(its.also) or its.free > 1:
+            continue  # not across it, or a finger would come down on what stands beside
         at = np.array([*its.at, thing.stands + THIN_UP_M])
         away = math.atan2(at[1], at[0])
         for turned in sorted((its.yaw, its.yaw + math.pi), key=lambda yaw: -math.cos(yaw - away)):
@@ -461,11 +461,13 @@ class _Load:
         held: Sequence[Pose],
         seen: np.ndarray,
         hidden: np.ndarray,
+        ground: float = -math.inf,
     ) -> None:
         """`points`: what is for sure of something else, of all that was `seen`. `hidden`: how far
-        each point of what hangs there is under the lowest that is seen of it there."""
+        each point of what hangs there is under the lowest that is seen of it there. `ground`: how
+        high that under it is."""
         (at, turn, _), hand = arm.leaves(), s.Hand.of(arm.closure)
-        self.seen = seen
+        self.seen, self.ground = seen, ground
         self.points, self.at, self.radii, self.hand = points, hand.at, hand.radii, len(hand.radii)
         self.needs = hand.radii - TIPS_IN_M
         if len(hangs):
@@ -521,6 +523,8 @@ class _Load:
         for (_, spheres), share in zip(poses, np.linspace(0.0, 1.0, len(poses)), strict=True):
             spheres[self.hand :, 2] -= share * down
         lowest = min(float((spheres[:, 2] - self.radii).min()) for _, spheres in poses)
+        if down:  # what comes down onto the ground stands there, and is no lower
+            lowest = max(lowest, self.ground)
         points = self.points[self.points[:, 2] > lowest + HIGHER_M]
         if not len(points):
             return None
@@ -575,21 +579,30 @@ def loaded(body: Body, *, low: bool = False) -> _Load | None:
                 foot, below = _foot(space, own)
                 hangs = np.vstack((hangs, (foot - held[0][0]) @ matrix(held[0][1])))
                 hidden = np.append(hidden, below)
-    return _Load(points[stands], arm, hangs, held, points, hidden)
+    ground = _ground(points[stands], at + hangs @ matrix(turn).T) if len(hangs) else None
+    ground = -math.inf if ground is None else ground
+    return _Load(points[stands], arm, hangs, held, points, hidden, ground)
+
+
+def _ground(points: np.ndarray, own: np.ndarray) -> float | None:
+    """How high the ground round a thing is of which the points in `own` are seen (`LEVEL`), or
+    None where no look shows any under it."""
+    near = np.linalg.norm(points[:, :2] - own[:, :2].mean(axis=0), axis=1) < NEAR_M
+    under = points[near & (points[:, 2] < float(own[:, 2].min()) + HIGHER_M), 2]
+    if not len(under):
+        return None
+    levels = np.rint(under / s.CELL_M).astype(int)
+    which, many = np.unique(levels, return_counts=True)
+    return float(under[levels == which[LEVEL * many >= many.max()].max()].mean())
 
 
 def _foot(space: s.Space, own: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """What others hide of a thing that stands, of which the points in `own` are seen: straight down
     from the lowest of them, to what it stands on or to where a look went through. And how far under
     the lowest of its column each of these is."""
-    points, lowest = space.points, float(own[:, 2].min())
-    near = np.linalg.norm(points[:, :2] - own[:, :2].mean(axis=0), axis=1) < NEAR_M
-    under = points[near & (points[:, 2] < lowest + HIGHER_M), 2]
-    if not len(under):
+    lowest = float(own[:, 2].min())
+    if (ground := _ground(space.points, own)) is None:
         return own[:0], np.empty(0)
-    levels = np.rint(under / s.CELL_M).astype(int)
-    which, many = np.unique(levels, return_counts=True)
-    ground = float(under[levels == which[LEVEL * many >= many.max()].max()].mean())
     columns, of = np.unique(np.rint(own[:, :2] / s.CELL_M).astype(int), axis=0, return_inverse=True)
     ends = np.full(len(columns), math.inf)
     np.minimum.at(ends, of.reshape(-1), own[:, 2])

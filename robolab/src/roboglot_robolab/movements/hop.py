@@ -76,7 +76,9 @@ BORNE_N = 4.5
 comes upon its top. That rubs evenly, and is no touch then. So the arm rests there, and where the
 hand bears less than so much the thing stands. Of 0.6 to 1.3 kg that stood it bore 3.8 N at the most
 in 77 of 78 rests on our practice engine, and the two things that hung there pulled with all they
-weigh, 6.3 and 6.6 N. What is lighter than 450 g may hang there, and falls the last 9 mm or less."""
+weigh, 6.3 and 6.6 N. What is lighter hangs there with as little. So where it was weighed as that
+the hand goes on down until something stops it. Where nobody weighed it, it falls the last 9 mm, and
+from as high as z was named too high."""
 UNDER_M, HIGH_M = 0.04, 0.05
 """So far under that height it still looks for what it is to stand on. And stopped from below by so
 much over it, it stands on something else, and is not let go."""
@@ -181,6 +183,7 @@ async def run(body: Body, p: Params) -> str:
     if (had := body.arm.closed) and not body.arm.holds:
         raise Short("Not moved: the hand is closed on nothing. Open it round the thing first.")
     (start, turn, _), memory = body.arm.leaves(), v._memory(body.ctx)
+    light = had and memory.weight is not None and memory.weight[1] < BORNE_N
     to, leans = _to(start, p), body.level() if had and not p.drop else None
     far = float(np.linalg.norm((to - start)[:2]))
     if far < v.ARRIVED_M:
@@ -234,7 +237,7 @@ async def run(body: Body, p: Params) -> str:
     body.done.append(f"closed on {wide}")
     if p.drop:
         return await _drops(body, to, p, start)
-    stood = await _hop(body, to, turn, p, start)
+    stood = await _hop(body, to, turn, p, start, light)
     if grip is not None:
         memory.hopped = grip, body.arm.leaves()[:2]
     over_m = float(stood[2] - to[2])
@@ -328,7 +331,7 @@ async def _borne(body: Body) -> bool:
 
 
 async def _hop(
-    body: Body, to: np.ndarray, turn: np.ndarray, p: Params, start: np.ndarray
+    body: Body, to: np.ndarray, turn: np.ndarray, p: Params, start: np.ndarray, light: bool
 ) -> np.ndarray:
     """Over to its place with what the hand has closed on, and where the tool point was as it stood.
     After it the hand is open round it, as low and turned as it is to close the next time."""
@@ -340,7 +343,7 @@ async def _hop(
     if float(np.linalg.norm((here - to)[:2])) > BESIDE_M:
         raise Short(f"{body.stopped(went)}.")
     if end == THERE or here[2] < to[2] + NEAR_M + HELD_M:
-        if await _borne(body):
+        if not light and await _borne(body):
             end = TOUCHED
         else:
             # Straight down from where it rests. Towards `to` it would go the last millimetres to
