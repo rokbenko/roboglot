@@ -8,6 +8,7 @@ is flown once over `robolab:mock`, whose lag and geometry are known.
 from __future__ import annotations
 
 import math
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -21,6 +22,7 @@ from roboglot_robolab.farend.wirecodec import Camera
 from roboglot_robolab.verbs import GRIP_STILL_STEPS
 
 STEP = 1 / 15
+START = np.asarray(kinematics.START_RAD)
 
 
 def _looking_down(table: float, box: tuple[float, float, float] | None = None) -> Camera:
@@ -65,6 +67,21 @@ def test_the_spot_to_touch_is_bare_and_the_clearest_there_is() -> None:
     rough = points.copy()
     rough[:, 2] += np.where(np.arange(len(rough)) % 2, 0.01, 0.0)
     assert gate0.flat_spot(rough, 0.0) is None
+
+
+def test_a_spot_to_touch_has_room_for_the_hand_beside_what_stands_high() -> None:
+    """Walls about a bare floor: low ones leave room for the hand between them, and high ones none,
+    though nothing but the floor is seen within 8 cm of its middle either way."""
+    grid = np.arange(0.2, 0.8, 0.005)
+    x, y = (each.ravel() for each in np.meshgrid(grid, grid - 0.5))
+    out = np.maximum(np.abs(x - 0.5), np.abs(y))
+    for high, room in ((0.05, True), (0.12, False)):
+        points = np.stack((x, y, np.where(out > 0.08, high, 0.0)), axis=1)
+        spot = gate0.flat_spot(points, 0.0)
+        assert (spot is not None) is room
+        assert spot is None or np.allclose(spot, [0.5, 0, 0], atol=1e-6)
+        arm = np.array([[0.5, 0.0, 0.3]])  # the hand itself, in the picture above the spot
+        assert (gate0.flat_spot(np.concatenate((points, arm)), 0.0) is not None) is room
 
 
 @pytest.mark.parametrize("behind", [0.0, 0.1, 0.2, 0.35])
@@ -163,6 +180,25 @@ def test_a_report_says_which_numbers_to_look_at() -> None:
     lines = report.lines()
     assert lines[1].split() == ["lag", "0.21", "s", "about", "0.2"]
     assert lines[2].endswith("LOOK") and lines[3].strip() == "arrival: it sags"
+    assert report.verdict()[-2:] == ["  arrival: 12 mm, and under 5 was expected", "LOOK"]
+    report.add("touch", math.nan, "", "", False, "no bare piece of table is seen")
+    assert report.verdict()[-2:] == ["  touch: no bare piece of table is seen", "LOOK"]
+    report.checks = report.checks[:1]
+    assert report.verdict() == ["", "GOOD"]
+
+
+def test_ctrl_c_ends_it_with_a_sentence(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def stopped(*_: Any, **__: Any) -> gate0.Report:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(gate0, "with_engine", stopped)
+    out = tmp_path / "ten"
+    assert gate0.main(["--engine", "any", "--task", "any", "--out", str(out)]) == 130
+    said = capsys.readouterr()
+    assert said.err == "gate0: stopped before its end, so it says nothing\n" and not said.out
+    assert not out.exists()
 
 
 async def _wrists_checks(mount: np.ndarray) -> dict[str, gate0.Check]:
@@ -318,3 +354,148 @@ def test_a_place_is_bare_when_the_camera_sees_past_what_stood_there() -> None:
     assert gate0._bare(gone, gone, top) is None, "it was not seen there before"
     hidden = _looking_down(0.0, (0.55, 0.1, 0.3))
     assert gate0._bare(before, hidden, top) is None, "something stands in front of the place"
+
+
+# ── the first second, and the hold to the side ───────────────────────────────────────────────
+
+
+def _begins(after: Camera, *, moved_m: float = 0.0, blind: bool = False) -> Any:
+    """A robot whose shoulder sees `after` a second after the empty table with its box, and an arm
+    that is that far from where it stood by then."""
+    first = _looking_down(0.0, (0.5, 0.0, 0.06))
+    nothing = np.full(first.depth.shape, np.inf, dtype=np.float32)
+    wrist = Camera("wrist", first.rgb, nothing if blind else first.depth, first.k, first.pose)
+    looks = iter([first, after])
+
+    async def look() -> Any:
+        return SimpleNamespace(cameras={"shoulder": next(looks), "wrist": wrist})
+
+    async def stands() -> np.ndarray:
+        return np.array([0.4, 0.0, 0.5, *geo.DOWN])
+
+    async def go(target: np.ndarray, *, steps: int, **_: Any) -> np.ndarray:
+        rows = np.zeros((steps, 17))
+        rows[:, 2:9] = target
+        rows[-1, 2] += moved_m
+        return rows
+
+    return SimpleNamespace(look=look), SimpleNamespace(
+        tool=stands, commanded=stands, go=go, step_s=STEP
+    )
+
+
+@pytest.mark.parametrize(
+    "box_at, moved_m, blind, wrong",
+    [
+        (0.0, 0.0, False, []),
+        (0.0, 0.003, False, ["the arm, told to stay, moved"]),
+        (0.03, 0.0, False, ["what else moved in that second"]),
+        (0.0, 0.0, True, ["pictures with distances"]),
+    ],
+    ids=["at rest", "an arm that sags", "a thing that rolls", "a camera without distances"],
+)
+async def test_the_first_second_has_to_be_still_and_seen_by_every_camera(
+    box_at: float, moved_m: float, blind: bool, wrong: list[str]
+) -> None:
+    after = _looking_down(0.0, (0.5, box_at, 0.06))
+    robot, arm = _begins(after, moved_m=moved_m, blind=blind)
+    report = gate0.Report()
+    assert await gate0._first_second(robot, arm, report) is after
+    assert [check.name for check in report.checks if check.ok is False] == wrong
+
+
+def test_an_edge_that_flickers_is_nothing_that_moved() -> None:
+    before = _looking_down(0.0, (0.5, 0.0, 0.06))
+    depth = before.depth.copy()
+    row, column = np.argwhere(depth < 0.79)[0]
+    depth[:, column - 1] = depth[row - 1, :] = 0.74
+    after = Camera(before.name, before.rgb, depth, before.k, before.pose)
+    assert np.count_nonzero(depth != before.depth) > 400
+    assert gate0.stirred(before, after) == 0
+    assert gate0.stirred(before, _looking_down(0.0, (0.5, 0.03, 0.06))) > 0
+
+
+def test_the_moves_beside_the_ring_stay_beside_it_and_the_others_end_in_it() -> None:
+    """By the arm's chain alone, whatever a simulator makes of it."""
+    rings = []
+    for high in gate0.RING_HIGH_M:
+        height = high + geo.pad_forward(0)
+        rings.append(gate0.ring_at(height, START))
+        end = np.array([rings[-1], 0.0, height, *geo.DOWN])
+        found = gate0.joint_2(end, START)
+        assert found is not None and abs(found) < 0.005
+        end[0] += gate0.BEYOND_M
+        for side in (gate0.SIDEWAYS_M, -gate0.SIDEWAYS_M):
+            start = end + np.array([0, side, 0, 0, 0, 0, 0])
+            for pose in (start, *geo.segment(start, end, 8)):
+                found = gate0.joint_2(pose, START)
+                assert found is not None and found > gate0.RING_RAD
+    assert rings == sorted(rings) and 0.4 < rings[0] < rings[-1] < 0.65
+
+
+def test_the_plain_poses_keep_off_the_ring() -> None:
+    """One that ends in it says how the arm swings there, and not whether it goes where it is
+    sent. Of the poses in that box about one in five would."""
+    for seed in range(3):
+        for pose in gate0.draw_poses(10, seed, 0.0, START):
+            found = gate0.joint_2(pose, START)
+            assert found is not None and abs(found) > gate0.RING_RAD
+
+
+class Loose:
+    """An arm whose joints trail their targets as the simulator's do, but for joint 1 while joint 2
+    is within `loose` of 0: that one turns on as it turned, whatever it is told."""
+
+    step_s = STEP
+    steps_for = gate0.Arm.steps_for
+
+    def __init__(self, loose: float) -> None:
+        self.loose = loose
+        self.q, self.sent = START.copy(), START.copy()
+        self.told, self.turning = np.asarray(kinematics.forward(START)), 0.0
+
+    async def commanded(self) -> np.ndarray:
+        return self.told
+
+    async def extras(self) -> dict[str, Any]:
+        return {"q_sent": self.sent.tolist()}
+
+    async def go(self, target: np.ndarray, *, closed: bool, steps: int) -> np.ndarray:
+        way = kinematics.follow(geo.segment(self.told, target, steps), self.sent)
+        assert isinstance(way, np.ndarray), way
+        rows = np.zeros((steps, 17))
+        for row, sent in zip(rows, way, strict=True):
+            was = self.q
+            self.q = was + (1 - math.exp(-STEP / kinematics.LAG_S)) * (sent - was)
+            if abs(was[1]) < self.loose:
+                self.q[0] = was[0] + self.turning
+            self.turning = self.q[0] - was[0]
+            row[2:9], row[9:16] = kinematics.forward(self.q), self.q
+        self.told, self.sent = target, way[-1]
+        return rows
+
+
+@pytest.mark.parametrize(
+    "loose, swings, good",
+    [(0.0, False, True), (gate0.RING_RAD, True, True), (0.4, True, False)],
+    ids=["an arm that holds", "none in the ring", "none beside it either"],
+)
+async def test_an_arm_that_swings_beside_the_ring_too_is_one_to_look_at(
+    loose: float, swings: bool, good: bool
+) -> None:
+    """In the ring it is known to, so there it is told and no reason to stop."""
+    report = gate0.Report()
+    arm: Any = Loose(loose)
+    await gate0._sideways(arm, report, 0.0, START)
+    checks = {check.name: check for check in report.checks}
+    late = f"off after {gate0.STAND_S:g} s"
+    inside = checks[f"sideways, joint 2 at 0, {late}"]
+    assert (inside.measured > 50) is swings and inside.ok is None, report.lines()
+    beside = [checks[f"sideways, 5 cm further out, {what}"] for what in ("ran on", late)]
+    assert all(check.ok for check in beside) is good, report.lines()
+    assert report.verdict()[-1] == ("GOOD" if good else "LOOK")
+    flown = report.raw["sideways"]
+    assert len(flown) == 6
+    if loose <= gate0.RING_RAD:
+        assert all(abs(one["joint_2_rad"]) < 0.01 for one in flown[:3]), flown
+    assert any(abs(one["joint_1_off_rad"]) > 0.1 for one in flown[:3]) is swings, flown

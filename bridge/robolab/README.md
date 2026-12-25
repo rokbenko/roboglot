@@ -179,8 +179,28 @@ bash setup_box.sh measure 1 --views wrist,left,right
 > relating to the Software" to others without NVIDIA's written permission.
 
 The other half of Gate 0 is whether the arm, the cameras and depth are what the adapter takes them
-to be. With one of the names `run.py --list-tasks` prints as TASK, RoboLab serves one practice
-episode in one terminal:
+to be. A program with no LLM in it moves the arm through one practice episode and measures. It is
+the first thing to do on a new machine, before an LLM flies there. With one of the names
+`run.py --list-tasks` prints as TASK, this starts RoboLab as the runner does, measures, and ends it:
+
+```bash
+# not run yet on a machine with a card
+~/robolab-run/roboglot/.venv/bin/python -m roboglot_robolab.gate0 \
+  --engine "bash $HOME/setup_box.sh python /workspace/roboglot/bridge/robolab/run.py" \
+  --task TASK --out ~/robolab-run/output/gate0-1
+```
+
+* **Its last line is one word:** `GOOD`, or `LOOK` under the lines that made it say so.
+* **It needs a folder of its own each time,** and a task with the shortest time limit, 60 seconds,
+  is over soonest. The program needs some 50 of them.
+* **It says what the hours hang on:** how long a start, a look, a control step and the way out take.
+* **The lines `sideways, joint 2 at 0` have no word behind them.** Where joint 2 of the arm is near
+  0, the simulator's arm has next to no hold to the side, as RoboLab's makers say in
+  [issue 60](https://github.com/NVlabs/RoboLab/issues/60). These lines show how far it swings there.
+  5 cm further out it has to stay where it is sent, and those lines have one.
+
+To measure a simulator that runs already, or RoboLab's other action space, do the same by hand. In
+one terminal RoboLab serves one practice episode:
 
 ```bash
 # not run yet on a machine with a card
@@ -189,7 +209,7 @@ bash setup_box.sh python /workspace/roboglot/bridge/robolab/run.py --port 8795 -
   --output-dir ~/robolab-run/output/gate0-joint
 ```
 
-Once that says it is listening, a program with no LLM in it moves the arm and measures, in another:
+Once that says it is listening, the program measures in another:
 
 ```bash
 # not run yet on a machine with a card

@@ -318,8 +318,11 @@ it measured beside what was expected:
 uv run --no-sync python -m roboglot_robolab.gate0 --address 127.0.0.1:8795 --out gate0
 ```
 
-With no `--address` it measures the mock, which shows that the program works and says nothing about
-RoboLab.
+Its last line is one word: `GOOD`, or `LOOK` under what was not as expected. With no `--address` it
+measures the mock, which shows that the program works and says nothing about RoboLab. With
+`--engine` it starts the simulator itself and ends it, which is the first thing to do on a new
+machine: [the bridge's page](../../../bridge/robolab/README.md#gate-0-what-to-measure-first) has
+that line.
 
 ### The runner
 

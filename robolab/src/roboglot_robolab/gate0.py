@@ -7,6 +7,11 @@ wrong:
 
     python -m roboglot_robolab.gate0 --address 127.0.0.1:8795 --out gate0
 
+With `--engine COMMAND --task T --out D` it starts the simulator too, as the benchmark's runner
+does, for one practice episode, and ends it. Then it also says how long a start and the way out
+take. That is the first thing to do on a new machine, before an LLM flies there. The last line it
+prints is one word: GOOD, or LOOK under the lines that made it say so.
+
 With `--closes 8` it does something else instead, in an episode of its own that has 2 minutes: it
 closes the hand on things that stand there, with the arm at rest, and sees whether the reading that
 looked finished still stands once the arm has moved.
@@ -25,6 +30,7 @@ import argparse
 import asyncio
 import json
 import math
+import os
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -34,7 +40,7 @@ from typing import Any
 
 import numpy as np
 
-from roboglot.transport.base import Intent
+from roboglot.transport.base import Intent, TransportError
 from roboglot_robolab.farend import geometry as geo
 from roboglot_robolab.farend.play import WRIST_POSE
 from roboglot_robolab.farend.wirecodec import Camera, State
@@ -57,10 +63,38 @@ TILT_RAD = math.radians(30)
 """The furthest from straight down a pose here points the fingers."""
 SETTLE_S = 1.0
 """How long the arm is held at each pose before it is read."""
+STILL_MM = 2.0
+"""How far an arm that is told to stay may move."""
+SEEN_SHARE = 0.1
+"""A picture has distances where at least so much of it has. Where nothing is hit there is none."""
+PATCH_PX, PATCH_M = 8, 0.010
+"""What moved between two pictures is counted in patches so many pixels wide and high, most of which
+are that much nearer or further than they were. An edge that flickers is too thin for one."""
+RING_RAD = 0.06
+"""Within this of 0 at joint 2, joints 1 and 3 turn about one line, and the simulator's arm has next
+to no hold to the side: it may swing off while its target stands still. RoboLab's makers know of it
+(NVlabs/RoboLab, issue 60). With the fingers straight down that is a ring about the arm's base some
+4 cm wide, further out the higher the hand is."""
+RING_HIGH_M = (0.20, 0.25, 0.30)
+"""How high over the table the pads are in the moves that end in it: as clear of what stands there
+as in `BOX_M`."""
+SIDEWAYS_M, BEYOND_M = 0.20, 0.05
+"""How long such a move is, and how much further out the same one ends, where the arm has its
+hold."""
+STAND_S = 1.5
+"""How long the arm is held at the end of one."""
+RAN_ON_MM = 10.0
+"""How far past its end the hand may run where the arm has its hold."""
 CLEAR_M = 0.06
 FLAT_M = 0.004
 """A spot of the table is flat enough to touch when everything seen within `CLEAR_M` of it is
 within `FLAT_M` of one height."""
+ARM_HIGH_M = 0.18
+"""What is seen higher than this over the table may be the arm itself, and counts for nothing. What
+stands so high is seen lower down as well."""
+OVER_M, INNER_M = 0.25, 0.42
+"""The closed fingertips come down on that spot from so high above it, and the arm turns to its side
+so far from its base, which is short of where it has no hold (`RING_RAD`)."""
 TOUCH_SPEED_M_S = 0.03
 TOUCH_GAP_M = 0.010
 """The table has been touched once the arm is this far short of where it was sent, which is more
@@ -97,6 +131,15 @@ ROOM_M = (0.085, 0.030)
 """Nothing else may stand so near a thing's middle: the way the pads part, and across it."""
 REST_S, HOLD_S = 2.0, 0.5
 """How long the pads close with the arm at rest, and how long it is held after each motion."""
+NOISE_M = 0.1
+"""How far the things are moved in the episode that this program starts the simulator for, as in all
+practice. The layouts that count are never flown here."""
+STEP_MOST_MS = 500.0
+"""How long a control step may take by the wall's clock. RoboLab's docs speak of 1 to 2 of them a
+second and others' published runs had 2.9. At more than this the benchmark's 1,200 episodes take
+days more."""
+ROW_S = 600.0
+"""How long the simulator may take to write an episode down once it is over."""
 LIFT_M, LIFTS_M_S = 0.02, (0.1, 0.3)
 """How far up the first motion after a close goes, and how fast, in turn. A control step at 0.3 m/s
 is 2 cm long, so one centimetre would not be 0.3."""
@@ -133,7 +176,7 @@ class Report:
         rows = [("check", "measured", "expected", "")]
         for c in self.checks:
             verdict = "" if c.ok is None else "ok" if c.ok else "LOOK"
-            rows.append((c.name, f"{c.measured:.4g} {c.unit}", c.expected, verdict))
+            rows.append((c.name, f"{round(c.measured, 6):.4g} {c.unit}", c.expected, verdict))
         widths = [max(len(row[i]) for row in rows) for i in range(4)]
         out = [
             "  ".join(cell.ljust(w) for cell, w in zip(row, widths, strict=True)) for row in rows
@@ -141,6 +184,16 @@ class Report:
         return [line.rstrip() for line in out] + [
             f"  {c.name}: {c.note}" for c in self.checks if c.note
         ]
+
+    def verdict(self) -> list[str]:
+        """What is not as expected, in words, and then one word for all of it."""
+        said = []
+        for c in self.checks:
+            if c.ok is False:
+                was = f"{c.measured:.4g} {c.unit}".strip() if math.isfinite(c.measured) else ""
+                hoped = f"{c.expected} was expected" if c.expected else c.note
+                said.append(f"  {c.name}: {', and '.join(filter(None, [was, hoped]))}")
+        return ["", "Not as expected:", *said, "LOOK"] if said else ["", "GOOD"]
 
 
 class Over(Exception):
@@ -154,7 +207,7 @@ class Arm:
         self.robot = robot
         self.commanded_rows: list[np.ndarray] = []
         self.measured_rows: list[np.ndarray] = []
-        self.wall_s = 0.0
+        self.steps, self.wall_s = 0, 0.0
 
     @property
     def step_s(self) -> float:
@@ -196,6 +249,7 @@ class Arm:
                 raise RuntimeError(f"a move was refused: {ack.reason}")
             rows.append(np.asarray(self.robot.last_trace, dtype=np.float64))
         got = np.concatenate(rows)
+        self.steps += len(got)
         self.commanded_rows.append(path)
         self.measured_rows.append(got)
         return got
@@ -208,6 +262,7 @@ class Arm:
         self.wall_s += time.monotonic() - began
         if not ack.accepted:
             raise Over
+        self.steps += steps
         return np.asarray(self.robot.last_trace, dtype=np.float64)
 
     def steps_for(self, start: np.ndarray, end: np.ndarray, speed: float = SPEED_M_S) -> int:
@@ -249,10 +304,22 @@ def table_height(points: np.ndarray) -> float:
     return float(np.median(level[:, 2]))
 
 
+def stirred(before: Camera, after: Camera) -> int:
+    """In how many patches of a camera's picture something moved from one look to another."""
+    was, now = (np.where(np.isfinite(c.depth), c.depth, 0.0) for c in (before, after))
+    other = np.abs(now - was) > PATCH_M
+    high, wide = (n // PATCH_PX for n in other.shape)
+    patches = other[: high * PATCH_PX, : wide * PATCH_PX].reshape(high, PATCH_PX, wide, PATCH_PX)
+    return int((patches.mean(axis=(1, 3)) > 0.5).sum())
+
+
 def flat_spot(points: np.ndarray, table: float) -> np.ndarray | None:
-    """The middle of the clearest flat piece of the table the arm can touch, as x, y and height."""
+    """The middle of the clearest flat piece of the table the arm can touch, as x, y and height.
+    Nothing stands nearer to it than that is high, so there is room for the hand."""
     best: tuple[float, np.ndarray] | None = None
-    off = points[np.abs(points[:, 2] - table) > FLAT_M]
+    high = points[:, 2] - table
+    off = points[(np.abs(high) > FLAT_M) & (high < ARM_HIGH_M)]
+    tall = np.maximum(off[:, 2] - table, 0)
     for x in np.arange(0.38, 0.62, 0.02):
         for y in np.arange(-0.24, 0.26, 0.02):
             here = points[np.hypot(points[:, 0] - x, points[:, 1] - y) < CLEAR_M]
@@ -261,9 +328,10 @@ def flat_spot(points: np.ndarray, table: float) -> np.ndarray | None:
             low, high = np.percentile(here[:, 2], [2, 98])
             if high - low > FLAT_M or abs(float(np.median(here[:, 2])) - table) > 0.02:
                 continue
-            clear = np.min(np.hypot(off[:, 0] - x, off[:, 1] - y)) if len(off) else 1.0
-            if best is None or clear > best[0]:
-                best = (float(clear), np.array([x, y, float(np.median(here[:, 2]))]))
+            room = np.hypot(off[:, 0] - x, off[:, 1] - y) - tall
+            clear = float(room.min()) if len(off) else 1.0
+            if clear > (best[0] if best else 0):
+                best = clear, np.array([x, y, float(np.median(here[:, 2]))])
     return None if best is None else best[1]
 
 
@@ -404,10 +472,33 @@ def gripped(closing: np.ndarray, moved: Sequence[np.ndarray], step_s: float) -> 
 # ── the program ──────────────────────────────────────────────────────────────────────────────
 
 
-def draw_poses(count: int, seed: int, table: float, near: np.ndarray) -> list[np.ndarray]:
-    """`count` poses of `base_link` in the box above the table that the arm can reach."""
+def joint_2(pose: np.ndarray, near: np.ndarray) -> float | None:
+    """Where joint 2 is with the hand at this pose, or None where the arm cannot get there."""
     from roboglot_robolab.farend import kinematics
 
+    held = kinematics.inverse(pose, near)
+    if isinstance(held, kinematics.Unreachable) or kinematics.reach_refusal(pose, near):
+        return None
+    return float(held.q[1])
+
+
+def ring_at(height: float, near: np.ndarray) -> float:
+    """How far in front of the arm's base joint 2 is 0, with the fingers straight down and
+    `base_link` at this height."""
+    low, high = 0.30, 0.70
+    for _ in range(12):
+        middle = (low + high) / 2
+        at = joint_2(np.array([middle, 0.0, height, *geo.DOWN]), near)
+        # too near the base for the arm to fold itself there is before the ring, and too far beyond
+        if at is None:
+            at = -1.0 if middle < 0.5 else 1.0
+        low, high = (middle, high) if at < 0 else (low, middle)
+    return (low + high) / 2
+
+
+def draw_poses(count: int, seed: int, table: float, near: np.ndarray) -> list[np.ndarray]:
+    """`count` poses of `base_link` in the box above the table that the arm can reach, and where it
+    has its hold to the side."""
     rng = np.random.default_rng(seed)
     found: list[np.ndarray] = []
     for _ in range(count * 40):
@@ -419,7 +510,7 @@ def draw_poses(count: int, seed: int, table: float, near: np.ndarray) -> list[np
         about = rng.uniform(0, 2 * math.pi)
         tilt = geo.turned([math.cos(about), math.sin(about), 0], rng.uniform(0, TILT_RAD))
         pose = np.concatenate((spot, geo.multiply(tilt, geo.multiply(yaw, geo.DOWN))))
-        if kinematics.reach_refusal(pose, near) is None:
+        if abs(joint_2(pose, near) or 0.0) > 2 * RING_RAD:
             found.append(pose)
     if len(found) < count:
         raise RuntimeError(f"only {len(found)} of {count} poses in the box can be reached")
@@ -460,12 +551,7 @@ async def measure(
     try:
         await hold_chain()
         say("the first look")
-        began = time.monotonic()
-        seen = await robot.look()
-        look_s = time.monotonic() - began
-        shoulder = next(iter(seen.cameras.values()))
-        points = cloud(shoulder)
-        table = table_height(points)
+        table = table_height(cloud(await _first_second(robot, arm, report)))
         report.raw["table_m"] = table
         say(f"{poses} poses")
         await _poses(
@@ -478,15 +564,46 @@ async def measure(
         if touch:
             say("the touch")
             await _touch(robot, arm, report)
-        report.add("a look, wall clock", look_s, "s", "", None)
+        # last, since nobody knows where an arm without its hold is after them
+        say("sideways, to where the arm may have no hold and beside it")
+        await _sideways(arm, report, table, np.asarray(first["q"]))
     except Over:
         report.add("time", 0, "", "", False, "the episode ended first: give it a longer one")
-    report.add("the chain, position", max(chain_mm), "mm", "under 1", max(chain_mm) < 1)
-    report.add("the chain, rotation", max(chain_deg), "deg", "under 0.2", max(chain_deg) < 0.2)
-    steps = sum(len(rows) for rows in arm.measured_rows)
-    if steps:
-        report.add("a control step, wall clock", 1000 * arm.wall_s / steps, "ms", "", None)
+    except (RuntimeError, TransportError) as e:
+        report.add("the rest", math.nan, "", "", False, f"it broke off here: {e}")
+    if chain_mm:
+        report.add("the chain, position", max(chain_mm), "mm", "under 1", max(chain_mm) < 1)
+        report.add("the chain, rotation", max(chain_deg), "deg", "under 0.2", max(chain_deg) < 0.2)
+    if arm.steps:
+        step_ms, most = 1000 * arm.wall_s / arm.steps, f"under {STEP_MOST_MS:g}"
+        report.add("a control step, wall clock", step_ms, "ms", most, step_ms < STEP_MOST_MS)
     return report
+
+
+async def _first_second(robot: Any, arm: Arm, report: Report) -> Camera:
+    """What an episode begins with: a picture with distances from each camera, an arm that stays
+    where it is, and things that no longer move. Returns the shoulder's picture at the end of it."""
+    before = await robot.look()
+    stood = await arm.tool()
+    rows = await arm.go(await arm.commanded(), closed=False, steps=round(SETTLE_S / arm.step_s))
+    began = time.monotonic()
+    after = await robot.look()
+    look_s = time.monotonic() - began
+    shares = {
+        name: float(np.mean(np.isfinite(camera.depth) & (camera.depth > 0)))
+        for name, camera in after.cameras.items()
+    }
+    seen, want = sum(share > SEEN_SHARE for share in shares.values()), max(2, len(shares))
+    told = ", ".join(f"{share:.0%} of {name}" for name, share in shares.items())
+    report.add("pictures with distances", seen, "", f"{want}", seen == want, told)
+    moved = 1000 * float(np.max(np.linalg.norm(rows[:, 2:5] - stood[:3], axis=1)))
+    report.add("the arm, told to stay, moved", moved, "mm", f"under {STILL_MM:g}", moved < STILL_MM)
+    was, now = (next(iter(seen_then.cameras.values())) for seen_then in (before, after))
+    count = stirred(was, now)
+    why = "something still falls or rolls after the pilot's first look" if count else ""
+    report.add("what else moved in that second", count, "patches", "0", count == 0, why)
+    report.add("a look, wall clock", look_s, "s", "", None)
+    return now
 
 
 async def _poses(arm: Arm, report: Report, targets: list[np.ndarray], hold_chain: Any) -> None:
@@ -528,7 +645,9 @@ async def _poses(arm: Arm, report: Report, targets: list[np.ndarray], hold_chain
     )
     for name, values in (("5 mm", after_5), ("2 mm", after_2)):
         worst = math.nan if any(math.isnan(v) for v in values) else max(values)
-        report.add(f"within {name} after, worst", worst, "s", "", None)
+        late = f"not in the {SETTLE_S:g} s it was held"
+        told = late if math.isnan(worst) else f"{worst / arm.step_s:.0f} control steps"
+        report.add(f"within {name} after, worst", worst, "s", "", None, told)
 
 
 async def _gripper(arm: Arm, report: Report) -> None:
@@ -546,6 +665,55 @@ async def _gripper(arm: Arm, report: Report) -> None:
         bound = f"at least {OPEN_MM:g}" if opened else f"at most {NOTHING_MM:g}"
         report.add(f"the gripper {name} on nothing, gap", gap, "mm", bound, good)
         report.add(f"the gripper {name}, time", took, "s", "", None)
+
+
+async def _sideways(arm: Arm, report: Report, table: float, near: np.ndarray) -> None:
+    """The arm's hold to the side. Three moves of the hand end where joint 2 is 0, and three like
+    them a little further out, where nothing of the kind is known."""
+    flown: dict[float, list[dict[str, Any]]] = {0.0: [], BEYOND_M: []}
+    side = SIDEWAYS_M
+    for high in RING_HIGH_M:
+        height = table + high + geo.pad_forward(0)
+        ring = ring_at(height, near)
+        for beyond, done in flown.items():
+            end = np.array([ring + beyond, 0.0, height, *geo.DOWN])
+            start = end.copy()
+            start[1] += side
+            done.append({"pads_up_m": high, "out_m": round(ring + beyond, 3)})
+            done[-1] |= await _one_way(arm, start, end)
+            side = -side
+    report.raw["sideways"] = [one for done in flown.values() for one in done]
+    for beyond, done in flown.items():
+        where = f"{100 * beyond:.0f} cm further out" if beyond else "joint 2 at 0"
+        for what, name, most in (
+            ("ran_on_mm", "ran on", RAN_ON_MM),
+            ("off_mm", f"off after {STAND_S:g} s", 5.0),
+        ):
+            each = [one[what] for one in done]
+            told = "each of the three: " + ", ".join(f"{mm:.0f}" for mm in each)
+            if not beyond:
+                told += ". RoboLab's own arm is known to swing aside there"
+            bound = f"under {most:g}" if beyond else ""
+            good = max(each) < most if beyond else None
+            report.add(f"sideways, {where}, {name}", max(each), "mm", bound, good, told)
+
+
+async def _one_way(arm: Arm, start: np.ndarray, end: np.ndarray) -> dict[str, Any]:
+    """One straight move, held at its end: how far the hand ran on past that, how far off it is at
+    last, and where joints 1 and 2 are then."""
+    await arm.go(start, closed=False, steps=arm.steps_for(await arm.commanded(), start))
+    await arm.go(start, closed=False, steps=round(SETTLE_S / arm.step_s))
+    going = await arm.go(end, closed=False, steps=arm.steps_for(start, end))
+    held = await arm.go(end, closed=False, steps=round(STAND_S / arm.step_s))
+    off = np.concatenate((going, held))[:, 2:5] - end[:3]
+    way = (end[:3] - start[:3]) / np.linalg.norm(end[:3] - start[:3])
+    sent = (await arm.extras()).get("q_sent")
+    return {
+        "ran_on_mm": round(1000 * max(0.0, float(np.max(off @ way))), 2),
+        "off_mm": round(1000 * float(np.linalg.norm(off[-1])), 2),
+        "joint_1_off_rad": None if sent is None else round(float(held[-1, 9]) - sent[0], 4),
+        "joint_2_rad": round(float(held[-1, 10]), 4),
+    }
 
 
 async def _wrist(robot: Any, arm: Arm, report: Report, table: float) -> None:
@@ -626,13 +794,21 @@ async def _touch(robot: Any, arm: Arm, report: Report) -> None:
     points = cloud(shoulder, every=2)
     spot = flat_spot(points, table_height(points))
     if spot is None:
-        report.add("touch", math.nan, "", "", False, "no bare piece of table in reach is seen")
+        why = "no bare piece of table with room for the hand is seen: another --seed has another"
+        report.add("touch", math.nan, "", "", False, why)
         return
+    report.raw["touch_at_m"] = spot.round(4).tolist()
     steps = round(1.0 / arm.step_s)
     await arm.grip(opened=False, steps=steps)
     above = np.concatenate((spot + np.array([0, 0, CLOSED_REACH_M + 0.05]), geo.DOWN))
-    await arm.go(above, closed=True, steps=arm.steps_for(await arm.commanded(), above))
-    await arm.go(above, closed=True, steps=steps)
+    over, beside = above.copy(), above.copy()
+    over[2] = beside[2] = spot[2] + CLOSED_REACH_M + OVER_M
+    beside[:2] *= INNER_M / math.hypot(spot[0], spot[1])
+    # high over what stands there, then straight out and straight down, with no more turn of the arm
+    for place, held in ((beside, steps), (over, 0), (above, steps)):
+        await arm.go(place, closed=True, steps=arm.steps_for(await arm.commanded(), place))
+        if held:
+            await arm.go(place, closed=True, steps=held)
     down, touched = above.copy(), False
     while down[2] > spot[2] + CLOSED_REACH_M - 0.04:
         down[2] -= TOUCH_SPEED_M_S * arm.step_s * 2
@@ -792,8 +968,10 @@ async def until_over(robot: Any, report: Report) -> None:
     tool = list(state.extras["commanded"])
     while not state.extras.get("over"):
         hold = {"tool": tool, "closed": bool(state.extras.get("closed")), "steps": 30}
-        await robot.send_intent(Intent(kind="pose", params=hold))
+        ack = await robot.send_intent(Intent(kind="pose", params=hold))
         state = await robot.get_state()
+        if not ack.accepted and not state.extras.get("over"):
+            raise RuntimeError(ack.reason)
     ended = float(state.t)
     report.add("the time-out", ended, "s", f"{limit:g}", abs(ended - limit) < 0.5)
 
@@ -809,23 +987,113 @@ async def run(
     import roboglot_robolab
 
     robot = roboglot_robolab.make("sim" if address else "mock", address=address)
+    began = time.monotonic()
     await robot.connect()
+    connect_s = time.monotonic() - began
     try:
         if closes:
             report = await grips(robot, closes=closes, say=_say)
         else:
             report = await measure(robot, poses=poses, seed=seed, touch=touch, say=_say)
+        report.raw["connect_s"] = round(connect_s, 1)
         if time_out:
-            _say("holding still until the time-out")
-            await until_over(robot, report)
+            try:
+                left = (await robot.get_state()).extras["seconds_left"]
+                _say(f"holding still for the last {left:.0f} s of the episode")
+                await until_over(robot, report)
+            except (RuntimeError, TransportError) as e:
+                report.add("the time-out", math.nan, "s", "", False, str(e))
         return report
     finally:
         await robot.close()
 
 
+def with_engine(
+    command: str, *, task: str, out: Path, poses: int, seed: int, touch: bool, closes: int = 0
+) -> Report:
+    """`run` in an episode of a simulator that this starts as the benchmark's runner does, on a
+    layout that does not count, and what the start and the way out took."""
+    from roboglot_robolab.evalrun.cli import engine_of
+    from roboglot_robolab.evalrun.engine import LEAVE_S, Engine, EngineFailed, engine_environment
+    from roboglot_robolab.evalrun.rows import row_of
+
+    words, needs = engine_of(command)
+    engine = Engine(
+        words,
+        env=engine_environment(os.environ, needs),
+        cwd=None,
+        folder=out.resolve(),
+        start=1,
+        task=task,
+        runs=1,
+        action_space="joint",
+        noise=[NOISE_M],
+        seed=seed,
+    )
+    report = Report()
+    began = said = time.monotonic()
+
+    def waiting() -> bool:
+        nonlocal said
+        if time.monotonic() - said > 30:
+            said = time.monotonic()
+            _say(f"the simulator is starting, for {said - began:.0f} s so far")
+        return False
+
+    try:
+        _say(f"starting the simulator. What it says goes to {engine.log}")
+        engine.start()
+        engine.wait_ready(waiting, 0.2).close()
+        ready_s = time.monotonic() - began
+        _say(f"it listens after {ready_s:.0f} s")
+        report = asyncio.run(
+            run(
+                f"127.0.0.1:{engine.port}/1",
+                poses=poses,
+                seed=seed,
+                touch=touch,
+                time_out=True,
+                closes=closes,
+            )
+        )
+        started_s = ready_s + report.raw["connect_s"]
+        report.add("a start, until the arm can be moved", started_s, "s", "", None)
+        _say("the episode is over: its row, and the way out")
+        over = time.monotonic()
+        while engine.runs and row_of(engine.output, 0) is None:
+            if time.monotonic() - over > ROW_S:
+                raise EngineFailed(f"it wrote no row in {ROW_S / 60:g} minutes after the episode")
+            time.sleep(0.2)
+        wrote = time.monotonic()
+        while engine.runs and time.monotonic() - wrote < LEAVE_S:
+            time.sleep(0.2)
+        left, gone_s = not engine.runs, time.monotonic() - wrote
+        row = row_of(engine.output, 0)
+        if row is None:
+            engine.check()  # which says how it ended
+            raise EngineFailed("it ended without a row for the episode")
+        report.add("its row, after the last step", wrote - over, "s", "", None)
+        judged = row.decided and isinstance(row.said.get("score"), int | float)
+        why = "" if judged else "the row has no verdict or no score"
+        report.add("the steps that its row counts", row.steps, "", "", judged, why)
+        late = "" if left else "it did not end by itself, and the runner would end it then"
+        report.add("its way out, after the row", gone_s, "s", f"under {LEAVE_S:g}", left, late)
+    except (EngineFailed, TransportError) as e:
+        report.add("the simulator", math.nan, "", "", False, str(e))
+    finally:
+        engine.stop()
+    return report
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m roboglot_robolab.gate0", description=__doc__)
     parser.add_argument("--address", help="the far end, 127.0.0.1:PORT; the fake world without it")
+    parser.add_argument(
+        "--engine",
+        metavar="COMMAND",
+        help="start the simulator with it for one practice episode, as `roboglot-robolab run` does",
+    )
+    parser.add_argument("--task", help="with --engine: which task's scene, by RoboLab's name")
     parser.add_argument("--poses", type=int, default=10)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--no-touch", action="store_true", help="leave the table untouched")
@@ -839,17 +1107,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--time-out", action="store_true", help="then hold until the episode ends")
     parser.add_argument("--out", type=Path, help="a folder for gate0.json")
     args = parser.parse_args(argv)
-    report = asyncio.run(
-        run(
-            args.address,
-            poses=args.poses,
-            seed=args.seed,
-            touch=not args.no_touch,
-            time_out=args.time_out,
-            closes=args.closes,
-        )
-    )
-    sys.stdout.write("\n".join(report.lines()) + "\n")
+    asked: dict[str, Any] = {
+        "poses": args.poses,
+        "seed": args.seed,
+        "touch": not args.no_touch,
+        "closes": args.closes,
+    }
+    if args.engine:
+        if args.address or not (args.task and args.out):
+            parser.error("--engine goes with --task and --out, and not with --address")
+        if args.out.exists() and any(args.out.iterdir()):
+            parser.error(f"{args.out} has something in it: name a new folder for each start")
+    try:
+        if args.engine:
+            report = with_engine(args.engine, task=args.task, out=args.out, **asked)
+        else:
+            report = asyncio.run(run(args.address, time_out=args.time_out, **asked))
+    except KeyboardInterrupt:
+        _say("stopped before its end, so it says nothing")
+        return 130
+    sys.stdout.write("\n".join([*report.lines(), *report.verdict()]) + "\n")
     if args.out:
         args.out.mkdir(parents=True, exist_ok=True)
         text = json.dumps(asdict(report), indent=1)
@@ -858,7 +1135,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 1 if any(c.ok is False for c in report.checks) else 0
 
 
-__all__ = ["Check", "Report", "State", "cloud", "flat_spot", "lag", "main", "measure", "run"]
+__all__ = [
+    "Check",
+    "Report",
+    "State",
+    "cloud",
+    "flat_spot",
+    "lag",
+    "main",
+    "measure",
+    "run",
+    "with_engine",
+]
 
 if __name__ == "__main__":
     raise SystemExit(main())

@@ -364,7 +364,7 @@ def _settings(args: argparse.Namespace, there: Mapping[str, Any], recipe: Recipe
     """Everything an experiment freezes, as this start would have it."""
     engine = dict(there.get("engine") or {})
     if args.engine:
-        engine["command"], engine["env"] = _engine(args.engine)
+        engine["command"], engine["env"] = engine_of(args.engine)
         engine.setdefault("cwd", "")
     elif not engine:
         raise Refusal(
@@ -473,7 +473,9 @@ def _robolab(args: argparse.Namespace, there: Mapping[str, Any]) -> str:
     return args.robolab_commit or str((there.get("robolab") or {}).get("commit", ""))
 
 
-def _engine(text: str) -> tuple[list[str], dict[str, str]]:
+def engine_of(text: str) -> tuple[list[str], dict[str, str]]:
+    """What `--engine` says: a command, and what its environment needs. `world` is the small one
+    of this package."""
     words = command_of(text, "--engine")
     if words[0] != "world":
         return words, {}
