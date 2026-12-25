@@ -26,6 +26,10 @@ that there is none."""
 OWN_M, NEAR_M, HALF_M = 0.012, 0.01, 0.02
 """What is so near to the points of the thing, or no farther than this ahead of it, is the thing
 itself. And it is taken to be at least so wide to both sides of the line, however little is seen."""
+BESIDE_M = 0.025
+"""What begins no farther ahead of it than this may be more of it, since what one look shows of a
+thing ends at a crease. After 1 or 2 cm it was so at least 10 of 25 times in our practice flights,
+and none of 6 times after 3 cm or more."""
 LINE_M, HEIGHTS_M = 0.015, (0.02, 0.05, math.inf)
 """What stands so near to the line is met on it, at the height of the hand first."""
 ROUND_M = 0.15
@@ -58,7 +62,9 @@ class Strip:
         if self.met is not None:
             x, y = (round(float(a), 2) + 0.0 for a in self.met[:2])
             there = f"after {100 * self.on:.0f} cm something stands at ({x:.2f}, {y:.2f})"
-            said.append((self.on, f"{there}, up to z {self.top:.2f}"))
+            there += f", up to z {self.top:.2f}"
+            there += ", another thing or more of it" if self.on < BESIDE_M else ""
+            said.append((self.on, there))
         return " and ".join(words for _, words in sorted(said))
 
 
