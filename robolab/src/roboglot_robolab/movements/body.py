@@ -169,6 +169,9 @@ class Body:
     """How far it went to a side with little hold to that side, metres. It feels no push there."""
     turns_on: bool = False
     """Whether it did not get to its place there, since it still turned."""
+    held_at: np.ndarray | None = None
+    """Where the tool point was on a way as the fingers last stood still on something. What is lost
+    slid out from there on: until they are shut on nothing the hand goes on."""
     _off: tuple[np.ndarray, np.ndarray] = field(default_factory=lambda: (np.zeros(10),) * 2)
     """How far the arm was off where it was due, one step ago and now: the tool point along x, y and
     z, metres, and then each joint, radians."""
@@ -655,8 +658,11 @@ class Body:
         return f"The arm got no further, {went}, at {at}, and holds there"
 
     def _went(self, last: v.Arm) -> None:
-        """Take in how far the last step went, and how much of it to a side without hold there."""
+        """Take in how far the last step went, how much of it to a side without hold there, and
+        whether the fingers stood still on what they hold."""
         self._moved = self.arm.at - last.at
+        if self.arm.holds and abs(self.arm.gap_mm - last.gap_mm) < v.SLIPPED_MM:
+            self.held_at = self.arm.at
         if self.arm.loose:
             aside = _one(np.cross(v._Z, self.arm.at))
             self.numb_m += abs(float(self._moved @ aside))

@@ -293,13 +293,21 @@ async def _stands(body: Body) -> None:
         body.done.append(f"lowered it {down:.0f} cm until it stood")
 
 
-def _gone(here: np.ndarray, start: np.ndarray, to: np.ndarray) -> Short:
-    """What is lost over its place has fallen onto it, or beside it: only a look can tell."""
-    went, beside = (float(np.linalg.norm((here - at)[:2])) for at in (start, to))
-    there = (
-        ", over its place: it fell there or shortly before, so look" if beside <= BESIDE_M else ""
+def _gone(body: Body, start: np.ndarray) -> Short:
+    """What is lost falls from where the fingers begin to shut, or flies on a little from there, and
+    the hand is up to 14 cm further by the time they are shut on nothing. In our practice flights
+    this said 10 times that it fell over its place, since the hand was there, and 6 times it lay
+    over 5 cm from there."""
+    here, held = body.arm.at, start if body.held_at is None else body.held_at
+    went, on = (100 * float(np.linalg.norm((at - start)[:2])) for at in (here, held))
+    said = f"What the hand held is gone, {went:.0f} cm on"
+    if 100 * float(np.linalg.norm((here - held)[:2])) < 1:
+        return Short(f"{said}, so look there.")
+    x, y = (round(float(a), 2) + 0.0 for a in held[:2])
+    return Short(
+        f"{said}. Its fingers began to shut {on:.0f} cm on, at ({x:.2f}, {y:.2f}), so look from "
+        "there to here."
     )
-    return Short(f"What the hand held is gone, {100 * went:.0f} cm on{there}.")
 
 
 async def _drops(body: Body, to: np.ndarray, p: Params, start: np.ndarray) -> str:
@@ -307,7 +315,7 @@ async def _drops(body: Body, to: np.ndarray, p: Params, start: np.ndarray) -> st
     end = await body.way(*_way(to, p)(body.arm.leaves()), speed=p.speed)
     here = body.arm.at
     if end == LOST or not body.arm.holds:
-        raise _gone(here, start, to)
+        raise _gone(body, start)
     went, beside = (float(np.linalg.norm((here - at)[:2])) for at in (start, to))
     if beside > BESIDE_M:
         raise Short(f"{body.stopped(f'{100 * went:.0f} cm on')}.")
@@ -339,7 +347,7 @@ async def _hop(
     here = body.arm.at
     went = f"{100 * float(np.linalg.norm((here - start)[:2])):.0f} cm on"
     if end == LOST:
-        raise _gone(here, start, to)
+        raise _gone(body, start)
     if float(np.linalg.norm((here - to)[:2])) > BESIDE_M:
         raise Short(f"{body.stopped(went)}.")
     if end == THERE or here[2] < to[2] + NEAR_M + HELD_M:
@@ -351,7 +359,7 @@ async def _hop(
             end = await body.seek(np.array([*body.arm.at[:2], to[2] - UNDER_M]), speed=DOWN_M_S)
             await body.still()
     if end == LOST or not body.arm.holds:
-        raise _gone(body.arm.at, start, to)
+        raise _gone(body, start)
     stood = body.arm.at
     over_m, there = float(stood[2] - to[2]), f"with the tool point at {v._numbers(stood)}"
     if end == THERE:
