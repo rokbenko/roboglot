@@ -1015,6 +1015,8 @@ NEVER = (
 """What holds of each of them. How slowly it lifts that is `OFF_M_S` in `movements/body.py`."""
 PLANNER = "travel"
 """The one movement with a path planner in it (`Search` in `movements/travel.py`)."""
+AGAIN = "may close the hand several times in one call, by our rule"
+"""What `_settled` says of a movement that goes on by gripping anew."""
 
 
 def _settled() -> dict[str, str]:
@@ -1070,6 +1072,28 @@ def _settles(frozen: Mapping[str, Any]) -> str:
         "rule is the same for every task and every object, and the card or the answer tells the "
         f"LLM of it: {' '.join(told)}"
     )
+
+
+def _nearest(frozen: Mapping[str, Any]) -> str:
+    """What a strict reader of "No scripted actions" would stop at first, by the contract."""
+    from roboglot_robolab.movements import take
+
+    ours, settled = _movements(frozen), _settled()
+    again = [f"`{name}`" for name in ours if AGAIN in settled.get(name, "")]
+    told = [
+        f"By the letter {_listed(again)} {'come' if len(again) > 1 else 'comes'} nearest to a "
+        "motion that a rule sets off again."
+        if again
+        else "No movement that the contract allows closes the hand a second time by itself, and "
+        "our code begins none anew that has failed."
+    ]
+    if "take" in ours:
+        told.append(
+            f"{'So does' if again else 'What comes nearest to one of these is'} `take`, which puts "
+            f"back what weighs {take.HEAVY_KG:g} kg or more unless the LLM has said how far the "
+            "hand is to lean."
+        )
+    return " ".join(told)
 
 
 def _movements(frozen: Mapping[str, Any]) -> dict[str, str]:
@@ -1673,7 +1697,8 @@ def _boxes(
             "skills among what an LLM may produce its actions by. It does not take motion "
             "sequences that are written by hand and run without the LLM choosing them, recovery or "
             "retry motions that a hand-written rule sets off, or rules that change what the LLM "
-            "asked for. A person has to know: is any of the movements one of these?"
+            f"asked for. {_nearest(frozen)} A person has to know: is any of the movements one of "
+            "these?"
             if library
             else ""
         ),

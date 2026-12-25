@@ -718,6 +718,44 @@ def test_a_movement_that_grips_more_than_once_says_so(tmp_path: Path) -> None:
         assert "puts it back and stays closed on it, by our rule, unless the LLM has said" in how
 
 
+def scored_verbs() -> list[str]:
+    """What the contract of the scored run allows."""
+    contract = Path(roboglot_robolab.__file__).parent / "tasks" / "tabletop.glot"
+    [allowed] = re.findall(r"^  allow: \[(.*)\]$", contract.read_text("utf-8"), re.MULTILINE)
+    return allowed.split(", ")
+
+
+def test_what_comes_nearest_to_a_scripted_action_is_told_by_the_contract(tmp_path: Path) -> None:
+    """The form takes no motion that a hand-written rule sets off again. So the answer names each
+    movement of the contract that goes by one, and says it plainly where there is none. Of what
+    the scored contract leaves out not a word is told."""
+    whole, scored = [*verbs.robolab_verbs(), "stop"], scored_verbs()
+    out = set(whole) - set(scored)
+    assert out == {"give", "travel", "twist"}
+    none = (
+        "No movement that the contract allows closes the hand a second time by itself, and our "
+        "code begins none anew that has failed. "
+    )
+    heavy = "`take`, which puts back what weighs 0.6 kg or more unless the LLM has said how far"
+    for number, allows in enumerate((scored, whole, ["observe", "twist", "stop"], ["press"])):
+        told = pack.pack(
+            Flown(tmp_path / f"run{number}", tasks=TASKS[:1], episodes=1, verbs=allows).land(),
+            tmp_path / f"out{number}",
+            {},
+        )
+        [box] = [b for b in told["boxes"] if b["box"].startswith("No scripted actions")]
+        said = box["what_there_is"]
+        again = [name for name in allows if pack.AGAIN in pack._settled().get(name, "")]
+        assert ("twist" in again) is ("twist" in allows)
+        assert (none in said) is (not again)
+        assert ("nearest to a motion that a rule sets off again" in said) is bool(again)
+        assert all(f"`{name}`" in said for name in again)
+        assert (heavy in said) is ("take" in allows)
+        assert "A person has to know: is any of the movements one of these?" in said
+        named = {name for name in out if f"`{name}`" in json.dumps(told)}
+        assert named == out & set(allows)
+
+
 def test_what_the_prompt_says_of_the_simulator_is_held_up(tmp_path: Path) -> None:
     """The form wants nothing of RoboLab's in a policy, a description of the simulator among it."""
     for number, (prompt, words) in enumerate(
@@ -745,11 +783,9 @@ def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> 
     leaves `give` out: that waits for somebody to take a thing, nobody stands at RoboLab's table,
     and each card costs the LLM attention in every episode. And it leaves out `travel`, whose path
     planner would make the entry a system, and `twist`, which grips again by a rule of its own."""
-    contract = Path(roboglot_robolab.__file__).parent / "tasks" / "tabletop.glot"
-    [allowed] = re.findall(r"^  allow: \[(.*)\]$", contract.read_text("utf-8"), re.MULTILINE)
     out = ("give", pack.PLANNER, "twist")
     ours = [name for name in verbs.robolab_verbs() if name not in out]
-    assert allowed.split(", ") == [*ours, "stop"]
+    assert scored_verbs() == [*ours, "stop"]
     count = pack._word(len(verbs.robolab_verbs()) + 1)
     assert "by default there is" not in scored.told["answers"]["obs_changes"]
     assert "and the pose of the exterior one. " in scored.told["answers"]["obs_changes"]
