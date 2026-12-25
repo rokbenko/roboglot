@@ -15,6 +15,12 @@ again once and bound to the same episode, or fails.
 by then. `connect()` only watches until N runs and takes the pilot's seat then and not before, since
 until then the seat is another session's. It fails at once where N is over.
 
+**An episode begins with the arm held still** for `SETTLE_STEPS`. The things on the table still
+fall into their places then, and the first picture is to show them at rest. `connect()` has that
+played where the arm has not made a step yet, and only there: not after a connection that dropped,
+nor for a session that is started again. The far end is told `why`, so that nobody counts it for a
+move of the pilot's. Where it is refused or the episode ends in it, the session goes on without it.
+
 **What a verb may use** on `ctx.transport`, all of it read-only but `send_intent`, `let_off` and
 `set_window`:
 
@@ -170,6 +176,11 @@ EPISODE_WAIT_S = 600.0
 """How long `connect()` waits for the far end to have an episode running."""
 EPISODE_POLL_S = 0.25
 """How often it asks meanwhile."""
+SETTLE_STEPS = 15
+"""For how many control steps the arm is held still as an episode begins: one second. In 400 that
+others recorded of 40 tasks something that the hand was not near moved by over 5 mm in the first
+three seconds of 146, and by over 1 cm in 105, 38 cm at the most. After eight steps it had so much
+still to go in 50 and 36, and after thirty in 47 and 35: no longer wait would see those out."""
 CONNECT_S = 10.0
 """How long the far end has to accept a connection, on this machine or through a tunnel."""
 HELLO_S = 240.0
@@ -653,6 +664,8 @@ class _Segment:
     """What hangs from the hand from here on, newtons, or None to leave it as it was told last."""
     loads: np.ndarray = field(default_factory=lambda: np.empty(0))
     """What the drives are sent to hold up at every step."""
+    why: str = ""
+    """What it is for, where no verb has asked for it."""
 
 
 class RoboLabTransport:
@@ -812,6 +825,7 @@ class RoboLabTransport:
                     async with self._turn:
                         self._read_off((await self._observe([])).state)
                     self._told_to_close, self._unsure = self._reads_closed(), False
+                    await self._let_settle()
                     return
                 self.episode, self._over = None, False  # it ended first: wait for the next one
             if time.monotonic() >= until:
@@ -822,6 +836,12 @@ class RoboLabTransport:
                 )
             await asyncio.sleep(EPISODE_POLL_S)
             status = await self._status()
+
+    async def _let_settle(self) -> None:
+        """Hold the arm as it stands where the episode has only just begun. Whatever comes of that,
+        the session goes on."""
+        if self._reading is not None and self._reading.steps == 0:
+            await self._play(_Segment(steps=SETTLE_STEPS, why="settling"))
 
     def _ours(self, status: Status) -> bool:
         """Whether an episode runs that this session may take. `TransportError` where it is for
@@ -1172,7 +1192,7 @@ class RoboLabTransport:
         try:
             while played is None or not (played.over or steps == wanted.steps):
                 rows = self._next(wanted, steps, q)
-                played = await self._asked(link, rows)
+                played = await self._asked(link, rows, wanted.why)
                 steps, trace = steps + played.steps, np.concatenate((trace, played.trace))
                 for row, state in zip(rows, played.trace, strict=False):
                     before, q = q, state[9:16]  # as `State.row` has them
@@ -1209,12 +1229,12 @@ class RoboLabTransport:
         self._account(wanted, steps, played.state, trace)
         return steps
 
-    async def _asked(self, link: _Link, rows: np.ndarray) -> _Played:
+    async def _asked(self, link: _Link, rows: np.ndarray, why: str) -> _Played:
         """Have these rows of a segment played, and what became of them."""
         return await self._once(
             link,
             "act",
-            {"episode": self.episode},
+            {"episode": self.episode, **({"why": why} if why else {})},
             {"targets": rows},
             answer="played",
             within=ACT_S,

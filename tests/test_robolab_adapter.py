@@ -384,6 +384,20 @@ async def flown(
             await arm.close()
 
 
+LET_SETTLE = RoboLabTransport._let_settle
+
+
+@pytest.fixture(autouse=True)
+def at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The arm is not held still first, so that a test counts from its own first step on. The ones
+    that are about that second put it back."""
+
+    async def nothing(_arm: RoboLabTransport) -> None:
+        return
+
+    monkeypatch.setattr(RoboLabTransport, "_let_settle", nothing)
+
+
 def pose(tool: Any = ASIDE, *, steps: Any = 5, closed: Any = False, **along: Any) -> Intent:
     """`along` is what may come with it, `joints` or `speeds`: arrays, or None for none."""
     said = {"tool": [float(v) for v in tool], "closed": closed, "steps": steps}
@@ -512,6 +526,57 @@ async def test_a_gripper_found_holding_something_is_taken_for_one_told_to_close(
     far.arm.gripper = measured
     async with flown(far) as (_, arm):
         assert (await read(arm))["closed"] is closed
+
+
+@pytest.mark.parametrize("space", ["joint", "abs_ik"])
+@pytest.mark.parametrize("closure", [0.0, 0.4])
+async def test_an_episode_begins_with_a_second_in_which_the_arm_is_held_as_it_stands(
+    space: str, closure: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Before anybody has looked. The far end is told what it is, and of no other move."""
+    monkeypatch.setattr(RoboLabTransport, "_let_settle", LET_SETTLE)
+    far = Far(space=space)
+    far.arm.gripper = closure
+    async with flown(far) as (_, arm):
+        assert far.kinds() == ["hello", "observe", "act"]
+        assert far.asked[2].header == {"episode": 1, "why": "settling"}
+        (held,) = far.acts
+        assert len(held) * STEP_S == pytest.approx(1.0)
+        stands = START_Q if space == "joint" else HOME
+        assert held == pytest.approx(np.tile([*stands, closure > 0], (len(held), 1)), abs=1e-9)
+        assert (await arm.get_state()).t == pytest.approx(len(held) * STEP_S)
+        assert (await arm.send_intent(pose(closed=closure > 0))).accepted
+        far.drop()
+        await until_async(lambda: arm._link.lost is not None, what="it still has a connection")
+        assert (await arm.send_intent(pose(HOME, closed=closure > 0))).accepted
+        why = [message.header.get("why") for message in far.asked if message.kind == "act"]
+        assert why == ["settling", None, None]
+
+
+async def test_an_arm_that_somebody_has_moved_is_not_held_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(RoboLabTransport, "_let_settle", LET_SETTLE)
+    far = Far()
+    far.arm.steps = 1
+    async with flown(far):
+        assert far.kinds() == ["hello", "observe"]
+
+
+@pytest.mark.parametrize("ends", ["is refused", "ends the episode"])
+async def test_a_first_second_that_is_not_played_costs_no_connection(
+    ends: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(RoboLabTransport, "_let_settle", LET_SETTLE)
+    far = Far()
+    if ends == "is refused":
+        far.script["act"] = [refusing("bad_request", "an act has no why")]
+    else:
+        far.lasts = 3
+    async with flown(far) as (_, arm):
+        over = ends == "ends the episode"
+        assert (await read(arm))["over"] is over
+        assert (await arm.send_intent(pose())).accepted is not over
 
 
 async def test_it_waits_until_an_episode_runs(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -12,7 +12,14 @@ from roboglot.verbs.registry import STOPPED
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import DOWN, base_for_point, pad_forward, point_ahead
 from roboglot_robolab.sideways import _AHEAD, HOLD, NEAR_RAD, TRY_RAD, Sideways
-from tests.test_robolab_adapter import Far, Trailing, piloted, refusing, truth
+from tests.test_robolab_adapter import (
+    Far,
+    Trailing,
+    at_once,  # noqa: F401
+    piloted,
+    refusing,
+    truth,
+)
 
 STEP_S = 1 / 15
 SHARE = 1 - math.exp(-STEP_S / kinematics.LAG_S)
