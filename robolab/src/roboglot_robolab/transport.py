@@ -40,7 +40,8 @@ move of the pilot's. Where it is refused or the episode ends in it, the session 
                     wholly shut (`wrist.py`), and None while it has yet to tell: False in `abs_ik`
       loose         whether the arm has little hold to the side as it stands (`sideways.py`), once
                     it has shown that: False in `abs_ik`
-      turns         how fast it turns about its base there, radians a second: 0 elsewhere
+      turns         how fast it turned about its base there in the last step, radians a second: 0
+                    elsewhere
       time_limit_s, seconds_left   of the episode, simulated
       step_s        how long one control step is, simulated
       episode, over, instruction, action_space
@@ -1125,7 +1126,7 @@ class RoboLabTransport:
             "load_n": self._load if self.action_space == "joint" else None,
             "pinches": self._wrist.pinches if self.action_space == "joint" else False,
             "loose": self._loose(reading.q),
-            "turns": self._sideways.speed if self._loose(reading.q) else 0.0,
+            "turns": self._sideways.went if self._loose(reading.q) else 0.0,
             "time_limit_s": limit,
             "seconds_left": max(0.0, limit - self._clock),
             "step_s": self.step_s,
@@ -1244,9 +1245,10 @@ class RoboLabTransport:
     def _next(self, wanted: _Segment, played: int, q: np.ndarray | None) -> np.ndarray:
         """Which rows go out next, once so many have been played and the arm stands at `q`: all
         that are left, or those up to where the arm may have little hold to the side. There each
-        goes out by itself, since what it is sent hangs on what came of the one before it."""
+        goes out by itself, since what it is sent hangs on what came of the one before it. Joints
+        that read no numbers, as where the simulator's physics blow up, say nothing of that."""
         rows = wanted.rows[played:]
-        if self.action_space != "joint" or q is None:
+        if self.action_space != "joint" or q is None or not np.isfinite(q).all():
             return rows
         if not self._sideways.near(q, rows[0]):
             near = (i for i, row in enumerate(rows) if self._sideways.near(row))

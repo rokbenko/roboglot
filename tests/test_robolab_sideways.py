@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 from typing import Any
 
@@ -35,7 +36,9 @@ def joints_at(*at: float) -> np.ndarray:
 class Loose(Trailing):
     """RoboLab's own arm: its joints follow what they are sent, but where joint 2 is near 0 all that
     is beyond joints 1 and 3 turns by the law of `sideways.py`, here in a hundred small steps, with
-    so many times the hold."""
+    so many times the hold. At `wall` radians to its left something stands that nothing moves."""
+
+    wall = math.inf
 
     def __init__(self, at: tuple[float, float, float], times: float = 1.0) -> None:
         super().__init__("joint")
@@ -56,6 +59,8 @@ class Loose(Trailing):
             drives = (row[0] + row[2] - at) / kinematics.LAG_S
             self.turns = (self.turns + pull * drives) / (1 + pull)
             at += tick * self.turns
+            if at > self.wall:
+                at, self.turns = self.wall, 0.0
         there[2] = at - there[0]
         said = super(Trailing, self).step(np.append(there, row[7]))
         self.way.append(self.point)
@@ -194,8 +199,36 @@ async def test_a_move_that_does_not_get_there_says_that_the_arm_still_turns() ->
     arm = Loose((0.55, 0.2, 0.1), 0.1)  # with a tenth of its hold
     said = await moves(arm, to(0.45, 0.0, 0.1), to(0.43, 0.15, 0.1), to(0.43, -0.1, 0.1))
     late = [one for one, _ in said if "NOT reached" in one]
-    assert late and all("still turns" in one and "holds there" not in one for one in late)
+    assert late and "still turns left" in late[0] and "holds there" not in late[0]
     assert "It is weak to the side at this reach." in late[0]
+
+
+class Blown(Loose):
+    """One whose joints read no numbers from its second step on, as RoboLab's own do where the
+    physics blow up as the hand closes."""
+
+    def step(self, row: np.ndarray) -> np.ndarray:
+        said = super().step(row)
+        if self.steps > 1:
+            said[9:16] = math.nan
+        return said
+
+
+async def test_an_arm_that_something_holds_up_there_is_not_said_to_turn() -> None:
+    arm = Loose((0.55, 0.2, 0.1))
+    arm.wall = 0.4  # which only the last move goes to
+    said = await moves(arm, to(0.45, 0.0, 0.1), to(0.46, -0.12, 0.1), to(0.39, 0.23, 0.1))
+    last, _ = said[-1]
+    assert "NOT reached" in last and "It is weak to the side at this reach." in last
+    assert "still turns" not in last and ", and holds there. It is weak " in last
+
+
+async def test_joints_that_read_no_numbers_in_the_ring_stop_nothing() -> None:
+    far = Far()
+    far.arm = arm = Blown((0.45, 0.0, 0.1))
+    async with asyncio.timeout(30), piloted(far) as (_, _, executor):
+        assert (await executor.run_verb("wait", {"seconds": 1.0})).ok
+    assert arm.steps == 15 and all(len(rows) for rows in far.acts)
 
 
 async def test_a_segment_that_is_refused_on_its_way_leaves_the_books_right() -> None:

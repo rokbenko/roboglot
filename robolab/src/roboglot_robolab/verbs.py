@@ -519,7 +519,8 @@ class Arm:
     loose: bool = False
     """Whether it has little hold to the side as it stands (`sideways.py`), once it has shown it."""
     turns: float = 0.0
-    """How fast it turns about its base there, radians a second, to its left above 0."""
+    """How fast it turned about its base there in the last step, radians a second, to its left above
+    0."""
 
     @classmethod
     def of(cls, state: RobotState) -> Arm | None:

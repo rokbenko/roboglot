@@ -92,9 +92,10 @@ class Sideways:
         self.loose = self._tries = False
         """Whether it has little hold where that law counts, as it has shown, and whether it ran on
         once and is to be tried."""
-        self.speed = self._driven = 0.0
-        """How fast it turns by the last step, radians a second, and how fast it would by that law
-        if nothing but its drives had set it going."""
+        self.went = self.speed = self._driven = 0.0
+        """How fast it turned over the last step, radians a second; how fast it turns after it by
+        that law, which knows nothing of what may hold it up; and how fast it would if nothing but
+        its drives had set it going."""
 
     @staticmethod
     def near(*joints: np.ndarray) -> bool:
@@ -139,6 +140,7 @@ class Sideways:
         if not (np.isfinite(before).all() and np.isfinite(now).all()):
             return
         ahead, went = _ahead(sent, before), float(now[0] + now[2] - before[0] - before[2])
+        self.went = went / step_s
         law, held = _Law(float(before[1]), float(now[1]), step_s), _held(sent, before, step_s)
         loose = law.ahead * ahead + law.goes * self.speed
         if self.near(before, now):
