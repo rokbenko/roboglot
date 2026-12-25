@@ -17,6 +17,8 @@ from roboglot_robolab import verbs
 from roboglot_robolab.evalrun import pilot
 from roboglot_robolab.movements import hop
 from roboglot_robolab.movements.body import Body
+from tests.test_robolab_measure import scene
+from tests.test_robolab_over import ABOVE, FRONT
 from tests.test_robolab_verbs import STEP, Loses, Pilot, SolvedArm, _loops_closed, point_in
 
 __all__ = ["_loops_closed"]
@@ -379,3 +381,30 @@ def test_it_does_not_set_out_where_the_looks_show_something_on_its_way(
     said = fly.no("hop", y=-0.15, over_cm=5, each_cm=30, drop=True)
     assert len(asked.pop()) == 3, "nobody goes down there"
     assert "`carry`. It had closed" in said and "name z" not in said, "nor does it stand on that"
+
+
+def test_every_hop_of_a_chain_is_held_against_the_looks() -> None:
+    """Between two hops the thing alone stands elsewhere than the last look showed it. The hops
+    after the first one went into what stood there without a word."""
+    fly = round_it(slides=0.0)
+    thing, wall = (
+        ((0.5, 0.1, 0.05), (0.09, 0.036, 0.1), 0.0),
+        ((0.5, -0.11, 0.1), (0.3, 0.02, 0.2), 0.0),
+    )
+    fly.arm.cameras = scene(thing, wall, eyes=(FRONT, ABOVE))
+    fly.ok("move_tool", z=0.3)
+    fly.ok("observe")
+    fly.ok("move_tool", z=GRIP)
+    first, second, third, _ = ready(fly.no("hop", y=-0.15))
+    fly.ok("hop", **first)
+    fly.ok("hop", **second)
+    for _ in range(2):  # and it knows as much after it has refused
+        said = fly.no("hop", **third)
+        assert re.match(r"Not moved: what stands at \(0\.\d+, -0\.1\d\) is 0\.20 m high, ", said), (
+            said
+        )
+    assert not fly.arm.closed and "It had closed on it, and opened again." in said
+    # once more than that has been touched nobody knows what stands where
+    fly.ok("gripper", action="close")
+    fly.ok("gripper", action="open")
+    fly.ok("hop", **third)

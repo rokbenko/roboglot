@@ -56,7 +56,7 @@ from roboglot_robolab.movements.body import (
     movement,
     straight,
 )
-from roboglot_robolab.movements.over import in_the_way
+from roboglot_robolab.movements.over import Pose, in_the_way
 
 UP_M_S, FALL_M_S = 0.5, 0.4
 NEAR_M, DOWN_M_S, HELD_M = 0.006, 0.05, 0.003
@@ -189,11 +189,14 @@ async def run(body: Body, p: Params) -> str:
         start, turn, _ = body.arm.leaves()
         to[2] = start[2] if p.z is None else p.z
     no, top = "Not set over" if body.done else "Not moved", _top(start, to, p)
-    known = memory.looks, memory.touched, memory.grip
+    known = memory.looks, memory.touched, memory.grip, memory.hopped
     if not had:
         await body.close()
     if not body.arm.holds:
         raise Short(f"Not moved: the hand closed on nothing, to {body.arm.gap_mm:.0f} mm.")
+    if memory.grip is None and known[3] is not None and _same(known[3][1], (start, turn)):
+        memory.grip = known[3][0]  # only hops since then, and all else stands as the looks have it
+    grip = memory.grip
 
     def over(z: float) -> str:
         cm = math.ceil(100 * (z - top) + p.over_cm)
@@ -205,7 +208,7 @@ async def run(body: Body, p: Params) -> str:
         if not had:  # what it had before may not be let go of
             await body.open()
             await body.line(start, turn, speed=OVER_M_S)  # the pads draw back as they open
-            memory.looks, memory.touched, memory.grip = known  # it stands as they showed it
+            memory.looks, memory.touched, memory.grip, memory.hopped = known  # it stands as before
         stand = "" if p.drop else " If it is to stand on that, name z for there."
         stand += "" if had else " It had closed on it, and opened again."
         raise Short(f"{no}: {met}{stand}")
@@ -214,6 +217,8 @@ async def run(body: Body, p: Params) -> str:
     if p.drop:
         return await _drops(body, to, p, start)
     stood = await _hop(body, to, turn, p, start)
+    if grip is not None:
+        memory.hopped = grip, body.arm.leaves()[:2]
     over_m = float(stood[2] - to[2])
     early = f", {1000 * over_m:.0f} mm over that height: it slid down so far, or stands higher"
     body.done += [
@@ -226,6 +231,11 @@ async def run(body: Body, p: Params) -> str:
     if (pushed := float(body.felt[2])) >= TOUCH_N:
         said += f", and was pushed up with {pushed:.0f} N as it went back down round it"
     return f"{said}: look whether it stands."
+
+
+def _same(one: Pose, other: Pose) -> bool:
+    near = float(np.linalg.norm(one[0] - other[0])) < v.ARRIVED_M
+    return near and v.angle_between(one[1], other[1]) < v.ARRIVED_RAD
 
 
 async def _levels(body: Body, turn: np.ndarray, named: v.Angles) -> None:

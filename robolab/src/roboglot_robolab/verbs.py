@@ -674,6 +674,9 @@ class _Memory:
     grip: tuple[np.ndarray, np.ndarray] | None = None
     """Where the hand closed, the tool point and its turn, where that is all it has touched since
     the last look: all but what it closed on still stands where that look showed it."""
+    hopped: tuple[tuple[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]] | None = None
+    """The same grip once `hop` has set over what the hand closed on there, and where the open hand
+    was left round it: from there the next hop knows as much."""
     weight: tuple[float, float] | None = None
     """When what hangs from the hand was weighed, by the simulated time, and how many newtons that
     are. None from when the hand closes until the arm has come to rest with it, and for a hand that
@@ -704,7 +707,7 @@ def _touched(ctx: VerbContext, grip: tuple[np.ndarray, np.ndarray] | None = None
     `grip`, or opened, or the arm met something on its way."""
     memory = _memory(ctx)
     memory.grip = None if memory.touched else grip
-    memory.looks, memory.touched = (), True
+    memory.looks, memory.touched, memory.hopped = (), True, None
 
 
 def _line(ctx: VerbContext, state: RobotState) -> str:
