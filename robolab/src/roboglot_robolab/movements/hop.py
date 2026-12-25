@@ -250,15 +250,16 @@ async def run(body: Body, p: Params) -> str:
         f"opened to {body.arm.gap_mm:.0f} mm",
         f"took {body.took:.1f} s",
     ]
-    round_it = "" if slipped else " round it still"
-    said = f"{v._capital(', '.join(body.done))}. The hand is open{round_it}"
+    still, round_it = ("", "") if slipped else (" round it still", " round it")
+    said = f"{v._capital(', '.join(body.done))}. The hand is open{still}"
     if (pushed := float(body.felt[2])) >= TOUCH_N:
-        said += f", and was pushed up with {pushed:.0f} N as it went back down round it"
+        said += f", and was pushed up with {pushed:.0f} N as it went back down{round_it}"
     if slipped:
         # So it was after 41 of the 112 hops of our practice flights that said that it stood, and 22
         # of these times it leaned, or had stayed over 3 cm behind. After the other 71 it was so 5
-        # times.
-        return f"{said}: look, for by that gap the thing may lean, or stand where it was."
+        # times. Of the 14 that had stayed behind 5 were within 1 cm of where they had stood, and 9
+        # were 1.4 to 6.2 cm on.
+        return f"{said}: look, for by that gap the thing may lean, or have stayed behind."
     return f"{said}: look whether it stands."
 
 

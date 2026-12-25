@@ -444,12 +444,36 @@ def test_where_the_gap_went_on_the_way_the_hand_may_stand_there_alone() -> None:
     assert re.match(
         r"Closed on 80 mm, (9|10) cm on, on the way the gap went from 80 to 37 mm, stood with the "
         r"tool point at \(.*, opened to 85 mm, took [23]\.\d s\. The hand is open: look, for by "
-        r"that gap the thing may lean, or stand where it was\. Tool point \(",
+        r"that gap the thing may lean, or have stayed behind\. Tool point \(",
         said,
     ), said
     fly.arm.beside, fly.arm.thing_mm = None, 37
     said = fly.ok("hop", y=0.08)
     assert "gap" not in said and "open round it still: look whether it stands." in said, said
+
+
+def test_where_the_gap_went_the_hand_does_not_say_that_it_went_down_round_it() -> None:
+    """What pushes the open hand up there may be the thing itself, half over the fingers. The answer
+    said that it had gone back down round it, and in the same breath that it may stand elsewhere."""
+    fly = round_it(thing_mm=80, slides=0.0)
+    ground = fly.arm.wall
+
+    async def beside() -> None:
+        if fly.arm.grips and fly.arm.point[1] < 0.07:
+            fly.arm.thing_mm = 37
+
+    def wall(point: np.ndarray) -> np.ndarray:
+        x, y, z = ground(point)
+        up = not fly.arm.closed and point[1] < 0.02
+        return np.array([x, y, max(z, GRIP + 0.012) if up else z])
+
+    fly.arm.beside, fly.arm.wall = beside, wall
+    said = fly.ok("hop", y=0.0, each_cm=10)
+    assert re.search(
+        r"The hand is open, and was pushed up with \d+ N as it went back down: look, for by that "
+        r"gap the thing may lean, or have stayed behind\. Tool point \(",
+        said,
+    ), said
 
 
 def test_what_is_lost_on_the_way_and_a_hand_that_holds_nothing() -> None:
