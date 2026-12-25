@@ -674,7 +674,8 @@ def holding(kilos: float, arm: type[SolvedArm] = SolvedArm, **options: Any) -> P
 def carries(said: str) -> float | None:
     """How many kilograms an answer says hang from the hand."""
     found = re.search(
-        r"; carries about (\d\.\d) kg(, which slides out by some \d+ mm a second in motion)?\. T",
+        r"; carries about (\d\.\d) kg(, which slides out by some \d+ mm a second in motion"
+        r"|, which may slide out by some \d+ mm a second in motion, though the hand leans)?\. T",
         said,
     )
     assert (found is None) is ("carries" not in said), said
@@ -719,7 +720,7 @@ def test_the_arm_makes_up_for_a_weight_in_the_hand(
 
 
 @pytest.mark.parametrize(("kilos", "slides"), [(0.4, None), (0.7, 7), (1.0, 15), (2.3, 49)])
-def test_an_answer_says_how_fast_a_weight_slides_out_until_the_hand_leans(
+def test_an_answer_says_how_fast_a_weight_slides_out_and_that_it_may_where_the_hand_leans(
     kilos: float, slides: int | None
 ) -> None:
     fly = holding(kilos)
@@ -729,9 +730,12 @@ def test_an_answer_says_how_fast_a_weight_slides_out_until_the_hand_leans(
     if found is None:
         return
     assert int(found[1]) == pytest.approx(slides, abs=4)
-    # leaned over one finger, as `carry` leans it, and then along the pads, which helps nothing
+    # leaned over one finger, as `carry` leans it, which mostly holds it but not always, and then
+    # along the pads, which helps nothing
     over = fly.ok("move_tool", z=0.3, pitch=60, yaw=90, roll=90)
     assert carries(over) == pytest.approx(kilos, abs=0.15) and "slides" not in over
+    may = re.search(r"may slide out by some (\d+) mm a second in motion, though the hand", over)
+    assert may and int(may[1]) == pytest.approx(slides, abs=4), over
     along = fly.ok("move_tool", z=0.25, pitch=60, yaw=0, roll=0)
     assert carries(along) == pytest.approx(kilos, abs=0.15) and "slides out" in along
 
