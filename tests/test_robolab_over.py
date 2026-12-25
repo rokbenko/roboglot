@@ -42,7 +42,8 @@ def found(*yaws: float, stands: float = 0.0) -> measure.Thing:
     """What `measure` finds on the small box: a grip from above at each of these yaws."""
     spot = np.array([0.6, 0.0])
     grips = [measure.Grip(math.radians(yaw), 0.05, spot, spot, 0.06, 0.04) for yaw in yaws]
-    return measure.Thing(np.empty((0, 3)), [], top=0.06, stands=stands, grips=grips)
+    none = np.empty((0, 3))
+    return measure.Thing(none, [], middle=spot, top=0.06, stands=stands, grips=grips)
 
 
 def room(yaw: float, pitch: float, at: Sequence[float], *boxes: Box, roll: float = 0.0) -> float:

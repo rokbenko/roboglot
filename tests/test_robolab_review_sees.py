@@ -79,6 +79,52 @@ def test_what_only_another_camera_sees_begin_beside_a_thing_is_told_if_it_goes_o
         assert thing.both is not None and thing.both[:2] == pytest.approx((0.12, 0.11), abs=0.004)
 
 
+# ── how far a grip is from the middle of the whole ───────────────────────────────────────────
+
+
+def test_a_grip_far_from_the_middle_of_the_whole_says_how_far_and_which_way_that_is() -> None:
+    """One across an arm of something flat, 106 mm from its middle, brought it up and lost it on the
+    way. The answer had said that both fingers have room there, and nothing else."""
+    plate: Box = (0.5, 0.0, 0.02), (0.16, 0.16, 0.04), 0.0
+    arm: Box = (0.62, 0.0, 0.02), (0.08, 0.02, 0.04), 0.0
+    said = measure.words(under(scene(plate, arm, eyes=(SHOULDER, ABOVE)), (0.64, 0.0, 0.04)))
+    assert re.search(
+        r"With the hand at yaw 0 the pads close on 2\d mm at \(0\.6[34]\d, -?0\.00\d\), "
+        r"(9[5-9]|10\d) mm from the middle of the whole, which is towards yaw -?1(79|80), and both "
+        r"fingers have room\.",
+        said,
+    ), said
+
+
+def test_a_grip_at_the_rim_of_something_hollow_says_nothing_of_the_middle() -> None:
+    """There is nothing to close on there, and held by the rim such things came up well enough."""
+    walls: list[Box] = [((0.5, y, 0.03), (0.2, 0.01, 0.06), 0.0) for y in (-0.075, 0.075)]
+    walls += [((x, 0.0, 0.03), (0.01, 0.14, 0.06), 0.0) for x in (0.405, 0.595)]
+    floor: Box = (0.5, 0.0, 0.003), (0.2, 0.16, 0.006), 0.0
+    thing = under(scene(floor, *walls, eyes=(SHOULDER, ABOVE)), (0.595, 0.0, 0.06))
+    assert thing.grips and thing.grips[0].at == pytest.approx([0.595, 0.0], abs=0.003)
+    assert thing.middle == pytest.approx([0.5, 0.0], abs=0.003)
+    assert "from the middle of the whole" not in measure.words(thing)
+
+
+def test_a_grip_moved_along_a_part_is_not_said_to_be_near_where_the_whole_balances() -> None:
+    """It said how far it had been moved, 1 cm, where the middle of the whole was 6 cm off."""
+    body: Box = (0.5, 0.0, 0.0275), (0.12, 0.11, 0.055), 0.0
+    handle: Box = (0.5, 0.075, 0.07), (0.02, 0.06, 0.04), 0.0
+    thing = under(scene(body, handle, eyes=(SHOULDER, ABOVE)), (0.47, -0.02, 0.055))
+    first = thing.grips[0]
+    assert first.at == pytest.approx([0.5, 0.075], abs=0.002) and thing.shifted is not None
+    moved = [one for by in (-0.01, 0.01) if (one := thing.shifted(first, by, False)) is not None]
+    thing.grips = [max(moved, key=lambda one: float(one.at[1]))]
+    said = measure.words(thing)
+    assert re.search(
+        r"at \(0\.500, 0\.08\d\), (59|6[01]) mm from the middle of the whole, which is towards "
+        r"yaw -?(89|9[01]), ",
+        said,
+    ), said
+    assert "beside where it balances" not in said
+
+
 # ── the robot's own hand in the picture ──────────────────────────────────────────────────────
 
 
