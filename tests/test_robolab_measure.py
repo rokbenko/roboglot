@@ -1039,7 +1039,8 @@ def test_a_bar_near_a_fronts_upper_edge_is_taken_from_above_first_with_the_hand_
     assert 0 < first < said.index("With the hand at pitch 0") and "too wide" not in said
     assert re.search(
         r"mm at \(0\.58\d, -?0\.00\d, 0\.22\d\), [2-5] mm off its middle, away from what stands "
-        r"beside it, and both fingers have room\.",
+        r"beside it, 1[12]\d mm from the middle of the whole, which is towards yaw 2\d, and both "
+        r"fingers have room\.",
         said,
     )
 

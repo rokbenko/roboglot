@@ -82,6 +82,11 @@ AT_END, BEYOND_M = 0.8, 0.01
 go on there, and where it balances is not told: at 6 such places the point was 91 mm off, once
 within 2 cm, and the middle of its box was nearer at 5. Nor is it if that goes so far beyond the
 end that it would balance away from."""
+FAR_M, ROUND_IT_M = 0.035, 0.02
+"""A grip farther than this from the middle of a thing is told to be. Not at the rim of something
+hollow, which so near round its middle is nowhere as high as the pads, but is beyond that. Of the
+grips over 3 cm off that `measure` had named in practice 10 of 49 held, and 20 tipped the thing: of
+those nearer to it 41 of 113 held, and 10 tipped it."""
 SLICE_M, HEAVIER = 0.005, 1.5
 """Where it should balance goes by its width, slice by slice along its length: each is taken to
 weigh as its width to this power, between something flat, as thick everywhere, and something round,
@@ -1409,6 +1414,8 @@ def _shifted(
         return None
     if one.leans and (not grip.leans or math.degrees(one.leans.by) > SLIDES_DEG):
         return None
+    if not grip.since and np.hypot(*(grip.at - out.middle)) > FAR_M:
+        return one  # which was beside where the whole balances by itself
     one.aside, one.since = abs(by), "since all of the hand has none there"
     if out.balance or grip.aside:
         at = out.middle + out.balance * np.array([math.cos(out.yaw), math.sin(out.yaw)])
@@ -2053,10 +2060,25 @@ def _where(two: Sequence[Beside | None], *between: bool) -> str:
     )
 
 
-def _grip_words(grip: Grip, size: str, spot: str, m: Callable[[float], str]) -> str:
-    """One grip from above that goes."""
+def _far(thing: Thing, one: Grip | Hold) -> str:
+    """How far a grip is from the middle of all of the thing, if that is far. Not of one that was
+    placed by where a long thing balances, which says so itself, nor of one on something else that
+    stands on the thing."""
+    way, high = thing.middle - one.at[:2], one.at[2] if isinstance(one, Hold) else one.z
+    far = float(np.hypot(*way))
+    if far <= FAR_M or _its(one).since or thing.of_that:
+        return ""
+    off = thing.points[thing.points[:, 2] > high, :2] - thing.middle
+    if (off @ way > ROUND_IT_M * far).any() and np.hypot(*off.T).min() > ROUND_IT_M:
+        return ""  # its rim
+    yaw = round(v._wrapped(math.atan2(way[1], way[0])))
+    return f", {1000 * far:.0f} mm from the middle of the whole, which is towards yaw {yaw}"
+
+
+def _grip_words(grip: Grip, size: str, spot: str, far: str, m: Callable[[float], str]) -> str:
+    """One grip from above that goes, and how far it is from the middle, if it is."""
     said = f"With the hand at yaw {round(math.degrees(grip.yaw))} the pads close on {size} mm at "
-    said += f"{spot}{_off(grip)}"
+    said += f"{spot}{_off(grip)}{far}"
     if also := _where(grip.also, True, False):
         said += f", with what stands {also}"
     unseen = [
@@ -2083,7 +2105,7 @@ def _off(grip: Grip) -> str:
     return f", {off:.0f} mm off its middle, away from what stands beside it" if off >= 0.5 else ""
 
 
-def _piece_words(part: Piece, holds: Sequence[Hold], mm: Callable[[float], str]) -> list[str]:
+def _piece_words(part: Piece, holds: Sequence[str], mm: Callable[[float], str]) -> list[str]:
     """What the pixel is on by itself, with how the hand takes it."""
     yaw = round(90 - (90 - math.degrees(part.yaw)) % 180)
     said = (
@@ -2093,11 +2115,12 @@ def _piece_words(part: Piece, holds: Sequence[Hold], mm: Callable[[float], str])
     )
     if part.alone:
         said = f"It hangs on something upright and sticks out of that by {mm(part.off)} mm."
-    return [said, *(_hold_words(one, mm) for one in holds)]
+    return [said, *holds]
 
 
-def _hold_words(hold: Hold, mm: Callable[[float], str]) -> str:
-    """One grip that goes of a hand that need not point straight down."""
+def _hold_words(hold: Hold, far: str, mm: Callable[[float], str]) -> str:
+    """One grip that goes of a hand that need not point straight down, and how far it is from the
+    middle, if it is."""
     yaw, pitch, roll = (round(x) + 0 for x in hold.angles)
     also = [
         f"{mm(one.off)} mm {name}"
@@ -2119,7 +2142,7 @@ def _hold_words(hold: Hold, mm: Callable[[float], str]) -> str:
         room += f", {mm(hold.grip.aside)} mm beside where it balances, {hold.grip.since}"
     return (
         f"With the hand at pitch {pitch}, yaw {yaw}, roll {roll} the pads close on "
-        f"{mm(hold.grip.size)} mm at {v._numbers(hold.at)}{_off(hold.grip)}"
+        f"{mm(hold.grip.size)} mm at {v._numbers(hold.at)}{_off(hold.grip)}{far}"
         f"{f', with what is {" and ".join(also)} it' if also else ''}{way}, {room}."
     )
 
@@ -2257,14 +2280,14 @@ def words(thing: Thing) -> str:
     elif thing.along:
         along = f", and {along}:" if thing.along[0].grip.goes else "."
         lines.append(f"Where the pads go it {leans}{along}")
-    lines += [_hold_words(one, mm) for one in thing.along if one.grip.goes]
+    lines += [_hold_words(one, _far(thing, one), mm) for one in thing.along if one.grip.goes]
     said = thing.on if thing.of_that and thing.on is not None else thing.top
     leant = [] if thing.leant is None else [thing.leant.grip]
     for grip in (*leant, *(one for one in thing.grips if one.goes)):
         high = f", top z {m(grip.top)} there" if abs(grip.top - said) > SEEN_M else ""
-        lines.append(_grip_words(grip, mm(grip.size), spot(grip.at) + high, m))
+        lines.append(_grip_words(grip, mm(grip.size), spot(grip.at) + high, _far(thing, grip), m))
         if thing.leant is not None and grip is thing.leant.grip:
-            lines[-1] = _hold_words(thing.leant, mm)
+            lines[-1] = _hold_words(thing.leant, _far(thing, thing.leant), mm)
         if grip.widens:
             lines.append("Its sides widen there, so the pads may slide off along it.")
         if (lean := grip.leans) is not None:
@@ -2292,7 +2315,8 @@ def words(thing: Thing) -> str:
         )
     holds = [one for one in told[len(thing.along) + len(thing.grips) :] if isinstance(one, Hold)]
     if thing.part is not None and holds:
-        lines += _piece_words(thing.part, [one for one in holds if one.grip.goes], mm)
+        some = [_hold_words(one, _far(thing, one), mm) for one in holds if one.grip.goes]
+        lines += _piece_words(thing.part, some, mm)
     lines += refused
     ends = (f"end towards yaw {yaw}", f"end towards yaw {turned(180)}")
     names = (*(ends[::-1] if back else ends), *(("right", "left") if back else ("left", "right")))
