@@ -740,6 +740,10 @@ class _Memory:
     push on the tips turns the wrist as something thin between them does (`wrist.py`), and so does a
     fast way through free air. In our practice flights 7 calls with such a hand ended on the way,
     with something "gone", 4 of them by what it had read since the call before."""
+    asks: bool = False
+    """Whether the wrist had yet to tell, as a call found the shut hand or a stop left it, if
+    something thin is in there. That is so right after a loss. Where the first that it tells then is
+    nothing, the hand is `bare` from that step on, and not only from the next call."""
 
 
 _MEMORIES: WeakKeyDictionary[asyncio.Lock, _Memory] = WeakKeyDictionary()
@@ -829,6 +833,7 @@ async def _read(ctx: VerbContext) -> Arm:
         memory.bare = arm.closed and arm.gap_mm < NOTHING_MM + SLIPPED_MM
     else:
         memory.bare = arm.closed and not arm.holds and not arm.asks
+    memory.asks = arm.asks
     return replace(arm, bare=memory.bare)
 
 
@@ -856,9 +861,13 @@ async def _sent(ctx: VerbContext, intent: Intent) -> RobotState:
 
 async def _played(ctx: VerbContext, intent: Intent) -> Arm:
     """Send one segment and read the arm after it."""
-    arm = Arm.of(await _sent(ctx, intent), _memory(ctx).bare)
+    memory = _memory(ctx)
+    arm = Arm.of(await _sent(ctx, intent), memory.bare)
     if arm is None:
         raise _Cut(UNREADABLE)
+    if memory.asks and not arm.asks:
+        memory.asks, memory.bare = False, arm.closed and not arm.holds
+        arm = replace(arm, bare=memory.bare)
     return arm
 
 
@@ -1489,8 +1498,9 @@ our practice flights 25 were of a hand that had held nothing, and of 46 with a w
 
 def _sticks(memory: _Memory, arm: Arm) -> bool:
     """Whether the fingers may only have stuck, as far as is known: what they hold has shown no
-    weight that an answer tells. In `abs_ik` nobody knows weights, and nothing is said of them."""
-    if not arm.holds or arm.load_n is None:
+    weight that an answer tells. Not where they read wholly shut, on something thin of which the
+    wrist tells. In `abs_ik` nobody knows weights, and nothing is said of them."""
+    if not arm.holds or arm.thin or arm.load_n is None:
         return False
     return memory.weight is None or round(memory.weight[1] / G_M_S2, 1) < 0.1
 
@@ -2103,7 +2113,7 @@ async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
     if arm.closed is not opened and (arm.closed or arm.gap_mm > OPEN_MM):
         return arm
     memory = _memory(ctx)
-    memory.weight, memory.level, memory.bare = None, None, False
+    memory.weight, memory.level, memory.bare, memory.asks = None, None, False, False
     _touched(ctx, None if opened else (arm.at, arm.turn))
     half_a_step = _step_s(ctx) / 2  # so that no bound turns on a rounding
     first, still, hand = arm, 0, None if opened else _Drawn(arm)

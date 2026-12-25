@@ -628,10 +628,9 @@ def test_what_a_look_showed_before_the_last_touch_is_not_held_against_it() -> No
     assert "No look had shown where it falls. Look what became of it." in said, said
 
 
-@pytest.mark.parametrize("steps", [4, 8, 12, 16])
-def test_what_pushes_on_shut_tips_is_nothing_that_they_can_lose(steps: int) -> None:
-    """The push turns the wrist as something thin between the tips does, and reads so for a while.
-    In our practice flights 3 of 54 calls ended there, with something "gone" that was never held."""
+def pressed(steps: int) -> tuple[Pilot, list[bool]]:
+    """An open hand beside what tips over. From the first touch on its wrist reads for so many steps
+    as with something thin in the hand, and then as with nothing: what it read, step by step."""
     fly = tips_over(np.array([0.0, 1.0, 0.0]), high=0.13)
     wall, feel, met, read = fly.arm.wall, fly.arm.reads.feel, [], []
 
@@ -648,9 +647,29 @@ def test_what_pushes_on_shut_tips_is_nothing_that_they_can_lose(steps: int) -> N
             fly.arm.reads.pinches = read[-1]
 
     fly.arm.wall, fly.arm.reads.feel = pushes, misreads
+    return fly, read
+
+
+@pytest.mark.parametrize("steps", [4, 8, 12, 16])
+def test_what_pushes_on_shut_tips_is_nothing_that_they_can_lose(steps: int) -> None:
+    """The push turns the wrist as something thin between the tips does, and reads so for a while.
+    In our practice flights 3 of 54 calls ended there, with something "gone" that was never held."""
+    fly, read = pressed(steps)
     said = fly.ok("tip_over", x=EDGE[0], y=EDGE[1], z=EDGE[2], degrees=60)
     assert "gone" not in said and re.search(r"went (5[789]|6[0-3]) degrees round", said), said
     assert read.count(True) == steps
+
+
+@pytest.mark.parametrize("steps", [40, 400])
+def test_a_hand_that_shut_itself_for_a_push_holds_nothing_after_it_either(steps: int) -> None:
+    """The wrist may read so up to the end of the call and beyond it."""
+    fly, _ = pressed(steps)
+    for verb, asked in (
+        ("tip_over", {"x": EDGE[0], "y": EDGE[1], "z": EDGE[2], "degrees": 60}),
+        ("move_tool", {"z": 0.3}),
+    ):
+        said = fly.ok(verb, **asked)
+        assert "gripper closed at 2 mm, " in said and "something thin" not in said, said
 
 
 def test_a_hand_that_holds_something_tips_nothing_over() -> None:

@@ -1842,6 +1842,27 @@ def test_what_a_hand_reads_that_was_shut_on_nothing_is_not_held_in_the_next_call
     assert "gripper closed at 2 mm, " in said and "thin" not in said, said
 
 
+def test_what_was_lost_is_not_lost_once_more_in_the_next_call() -> None:
+    """The wrist has yet to tell then whether something thin is left. In our practice flights 2 of
+    the 5 answers that told of something thin which was not there came right after a loss."""
+    fly = holding(0.5, Loses)
+    fly.ok("move_tool", z=0.1)
+    assert "the gap went from 36 to 2 mm" in fly.no("move_tool", z=0.4)
+    assert fly.arm.reads.pinches is None
+    misreads(fly.arm, range(5, 11))
+    said = fly.ok("move_tool", x=0.4, y=0.2, z=0.45)
+    assert "Reached" in said and "gripper closed at 2 mm, " in said and "thin" not in said, said
+
+
+def test_something_thin_that_is_left_after_a_loss_is_held() -> None:
+    fly = holding(0.5, Loses)
+    fly.arm.left = (0.1, 1.0)  # type: ignore[attr-defined]
+    fly.ok("move_tool", z=0.1)
+    assert "the gap went from 36 to 2 mm" in fly.no("move_tool", z=0.4)
+    fly.arm.wrist[4:] = 0, 6, 0
+    assert "gripper closed at 2 mm, on something thin, " in fly("move_tool", y=0.1).summary
+
+
 def test_a_hand_that_was_shut_on_nothing_holds_what_it_closes_on_next() -> None:
     fly = Pilot(SolvedArm("joint", wrist=THIN))
     fly.ok("gripper", action="close")
@@ -1885,6 +1906,17 @@ def test_what_had_shown_no_weight_may_never_have_been_held() -> None:
     fly.ok("move_tool", z=0.1)
     said = fly.no("move_tool", z=0.4)
     assert "Nothing is held any more" in said and "stuck" not in said, said
+
+
+@pytest.mark.parametrize("verb", ["move_tool", "carry"])
+def test_fingers_that_read_shut_on_something_thin_did_not_only_stick(verb: str) -> None:
+    """They have closed all the way, and what the wrist told of there weighs little."""
+    fly = Pilot(Loses("joint", thing_mm=1, wrist=THIN))
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.05)
+    assert "Closed on something thin" in fly.ok("gripper", action="close")
+    said = fly.no(verb, x=0.5, y=0.1, z=0.4)
+    assert re.match("Nothing is held any more|What the hand held is gone", said), said
+    assert "stuck" not in said, said
 
 
 def test_a_rim_of_three_millimetres_is_held() -> None:
