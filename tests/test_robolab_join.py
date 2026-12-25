@@ -336,7 +336,15 @@ def test_a_reader_is_told_what_was_flown_where(
         in told
     )
     assert "part N has every second task of the list" in told
-    pack.pack(joined, tmp_path / "packed", {})
+    # and so is everybody who reads the form, wherever it asks for what this changes
+    form = pack.pack(joined, tmp_path / "packed", {})
+    assert told in form["disclosures"] and told in form["answers"]["notes"]
+    ran = "One simulator ran at a time on each of two computers. The harness ran on each"
+    assert ran in form["answers"]["timing_notes"]
+    assert form["left_to_fill_in"]["timing_notes"] == [
+        "whoever ran the simulator: where those computers stood"
+    ]
+    assert "It was flown in two parts, all of them by these" in form["boxes"][0]["what_there_is"]
     published = b"".join(files(tmp_path / "packed").values())
     assert b"secret-" not in published
     assert str(tmp_path).encode() not in published
@@ -357,3 +365,8 @@ def test_parts_that_were_flown_one_after_the_other_are_not_called_flown_at_once(
 def test_a_run_that_was_flown_whole_has_nothing_to_tell_of_parts(tmp_path: Path) -> None:
     whole = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1).land()
     assert join.told(whole.frozen, ledger.read(whole.ledger)) == ""
+    form = pack.pack(whole, tmp_path / "packed", {})
+    assert not any(said.startswith("Parts.") for said in form["disclosures"])
+    assert "parts" not in form["boxes"][0]["what_there_is"]
+    ran = "One simulator ran at a time. The harness ran on the simulator's computer and used no GPU"
+    assert ran in form["answers"]["timing_notes"]

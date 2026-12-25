@@ -90,9 +90,11 @@ class Flown:
         versions: Mapping[str, str] = VERSIONS,
         cameras: Sequence[Mapping[str, Any]] = CAMERAS,
         slots: int = 1,
+        air: str = "/tmp/a",
         **changes: Any,
     ) -> None:
-        """`named`, `versions` and `cameras` are what its engines say of themselves."""
+        """`named`, `versions` and `cameras` are what its engines say of themselves, and `air` is
+        the folder that its sessions flew from."""
         self.experiment = Experiment.freeze(root, settings(**changes))
         self.named, self.versions, self.cameras = named, dict(versions), list(cameras)
         self.now = 1_800_000_000.0
@@ -100,7 +102,7 @@ class Flown:
         self.rows: dict[str, list[str]] = {}
         self.logs: dict[str, list[dict[str, Any]]] = {}
         self.say("experiment", id=self.experiment.id)
-        self.say("runner", pid=1, slots=slots, max_sessions=2000)
+        self.say("runner", pid=1, slots=slots, max_sessions=2000, air=air)
 
     def say(self, event: str, **said: Any) -> None:
         self.now += 1.0
@@ -135,6 +137,7 @@ class Flown:
         grounded: Sequence[str] = (),
         waits: Sequence[tuple[str, float]] = (),
         row_lost: bool = False,
+        score: float | None = 0.5,
         **told: Any,
     ) -> None:
         """One episode, from its session's start to its row. `moves` are the control steps of each
@@ -157,7 +160,7 @@ class Flown:
         self.say("ended", **at, how=how, why=why, played=steps, told={**TOLD, **told})
         if row_lost:
             self.say("row_lost", **at, why="it ended with exit code 1")
-        row = {"env_name": env, "run": run, "episode": run, "success": success}
+        row = {"env_name": env, "run": run, "episode": run, "success": success, "score": score}
         text = json.dumps({**row, "episode_step": None if success is None else steps})
         self.rows[task].append(text)
         self.say(
@@ -470,6 +473,9 @@ def test_no_question_of_the_form_is_passed_over(scored: SimpleNamespace) -> None
         assert "\n" not in answers[name]
     for name in ("lm_model", "lm_harness_name", "lm_action_gen_name"):
         assert "\n" not in answers[name]
+    # and there it asks for no more than a name: how the actions come about has its paragraph
+    assert len(answers["lm_action_gen_name"]) < 500
+    assert answers["lm_action_gen_name"].endswith(" stands under What's new.")
 
 
 def test_what_only_a_person_can_say_is_marked_with_who_that_is(scored: SimpleNamespace) -> None:
@@ -497,6 +503,8 @@ def test_what_only_a_person_can_say_is_marked_with_who_that_is(scored: SimpleNam
     }
     for name, said in left.items():
         assert f"(`{name}`), by {said[0]}\n" in scored.form
+    # the organizers do not only ask whose entry it is
+    assert "reject an entry where they cannot" in left["institution"][0]
     # one that stands inside an answer is taken out of it whole, and nothing after it
     assert left["timing_notes"] == [
         "whoever ran the simulator: where that computer stood, and whether its simulators shared "
@@ -542,7 +550,8 @@ def test_the_answers_come_from_what_was_frozen_and_flown(scored: SimpleNamespace
         "reached through Claude Code, signed in with a Claude subscription"
     )
     assert "Claude Code 2.1.354, headless" in answers["lm_harness_name"]
-    assert "Roboglot 0.37.0, over MCP" in answers["lm_harness_name"]
+    only = "Its only tools are four of the ten of Roboglot 0.37.0, over MCP."
+    assert only in answers["lm_harness_name"]
     assert "Up to three simulators ran at a time." in answers["timing_notes"]
 
 
@@ -600,41 +609,45 @@ def test_the_way_of_control_is_the_one_that_was_flown(
 ) -> None:
     answers = answers_of(tmp_path, action_space=space)
     assert answers["action_target"] == target
-    assert words in answers["lm_action_gen_name"]
+    new = answers["whats_new"]
+    assert words in new
     assert ("so their names end in `AbsIK`" in answers["obs_changes"]) == (space == "abs_ik")
-    assert never not in answers["lm_action_gen_name"] + answers["obs_changes"]
+    assert never not in new + answers["obs_changes"]
+    by = {
+        "joint": "Our own inverse kinematics turns every way into joint positions.",
+        "abs_ik": "RoboLab's stock differential inverse kinematics follows every way.",
+    }
+    for of in by:
+        assert (by[of] in answers["lm_action_gen_name"]) is (of == space)
     # what is done about a weight in the hand, and that something measured goes into it
     weight = {
         "joint": (
             "commanded above the line by as much as that, up to 3 kg, as the controller of a real "
             "arm is told its load. That weight is found by how far below its target the arm "
             "measurably comes to rest.",
-            "makes up for the weight of what the hand holds",
+            "The answer says about how much the hand carries",
             "about how much the hand carries",
         ),
         "abs_ik": (
-            "follows it. No tool picks",
+            "control steps, and RoboLab's stock differential inverse kinematics follows it.\n\n",
             "within 2 cm where nothing but the weight in the hand bends the arm off its target",
             "within 5 mm and 3 degrees, or within 2 cm where only the weight in the hand",
         ),
     }
     for of in weight:
-        for name, told in zip(
-            ("lm_action_gen_name", "whats_new", "lm_context"), weight[of], strict=True
-        ):
+        for name, told in zip(("whats_new", "whats_new", "lm_context"), weight[of], strict=True):
             assert (told in answers[name]) is (of == space), (of, name)
     for told in ("Such a move avoids no obstacle", "Our code sends none again that was refused"):
-        assert told in answers["lm_action_gen_name"]
-    # the one way that no LLM chose is told wherever the straight ones are
-    for name in ("lm_action_gen_name", "whats_new"):
-        assert "every joint turns back to where it began" in answers[name]
+        assert told in new
+    # the one way that no LLM chose is told where the straight ones are, and once
+    assert new.count("every joint turns back to where it began") == 1
 
 
 def test_a_path_planner_is_told_wherever_the_form_asks_for_it(tmp_path: Path) -> None:
     """The form counts any planner for a track of its own. `travel` has one and no other tool has,
     so what is told turns with the contract: neither text may stand where the other is true."""
     none = "There is no path planner in any of its tools."
-    one = "One movement, `travel`, has a path planner in it, as is told below."
+    one = "One movement, `travel`, has a path planner in it."
     for allows in (True, False):
         verbs_ = [name for name in settings()["verbs"] if allows or name != "travel"]
         told = pack.pack(
@@ -645,7 +658,8 @@ def test_a_path_planner_is_told_wherever_the_form_asks_for_it(tmp_path: Path) ->
         answers = told["answers"]
         how, track = answers["lm_action_gen_name"], answers["policy_type"]
         assert (one in how, none in how) == (allows, not allows)
-        assert ("`travel` has a path planner in it: the LLM names the pose" in how) is allows
+        lays = "SETTLED BY OUR CODE: It has a path planner in it: the LLM names the pose, and a"
+        assert (lays in answers["whats_new"]) is allows
         assert track.startswith(f"General Purpose {pack.MODEL.title()} (LM)")
         assert ("policy_type" in told["left_to_fill_in"]) is allows
         [other] = [tool for tool in answers["lm_tools"] if tool.startswith("Other: ")]
@@ -669,24 +683,40 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
     """A strict reader asks what the code decides that the LLM did not. Each of these is a rule of
     the movement that it is told of, and one that the contract leaves out is not told."""
     settled = pack._settled()
-    assert set(settled) <= {one.name for one in MOVEMENTS}
-    how = scored.told["answers"]["lm_action_gen_name"]
+    # what the others do their cards tell to the end
+    assert {one.name for one in MOVEMENTS} - set(settled) == {"feel", "give", "press"}
+    new = scored.told["answers"]["whats_new"]
     for name, said in settled.items():
-        assert said in how
-        for other in re.findall(r"`(\w+)`", said):
-            assert other == name, f"{name} is told by another's name, which may be left out"
-    assert "From 0.6 kg on it puts it back and stays closed on it, by our rule" in settled["take"]
-    assert "names up to three places" in settled["room"]
+        assert re.search(rf"^- `{name}`.*: {re.escape(said)}$", new, re.MULTILINE), name
+        assert "`" not in said, f"{name} is told by another's name, which may be left out"
+    for name, words in (
+        ("take", "From 0.6 kg on it puts it back and stays closed on it, by our rule, unless the"),
+        ("take", "lifts by 1 cm more than it is to and goes down again by that"),
+        ("take", "stops the open hand 5 cm or more before the point, it draws back by up to 1 cm"),
+        ("room", "names up to three places"),
+        ("stand_up", "it gives way upwards, by up to 4 cm"),
+        ("hop", "or than 8 cm where it says nothing of that, nothing moves"),
+        ("hop", "lowers what hangs there until that stands, by up to 10 cm, unless the LLM has"),
+        ("swing", "by up to 2 cm towards the line and 3 cm away from it"),
+        ("push", "gives way up and down, by up to 2 cm"),
+        ("wipe", "ends after four control steps without one"),
+        ("pull", "the way that the thing went in its last 8 cm"),
+    ):
+        assert words in settled[name]
     # and each that asks the looks before it sets out says so
     own = Path(roboglot_robolab.__file__).parent / "movements"
     asks = re.compile(r"to_thread\(in_the_way|Ahead\.of\(|def ways\(")
     asking = {path.stem for path in own.glob("*.py") if asks.search(path.read_text("utf-8"))}
     assert asking == {name for name, said in settled.items() if "the cameras' depth" in said}
-    few = settings(verbs=["observe", "take", "stop"])
-    assert pack._settles(few).endswith(f"LLM of it: {settled['take']}")
-    assert pack._settles(settings(verbs=["observe", "move_tool", "press", "stop"])) == ""
-    # the same is told of the tools
-    assert pack._settles(settings()) in told_of(scored.told, "What the tools do by themselves.")
+    # and each whose answer has a call ready to send
+    sends = re.compile(r"(?<!def )\b(?:call|ready)\(")
+    offers = {path.stem for path in own.glob("*.py") if sends.search(path.read_text("utf-8"))}
+    offers -= {"body"}
+    told = {name for name, said in settled.items() if re.search(r"answer (?:may )?names?", said)}
+    assert offers == told == {"take", "carry", "set_down", "hop"}
+    # only of what the contract allows
+    few = pack._whats_new(settings(verbs=["observe", "take", "press", "stop"]))
+    assert few.count("SETTLED BY OUR CODE: ") == 1 and settled["take"] in few
 
 
 def test_a_movement_that_grips_more_than_once_says_so(tmp_path: Path) -> None:
@@ -714,9 +744,9 @@ def test_a_movement_that_grips_more_than_once_says_so(tmp_path: Path) -> None:
             tmp_path / f"out{number}",
             {},
         )
-        how = told["answers"]["lm_action_gen_name"]
-        assert (f"`twist` {again}" in how) == ("twist" in allows)
-        assert ("`hop` makes one hop a call." in how) == ("hop" in allows)
+        how = told["answers"]["whats_new"]
+        assert (f"SETTLED BY OUR CODE: It {again}" in how) == ("twist" in allows)
+        assert ("SETTLED BY OUR CODE: It makes one hop a call." in how) == ("hop" in allows)
         levels = "stops that turn it ends there, the hand still closed"
         assert (levels in how) == ("set_down" in allows)
         assert "and our code does not start it again" in how
@@ -743,6 +773,8 @@ def test_what_comes_nearest_to_a_scripted_action_is_told_by_the_contract(tmp_pat
         "code begins none anew that has failed. "
     )
     heavy = "`take`, which puts back what weighs 0.6 kg or more unless the LLM has said how far"
+    opens = "`hop`, which opens the hand again where it sees something in its way once it has"
+    keeps = "a rule of ours keeps `take`, `carry`, `hop`, `tip_over` and `push` from what was asked"
     for number, allows in enumerate((scored, whole, ["observe", "twist", "stop"], ["press"])):
         told = pack.pack(
             Flown(tmp_path / f"run{number}", tasks=TASKS[:1], episodes=1, verbs=allows).land(),
@@ -757,6 +789,16 @@ def test_what_comes_nearest_to_a_scripted_action_is_told_by_the_contract(tmp_pat
         assert ("nearest to a motion that a rule sets off again" in said) is bool(again)
         assert all(f"`{name}`" in said for name in again)
         assert (heavy in said) is ("take" in allows)
+        assert (opens in said) is ("hop" in allows)
+        assert (keeps in said) is ("take" in allows)
+        # beside all four that the form's instructions rule out under Scripted logic
+        for ruled_out in (
+            "motion sequences that are written by hand and run without the LLM choosing them",
+            "rules that pick or change actions by the task, the object or the scene",
+            "recovery or retry motions that a hand-written rule sets off",
+            "rules that override or edit what the LLM asked for",
+        ):
+            assert ruled_out in said
         assert "A person has to know: is any of the movements one of these?" in said
         named = {name for name in out if f"`{name}`" in json.dumps(told)}
         assert named == out & set(allows)
@@ -784,6 +826,21 @@ def test_what_the_prompt_says_of_the_simulator_is_held_up(tmp_path: Path) -> Non
         assert box["what_there_is"].endswith("`robolab`, and the pilot does not have it.")
 
 
+def test_a_path_that_names_the_simulator_is_held_up(tmp_path: Path) -> None:
+    """Claude Code tells the LLM where it keeps each picture, and that is under the folder that the
+    sessions fly from. Only the ledger knows which that was."""
+    prompt = "Fly it.\n"
+    changes = {"prompt_sha256": text_hash(prompt), "glotfile_sha256": text_hash("glot: 1\n")}
+    flown = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1, air="/data/robolab/a", **changes)
+    experiment = flown.land()
+    experiment.keep(prompt, "glot: 1\n")
+    told = pack.pack(experiment, tmp_path / "out", {})
+    [box] = [one for one in told["boxes"] if one["box"].startswith("No task-specific")]
+    assert "and that path had the word `robolab` in it, by the folder" in box["what_there_is"]
+    assert "Neither has an answer of the tools" not in box["what_there_is"]
+    assert "/data" not in json.dumps(told)
+
+
 def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> None:
     """The contract is what the pilot is allowed, so the verbs that are told are those it names. It
     leaves `give` out: that waits for somebody to take a thing, nobody stands at RoboLab's table,
@@ -798,25 +855,22 @@ def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> 
     said = scored.told["answers"]["whats_new"]
     for words in (
         f"it has {count} verbs on RoboLab's arm",
-        "or up to six in a row",
+        "and open or close, one to six of them in a row",
         "up to twelve at a time",
         "within 5 mm and 3 degrees where the arm stops",
         "within 2 cm and 10 degrees at a waypoint it only passes",
-        "makes up for the weight of what the hand holds, up to 3 kg. The answer says about how",
         "That rate is reckoned and not measured: we fitted it to episodes another entry has "
         "published, 0.7 mm a second for each newton over 2.45 and 2 more for each over 4.9.",
         "with the last pixel of the nearer side and the point that lies there",
         "Chaining: up to twelve of these verbs go into one call, in the LLM's order",
-    ):
-        assert words in said
-    said = scored.told["answers"]["lm_action_gen_name"]
-    for words in (
         "a speed, which is 0.5 m/s, or 0.3 with something in the hand, where it gives none, and",
-        "with how far short it stopped, and the arm holds there",
+        "It ends early where the arm stops making progress, and where what the hand held is gone.",
+        "or how far short it stopped, and the arm holds there",
         'Of a path of several moves its tool says: "It ends at the first waypoint not reached, '
         'where a grip closes on nothing and where what the hand held is gone, and says which."',
         "until the fingers have stopped, 2 s at most",
-        "It ends at the first that is refused or not done, and no move after that one is tried.",
+        "ends at the first that is refused or not done, and no move after that one is tried",
+        "Where the last of them is `observe`, that look is taken wherever the chain ended.",
     ):
         assert words in said
     said = scored.told["answers"]["lm_context"]
@@ -825,32 +879,38 @@ def test_the_figures_in_the_texts_are_the_tools_own(scored: SimpleNamespace) -> 
         "in motion, reckoned and not measured; about how much hangs on a hand that grips nothing; "
         "how far short",
         "and words in their place where nothing has moved since it last looked",
+        "An answer may also name what would go instead or can come next, worked out by a rule in "
+        "our code, and nothing of that is played unless the LLM asks for it.",
     ):
         assert words in said
 
 
 def test_every_movement_is_told_by_its_own_card(scored: SimpleNamespace) -> None:
     """The form wants every component told that has a hand in the arm's actions. So what a movement
-    does and what ends it stands there in the words the LLM has of it, and a new one whose card
-    does not say what ends it fails here."""
+    does and what ends it stands there in all the words that the LLM has of it, and a new one whose
+    card does not say what ends it fails here."""
     answers, count = scored.told["answers"], pack._word(len(MOVEMENTS))
     new, how = answers["whats_new"], answers["lm_action_gen_name"]
-    rules = pack._movements(settings())
-    assert list(rules) == [one.name for one in MOVEMENTS]
+    ends = re.compile(r"\b(?:stops?|until|gives up|only if|not let go|straight line)\b", re.I)
+    settled = pack._settled()
+    assert list(pack._movements(settings())) == [one.name for one in MOVEMENTS]
     for one in MOVEMENTS:
-        first, *more = re.split(r"(?<=\.) ", rules[one.name])
-        assert one.card.startswith(first) and all(said in one.card for said in more)
-        assert one.looks or pack.ENDS.search(rules[one.name]), f"what ends {one.name}?"
+        assert one.looks or ends.search(one.card), f"what ends {one.name}?"
         still = " (moves nothing)" if one.looks else ""
-        assert f"\n- `{one.name}`{still}: {rules[one.name]}\n" in new
-    assert f"\n\nMovements: a library of {count} small general skills in code, System 0 in" in new
+        more = f" SETTLED BY OUR CODE: {settled[one.name]}" if one.name in settled else ""
+        assert f"\n- `{one.name}`{still}: {one.card}{more}\n" in new
+    assert f"\n\nMovements: a library of {count} small general skills in code. No LLM is" in new
     # which is what the form calls skills, and what they never do
     assert answers["lm_action_gen"] == "Skills"
-    assert how.startswith(f"The LLM itself, by plain moves and by our library of {count} small ")
-    assert pack.NEVER in new and pack.NEVER in how
+    assert how.startswith(
+        "The LLM itself, by plain moves of the gripper's tool point, and by our library of "
+        f"{count} small general movements in code, two of which only look. "
+    )
+    assert new.count(pack.NEVER) == 1
     looks = pack._listed([f"`{one.name}`" for one in MOVEMENTS if one.looks])
-    assert f"Nothing moves in {looks}: there the code only looks." in how
-    assert f"and sizes and places worked out from it, by {looks}. Of " in answers["lm_tools"][-1]
+    assert f"Nothing moves in {looks}: there the code only looks." in new
+    tools = answers["lm_tools"][-1]
+    assert f"and sizes, grips and places worked out from it, by {looks}. Of " in tools
     assert "of a movement also where something stopped or touched it" in answers["lm_context"]
     assert "a library of small movements in code, with no learned robot" in answers["description"]
     [box] = [one for one in scored.told["boxes"] if one["box"].startswith("No scripted actions")]
@@ -884,9 +944,8 @@ def test_a_movement_that_is_added_is_told_with_no_word_written_for_it(
     more = (*MOVEMENTS, replace(MOVEMENTS[-1], name="tap", card=card))
     monkeypatch.setattr("roboglot_robolab.movements.MOVEMENTS", more)
     frozen = settings(verbs=[one.name for one in more])
-    assert pack._movements(frozen)["tap"] == "Tap on what is there. It stops at the third tap."
     said = pack._whats_new(frozen)
-    assert "\n- `tap`: Tap on what is there. It stops at the third tap.\n" in said
+    assert f"\n- `tap`: {card}\n" in said
     assert f"a library of {pack._word(len(more))} small general skills" in said
 
 
@@ -900,7 +959,11 @@ def test_a_run_without_movements_tells_of_none(tmp_path: Path) -> None:
     )
     answers = told["answers"]
     assert answers["lm_action_gen"] == "Direct output"
-    assert answers["lm_action_gen_name"].startswith("The LLM itself. Each call carries the targets")
+    assert answers["lm_action_gen_name"] == (
+        "The LLM itself, by plain moves of the gripper's tool point. Our own inverse kinematics "
+        "turns every way into joint positions. There is no path planner in any of its tools. How "
+        "an action comes about stands under What's new."
+    )
     said = json.dumps([answers, told["boxes"], told["disclosures"]])
     assert "movement" not in said and "System 0" not in said
     assert not [name for name in ours if f"`{name}`" in said]
@@ -951,7 +1014,7 @@ def test_the_action_horizon_is_counted_in_the_far_ends_log(
         "most_steps": 200,
     }
     assert scored.told["answers"]["action_horizon"] == (
-        "Varies, since the LLM chooses every move: a median of 15 actions an answer, from 4 to 200"
+        "Varies with what the LLM asks for: a median of 15 actions an answer, from 4 to 200"
     )
     flown = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=1)
     flown.fly(TASKS[0], 0, moves=())
@@ -1004,6 +1067,7 @@ def test_what_happens_to_a_full_context_and_a_broken_session_is_counted(
     [
         ("2.3.2.post1", "5.1.0.0", "IsaacLab 2.3 / IsaacSim 5.1"),
         ("2.2.0", "5.1.0.0", "Other: IsaacLab 2.2.0 / IsaacSim 5.1.0.0"),
+        ("0.44.9", "5.0.0.0", "IsaacLab 2.2 / IsaacSim 5.0"),
         ("unknown", "5.1.0.0", "TO FILL IN by whoever ran the simulator"),
     ],
 )
@@ -1012,7 +1076,11 @@ def test_the_simulators_versions_are_the_engines_word(
 ) -> None:
     versions = {**VERSIONS, "isaaclab": lab, "isaacsim": sim}
     flown = Flown(tmp_path / "run", versions=versions, tasks=TASKS[:1], episodes=1)
-    assert answers_of(tmp_path, flown)["isaac_version"].startswith(said)
+    told = pack.pack(flown.land(), tmp_path / "out", {})
+    assert told["answers"]["isaac_version"].startswith(said)
+    # and where its package has another number than its release, that is said beside it
+    apart = "Isaac Lab numbers its Python package apart from its releases: 0.44.9 is of 2.2."
+    assert (apart in told_of(told, "The simulator is robolab ")) is lab.startswith("0.")
 
 
 def test_cameras_are_named_as_the_form_names_them(tmp_path: Path) -> None:
@@ -1072,6 +1140,17 @@ def test_nothing_is_attested_to_by_a_program(scored: SimpleNamespace) -> None:
     said = " ".join(one["what_there_is"] for one in boxes)
     assert "1200 episodes of 1200 are in" in said
     assert "the default layouts, 10 runs of each of 120 tasks" in said
+    assert "RoboLab's subtask checks were on: every row has a score." in said
+
+
+def test_rows_without_a_score_are_held_up(tmp_path: Path) -> None:
+    """The form's instructions: without subtask progress checking, results have no score."""
+    flown = Flown(tmp_path / "run", tasks=TASKS[:1], episodes=3)
+    flown.fly(TASKS[0], 1, score=None)
+    told = pack.pack(flown.land(), tmp_path / "out", {})
+    [box] = [one for one in told["boxes"] if one["box"].startswith("Results follow the official")]
+    assert "1 row of 3 have no score of RoboLab's subtask checks" in box["what_there_is"]
+    assert "every row has a score" not in box["what_there_is"]
 
 
 # ── the disclosures ───────────────────────────────────────────────────────────────────────────
@@ -1213,8 +1292,8 @@ def test_the_tools_are_told_with_what_they_do_by_themselves(scored: SimpleNamesp
         "Nothing moves before the LLM has given a verdict on the task.",
         "is refused before the start, with the reason",
         "No plain verb picks a target, corrects one or tries anything twice.",
-        "ends at the first that is refused or not done, and leaves out every move after it. A look "
-        "at its end is taken all the same.",
+        "ends at the first that is refused or not done, and leaves out every move after it. Where "
+        "the last of them is `observe`, that look is taken all the same.",
         "every joint turns back to where it began",
         "Once a session has ended, the arm is held to what it was told last",
     ):
