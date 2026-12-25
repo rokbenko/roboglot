@@ -175,6 +175,19 @@ WAYS: list[tuple[str, dict[str, Any]]] = [
 
 
 @pytest.mark.parametrize(("verb", "asked"), WAYS)
+@pytest.mark.parametrize("kilos", [0.0, 0.5])
+def test_what_is_gone_and_had_shown_no_weight_may_never_have_been_held(
+    verb: str, asked: dict[str, Any], kilos: float
+) -> None:
+    fly = holding(kilos, Loses)
+    fly.ok("move_tool", z=0.15)
+    said = fly.no(verb, **asked)
+    assert "What the hand held is gone, " in said, said
+    stuck = " It had shown no weight: the fingers may only have stuck, with nothing between them. T"
+    assert (stuck in said) is (kilos == 0.0), said
+
+
+@pytest.mark.parametrize(("verb", "asked"), WAYS)
 def test_a_gap_that_changed_on_the_way_is_said_of_every_movement(
     verb: str, asked: dict[str, Any]
 ) -> None:

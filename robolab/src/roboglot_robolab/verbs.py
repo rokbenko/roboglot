@@ -1481,6 +1481,20 @@ def _carries(weight: tuple[float, float] | None, arm: Arm, since: float) -> str 
     return f"{said}, which slides {out}"
 
 
+STUCK = " It had shown no weight: the fingers may only have stuck, with nothing between them."
+"""What an answer adds where something is lost that has shown no weight since the hand closed. Some
+fingers stop on nothing and read as a grip until the arm moves (`_gripped`). Of 83 such answers in
+our practice flights 25 were of a hand that had held nothing, and of 46 with a weight told 3."""
+
+
+def _sticks(memory: _Memory, arm: Arm) -> bool:
+    """Whether the fingers may only have stuck, as far as is known: what they hold has shown no
+    weight that an answer tells. In `abs_ik` nobody knows weights, and nothing is said of them."""
+    if not arm.holds or arm.load_n is None:
+        return False
+    return memory.weight is None or round(memory.weight[1] / G_M_S2, 1) < 0.1
+
+
 def _slides(newtons: float) -> float:
     """How fast what weighs so much slides out of the hand while that moves, metres a second."""
     return sum(rate * max(0.0, newtons - over) for over, rate in SLIDES)
@@ -1832,6 +1846,7 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
     async with transport.move_lock:
         try:
             began = arm = grip = await _read(ctx)
+            sticks = _sticks(memory, arm)
             joint = (await transport.get_state()).extras.get("action_space") == "joint"
             work = (memory.angles, step, joint)
             try:  # in a thread, so that a heartbeat need not wait for the sums
@@ -1848,9 +1863,10 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
                 try:
                     arm, there = await _go(ctx, arm, legs[i])
                 except _Lost as lost:
+                    sticks = sticks and _sticks(memory, began)
                     memory.weight = None
                     await _let_off(ctx)
-                    said = _lost(goals, i, grip, lost, began, done, path=path)
+                    said = _lost(goals, i, grip, lost, began, done, path=path, sticks=sticks)
                     return await _failed(ctx, said)
                 if (goal.to_rest or not there) and (slipped := _slipped(grip, arm)) is not None:
                     done.append(slipped)
@@ -1870,6 +1886,7 @@ async def _move(ctx: VerbContext, asked: Sequence[MoveToolParams], *, path: bool
                     where = f" at waypoint {i + 1}"
                     before, arm = arm, await _grip(ctx, arm, opened=goal.grip == "open")
                     grip, empty = arm, arm is not before and arm.closed and not arm.holds
+                    sticks = sticks and arm is before  # else the answer tells of the closing too
                     if empty and i < len(goals) - 1:
                         return await _failed(ctx, _missed(goals, i, arm, began, done))
                     said = f"{_gripped(arm)} at {i + 1}{_why_there(arm) if empty else ''}"
@@ -1950,6 +1967,7 @@ def _lost(
     done: Sequence[str],
     *,
     path: bool,
+    sticks: bool,
 ) -> str:
     """What a move says that ends since what it held is gone, or was never there: fingers that stop
     on nothing for a while read as a grip until the arm has moved."""
@@ -1960,7 +1978,8 @@ def _lost(
     return (
         f"Nothing is held any more, took {lost.arm.t - began.t:.1f} s:{way} "
         f"{gone} just past {_numbers(lost.firm.at)}, so the "
-        f"{'path' if path else 'move'} ends there.{_untried(goals, i)}{_before(done)}"
+        f"{'path' if path else 'move'} ends there.{STUCK if sticks else ''}"
+        f"{_untried(goals, i)}{_before(done)}"
     )
 
 

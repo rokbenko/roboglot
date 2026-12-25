@@ -156,6 +156,9 @@ class Body:
     grips: bool = False
     """Whether the movement has told the hand to close or to open. It says itself then what came of
     that."""
+    sticks: bool = False
+    """Whether the fingers may only have stuck on nothing where something is lost on the way: no
+    weight of it is known, and the movement does not say so itself (`verbs.STUCK`)."""
     aside: np.ndarray = field(default_factory=lambda: np.zeros(3))
     """How far beside its way the tool point is sent, metres. The arm gives way by about 1 mm to a
     newton, so this is how a movement presses to a side while it goes: it sets it anew in `until`,
@@ -185,7 +188,8 @@ class Body:
             arm = await v._let_off(ctx)
         extras = (await transport.get_state()).extras
         joint = arm.q is not None and extras.get("action_space") == "joint"
-        return cls(ctx, arm, arm, joint, bare=arm.bare)
+        sticks = v._sticks(v._memory(ctx), arm)
+        return cls(ctx, arm, arm, joint, bare=arm.bare, sticks=sticks)
 
     @property
     def step_s(self) -> float:
@@ -735,12 +739,12 @@ class Body:
 
     async def close(self) -> None:
         self.arm, self.bare = await v._grip(self.ctx, self.arm, opened=False), False
-        self.grips = True
+        self.grips, self.sticks = True, False
         self._forget()
 
     async def open(self) -> None:
         self.arm, self.bare = await v._grip(self.ctx, self.arm, opened=True), False
-        self.grips = True
+        self.grips, self.sticks = True, False
         self._forget()
 
     def _forget(self) -> None:
@@ -786,7 +790,7 @@ class Body:
         try:
             self.arm, there = await v._go(self.ctx, self.arm, leg)
         except v._Lost as lost:
-            memory.weight = None
+            memory.weight, self.sticks = None, False
             await self.let_off()
             rose = 100 * float(lost.firm.at[2] - start[2])
             gone = "its fingers ran shut"
@@ -796,6 +800,7 @@ class Body:
                 f"Nothing hangs in the hand: {gone} {rose:.0f} cm further up, took "
                 f"{self.took:.1f} s. It slipped out, or they had stopped on nothing."
             ) from None
+        self.sticks = self.sticks and v._sticks(memory, self.arm)
         if not there:
             await self.let_off()
         up = float(leg.goal.at[2] - self.arm.at[2]) <= v.ARRIVED_M
@@ -1025,7 +1030,10 @@ def movement(
 
 
 def _so_far(body: Body | None) -> str:
-    return "" if body is None else f"{v._before(body.done)}{_besides(body)}"
+    if body is None:
+        return ""
+    lost = body.sticks and body.arm.closed and not body.arm.holds
+    return f"{v._before(body.done)}{v.STUCK if lost else ''}{_besides(body)}"
 
 
 def _besides(body: Body) -> str:

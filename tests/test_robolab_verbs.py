@@ -1748,8 +1748,9 @@ def test_a_move_ends_where_it_has_lost_what_it_held(space: str, shuts: float) ->
     fly.ok("wait", seconds=1)
     assert fly.arm.point == pytest.approx(stood, abs=0.006) and fly.arm.closed
     # what it held as the call began counts too, in a single move and in a path
+    stuck = r" It had shown no weight: [^.]*\." if space == "joint" else ""
     for call, words in (
-        (("move_tool", {"z": 0.45}), r": " + gone + "move ends there\\. Tool "),
+        (("move_tool", {"z": 0.45}), r": " + gone + rf"move ends there\.{stuck} Tool "),
         (("move_tool_path", {"waypoints": [{"z": 0.06}, {"z": 0.45}]}), "waypoint 2 " + gone),
     ):
         fly = Pilot(Drops(0.1, space=space, shuts=shuts))
@@ -1862,6 +1863,28 @@ def test_what_has_forced_shut_fingers_apart_is_held_from_the_next_call_on() -> N
     assert "gripper closed at 30 mm" in fly.ok("move_tool", z=0.3)
     fly.arm.thing_mm = 0
     assert "the gap went from 30 to 2 mm just past" in fly.no("move_tool", z=0.1)
+
+
+def test_what_had_shown_no_weight_may_never_have_been_held() -> None:
+    """Fingers that stop on nothing go on closing as the arm moves. In our practice flights 25 of 83
+    answers were of such a hand where no weight had been told, and 3 of 46 where one had."""
+    fly = Pilot(Loses("joint", thing_mm=24))
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.05)
+    fly.ok("gripper", action="close")
+    for call, params in (
+        ("move_tool", {"z": 0.4}),
+        ("move_tool_path", {"waypoints": [{"z": 0.1}, {"z": 0.4}]}),
+    ):
+        said = fly.no(call, **params)
+        assert " ends there. It had shown no weight: the fingers may only have stuck, " in said
+        assert "stuck" not in fly.ok("move_tool", z=0.1), "nothing is lost there"
+        fly.ok("gripper", action="open")
+        fly.arm.thing_mm = 24
+        fly.ok("gripper", action="close")
+    fly = holding(0.5, Loses)
+    fly.ok("move_tool", z=0.1)
+    said = fly.no("move_tool", z=0.4)
+    assert "Nothing is held any more" in said and "stuck" not in said, said
 
 
 def test_a_rim_of_three_millimetres_is_held() -> None:
