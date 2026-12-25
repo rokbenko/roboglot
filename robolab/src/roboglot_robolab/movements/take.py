@@ -93,6 +93,17 @@ HOPS = (
     "more than that is high."
 )
 """How something heavy is set over from where the hand is round it. Where to, the pilot knows."""
+PUSHED_KG = 1.0
+PUSHES = (
+    "If it stands over 20 cm high and the ground on its way is free, `push` is surer: open, go "
+    "behind it with the closed hand, fingertips ahead (pitch 55), 2 cm up, and push through its "
+    "middle, by_cm 8. Then look, and aim the next anew."
+)
+"""From what weight on, as it reads here: less than it is where the pads slid up on it. On our
+practice engine things of 1.1 to 1.6 kg, 20 to 27 cm high, went 15 to 40 cm over a bare table. In
+goes of 11 cm at the most, each aimed anew, 9 of 9 still stood at the end and 8 of them within 4 cm
+of their place, turned by up to 76 degrees. In one go of 25 cm both that were tried turned by 50 and
+fell. By hops from above, near their top, 2 of 7 got there. Of five as high and lighter all did."""
 AGAIN_M, AGAIN_DEG = 0.03, 20.0
 """What counts as the same grip. In our practice flights the next `take` after one that failed went
 that near to it in 26 of 70 cases and brought something up in 4 of them, and the others in 17 of
@@ -213,6 +224,11 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     return v._capital(", ".join(filter(None, said))) + "."
 
 
+def _over(newtons: float) -> str:
+    """How to set over something of so much weight from where the hand is round it."""
+    return f"{HOPS} {PUSHES}" if newtons >= PUSHED_KG * v.G_M_S2 else HOPS
+
+
 def _leans(turn: np.ndarray) -> bool:
     """Whether a hand turned like this leans over one of its fingers, so that what it holds lies on
     that one and does not slide out (`verbs.SLIDE_LEAN`)."""
@@ -239,8 +255,8 @@ async def _weigh(body: Body) -> str | None:
         f"{v._capital(', '.join(body.done))}, not lifted: it weighs about "
         f"{newtons / v.G_M_S2:.1f} kg, if not more, or something holds it down, and on the way it "
         "would slide out of a hand that does not lean. It is back where it was, in the closed "
-        f"hand. From right here it can be set over by {HOPS} `take` with lean 0 lifts it all the "
-        f"same. Took {body.took:.1f} s."
+        f"hand. From right here it can be set over by {_over(newtons)} `take` with lean 0 lifts it "
+        f"all the same. Took {body.took:.1f} s."
     )
 
 
@@ -358,7 +374,8 @@ def _stays(body: Body, grips: list[v.Arm], pushed: float = math.inf) -> str:
             "down, and it or an end of it still stands: carried on it would slide out. If nothing "
             "moved, it is fixed or too heavy, and the fingers slid on it. If its other end is "
             "still in something, it has to go straight up until that is out, 20 cm in all. Else "
-            f"it can be set over from right here, as it is in the hand, by {HOPS} {took}"
+            "it can be set over from right here, as it is in the hand, by "
+            f"{_over(weight[1])} {took}"
         )
     if pushed < LIGHT_N and (up := _goes_up(body)) is not None:
         _again(body, grips.pop())

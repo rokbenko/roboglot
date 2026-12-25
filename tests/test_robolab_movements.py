@@ -673,6 +673,24 @@ def test_what_is_heavy_stays_where_it_stands_until_somebody_names_a_lean() -> No
     assert "grips here" not in said
 
 
+def test_over_a_kilogram_the_answer_names_the_push_too_for_what_stands_high() -> None:
+    """Named after the hop, which is what goes from right here, and only from that weight on."""
+    push = "If it stands over 20 cm high and the ground on its way is free, `push` is surer: "
+    said = above(kilos=1.4, thing_mm=36, stands=True).ok("take", z=0.04)
+    assert ", not lifted: it weighs about 1.4 kg, " in said and push in said, said
+    assert said.index("`hop`") < said.index(push) < said.index("`take` with lean 0 lifts it all ")
+    assert "`push`" not in above(kilos=0.9, thing_mm=36, stands=True).ok("take", z=0.04)
+
+
+def test_what_does_not_come_free_is_pushed_from_the_same_weight_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert "`push`" not in stays(0.006).no("take", z=0.04, lean=0)
+    monkeypatch.setattr("roboglot_robolab.movements.take.PUSHED_KG", 0.5)  # this arm reads 0.6
+    said = stays(0.006).no("take", z=0.04, lean=0)
+    assert "as it is in the hand, by `hop` " in said and "`push` is surer: open, go " in said
+
+
 def test_a_hand_that_leans_already_lifts_what_is_heavy_as_it_is() -> None:
     """One finger is partly under it then, and nothing slides out."""
     fly = above(kilos=0.9, thing_mm=36, stands=True)
