@@ -333,6 +333,7 @@ that was stopped goes on from there.
 | `roboglot-robolab status` | says at any time, in its first line, whether all is well, how much is done, when the rest will be and what to do if it is not. Below that: what is running and left, and how many episodes succeeded |
 | `roboglot-robolab timing` | works out the two times the leaderboard's form asks for: how long the LLM takes to answer, and how long the arm waits for it |
 | `roboglot-robolab compare` | holds two rounds of the same tasks against each other, episode by episode. It says what was not the same between them, which of them won what, and what each episode took. A difference is called real only where the number of tasks carries it |
+| `roboglot-robolab join` | makes one run of the parts that `run --part` flew on several computers. It takes only folders that were begun as parts of the same run and are flown to their end. Where two differ in what the experiment froze, or an episode is missing, it says so and writes nothing. The parts stay as they are |
 | `roboglot-robolab pack` | holds the rows RoboLab wrote against the runner's own ledger, and writes the folder that is submitted, or says why there is none. `form.md` in it answers the leaderboard's form, and marks what only a person can say. Practice can be packed too, to look at, and what is written then is marked `PRACTICE, not for the form`. What was flown in the small world needs `--rehearsal` besides |
 | `roboglot-robolab probe` | starts one session that calls nothing, and shows what it opens with |
 
@@ -394,6 +395,11 @@ uv run --no-sync roboglot-robolab status scored --groups 20261222:40,24,56
 - **Every start says how many sessions it may begin,** with `--max-sessions`, so nobody starts a
   thousand by mistake. Ctrl-C finishes what is in the air and begins nothing more. On Linux a run
   flies on where its terminal goes away, as when the connection to the machine is lost.
+- **A run may be flown on two computers at once.** `run` with `--part 1/2` flies every second
+  one of the tasks, and with `--part 2/2` the others, each in a folder of its own. Which tasks
+  go where is frozen before the first episode, so it cannot be chosen by a result. Whether the
+  run can be an entry is asked of all of its tasks. With both folders on one computer, `join`
+  makes one run of them. A part whose computer died goes on from the last copy of its folder.
 - **An episode that a fault cost is counted, and the fault is named.** It counts as its row says,
   and the folder's `ledger.jsonl` has the fault: `engine_died` is a simulator that died, and
   `no_picture` one that had no picture to give any more.
