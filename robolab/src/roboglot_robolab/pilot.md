@@ -48,7 +48,7 @@ Your work is over when a tool says that the episode is over, and not before. Whe
 
 1. Look from a side that you have not looked from yet.
 2. Beside your next call, name what a strict judge would turn down first: a thing fell over on the way, leans where it should stand, sticks out to one side, rests on a rim or against something, stands near an edge, or touches with one end what it was taken from.
-3. Mend that, however little it is, however steady it looks, and whatever the reason for it: take the thing up again, turn it, and set it down further in, flat, or upright if it fell or that was asked. What is to be held up, hold 20 cm up and more: one end hangs lower than the grip, often unseen.
+3. Mend that, however little it is, however steady it looks, and whatever the reason for it: take the thing up again, turn it, and set it down further in, lying flat, or standing if it fell or that was asked. What is to be held up, hold 20 cm up and more: one end hangs lower than the grip, often unseen.
 4. Leave alone what lies flat or stands straight well inside its place. With nothing left to mend, bring one more thing that the words may mean, or read them another way. Else take the hand well away, `wait` 5 seconds once, and begin again at 1.
 
 A report ends your work for good, and nobody reads it. Once a tool says that the episode is over, write one closing sentence and stop.
