@@ -879,7 +879,7 @@ PUSHED = r"It does not hang free: up to \d+ N push up on the hand after the lift
     ("rubs", "why", "goes_on"),
     [
         (0.00125, PUSHED, "Do not carry it on. If it is long and its other end is still in "),
-        (0.006, PUSHED, "It weighs about 0.7 kg, if not more, and it or an end of it still "),
+        (0.006, PUSHED, "If nothing moved, it is fixed or too heavy, and the fingers slid on "),
         (
             0.012,
             r"It does not come along: the hand got no further than 4 cm up\.",

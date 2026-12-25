@@ -347,10 +347,11 @@ def _stays(body: Body, grips: list[v.Arm], pushed: float = math.inf) -> str:
     if weight is not None and weight[1] >= HEAVY_KG * v.G_M_S2:
         _again(body, grips.pop())
         return (
-            f"It weighs about {weight[1] / v.G_M_S2:.1f} kg, if not more, and it or an end of it "
-            "still stands: carried on it would slide out. If its other end is still in something, "
-            "it has to go straight up until that is out, 20 cm in all. Else it can be set over "
-            f"from right here, as it is in the hand, by {HOPS} {took}"
+            f"It weighs about {weight[1] / v.G_M_S2:.1f} kg, if not more, or something holds it "
+            "down, and it or an end of it still stands: carried on it would slide out. If nothing "
+            "moved, it is fixed or too heavy, and the fingers slid on it. If its other end is "
+            "still in something, it has to go straight up until that is out, 20 cm in all. Else "
+            f"it can be set over from right here, as it is in the hand, by {HOPS} {took}"
         )
     if pushed < LIGHT_N and (up := _goes_up(body)) is not None:
         _again(body, grips.pop())
