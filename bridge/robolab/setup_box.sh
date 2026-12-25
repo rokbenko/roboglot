@@ -411,9 +411,10 @@ do_token() {
 }
 
 # Fills CONTAINER with what every container of RoboLab's image starts with: RoboLab's own documented
-# line, the driver's graphics as `docker` asked for them, and the commit, since the image has no
-# git history. The output has its outside path as well, so that a runner's paths hold inside. The
-# caches are those of Isaac Sim's container page: shaders compile once.
+# line, the driver's graphics as `docker` asked for them, and both commits: the image has no git
+# history of RoboLab, and the record of what flew must not hang on git reading ours in there. The
+# output has its outside path as well, so that a runner's paths hold inside. The caches are those
+# of Isaac Sim's container page: shaders compile once.
 need_robolab() {
   need_licence
   need_docker
@@ -428,7 +429,8 @@ need_robolab() {
     -v "$BOX/cache/compute:/root/.nv/ComputeCache"
     -v "$BOX/cache/data:/root/.local/share/ov/data")
   mkdir -p "$BOX/output" "$BOX"/cache/{kit,ov,gl,compute,data}
-  [ ! -d "$ROBOGLOT" ] || CONTAINER+=(-v "$ROBOGLOT:/workspace/roboglot:ro")
+  [ ! -d "$ROBOGLOT" ] || CONTAINER+=(-v "$ROBOGLOT:/workspace/roboglot:ro"
+    -e "ROBOGLOT_COMMIT=$(git -C "$ROBOGLOT" rev-parse --verify --quiet HEAD || true)")
 }
 
 do_smoke() {

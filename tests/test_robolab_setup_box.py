@@ -38,6 +38,8 @@ mkdir -p .venv/bin
 printf '#!/bin/sh\\necho $(wc -l < "$(dirname "$0")/../../movements") give\\n' > .venv/bin/python
 printf '#!/bin/sh\\necho roboglot 9.9.9\\n' > .venv/bin/roboglot
 chmod +x .venv/bin/*""",
+    # has every image, and says what it would run
+    "docker": '[ "$1" != run ] || printf "%s\\n" "$@"',
 }
 
 
@@ -196,6 +198,16 @@ def test_the_scored_run_takes_a_commit_that_stays_published(machine: Machine) ->
     old.write_text(SCRIPT.read_text("utf-8") + "# older\n", "utf-8", newline="\n")
     code, said = machine.run("version", script=old)
     assert code == 0 and "this script is not the one of that commit" in said, said
+
+
+def test_the_simulators_container_is_told_the_commit_of_both(machine: Machine) -> None:
+    """The record of what flew names both, also where git in there cannot read what is mounted."""
+    assert machine.run("roboglot", *named(machine.main, MAIN))[0] == 0
+    (machine.checkout.parent / "isaac-licence.txt").write_text("said yes\n", encoding="utf-8")
+    code, said = machine.run("python", "/workspace/roboglot/bridge/robolab/run.py", "--help")
+    assert code == 0, said
+    told = {name: value for name, _, value in (line.partition("=") for line in said.splitlines())}
+    assert told["ROBOGLOT_COMMIT"] == machine.main and len(told["ROBOLAB_COMMIT"]) == 40, said
 
 
 def test_nothing_is_fetched_before_a_version_is_named_in_full(machine: Machine) -> None:
