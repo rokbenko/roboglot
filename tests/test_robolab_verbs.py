@@ -1908,6 +1908,21 @@ def test_what_had_shown_no_weight_may_never_have_been_held() -> None:
     assert "Nothing is held any more" in said and "stuck" not in said, said
 
 
+@pytest.mark.parametrize("high", [0.008, 0.016])
+def test_a_weight_that_was_told_has_shown_whatever_pushed_the_arm_up_since(high: float) -> None:
+    """A move that ends on something forgets how heavy the thing is, and not that it is there."""
+    fly = holding(0.5, Loses, stands=False)
+    fly.arm.above = 9.0  # type: ignore[attr-defined]
+    assert "carries about 0.5 kg" in fly.ok("move_tool", z=0.2)
+    fly.arm.wall = lambda p: np.array(
+        [p[0], p[1], max(p[2], 0.2 + high * min((p[0] - 0.52) / 0.05, 1.0))]
+    )
+    assert f"{1000 * high:.0f} mm up from there" in fly.no("move_tool", x=0.6)
+    fly.arm.wall, fly.arm.above = lambda p: p, 0.0  # type: ignore[attr-defined]
+    said = fly.no("move_tool", x=0.5, y=0.1)
+    assert "Nothing is held any more" in said and "stuck" not in said, said
+
+
 @pytest.mark.parametrize("verb", ["move_tool", "carry"])
 def test_fingers_that_read_shut_on_something_thin_did_not_only_stick(verb: str) -> None:
     """They have closed all the way, and what the wrist told of there weighs little."""

@@ -727,6 +727,9 @@ class _Memory:
     """When what hangs from the hand was weighed, by the simulated time, and how many newtons that
     are. None from when the hand closes until the arm has come to rest with it, and for a hand that
     grips nothing unless something hung on it at the end of the last move (`_hung`)."""
+    weighed: bool = False
+    """Whether what the hand holds has shown a weight that an answer tells, since it closed. That
+    stays so where `weight` is forgotten: with a move that ends on something."""
     missed: tuple[tuple[np.ndarray, np.ndarray], ...] = ()
     """Where the hand closed for a `take` that brought nothing up, the tool point and its turn,
     but for places from where one has brought something up since."""
@@ -1500,9 +1503,7 @@ def _sticks(memory: _Memory, arm: Arm) -> bool:
     """Whether the fingers may only have stuck, as far as is known: what they hold has shown no
     weight that an answer tells. Not where they read wholly shut, on something thin of which the
     wrist tells. In `abs_ik` nobody knows weights, and nothing is said of them."""
-    if not arm.holds or arm.thin or arm.load_n is None:
-        return False
-    return memory.weight is None or round(memory.weight[1] / G_M_S2, 1) < 0.1
+    return arm.holds and not arm.thin and arm.load_n is not None and not memory.weighed
 
 
 def _slides(newtons: float) -> float:
@@ -1793,6 +1794,7 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
                     memory.weight = None
                 elif known and abs(more) <= LOAD_NEAR_N:
                     memory.weight = (arm.t, (arm.load_n or 0.0) + more)
+                    memory.weighed |= round(memory.weight[1] / G_M_S2, 1) >= 0.1
         closing = goal.to_rest and arm.closed and abs(arm.closure - last.closure) >= GRIP_STILL
         if not closing and ((there and known) or still >= STILL_STEPS):
             there = there or (not weighs and arm.there(goal.at, goal.turn))
@@ -2113,7 +2115,8 @@ async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
     if arm.closed is not opened and (arm.closed or arm.gap_mm > OPEN_MM):
         return arm
     memory = _memory(ctx)
-    memory.weight, memory.level, memory.bare, memory.asks = None, None, False, False
+    memory.weight, memory.level = None, None
+    memory.weighed = memory.bare = memory.asks = False
     _touched(ctx, None if opened else (arm.at, arm.turn))
     half_a_step = _step_s(ctx) / 2  # so that no bound turns on a rounding
     first, still, hand = arm, 0, None if opened else _Drawn(arm)
