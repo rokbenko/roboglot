@@ -15,6 +15,7 @@ pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab import verbs
 from roboglot_robolab.evalrun import pilot
+from roboglot_robolab.farend import kinematics
 from roboglot_robolab.movements import hop
 from roboglot_robolab.movements.body import Body
 from tests.test_robolab_measure import scene
@@ -57,6 +58,25 @@ class Heavy:
         return self.last
 
 
+class Along(Heavy):
+    """The same held from the side: no palm is over its top. So where it stands the hand goes on
+    down along it, and is pushed up on that way by so many newtons, or still bears as many of what
+    it weighs, where they are below 0."""
+
+    rubs_n = -3.0
+
+    def __call__(self, point: np.ndarray) -> np.ndarray:
+        stood = super().__call__(point)
+        if not self.arm.grips or stood[2] <= point[2]:
+            return stood
+        moves = self.arm.levers(self.arm.q)[2]
+        up_n = 9.81 * self.arm.kilos + self.rubs_n  # its weight, which hangs on the arm all along
+        height = min(stood[2], point[2] + up_n * float(moves @ moves) / kinematics.STIFFNESS_NM)
+        self.under -= stood[2] - height
+        self.last = np.array([*stood[:2], height])
+        return self.last
+
+
 def level(_: np.ndarray) -> float:
     return 0.0
 
@@ -67,11 +87,12 @@ def round_it(
     kilos: float = 1.0,
     slides: float = 0.017,
     arm: type[SolvedArm] = SolvedArm,
+    held: type[Heavy] = Heavy,
     **options: Any,
 ) -> Pilot:
     """The open hand round something heavy that stands on the ground."""
     made = arm("joint", **{"kilos": kilos, "thing_mm": 36, **options})
-    made.wall = Heavy(made, ground, slides)
+    made.wall = held(made, ground, slides)
     fly = Pilot(made)
     fly.ok("move_tool", x=0.5, y=0.1, z=GRIP)
     return fly
@@ -167,6 +188,53 @@ def test_it_begins_with_what_hangs_in_the_hand_already(up: float, first: str) ->
     assert fly.arm.point == pytest.approx([0.5, -0.1, GRIP], abs=0.03) and not fly.arm.closed
 
 
+def test_what_is_held_from_the_side_stands_although_the_hand_can_go_on_down() -> None:
+    """It slides down in the hand on its way up, and stands before the quick way down is over. The
+    hand goes on down along it, pushed evenly. That is no touch, so the hop went 4 cm down along it,
+    said that nothing bore it, and let go of nothing: in 5 of 7 ways of things of 0.6 to 1.1 kg."""
+    fly = round_it(held=Along)
+    told = chain(fly, y=-0.15)
+    assert len(told) == 4 and all(", stood with the tool point at (" in said for said in told), told
+    assert not fly.arm.closed and fly.arm.point == pytest.approx([0.5, -0.15, GRIP], abs=0.03)
+
+
+def test_what_take_left_standing_is_not_lowered_along_the_hand_first() -> None:
+    """`take` weighs what is heavy, puts it back and stays closed on it. The hop after it went on
+    down until 8 N more pushed: 4 and 7 cm along what stood there already, and off its balance."""
+    fly = round_it(held=Along, slides=0.005)
+    said = fly.ok("take")
+    assert "not lifted: it weighs about 1.0 kg" in said, said
+    assert 'over a wall with "over_cm" 3 more than that is high.' in said and "drop" not in said
+    was = fly.arm.point.copy()
+    lowest = [was[2]]
+
+    async def beside() -> None:
+        lowest.append(float(fly.arm.point[2]))
+
+    fly.arm.beside = beside
+    said = fly.ok("hop", y=0.03)
+    assert said.startswith("Closed on 36 mm, ") and "owered it" not in said, said
+    assert min(lowest) > GRIP - 0.01, "nor did the hand go down along it anywhere"
+    # but what hangs in the air has to stand first, as heavy as it may be
+    fly.arm.wall.rubs_n = 8.0
+    fly.ok("take", lean=0)
+    said = fly.ok("hop", y=-0.04)
+    assert re.match(r"Lowered it [23] cm until it stood, closed on 36 mm, [6-8] cm ", said), said
+
+
+def test_what_was_weighed_as_light_is_lowered_until_something_bears_it() -> None:
+    """In the air it hangs with as little as what is heavy bears once it stands. So a hop let go of
+    0.3 kg 2 cm over a lower ground, or 6 cm over the one that z was named too high for."""
+    fly = round_it(lambda point: -0.02 if point[1] < 0.06 else 0.0, kilos=0.3, slides=0.0)
+    assert "lifted" in fly.ok("take")
+    fly.ok("hop", y=0.03)
+    assert not fly.arm.closed and fly.arm.point[2] == pytest.approx(GRIP - 0.02, abs=0.014)
+    fly = round_it(kilos=0.3, slides=0.0)
+    fly.ok("take")
+    said = fly.no("hop", y=0.03, z=GRIP + 0.06, each_cm=20)
+    assert "Not let go: nothing stopped it from below" in said and fly.arm.closed, said
+
+
 def test_what_nothing_bears_does_not_hop() -> None:
     fly = round_it(ground=lambda _: -0.2)
     fly.ok("gripper", action="close")
@@ -194,7 +262,8 @@ def test_once_the_thing_stands_the_hand_goes_straight_down_along_it(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The weight has bent the arm to a side too. To make up for that along what stands already
-    holds it further off its balance, and with each hop a little more: 1 kg was lost after four."""
+    holds it further off its balance, and with each hop a little more: 1 kg was lost after four.
+    What has not slid in the hand hangs there yet as the quick way down is over."""
     beside: list[np.ndarray] = []
     seek = Body.seek
 
@@ -203,7 +272,7 @@ def test_once_the_thing_stands_the_hand_goes_straight_down_along_it(
         return await seek(body, at, **more)
 
     monkeypatch.setattr(Body, "seek", spied)
-    chain(round_it(kilos=1.8), y=-0.15)
+    chain(round_it(kilos=1.8, slides=0.0), y=-0.15)
     assert beside and np.abs(beside).max() < 1e-6
 
 

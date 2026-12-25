@@ -293,7 +293,7 @@ def test_the_yaw_with_room_for_both_fingers_comes_first() -> None:
     shut = under(scene(block, wall, eyes=(ABOVE,)), (0.5, 0.0, 0.06))
     assert [round(math.degrees(grip.yaw)) % 180 for grip in shut.grips] == [90, 0]
     assert [grip.free for grip in shut.grips] == [0, 2]
-    _, first, second, *_ = measure.words(shut).splitlines()
+    first, second = (line for line in measure.words(shut).splitlines() if " at yaw " in line)
     assert first.endswith("and both fingers have room.") and "at yaw 90 " in first
     assert second.startswith("Straight down at yaw 0 there is no room: a finger would come down ")
 

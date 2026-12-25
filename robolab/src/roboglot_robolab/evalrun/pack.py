@@ -34,6 +34,7 @@ import shutil
 import textwrap
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
@@ -478,6 +479,38 @@ def _take(source: Path, target: Path) -> None:
         except OSError:
             shutil.copy2(path, there)
     target.mkdir(parents=True, exist_ok=True)
+
+
+def without_videos(out: Path) -> list[str]:
+    """The episodes of a pack that lack one of RoboLab's two videos, or have one that breaks off:
+    what the policy saw, `INSTRUCTION_RUN.mp4`, and the view from beside,
+    `INSTRUCTION_RUN_viewport.mp4` (`eval/episode.py` at 364f1b88). It is no fault of a result,
+    since RoboLab judges without them, but whoever checks one wants to see it."""
+    output = out / "output"
+    return [
+        f"{row.env_name} run {row.run}"
+        for row in rows(output)
+        if not all(
+            any(_plays(video) for video in (output / row.env_name).glob(f"*_{row.run}{end}.mp4"))
+            for end in ("", "_viewport")
+        )
+    ]
+
+
+def _plays(video: Path) -> bool:
+    """Whether a video was finished. The table that a player reads first, its `moov` box, is written
+    last of all, so what was broken off has none. One that cannot be read does not play either."""
+    with suppress(OSError), open(video, "rb") as f:
+        while len(head := f.read(8)) == 8:
+            if head[4:] == b"moov":
+                return True
+            size, read = int.from_bytes(head[:4], "big"), 8
+            if size == 1:  # too long for four bytes, so its length stands in the next eight
+                size, read = int.from_bytes(f.read(8), "big"), 16
+            if size < read:  # as a box has that was never closed
+                return False
+            f.seek(size - read, os.SEEK_CUR)
+    return False
 
 
 def digest(path: Path) -> str:
@@ -996,7 +1029,7 @@ def _slides() -> str:
 
     (low, first), (high, more) = verbs.SLIDES
     return (
-        "how fast a thing of that weight slides out of this hand while it moves, but for a hand "
+        "how fast a thing of that weight slides out of this hand while it moves, or may in a hand "
         "that leans over one finger. That rate is reckoned and not measured: we fitted it to "
         f"episodes another entry has published, {1000 * first:g} mm a second for each newton over "
         f"{low:g} and {1000 * more:g} more for each over {high:g}."
@@ -1070,7 +1103,8 @@ def _settled() -> dict[str, str]:
         "answer names the short hops that lead there, which the LLM may call or not. Nor does it "
         "set out where the cameras' depth has shown something on its way, "
         f"{UNLESS} to go there even so, and the answer says from which height on it would go over "
-        "that, if the arm gets so high.",
+        "that, if the arm gets so high. It takes something so heavy to have slid down in the hand "
+        "by then, at the rate that we reckoned.",
         "set_down": "It turns a hand that leans level before it opens. Where something stops that "
         "turn it ends there, the hand still closed, and the answer may name the two calls that can "
         "go on from there.",

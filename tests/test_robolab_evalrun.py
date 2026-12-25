@@ -746,8 +746,10 @@ def test_the_default_prompt_has_every_tool_it_speaks_of(recipe: pilot.Recipe) ->
     from roboglot_robolab.verbs import robolab_verbs
 
     said, message = cli.default_prompt(), cli.PROMPT.read_text("utf-8").rstrip()
-    assert said.startswith(message + "\n\n# Tools\n\n")
-    below = said.rpartition("\n# Tools\n\n")[2]
+    before, end = message.split("\n# The end\n")
+    assert said.startswith(before.rstrip() + "\n\n# Tools\n\n")
+    below = said.removesuffix("\n\n# The end\n" + end).rpartition("\n# Tools\n\n")[2]
+    assert "# The end" not in below
     names = [name for name in robolab_verbs() if f"`{name}`" in message]
     assert len(names) > 5
     assert [name for name in names if f"\n{name} {{" not in f"\n{below}"] == []
@@ -761,9 +763,30 @@ def test_the_prompt_does_not_say_what_ends_an_episode() -> None:
     simulator in a policy."""
     said = cli.default_prompt()
     assert "Nobody tells you whether the job counts as done: judge that yourself" in said
-    assert "Keep working until a tool says that the episode is over." in said
+    assert "Your work is over when a tool says that the episode is over, and not before." in said
     for word in ("ends by itself", "still run", "while it run", "goes on running", "job is done"):
         assert word not in said, word
+
+
+def test_the_prompt_has_a_pilot_go_round_until_the_episode_is_over() -> None:
+    """Most of our practice flights that the big LLM lost were lost by a pilot that took its job for
+    done: it named in a report what leaned or stood at the very edge, with a third of its time left
+    or more. Told not to end its work it did so all the same, wherever that was said. So the part
+    says what to do instead, step by step, and it is the last that the prompt says."""
+    end = cli.PROMPT.read_text("utf-8").partition("\n# The end\n\n")[2]
+    judge, over, steps, last = end.strip().split("\n\n")
+    assert judge.startswith("Nobody tells you whether the job counts as done: judge that yourself")
+    assert over.startswith("Your work is over when a tool says that the episode is over, and not ")
+    assert over.endswith("go round like this until then, with a call in every reply:")
+    look, name, mend, else_wait = steps.split("\n")
+    assert look.startswith("1. Look from a side that you have not looked from yet, and `measure` ")
+    for seen in ("leans", "sticks out", "on a rim", "near an edge", "with one end"):
+        assert seen in name, seen
+    assert "take the thing up again" in mend
+    assert else_wait.startswith("4. With nothing left to mend, bring one more thing ")
+    assert else_wait.endswith("Never wait the rest of the time out.")
+    assert last.startswith("A report ends your work for good")
+    assert cli.default_prompt().endswith(last), "the cards stand before it, and nothing after it"
 
 
 def test_the_prompt_has_the_cards_of_what_the_contract_allows(tmp_path: Path) -> None:
@@ -921,7 +944,7 @@ def test_a_session_has_one_credential_and_none_of_anybodys_settings(
         "CLAUDE_CONFIG_DIR": str(air.config),
         "CLAUDE_CODE_OAUTH_TOKEN": TOKEN,
     }
-    assert env["MCP_TIMEOUT"] == "180000"
+    assert env["MCP_TIMEOUT"] == "600000"
     assert env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "1000000"
 
     by_key = dataclasses.replace(recipe, billing="api")
@@ -4248,15 +4271,21 @@ def test_the_terminal_says_what_was_packed_and_that_practice_is_not_to_be_sent(
         f"tasks 1 to 2: {first.count('A')} of 2",
         f"tasks 3 to 3: {1 - first.count('A')} of 1",
     ]
-    assert len(said) == 4
-    assert said[3].startswith(f"packed into {out}, and it is not to be sent: ")
-    assert "it flies 3 tasks, and the benchmark has 120; " in said[3]
-    assert "it was called practice as it began, by --practice" in said[3]
+    bare = (
+        "3 of 3 episodes lack one of RoboLab's two videos, or it breaks off: "
+        "AEnv run 0, BEnv run 0, CEnv run 0"
+    )
+    assert said[3] == bare
+    assert len(said) == 5
+    assert said[4].startswith(f"packed into {out}, and it is not to be sent: ")
+    assert "it flies 3 tasks, and the benchmark has 120; " in said[4]
+    assert "it was called practice as it began, by --practice" in said[4]
 
     monkeypatch.setattr(pack, "_practice", lambda *_: [])  # as if it were an entry
     assert cli.main(["pack", root, str(tmp_path / "entry")]) == DONE
     assert capsys.readouterr().out.splitlines() == [
         "1 of 3 episodes succeeded",
+        bare,
         f"packed into {tmp_path / 'entry'}: read form.md there before anything is sent",
     ]
 

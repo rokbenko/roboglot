@@ -89,7 +89,8 @@ HOPS = (
     '`hop` {"x": .., "y": ..}, with the tool point where it is to stand. One hop goes '
     f"{EACH_CM:g} cm at most, so name the places in between, several `hop` in one "
     "`robot_run_verbs`. Onto something or into it, hop close to that first and then in one, "
-    f'{{"x": .., "y": .., "z": .., "each_cm": {100 * CLOSE_M:.0f}}}, over a wall with "drop": true.'
+    f'{{"x": .., "y": .., "z": .., "each_cm": {100 * CLOSE_M:.0f}}}, over a wall with "over_cm" 3 '
+    "more than that is high."
 )
 """How something heavy is set over from where the hand is round it. Where to, the pilot knows."""
 AGAIN_M, AGAIN_DEG = 0.03, 20.0
@@ -233,6 +234,7 @@ async def _weigh(body: Body) -> str | None:
     if await body.line(start, speed=NOD_M_S) == LOST or not body.arm.holds:
         memory.weight = None
         raise Short(f"It slipped out of the hand as it was weighed, took {body.took:.1f} s.")
+    memory.left = body.arm.leaves()[:2]
     return (
         f"{v._capital(', '.join(body.done))}, not lifted: it weighs about "
         f"{newtons / v.G_M_S2:.1f} kg, if not more, or something holds it down, and on the way it "

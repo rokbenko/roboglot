@@ -321,16 +321,17 @@ TIPS_ACROSS_CM, HAND_ACROSS_CM, HAND_BEHIND_CM = 11, 15, 2
 """How wide the open hand is, the way its pads part: at the fingertips, and from so far behind the
 tool point on. Measured on MuJoCo Menagerie's meshes of the 2F-85, 109 to 115 and 148 mm. They put
 the pads' midpoint 130.7 mm from the mount, and RoboLab's table 130.1."""
-PALM_CM = 4
-"""How deep a thin thing fits between the fingers, from the tool point back to the palm: 40 mm by
-the shapes in RoboLab's own robot file, and 41 to 43 by Menagerie's meshes."""
-ROOM_CM, THIN_CM = 2.5, 2
-"""How deep anything wider fits before the inner links of the fingers meet it ahead of the pads. In
-another entry's recordings from RoboLab one thing with straight sides, 58 mm apart, left the same
-gap from 15 to 24 mm deep, and one that was wider by 1, 5 and 10 mm at 26, 31 and 39: there the
-links held it and not the pads. By the shapes in RoboLab's robot file alone it would begin at 19 to
-24 mm for sides 30 to 80 mm apart, and at 33 for 20. What is round and lies across the pads fits
-with its axis at the tool point."""
+PALM_CM, SHALLOW_CM = 4, 1.5
+"""How deep a thing fits between the fingers, from the tool point back to the palm: 40 mm by the
+shapes in RoboLab's own robot file, and 41 to 43 by Menagerie's meshes. From 26 mm on the inner
+links of the fingers hold what is wide, and not the pads: in another entry's recordings from RoboLab
+one thing with straight sides, 58 mm apart, left the same gap from 15 to 24 mm deep, and one that
+was wider by 1, 5 and 10 mm at 26, 31 and 39. It holds no worse for that. In others' episodes 307 of
+340 grips 35 to 60 mm deep held for a second, and 125 of 137 at 15 to 35 mm.
+
+With less behind the point than the second number it often slips out. In our practice flights that
+was so for 14 of 46, and for 5 of 188 that were gripped deeper, what has one heavy end left aside.
+What is round and lies across the pads fits with its axis at the tool point."""
 
 # ── looking ──────────────────────────────────────────────────────────────────────────────────
 
@@ -714,6 +715,9 @@ class _Memory:
     hopped: tuple[tuple[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]] | None = None
     """The same grip once `hop` has set over what the hand closed on there, and where the open hand
     was left round it: from there the next hop knows as much."""
+    left: tuple[np.ndarray, np.ndarray] | None = None
+    """Where a `take` that only weighed has left the hand, the tool point and its turn: closed on
+    what stands there by itself. None once the hand has opened, or the arm met something."""
     weight: tuple[float, float] | None = None
     """When what hangs from the hand was weighed, by the simulated time, and how many newtons that
     are. None from when the hand closes until the arm has come to rest with it, and for a hand that
@@ -744,7 +748,7 @@ def _touched(ctx: VerbContext, grip: tuple[np.ndarray, np.ndarray] | None = None
     `grip`, or opened, or the arm met something on its way."""
     memory = _memory(ctx)
     memory.grip = None if memory.touched else grip
-    memory.looks, memory.touched, memory.hopped = (), True, None
+    memory.looks, memory.touched, memory.hopped, memory.left = (), True, None, None
 
 
 def _line(ctx: VerbContext, state: RobotState) -> str:
@@ -1441,18 +1445,26 @@ def _held(arm: Arm, goal: _Goal, load_n: float | None) -> Intent:
 def _carries(weight: tuple[float, float] | None, arm: Arm, since: float) -> str | None:
     """What an answer says of the weight in the hand, which shows that something hangs there. Where
     it was weighed before this call, the call has shown so again only if the arm would not have
-    arrived without it: it would stand too high."""
+    arrived without it: it would stand too high. A hand that leans may hold what is heavy, or not:
+    a pilot who was told the weight alone took such a grip for solid."""
     if weight is None or (kilos := round(weight[1] / G_M_S2, 1)) < 0.1:
         return None
     if not arm.holds:
         return f"something of about {kilos:.1f} kg hangs on the hand, or holds it down or back"
     if weight[0] < since and weight[1] * float(np.linalg.norm(arm.bend)) <= ARRIVED_M:
         return None
-    slides = 1000.0 * sum(rate * max(0.0, weight[1] - over) for over, rate in SLIDES)
-    if slides < 2.0 or abs(float(matrix(arm.turn)[2, 1])) > SLIDE_LEAN:
-        return f"carries about {kilos:.1f} kg"
-    said = f"carries about {kilos:.1f} kg"
-    return f"{said}, which slides out by some {slides:.0f} mm a second in motion"
+    slides, said = 1000.0 * _slides(weight[1]), f"carries about {kilos:.1f} kg"
+    if slides < 2.0:
+        return said
+    out = f"out by some {slides:.0f} mm a second in motion"
+    if abs(float(matrix(arm.turn)[2, 1])) > SLIDE_LEAN:
+        return f"{said}, which may slide {out}, though the hand leans"
+    return f"{said}, which slides {out}"
+
+
+def _slides(newtons: float) -> float:
+    """How fast what weighs so much slides out of the hand while that moves, metres a second."""
+    return sum(rate * max(0.0, newtons - over) for over, rate in SLIDES)
 
 
 def _dropped(arm: Arm) -> float | None:
@@ -2474,9 +2486,8 @@ MOVE_TOOL = (
     "Move the tool point in a straight line and wait until it arrives. It is midway between the "
     f"finger pads; the fingertips reach {TIPS_PAST} past it, and the pads are 2 cm wide. "
     f"Open, the hand is {TIPS_ACROSS_CM} cm wide at the tips and {HAND_ACROSS_CM} cm from "
-    f"{HAND_BEHIND_CM} cm behind the point on. Behind the point {ROOM_CM:g} cm of a thing fit in, "
-    f"up to the fingers' links, and {PALM_CM} cm, up to the palm, if it is under {THIN_CM} cm "
-    "wide.\n"
+    f"{HAND_BEHIND_CM} cm behind the point on. Behind the point {PALM_CM} cm of a thing fit in, "
+    f"up to the palm. With under {SHALLOW_CM} cm in there it often slips out.\n"
     "x, y, z: metres, x forward from the robot's base, y to its left, z up.\n"
     "pitch, yaw, roll: degrees, which way the fingers point. pitch 90 is straight down, 0 is "
     "level, 45 halfway, over 90 leans back from the way yaw faces. Level, the wrist meets a table "

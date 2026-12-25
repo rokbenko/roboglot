@@ -1267,6 +1267,21 @@ def test_a_push_says_how_far_the_hand_climbed_and_not_how_far_it_was_sent_up(
     assert not found or abs(float(found[1]) - 100 * (fly.arm.point[2] - 0.25)) < 1, said
 
 
+def test_a_push_that_felt_no_touch_says_too_how_far_the_hand_climbed() -> None:
+    """In two practice flights the hand went up by 4 cm on what it had tipped over, and the answer
+    was that it had touched nothing."""
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.08, z=0.25)
+
+    def rises(point: np.ndarray) -> np.ndarray:
+        return np.maximum(point, [-1.0, -1.0, 0.25 + 0.4 * np.clip(-point[1], 0.0, 0.1)])
+
+    fly.arm.wall = rises
+    said = fly.no("push", y=-0.12)
+    assert said.startswith("Felt no touch on 20 cm, took "), said
+    assert " The hand rose 4 cm: it climbed on the thing, or tipped it up. " in said, said
+
+
 def test_a_push_goes_to_its_point_and_not_short_of_it_by_what_it_pushes_with() -> None:
     thing = Slides(-0.02, 15)
     fly = Pilot(SolvedArm("joint"))
@@ -1385,7 +1400,7 @@ def test_a_push_at_nothing_says_so() -> None:
     fly = Pilot(SolvedArm("joint"))
     fly.ok("move_tool", x=0.5, y=0.08, z=0.25)
     said = fly.no("push", y=-0.12, speed=0.2)
-    assert said.startswith("Touched nothing on 20 cm, took "), said
+    assert re.match(r"Felt no touch on 20 cm, took \d\.\d s\. Tool point \(", said), said
     assert fly.arm.point[1] == pytest.approx(-0.12, abs=0.01)
     assert fly.no("push").startswith("Not moved: the tool point is there already.")
 
@@ -1463,7 +1478,7 @@ def test_it_does_not_set_out_where_the_looks_show_something_on_its_way(
     across, with the hand as it is to be turned there."""
     asked: list[Any] = []
 
-    def shows(_: Any, way: Any) -> str:
+    def shows(_: Any, way: Any, **__: Any) -> str:
         asked.append(way)
         return "what stands at (0.55, 0.10) is 0.30 m high."
 
@@ -1793,6 +1808,44 @@ def test_what_was_just_gripped_leaves_its_place_slowly_and_nothing_does_after(le
     assert np.diff(heights)[:3].max() * 15 > 0.2
 
 
+@pytest.mark.parametrize(("kilos", "least", "most"), [(0.4, 0.0, 0.0), (0.9, 0.025, 0.04)])
+def test_a_carry_asks_the_looks_with_the_slide_of_what_is_heavy(
+    kilos: float, least: float, most: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What `SLIDES` counted for its weight, over the time that the way takes."""
+    asked = list[float]()
+
+    def passes(*_: Any, slides: float = 0.0, **__: Any) -> str:
+        asked.append(slides)
+        return ""
+
+    monkeypatch.setattr("roboglot_robolab.movements.carry.in_the_way", passes)
+    fly = above(kilos=kilos, thing_mm=36, stands=True)
+    fly.ok("take", z=0.04, lean=30)
+    fly.ok("carry", y=0.2, z=0.3, speed=0.4)
+    assert len(asked) == 1 and least <= asked[0] <= most, asked
+
+
+@pytest.mark.parametrize(
+    ("kilos", "met", "hops"),
+    [
+        (0.4, "what stands at (0.50, 0.10) is 0.30 m high.", False),
+        (0.9, "what stands at (0.50, 0.10) is 0.30 m high.", True),
+        (0.9, "on the way up the hand, or what it holds, would meet what is there.", False),
+    ],
+)
+def test_a_carry_that_stays_names_the_hop_for_what_is_heavy(
+    kilos: float, met: str, hops: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over what stands ahead, and not past what it would meet as it goes up."""
+    monkeypatch.setattr("roboglot_robolab.movements.carry.in_the_way", lambda *_, **__: met)
+    fly = above(kilos=kilos, thing_mm=36, stands=True)
+    fly.ok("take", z=0.04, lean=30)
+    said = fly.no("carry", y=0.2, z=0.3, speed=0.4)
+    assert f"Not moved: {met}" in said and "With anyway true" in said
+    assert ("beside that, and go over it in one `hop`." in said) is hops, said
+
+
 def test_a_carry_with_no_way_across_turns_the_hand_at_the_top() -> None:
     fly = holding(0.3)
     said = fly.ok("carry", z=0.25, yaw=-45)
@@ -1978,12 +2031,14 @@ class Edge:
 
 def test_a_lean_goes_from_the_lift_to_the_place_where_it_is_set_down() -> None:
     """Of what is heavy every level moment in the air costs some millimetres of the grip. So one
-    movement hands the lean to the next, and only what stands is levelled."""
+    movement hands the lean to the next, and only what stands is levelled. A hand that leans does
+    not hold it for sure: a pilot took such a grip for solid, and the thing came down 4 cm."""
     fly = above(kilos=0.9, thing_mm=36, stands=True)
     seen = tilts(fly)
     said = fly.ok("take", z=0.04, lean=30)
     assert re.match(
-        r"Closed on 36 mm at \(.*\), lifted 5 cm, leaning 30 degrees \w+, carries about 0\.9 kg",
+        r"Closed on 36 mm at \(.*\), lifted 5 cm, leaning 30 degrees \w+, carries about 0\.9 kg, "
+        r"which may slide out by some 1\d mm a second in motion, though the hand leans, took ",
         said,
     ), said
     assert min(lean for z, lean, shut in seen if shut and z > 0.06) > 28, "it hung level"

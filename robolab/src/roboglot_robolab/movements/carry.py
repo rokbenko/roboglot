@@ -21,6 +21,7 @@ import contextlib
 import math
 from collections.abc import Iterable, Sequence
 from functools import partial
+from itertools import pairwise
 from typing import Any, NamedTuple
 
 import numpy as np
@@ -57,7 +58,7 @@ from roboglot_robolab.movements.body import (
 )
 from roboglot_robolab.movements.hop import Params as Hop
 from roboglot_robolab.movements.hop import ready
-from roboglot_robolab.movements.over import ANYWAY, in_the_way
+from roboglot_robolab.movements.over import ANYWAY, Pose, in_the_way
 from roboglot_robolab.movements.take import HEAVY_KG
 
 SPEED_M_S = 0.2
@@ -91,6 +92,13 @@ LESS_DEG, LOWER_M = 5.0, 0.05
 only to say what would go."""
 WAYS = 3
 """How many other ways a refusal names, at the most."""
+STARTS_S, SLID_M = 1.0, 0.05
+"""What a way takes over its length by its speed: seven with 0.8 kg and more in our practice flights
+took 0.6 to 1.1 s more. And how far a thing may slide down in the hand and still get there: on our
+strict engine it was 4.3 cm at the most in the 8 of 13 such ways that got there."""
+HOPS = " Or stand it 5 to 10 cm beside that, and go over it in one `hop`."
+"""What is heavy slides by the second, and one quick hop is over sooner than any way at this pace:
+22 of 24 with 1 kg came over a wall of 19 cm that began 7 cm beside it (`hop`)."""
 ANGLES = ("yaw", "pitch", "roll")
 
 
@@ -183,6 +191,17 @@ def _planned(body: Body, p: Params) -> list[_Part]:
     raise refused
 
 
+def _slides(body: Body, way: Sequence[Pose], speed: float) -> float:
+    """How far what the hand holds may have come down in it by the end of this way, if it is heavy.
+    A hand that leans may hold it, but not for sure: of 0.9 kg one box came down by 1 mm and another
+    by 4.5 cm, and the pictures had shown the wall that this one met."""
+    weight = v._memory(body.ctx).weight
+    if weight is None or weight[1] < HEAVY_KG * v.G_M_S2 or not body.arm.holds:
+        return 0.0
+    metres = sum(float(np.linalg.norm(b - a)) for (a, _), (b, _) in pairwise(way))
+    return min(SLID_M, v._slides(weight[1]) * (metres / speed + STARTS_S))
+
+
 def _met(push: np.ndarray, newtons: float) -> str:
     """The hand gives way to the side that it is pushed to."""
     return f"something pushed {ways_of(push)} with {newtons:.0f} N"
@@ -268,9 +287,11 @@ async def run(body: Body, p: Params) -> str:
         if half_round(way[-1][1], part.turn):  # by the side on which it will be flown
             way.append(part.lay((*way[-1], None))[0](0.5))
         way.append((part.at, part.turn))
-    met = await asyncio.to_thread(in_the_way, body, way)
+    slides = _slides(body, way, p.speed)
+    met = await asyncio.to_thread(in_the_way, body, way, slides=slides)
     if met and not p.anyway:
-        raise Short(f"Not moved: {met} {ANYWAY}")
+        hops = HOPS if slides and met.startswith("what stands") else ""
+        raise Short(f"Not moved: {met}{hops} {ANYWAY}")
     body.shown = met
     first, last = (lower_side(part.turn) for part in parts)
     leans = f"leaning {p.lean:g} degrees {first}{'' if last == first else f' and then {last}'}"

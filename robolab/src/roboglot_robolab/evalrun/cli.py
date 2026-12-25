@@ -108,12 +108,15 @@ once our tools had learned to work that solver out (docs/adr/0085)."""
 
 def default_prompt(glotfile: Path = CONTRACT) -> str:
     """The system prompt a pilot flies by unless `--pilot-prompt` names another: `pilot.md`, which
-    speaks of the tools "described below", and below them the cards of those that the task contract
-    allows. So the same code flies with fewer verbs by a shorter contract alone."""
+    speaks of the tools "described below", and the cards of those that the task contract allows. So
+    the same code flies with fewer verbs by a shorter contract alone. The part of `pilot.md` on the
+    end stands behind the cards, since they are longer than all of it: so the last words of the
+    prompt are what a pilot does until a tool says that the episode is over."""
     from roboglot_robolab.verbs import cards
 
-    said = _text(PROMPT, "the pilot's prompt", "--pilot-prompt")
-    return f"{said.rstrip()}\n\n# Tools\n\n{cards(allowed_by(glotfile))}"
+    said = _text(PROMPT, "the pilot's prompt", "--pilot-prompt").rstrip()
+    before, heading, end = said.partition("\n# The end\n")
+    return f"{before.rstrip()}\n\n# Tools\n\n{cards(allowed_by(glotfile))}\n{heading}{end}"
 
 
 def _say(line: str) -> None:
@@ -615,7 +618,7 @@ def _join(args: argparse.Namespace) -> int:
 
 
 def _pack(args: argparse.Namespace) -> int:
-    from .pack import pack
+    from .pack import pack, without_videos
 
     said = {
         name: value
@@ -629,6 +632,12 @@ def _pack(args: argparse.Namespace) -> int:
     _say(f"{numbers['successes']} of {numbers['episodes']} episodes succeeded")
     for name, group in numbers["groups"].items():
         _say(f"tasks {name}: {group['successes']} of {group['episodes']}")
+    if bare := without_videos(out):
+        more = f" and {len(bare) - 20} more" if len(bare) > 20 else ""
+        _say(
+            f"{len(bare)} of {numbers['episodes']} episodes lack one of RoboLab's two videos, or "
+            f"it breaks off: {', '.join(bare[:20])}{more}"
+        )
     if why := answers.get("not_to_be_sent"):
         _say(f"packed into {out}, and it is not to be sent: {'; '.join(why)}")
     else:

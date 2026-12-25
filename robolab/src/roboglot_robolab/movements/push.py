@@ -76,12 +76,14 @@ class Params(v._Params):
 
 
 CARD = (
-    "Push something along: straight towards x, y, z (what you leave out stays) until it touches, "
-    "then by_cm on, or to the point. Turn the hand first, its fingers closing across the way "
-    "(pointing down: yaw 0 to push away or towards you, 90 left or right), or its knuckles tip it "
-    "over. Push low, through the middle. What is light it may not feel: name no point past where "
-    "it may go. Gives up at most_n (30). Not over the end of the ground, unless anyway."
+    "Push something: straight towards x, y, z (what you leave out stays) until it touches, then "
+    "by_cm on, or to the point. Turn the hand first, its fingers closing across the way (yaw 0 for "
+    "away or towards you, 90 left or right), or its knuckles tip it over. Push low, through the "
+    "middle; what is tall 2 cm up, fingertips ahead (pitch 55). Light things go unfelt: name no "
+    "point past their goal. Gives up at most_n (30). Not over an edge, unless anyway."
 )
+"""What is over 10 cm high leaned by 7 degrees and more, or fell, before a hand that points straight
+down, and by 3 at the most before one with its fingertips ahead, pushed below 0.4 of its depth."""
 
 
 def _ahead(
@@ -174,19 +176,19 @@ async def run(body: Body, p: Params) -> str:
     ended = "Stopped, it goes no further: " if end == BLOCKED else ""
     if gave_up or (ended and float(np.linalg.norm(body.felt)) > p.most_n):
         ended = "Stopped at most_n: "
+    climbed = ""
+    if (rose := float((body.arm.at - (start if met is None else met)) @ up)) > CLIMBS_M:
+        climbed = f" The hand rose {100 * rose:.0f} cm: it climbed on the thing, or tipped it up."
     if met is None:
-        said = (
-            f"{ended}touched nothing on {100 * float((body.arm.at - start) @ way):z.0f} cm, {took}."
-        )
+        went = 100 * float((body.arm.at - start) @ way)
+        said = f"{ended}felt no touch on {went:z.0f} cm, {took}.{climbed}"
         if ended or body.joint:
             raise Short(_upper(said))
         return f"{_upper(said)} This arm does not feel what it pushes."
     said = f"{ended}touched at {v._numbers(met)}, went {past(body.arm.at):z.1f} cm on from there"
     if pushes:
         said += f" with {round(np.median(pushes))} N, up to {round(max(pushes))}"
-    said = f"{_upper(said)}, {took}."
-    if (rose := float((body.arm.at - met) @ up)) > CLIMBS_M:
-        said += f" The hand rose {100 * rose:.0f} cm: it climbed on the thing, or tipped it up."
+    said = f"{_upper(said)}, {took}.{climbed}"
     if abs(float(matrix(turn)[:, 1] @ way)) > ALONG:
         said += " The fingers close along this way: what reaches the knuckles meets them first."
     if past(body.arm.at) > after:
