@@ -12,7 +12,7 @@ from collections.abc import Iterable
 from itertools import takewhile
 from typing import Any
 
-from .experiment import Experiment, groups_of
+from .experiment import Experiment, groups_of, whole_of
 from .figures import cut_short, in_words, many, mean, named, percentile, wilson
 from .ledger import CLOSED, ENDED, FLYING, HOW, Flight, fold, read, stamp
 from .pack import not_for_the_form
@@ -52,6 +52,8 @@ def survey(experiment: Experiment, groups: str | None = None) -> dict[str, Any]:
     runner = next((e for e in reversed(events) if e["event"] == "runner"), None)
     finished = next((e for e in reversed(events) if e["event"] in ("runner", "runner_end")), None)
     left = sum(t["left"] for t in tasks)
+    whole = whole_of(experiment.frozen)
+    part = experiment.frozen.get("part")
     said: dict[str, Any] = {
         "experiment": str(experiment.root),
         "llm": experiment.frozen["llm"],
@@ -59,7 +61,9 @@ def survey(experiment: Experiment, groups: str | None = None) -> dict[str, Any]:
         "action_space": experiment.frozen["action_space"],
         "init_pose_noise": experiment.frozen["init_pose_noise"],
         "practice": bool(experiment.frozen.get("practice")),
-        "not_for_the_form": not_for_the_form(experiment.frozen),
+        "not_for_the_form": not_for_the_form(whole),
+        "part": part and {"number": part["number"], "of": part["of"]},
+        "whole": len(whole["tasks"]),
         "runner": {
             "flying": experiment.busy(),
             "pid": runner["pid"] if runner else None,
@@ -114,6 +118,8 @@ def _in_short(
     episodes, runner, hours = said["episodes"], said["runner"], said["hours_left"]
     asked, done, again = episodes["asked"], episodes["done"], "start the same command again"
     if not episodes["left"]:
+        if said["part"]:
+            return f"all {asked:,} episodes of this part are flown. Next is `join`, once all are"
         return f"all {asked:,} episodes are flown. Next are `timing` and `pack`"
     # rounded down, or it would be 100% with some of them left
     share = f"{done:,} of {asked:,} episodes are done ({100 * done // asked}%)"
@@ -313,6 +319,11 @@ def table(said: dict[str, Any]) -> list[str]:
         f"flown by     {said['llm']}, effort {said['effort']}, {said['action_space']}, "
         f"pose noise {noise}",
     ]
+    if part := said["part"]:
+        lines.append(
+            f"part         {part['number']} of {part['of']} of a run of {said['whole']} tasks, "
+            "which `join` puts together"
+        )
     against = said["not_for_the_form"]
     if said["practice"] or against:
         lines.append(f"practice     {'; '.join(against) or 'it was called so as it began'}")
@@ -333,7 +344,7 @@ def table(said: dict[str, Any]) -> list[str]:
     draw = said["draw"]
     if draw:
         lines.append(
-            f"tasks        {len(said['tasks'])} of the {draw['of']} named, drawn by the seed "
+            f"tasks        {said['whole']} of the {draw['of']} named, drawn by the seed "
             f"{draw['seed']}" + (f" after its first {draw['skip']}" if draw["skip"] else "")
         )
     lines += [

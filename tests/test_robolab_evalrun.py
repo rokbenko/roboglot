@@ -18,6 +18,7 @@ import heapq
 import itertools
 import json
 import os
+import platform
 import random
 import re
 import shutil
@@ -3458,6 +3459,44 @@ def test_a_small_experiment_from_its_first_start_to_its_submission(
     assert "seven_day" not in (out / "episodes.jsonl").read_text("utf-8")
 
 
+def test_two_parts_that_were_flown_apart_are_one_run(
+    field: Field, capsys: pytest.CaptureFixture[str]
+) -> None:
+    field.plan([WIN])
+    parts = []
+    for number in (1, 2):
+        field.experiment = field.folder / f"part-{number}"
+        flags = field.first("--tasks", "A", "B", "C", "--part", f"{number}/2", episodes=1)
+        assert cli.main(flags) == DONE
+        parts.append(str(field.experiment))
+        lines = ledgers.read(field.experiment / "ledger.jsonl")
+        [began] = [line for line in lines if line["event"] == "runner"]
+        assert began["machine"].startswith(platform.node())
+        assert isinstance(began["cards"], list)
+    capsys.readouterr()
+    assert cli.main(["status", parts[0]]) == DONE
+    said = capsys.readouterr().out
+    assert "all 2 episodes of this part are flown. Next is `join`, once all are\n" in said
+
+    field.experiment = field.folder / "whole"
+    assert cli.main(["join", str(field.experiment), *reversed(parts)]) == DONE
+    assert "3 episodes of 3 tasks. Next are `timing` and `pack`" in capsys.readouterr().out
+    flown = sorted((f.task, f.run, f.how, f.success) for f in field.flights())
+    assert flown == [(task, 0, "episode_over", True) for task in "ABC"]
+    assert cli.main(["status", str(field.experiment)]) == DONE
+    said = capsys.readouterr().out
+    assert said.startswith("in short     all 3 episodes are flown. Next are `timing` and `pack`\n")
+    assert "3 of 3, 100.0%" in said
+    assert cli.main(["timing", str(field.experiment), "--json"]) == DONE
+    assert json.loads(capsys.readouterr().out)["latency"]["episodes"] == 3
+    out = field.folder / "out"
+    assert cli.main(["pack", str(field.experiment), str(out), "--rehearsal"]) == DONE
+    rows = [json.loads(line) for line in (out / "output" / results.NAME).open("rb")]
+    assert [(row["env_name"], row["success"]) for row in rows] == [
+        (f"{task}Env", True) for task in "ABC"
+    ]
+
+
 def test_the_small_world_is_flown_through_the_real_server(
     field: Field, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -3869,6 +3908,104 @@ def test_a_run_that_can_be_an_entry_is_not_called_practice(
     assert cli.main(field.first("--tasks", "A")) == DONE
     assert "because it was called so" in capsys.readouterr().out
     assert Experiment.load(field.experiment).frozen["practice"] is True
+
+
+def test_a_part_is_frozen_with_the_run_that_it_is_a_part_of(
+    field: Field, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Whether it can be an entry is asked of the whole run, since a part alone never could."""
+    monkeypatch.setattr(cli, "claude_version", lambda _claude: VERSION)
+    monkeypatch.setattr(cli, "_fly", lambda *_: DONE)
+    asked: list[list[str]] = []
+
+    def an_entry(frozen: dict[str, Any]) -> list[str]:
+        asked.append(frozen["tasks"])
+        return []
+
+    monkeypatch.setattr(pack, "not_for_the_form", an_entry)
+    flags = field.first("--tasks", "A", "B", "C", "--part", "1/2")
+    flags.remove("--practice")
+    assert cli.main([*flags, "--dry-run"]) == cli.main(flags) == DONE
+    assert asked == [["A", "B", "C"]] * 2
+    assert "this is part 1 of 2 of a run of 3 tasks: `join` puts" in capsys.readouterr().out
+    kept = Experiment.load(field.experiment).frozen
+    assert kept["tasks"] == ["A", "C"]
+    assert kept["part"] == {"number": 1, "of": 2, "whole": ["A", "B", "C"]}
+
+    # a later start need not say it again, and may say nothing else
+    for more in ((), ("--part", "1/2"), ("--tasks", "A", "B", "C")):
+        assert cli.main(field.again(*more)) == DONE
+    assert "`join`" not in capsys.readouterr().out, "it is said once"
+    for more, what in (
+        (("--part", "2/2"), "part.number: it has 1, and this start has 2"),
+        (("--part", "1/3"), "part.of: it has 2, and this start has 3"),
+        (("--tasks", "A", "C"), 'part.whole: it has ["A", "B", "C"]'),
+    ):
+        assert cli.main(field.again(*more)) == REFUSED
+        assert what in capsys.readouterr().err
+    assert cli.main(["status", str(field.experiment)]) == DONE
+    assert "part         1 of 2 of a run of 3 tasks, which `join`" in capsys.readouterr().out
+
+    # and what was begun whole is never made a part of something
+    field.experiment = field.folder / "whole"
+    assert cli.main(field.first("--tasks", "A", "B", "C")) == DONE
+    assert "part" not in Experiment.load(field.experiment).frozen
+    assert cli.main(field.again("--part", "1/2")) == REFUSED
+    assert "part: it has " in capsys.readouterr().err
+
+
+def test_a_part_of_a_draw_is_cut_from_what_was_drawn(
+    field: Field, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "claude_version", lambda _claude: VERSION)
+    monkeypatch.setattr(cli, "_fly", lambda *_: DONE)
+    named = [f"Task{n}" for n in range(9)]
+    drawn = experiments.draw(named, 7, 5)
+    flags = ["--tasks", *named, "--task-shuffle-seed", "7", "--task-draw", "5"]
+    found = []
+    for number in (1, 2):
+        field.experiment = field.folder / str(number)
+        assert cli.main(field.first(*flags, "--part", f"{number}/2")) == DONE
+        found.append(Experiment.load(field.experiment).tasks)
+    assert found == [drawn[0::2], drawn[1::2]]
+    capsys.readouterr()
+    assert cli.main(["status", str(field.experiment)]) == DONE
+    assert "tasks        5 of the 9 named, drawn by the seed 7\n" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("said", ["3/2", "0/2", "1/1", "1", "1/", "x/2", "-1/2"])
+def test_what_is_no_part_is_refused(
+    field: Field, capsys: pytest.CaptureFixture[str], said: str
+) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(field.first("--tasks", "A", "B", f"--part={said}"))
+    assert f"{said} is no part: 1/2 is the first of two" in capsys.readouterr().err
+    assert cli.main(field.first("--tasks", "A", "B", "--part", "3/3")) == REFUSED
+    assert "part 3 of 3 has no task: there are 2 in all" in capsys.readouterr().err
+    assert not field.experiment.exists()
+
+
+@pytest.mark.parametrize(
+    ("code", "printed", "cards"),
+    [
+        (0, b"Card A, 49140 MiB, 570.1\r\nCard B, 24564 MiB, 570.1\r\n", 2),
+        (9, b"NVIDIA-SMI has failed because it could not talk to the driver.\n", 0),
+        (None, b"", 0),
+    ],
+)
+def test_a_runner_says_what_computer_it_runs_on(
+    monkeypatch: pytest.MonkeyPatch, code: int | None, printed: bytes, cards: int
+) -> None:
+    def run(command: list[str], **_: Any) -> Any:
+        assert command[0] == "nvidia-smi"
+        if code is None:
+            raise FileNotFoundError(command[0])
+        return subprocess.CompletedProcess(command, code, printed, b"")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    said = experiments.this_computer()
+    assert said["machine"].startswith(platform.node())
+    assert said["cards"] == ["Card A, 49140 MiB, 570.1", "Card B, 24564 MiB, 570.1"][:cards]
 
 
 OF_ONE_COMMIT = {"robolab": "b" * 40, "roboglot": "a" * 12}

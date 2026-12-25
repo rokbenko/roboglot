@@ -42,6 +42,7 @@ CAMERAS = [
 THINKS_S, LOOKS_S = 12.0, 0.4
 """How long the LLM of these runs takes to decide, and the simulator to give it its pictures."""
 TOLD = {"llms": [LLM], "compactions": 0, "context_cuts": 0, "largest_context": 40_000}
+TOLD |= {"pictures": 2, "picture_bytes": 900_000}
 
 
 def settings(**changes: Any) -> dict[str, Any]:
@@ -74,7 +75,7 @@ def settings(**changes: Any) -> dict[str, Any]:
         "session_minutes": 90.0,
     }
     for name, value in changes.items():
-        made[name] = {**made[name], **value} if isinstance(made[name], dict) else value
+        made[name] = {**made[name], **value} if isinstance(made.get(name), dict) else value
     return made
 
 

@@ -6,6 +6,7 @@
     roboglot-robolab status FOLDER
     roboglot-robolab timing FOLDER
     roboglot-robolab compare FOLDER ANOTHER
+    roboglot-robolab join OUT PART ANOTHER
     roboglot-robolab pack FOLDER OUT
     roboglot-robolab probe --llm NAME --effort high
 
@@ -14,6 +15,10 @@ line above is how it goes on after that: a setting left out is the folder's own,
 given has to agree with it. `run --dry-run` shows the settings, the tasks and one session's whole
 command line, and starts and writes nothing. A first `run` whose settings could be no entry for the
 leaderboard's form is refused with what speaks against it, unless `--practice` calls it that.
+
+With `--part 1/2` a run flies every second of its tasks, and another computer the others with
+`--part 2/2`, at the same time and each in a folder of its own. Once both are flown and both folders
+are on one computer, `join` makes the one run of them that `timing` and `pack` take.
 
 Ctrl-C once finishes what is in the air and begins nothing more. Twice ends what is in the air and
 waits for its rows. Three times ends everything at once, and the next start goes on from there. A
@@ -54,8 +59,11 @@ from .experiment import (
     commit_of,
     draw,
     installed,
+    part_of,
     tasks_from,
     text_hash,
+    this_computer,
+    whole_of,
 )
 from .ledger import Ledger, LedgerError, read
 from .pilot import (
@@ -127,7 +135,7 @@ def _run(args: argparse.Namespace) -> int:
     recipe = _recipe(args, root, there)
     asked = _settings(args, there, recipe)
     # a later start is held to the settings there are, whatever they make of it
-    practice = [] if there else not_for_the_form(asked)
+    practice = [] if there else not_for_the_form(whole_of(asked))
     if args.dry_run:
         air = _air(args.air, read(Experiment(root).ledger))
         for line in _shown(recipe, Experiment(root).air(air), asked, practice):
@@ -150,6 +158,11 @@ def _run(args: argparse.Namespace) -> int:
         if asked["practice"] and not there:
             for line in _practice(practice):
                 _say(line)
+        if (part := asked.get("part")) and not there:
+            _say(
+                f"this is part {part['number']} of {part['of']} of a run of "
+                f"{len(part['whole'])} tasks: `join` puts them together once all are flown"
+            )
         contract = _text(recipe.glotfile, "the task contract", "--glotfile")
         experiment.keep(recipe.prompt, contract)
         # Flown from the folder's own copy, so nothing edited meanwhile reaches a later episode.
@@ -247,6 +260,7 @@ def _fly(
         new_session=new_session,
         secrets=recipe.secrets(base),
         changed=changed,
+        computer=this_computer(),
         out=_say,
     )
     with _signals(runner):
@@ -363,6 +377,7 @@ def _settings(args: argparse.Namespace, there: Mapping[str, Any], recipe: Recipe
         engine["cwd"] = str(args.engine_cwd.resolve())
 
     tasks, drawn = _tasks(args, there)
+    part = _part(args, there, tasks)
 
     def of(name: str, default: Any) -> Any:
         given = getattr(args, name)
@@ -378,7 +393,8 @@ def _settings(args: argparse.Namespace, there: Mapping[str, Any], recipe: Recipe
         "action_space": of("action_space", ACTION_SPACE),
         "init_pose_noise": _noise(args, there),
         "seed": of("seed", 0),
-        "tasks": tasks,
+        "tasks": part_of(tasks, part["number"], part["of"]) if part else tasks,
+        **({"part": part} if part else {}),
         "draw": drawn,
         "episodes": of("episodes", EPISODES),
         "practice": bool(args.practice or there.get("practice")),
@@ -394,10 +410,11 @@ def _settings(args: argparse.Namespace, there: Mapping[str, Any], recipe: Recipe
 def _tasks(
     args: argparse.Namespace, there: Mapping[str, Any]
 ) -> tuple[list[str], dict[str, int] | None]:
-    """The tasks in the order they are flown, and how they were drawn where they were."""
+    """The tasks in the order they are flown, and how they were drawn where they were. Of a part
+    they are those of the whole run."""
     if not args.tasks and args.tasks_file is None:
         if there:
-            return there["tasks"], there["draw"]
+            return whole_of(there)["tasks"], there["draw"]
         raise Refusal("no task was named: --tasks A B, or --tasks-file FILE with one a line")
     named = tasks_from(args.tasks or (), args.tasks_file)
     seed, skip = args.task_shuffle_seed, args.task_draw_skip
@@ -410,6 +427,15 @@ def _tasks(
     if args.task_draw is not None or skip:
         raise Refusal("a draw needs --task-shuffle-seed, or nobody can draw it again")
     return named, None
+
+
+def _part(
+    args: argparse.Namespace, there: Mapping[str, Any], whole: list[str]
+) -> dict[str, Any] | None:
+    """Which part of these tasks this experiment flies, or none where it flies all of them."""
+    kept = there.get("part")
+    given = args.part or (kept and (kept["number"], kept["of"]))
+    return {"number": given[0], "of": given[1], "whole": whole} if given else None
 
 
 def _noise(args: argparse.Namespace, there: Mapping[str, Any]) -> list[float]:
@@ -578,6 +604,14 @@ def _compare(args: argparse.Namespace) -> int:
     return DONE
 
 
+def _join(args: argparse.Namespace) -> int:
+    from .join import join, table
+
+    for line in table(join(args.out.resolve(), [part.resolve() for part in args.parts])):
+        _say(line)
+    return DONE
+
+
 def _pack(args: argparse.Namespace) -> int:
     from .pack import pack
 
@@ -664,6 +698,13 @@ def _share(text: str) -> float:
     return value
 
 
+def _which(text: str) -> tuple[int, int]:
+    number, _, of = text.partition("/")
+    if not (number.isdecimal() and of.isdecimal() and 1 <= int(number) <= int(of) > 1):
+        raise argparse.ArgumentTypeError(f"{text} is no part: 1/2 is the first of two")
+    return int(number), int(of)
+
+
 GROUPS = (
     "tell success apart for groups of the tasks too: the first N that a draw by SEED gives "
     "(--task-shuffle-seed), the next N, and so on"
@@ -710,6 +751,13 @@ def parser() -> argparse.ArgumentParser:
     compare.add_argument("a", type=Path, metavar="A", help="the folder of one of them")
     compare.add_argument("b", type=Path, metavar="B", help="the folder of the other")
     compare.add_argument("--json", action="store_true")
+
+    join = commands.add_parser(
+        "join", help="make one run of its parts, which `run --part` flew on several computers"
+    )
+    join.set_defaults(do=_join)
+    join.add_argument("out", type=Path, help="a new folder")
+    join.add_argument("parts", type=Path, nargs="+", metavar="PART", help="the folder of each")
 
     pack = commands.add_parser("pack", help="write the submission, or say why there is none")
     pack.set_defaults(do=_pack)
@@ -802,6 +850,13 @@ def _frozen_flags(run: argparse.ArgumentParser) -> None:
         metavar="M",
         help="after the first M: --task-draw 40, and --task-draw 24 --task-draw-skip 40 of the "
         "same seed, have no task in common",
+    )
+    asked.add_argument(
+        "--part",
+        type=_which,
+        metavar="N/M",
+        help="fly part N of M of these tasks, every Mth from the Nth on, and leave the others "
+        "to other computers. Once all parts are flown, `join` makes one run of them",
     )
     asked.add_argument(
         "--episodes", type=_whole(1), metavar="N", help=f"runs of each task (default: {EPISODES})"

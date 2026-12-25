@@ -23,12 +23,13 @@ import importlib.metadata
 import importlib.util
 import json
 import os
+import platform
 import re
 import subprocess
 import sys
 import time
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -305,6 +306,22 @@ def groups_of(tasks: Sequence[str], said: str) -> dict[str, list[str]]:
     return groups
 
 
+def part_of(tasks: Sequence[str], number: int, of: int) -> list[str]:
+    """Part `number` of `of` parts of these tasks: every `of`th, from the `number`th on. So each
+    part has tasks from everywhere in the list, and which ones is nobody's choice."""
+    found = list(tasks[number - 1 :: of])
+    if not found:
+        raise Refusal(f"part {number} of {of} has no task: there are {len(tasks)} in all")
+    return found
+
+
+def whole_of(frozen: Mapping[str, Any]) -> dict[str, Any]:
+    """The settings of the run that these are a part of (`--part`), with all of its tasks, or these
+    themselves where they are the whole."""
+    whole = {name: value for name, value in frozen.items() if name != "part"}
+    return {**whole, "tasks": frozen["part"]["whole"]} if frozen.get("part") else whole
+
+
 # ── what was flown with ───────────────────────────────────────────────────────────────────────
 
 
@@ -424,6 +441,28 @@ def installed(needs: Iterable[str] = ("roboglot", "roboglot-robolab")) -> dict[s
     return {name: found[name] for name in sorted(found) if name not in ours}
 
 
+def this_computer() -> dict[str, Any]:
+    """What a runner's line in the ledger says of the computer it runs on: its name, with some
+    letters behind it that no other of that name has, and each NVIDIA card with its memory and its
+    driver. The ledger is published nowhere."""
+    name = platform.node()
+    with suppress(OSError):  # Linux gives every installation a number of its own
+        name += "-" + hashlib.sha256(Path("/etc/machine-id").read_bytes()).hexdigest()[:6]
+    asked = ["nvidia-smi", "--query-gpu=name,memory.total,driver_version"]
+    try:
+        done = subprocess.run(
+            [*asked, "--format=csv,noheader"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):  # none, or one that nobody can ask
+        return {"machine": name, "cards": []}
+    lines = done.stdout.decode("utf-8", "replace").splitlines() if done.returncode == 0 else []
+    return {"machine": name, "cards": [line.strip() for line in lines if line.strip()]}
+
+
 def text_hash(text: str) -> str:
     return hashlib.sha256(text.replace("\r\n", "\n").encode("utf-8")).hexdigest()
 
@@ -439,7 +478,10 @@ __all__ = [
     "draw",
     "groups_of",
     "installed",
+    "part_of",
     "same_commit",
     "tasks_from",
     "text_hash",
+    "this_computer",
+    "whole_of",
 ]

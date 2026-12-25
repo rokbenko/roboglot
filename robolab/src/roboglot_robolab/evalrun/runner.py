@@ -259,12 +259,14 @@ class Runner:
         new_session: Callable[..., Pilot],
         secrets: list[str] | None = None,
         changed: Callable[[], str] = lambda: "",
+        computer: Mapping[str, Any] | None = None,
         out: Callable[[str], None] = lambda _line: None,
     ) -> None:
         """`new_engine(task=, folder=, start=)` and `new_session(air=, record=, session=,
         instruction=, address=, folder=)` make what a slot starts. `secrets` are kept out of every
         record. `changed` is asked before each session, and says so where what flies is no longer
-        what the experiment froze."""
+        what the experiment froze. `computer` is what the ledger says of the one this runs on
+        (`experiment.this_computer`)."""
         self.experiment = experiment
         self.ledger = ledger
         self.options = options
@@ -274,6 +276,7 @@ class Runner:
         self.secrets = secrets or []
         self._hidden = [secret.encode() for secret in self.secrets]
         self.changed = changed
+        self.computer = dict(computer or {})
         self.limits = Limits()
         self.level = GO
         self.reasons: list[str] = []
@@ -325,6 +328,7 @@ class Runner:
             slots=self.options.slots,
             max_sessions=self.options.max_sessions,
             air=str(self.options.air or ""),
+            **self.computer,
         )
         for line in self.ledger.all("ended"):
             self.limits.note((line.get("told") or {}).get("limits", {}).get("last") or {})
