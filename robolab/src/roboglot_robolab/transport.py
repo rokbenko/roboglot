@@ -38,8 +38,8 @@ move of the pilot's. Where it is refused or the episode ends in it, the session 
                     arm itself: None in `abs_ik`, where nobody tells them
       pinches       whether the wrist tells that something thin is between fingers that read
                     wholly shut (`wrist.py`), and None while it has yet to tell: False in `abs_ik`
-      loose         whether the arm has little hold to the side as it stands (`sideways.py`), once
-                    it has shown that: False in `abs_ik`
+      loose         whether the arm has little hold to the side as it stands (`sideways.py`), as is
+                    known of RoboLab's own or as it has shown: False in `abs_ik`
       turns         how fast it turned about its base there in the last step, radians a second: 0
                     elsewhere
       time_limit_s, seconds_left   of the episode, simulated
@@ -822,6 +822,7 @@ class RoboLabTransport:
                     status = await self._greet()
                     continue  # it may be over by now
                 self.episode, self._bound, self._over = status.episode, status, False
+                self._sideways = Sideways(self.engine or "")
                 with contextlib.suppress(EpisodeOver):
                     async with self._turn:
                         self._read_off((await self._observe([])).state)
@@ -1068,7 +1069,8 @@ class RoboLabTransport:
     def _loose(self, q: np.ndarray) -> bool:
         """Whether the arm has too little hold to the side with its joints so to feel a push from
         there, as far as is known."""
-        return self._sideways.loose and abs(float(q[1])) < NUMB_RAD
+        near = self.action_space == "joint" and abs(float(q[1])) < NUMB_RAD
+        return near and self._sideways.loose
 
     def let_off(self, load_n: float | None = None) -> None:
         """Count the arm as sent where it stands, or where it will once what is in the air has

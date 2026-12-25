@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import math
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -13,7 +14,7 @@ from roboglot.verbs.registry import STOPPED, VerbContext
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import DOWN, base_for_point, pad_forward, point_ahead
 from roboglot_robolab.movements.body import Body, movement
-from roboglot_robolab.sideways import _AHEAD, HOLD, NEAR_RAD, TRY_RAD, Sideways
+from roboglot_robolab.sideways import _AHEAD, HOLD, NEAR_RAD, TRY_RAD, WEAK, Sideways
 from tests.test_robolab_adapter import (
     Far,
     Trailing,
@@ -107,6 +108,56 @@ async def test_an_arm_that_ran_on_once_keeps_to_its_line_from_then_on(times: flo
     assert all(one.startswith("Reached") for one, _ in said)
     (_, first), (_, second), (_, third) = said
     assert arm.beside(first, second) < 0.02 and arm.beside(second, third) < 0.02
+
+
+async def flown_by(
+    engine: str, arm: Loose, *calls: tuple[str, dict[str, Any]]
+) -> tuple[Sideways, list[int]]:
+    """What is known at the end of an arm whose far end calls its engine so, and after how many
+    steps each call was done."""
+    far, done = Far(), []
+    far.arm, far.welcome["engine"] = arm, engine
+    async with piloted(far) as (_, robot, executor):
+        for verb, params in calls:
+            assert (await executor.run_verb(verb, params)).ok
+            done.append(arm.steps)
+        return robot.transport._sideways, done
+
+
+@pytest.mark.parametrize("engine", [WEAK, f"{WEAK}-practice", "mujoco", "world"])
+async def test_only_robolabs_own_arm_keeps_to_its_line_from_the_first_step_on(engine: str) -> None:
+    """It is known for it by the name that its far end gives. Any other has to be found out, as that
+    of the engine we practise on and of the small world here."""
+    arm, calls = Loose((0.55, 0.2, 0.1)), (to(0.45, 0.0, 0.1), to(0.46, -0.12, 0.1))
+    knows, (first, second) = await flown_by(engine, arm, *calls)
+    assert knows.loose and arm.beside(first, second) < 0.005
+    beside = arm.beside(0, first)
+    assert beside < 0.005 if engine.startswith(WEAK) else beside > 0.01
+
+
+async def test_one_of_that_name_that_has_hold_is_taken_for_one_within_3_steps(
+    monkeypatch: Any,
+) -> None:
+    """There is no such arm. The faster it sets out in the middle of the ring, the farther its first
+    step throws it. Near the edge that takes longer, and it is sent nearly the same."""
+    plain, other = Sideways.against, []
+
+    def counted(self: Sideways, sent: np.ndarray, now: np.ndarray, step_s: float) -> np.ndarray:
+        out = plain(self, sent, now, step_s)
+        other.append(not np.array_equal(out, sent))
+        return out
+
+    monkeypatch.setattr(Sideways, "against", counted)
+    arm = Loose((0.44, 0.15, 0.1), 1e4)  # with ten thousand times the hold
+    ways = (("move_tool", {"x": 0.44, "y": y, "z": 0.1, "speed": 0.3}) for y in (-0.15, 0.15))
+    knows, (first, second) = await flown_by(WEAK, arm, *ways)
+    assert not knows.loose and len(other) > 20 and 0 < sum(other) <= 3
+    assert arm.beside(0, first) < 0.005 and arm.beside(first, second) < 0.002
+
+
+def test_that_name_is_the_one_that_robolabs_far_end_gives() -> None:
+    run = Path(__file__).parents[1] / "bridge" / "robolab" / "run.py"
+    assert f'\nENGINE = "{WEAK}"\n' in run.read_text("utf-8")
 
 
 async def test_an_arm_with_hold_is_sent_what_it_always_was(monkeypatch: Any) -> None:
@@ -207,6 +258,7 @@ async def test_no_push_is_read_from_an_arm_that_lags_and_runs_on_by_itself() -> 
         ((0.388, 0.192, 0.15), (0.414, -0.215, 0.15), 0.3),
         ((0.356, 0.208, 0.106), (0.383, -0.149, 0.106), 0.3),
         ((0.439, 0.16, 0.137), (0.422, -0.102, 0.137), 0.3),
+        ((0.439, 0.16, 0.137), (0.422, -0.102, 0.137), 0.5),
     ],
 )
 async def test_nor_where_its_way_goes_along_the_edge_of_that_ring(

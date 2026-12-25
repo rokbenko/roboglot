@@ -21,9 +21,11 @@ rad in those recordings. The two joints are therefore sent farther ahead: by as 
 that law, for the arm to turn in the next step as it would by the same targets if it had hold. The
 line of a move and its time stay what they are.
 
-An arm that has hold would be thrown by that. So nothing is done before this one has been seen to
-run on, which one with hold does not. Then it is tried with a little, and only an arm that does not
-follow that gets the whole of it, until it is seen to have hold after all (`Sideways.feel`)."""
+RoboLab's own arm is known for that by the name that its far end gives (`WEAK`), from the first
+step of an episode on, as the lag of its drives is. One that has hold would be thrown by it. So with
+any other engine nothing is done before the arm has been seen to run on, which one with hold does
+not. Then it is tried with a little, and only an arm that does not follow that gets the whole of it.
+Either is taken for one with hold as soon as a step shows it to have some (`Sideways.feel`)."""
 
 from __future__ import annotations
 
@@ -33,6 +35,10 @@ import numpy as np
 
 from roboglot_robolab.farend import kinematics
 
+WEAK = "robolab"
+"""How the name begins that an engine gives itself whose arm is like that: RoboLab's own is called
+this and no more (`bridge/robolab/run.py`). Its makers say so in their issue 60 and kept the arm as
+it was at 364f1b88, the commit that is flown, and 400 public episodes of it show it."""
 HOLD = 1600.0
 """How well joints 1 and 3 have hold of the arm's turn, a second for each square radian of joint 2.
 One number fits those recordings nearly as well as one for each distance from 0."""
@@ -93,10 +99,10 @@ class _Law:
 class Sideways:
     """What is known of one arm's hold, from the first step of an episode on."""
 
-    def __init__(self) -> None:
-        self.loose = self._tries = False
-        """Whether it has little hold where that law counts, as it has shown, and whether it ran on
-        once and is to be tried."""
+    def __init__(self, engine: str = "") -> None:
+        self.loose, self._tries = engine.startswith(WEAK), False
+        """Whether it has little hold where that law counts, as is known or as it has shown, and
+        whether it ran on once and is to be tried."""
         self.went = self.speed = self._driven = 0.0
         """How fast it turned over the last step, radians a second; how fast it turns after it by
         that law, which knows nothing of what may hold it up; and how fast it would if nothing but

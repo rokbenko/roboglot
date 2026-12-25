@@ -521,7 +521,7 @@ class Arm:
     """Whether something thin is between fingers that read wholly shut, as the wrist tells it
     (`wrist.py`), or None while it has yet to tell."""
     loose: bool = False
-    """Whether it has little hold to the side as it stands (`sideways.py`), once it has shown it."""
+    """Whether it has little hold to the side as it stands (`sideways.py`), as far as is known."""
     turns: float = 0.0
     """How fast it turned about its base there in the last step, radians a second, to its left above
     0."""
