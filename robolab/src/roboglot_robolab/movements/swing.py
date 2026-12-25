@@ -83,7 +83,7 @@ class _Round:
         a = math.radians(p.yaw or 0.0)
         level = np.array([math.cos(a), math.sin(a), 0.0])
         self.axis = np.array([0.0, 0.0, 1.0]) if p.yaw is None else level
-        past = 0.0 if p.turn_hand or body.arm.holds else v.TIP_M
+        past = 0.0 if p.turn_hand or body.has else v.TIP_M
         self.tips = past * matrix(self.turn)[:, 0]
         self.out = self.beside(self.at)
         self.radius = float(np.linalg.norm(self.out))

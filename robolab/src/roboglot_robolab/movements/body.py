@@ -149,6 +149,11 @@ class Body:
     """What the looks showed in its way where it was told to go anyway (`over.in_the_way`)."""
     slower: bool = False
     """Whether a way at that speed took markedly longer, so that the arm could follow."""
+    bare: bool = False
+    """Whether the hand was shut on nothing as the movement began. A push on its tips turns the
+    wrist as something thin between them does (`wrist.py`), and nothing gets in there while they are
+    shut: 3 of 54 `tip_over` in our practice flights ended at once with something "gone" that was
+    never there."""
     aside: np.ndarray = field(default_factory=lambda: np.zeros(3))
     """How far beside its way the tool point is sent, metres. The arm gives way by about 1 mm to a
     newton, so this is how a movement presses to a side while it goes: it sets it anew in `until`,
@@ -177,11 +182,17 @@ class Body:
         if not arm.as_sent:
             arm = await v._let_off(ctx)
         extras = (await transport.get_state()).extras
-        return cls(ctx, arm, arm, arm.q is not None and extras.get("action_space") == "joint")
+        joint = arm.q is not None and extras.get("action_space") == "joint"
+        return cls(ctx, arm, arm, joint, bare=arm.closed and not arm.holds and not arm.asks)
 
     @property
     def step_s(self) -> float:
         return v._step_s(self.ctx)
+
+    @property
+    def has(self) -> bool:
+        """Whether the hand holds something that it can lose, as far as the movement can know."""
+        return self.arm.holds and not self.bare
 
     @property
     def took(self) -> float:
@@ -483,7 +494,7 @@ class Body:
         for that, the way goes on slower: one step of it takes two or more. Raises what the
         kinematics say where the arm cannot go on, and it stands there. One that feels nothing, in
         `abs_ik`, is blocked where it stays behind."""
-        held, (_, _, q) = self.arm.holds, self.arm.leaves()
+        held, (_, _, q) = self.has, self.arm.leaves()
         row, due, comes = q, q, self.arm.at
         self._forget()
         while (place := onto(self)) is not None:
@@ -580,7 +591,7 @@ class Body:
     async def _go(
         self, leg: v._Leg, until: Callable[[Body], bool] | None, most_n: float | None
     ) -> str:
-        held, goal, sends = self.arm.holds, leg.goal, leg.sends(self.arm.lead_s)
+        held, goal, sends = self.has, leg.goal, leg.sends(self.arm.lead_s)
         due = np.array(self.arm.at if sends is None else self.arm.q)
         self._forget()
         self.aside, self.presses = np.zeros(3), np.zeros(3)
@@ -721,11 +732,11 @@ class Body:
         self.arm = await v._let_off(self.ctx)
 
     async def close(self) -> None:
-        self.arm = await v._grip(self.ctx, self.arm, opened=False)
+        self.arm, self.bare = await v._grip(self.ctx, self.arm, opened=False), False
         self._forget()
 
     async def open(self) -> None:
-        self.arm = await v._grip(self.ctx, self.arm, opened=True)
+        self.arm, self.bare = await v._grip(self.ctx, self.arm, opened=True), False
         self._forget()
 
     def _forget(self) -> None:

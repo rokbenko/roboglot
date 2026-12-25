@@ -99,7 +99,7 @@ def _fast(gives: np.ndarray, into: np.ndarray, along: np.ndarray, p: Params) -> 
 
 async def run(body: Body, p: Params) -> str:
     start, turn, _ = body.arm.leaves()
-    slid = SLID if body.arm.holds else ""
+    slid = SLID if body.has else ""
     to = np.array([a if b is None else b for a, b in zip(start, (p.x, p.y, p.z), strict=True)])
     into = matrix(turn)[:, 0]
     across = to - start - float((to - start) @ into) * into

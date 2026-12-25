@@ -99,6 +99,7 @@ async def run(body: Body, p: Params) -> str:
         if body.arm.holds:
             raise Short(f"Not moved on: the hand closed on something, {body.arm.gap_mm:.0f} mm.")
         start, _, _ = body.arm.leaves()
+    body.bare = True
     end = await body.seek(np.array([*edge[:2], start[2]]), speed=FEELS_M_S, newtons=FEELS_N)
     at = body.arm.at
     if end == THERE:

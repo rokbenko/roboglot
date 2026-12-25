@@ -594,6 +594,31 @@ def test_what_a_look_showed_before_the_last_touch_is_not_held_against_it() -> No
     assert "No look had shown where it falls. Look what became of it." in said, said
 
 
+@pytest.mark.parametrize("steps", [4, 8, 12, 16])
+def test_what_pushes_on_shut_tips_is_nothing_that_they_can_lose(steps: int) -> None:
+    """The push turns the wrist as something thin between the tips does, and reads so for a while.
+    In our practice flights 3 of 54 calls ended there, with something "gone" that was never held."""
+    fly = tips_over(np.array([0.0, 1.0, 0.0]), high=0.13)
+    wall, feel, met, read = fly.arm.wall, fly.arm.reads.feel, [], []
+
+    def pushes(point: np.ndarray) -> np.ndarray:
+        held = wall(point)
+        if np.any(held != point):
+            met.append(held)
+        return held
+
+    def misreads(*row: Any) -> None:
+        feel(*row)
+        if met:
+            read.append(len(read) < steps)
+            fly.arm.reads.pinches = read[-1]
+
+    fly.arm.wall, fly.arm.reads.feel = pushes, misreads
+    said = fly.ok("tip_over", x=EDGE[0], y=EDGE[1], z=EDGE[2], degrees=60)
+    assert "gone" not in said and re.search(r"went (5[789]|6[0-3]) degrees round", said), said
+    assert read.count(True) == steps
+
+
 def test_a_hand_that_holds_something_tips_nothing_over() -> None:
     fly = holding(0.3)
     sent = len(fly.arm.sent)
@@ -1554,6 +1579,14 @@ def test_what_is_held_goes_up_and_then_across_and_touches_nothing(
     for x, y, z in points:
         beside = np.hypot(x - 0.5, y + 0.1)  # and by how much the weight bends the arm
         assert z > 0.24 or beside < 0.005 + 0.005 * kilos, "it went across too low"
+
+
+def test_who_named_a_lean_is_told_to_name_it_again_for_the_way_up() -> None:
+    """What is heavy is not carried without one, straight up neither."""
+    fly = holding(0.9)
+    fly.arm.wall = beside_of_what_is_held(fly.arm, 0.05)
+    said = fly.no("carry", x=0.5, y=0.3, z=0.2, lean=0)
+    assert " Go straight up before anything else, the lean named again. " in said, said
 
 
 @pytest.mark.parametrize("speed", [0.1, 0.2, 0.4])
