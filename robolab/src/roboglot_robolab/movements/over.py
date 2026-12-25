@@ -53,6 +53,12 @@ was held as well as right there, 12 of 12 times, and from 35 mm on in 15 of 24."
 PAD_M, LOW_M, HOLD_M = 0.011, 0.003, 0.01
 """How far a fingertip reaches to both sides along the thing, how far over what that stands on the
 lowest of a leaning hand stays, and how much of the thing it has to have between its tips there."""
+THIN_M, THIN_UP_M, THIN_PITCH = 0.015, 0.021, 35.0
+"""What lies with its top so little over what it lies on is taken first by a hand that leans along
+it to such a pitch, its tool point so high over that. Bars with round sides, 5 to 13 mm high, were
+held so by a strict engine in 39 of 39 tries, and in 2 of 12 straight down: while the fingers close
+`take` draws the hand back along them, and straight down that lifts the pads over what is thin.
+Nothing between 13 and 15 mm high was tried."""
 COLUMN_M = 0.03
 """Points no farther than this beside another are of the same thing, for how high that goes."""
 WAY_M, WAY_RAD = 0.01, math.radians(4.0)
@@ -181,6 +187,17 @@ class Over:
         into, point = arm_in(self.points, held.q)
         return None if into <= ARM_IN_M else self._told("arm", point)
 
+    def goes_in(self, grip: Grip) -> bool:
+        """Whether the arm goes on from where the hand begins to come straight in as far as the
+        grip, folded there as it would be from now."""
+        ahead, turn = pad_forward(0.0), v.rotation_of(*grip.angles)
+        back = np.linspace(BACK_M, 0.0, 20)[:, None] * matrix(turn)[:, 0]
+        first, *way = (base_for_point(at, turn, ahead) for at in grip.at - back)
+        held = kinematics.inverse(first, kinematics.START_RAD if self.q is None else self.q)
+        if isinstance(held, kinematics.Unreachable):
+            return False
+        return not isinstance(kinematics.follow(way, held.q), kinematics.Unreachable)
+
     def _told(self, part: str, point: Any) -> Meets:
         at = self.points[point]
         beside = np.linalg.norm(self.points[:, :2] - at[:2], axis=1) < COLUMN_M
@@ -204,7 +221,8 @@ def whole_hand(looks: Sequence[Any], thing: Any) -> list[str]:
     that has room for all of the hand only with that turned half round is turned so, in `thing`, and
     what comes back says why. One that has none either way gets the reason (`stuck`), and where no
     other goes, `thing` gets one like it that does, if there is any: farther along it, or with the
-    hand leaned over it. Nothing is asked while the hand holds something."""
+    hand leaned over it. What lies flat and thin gets a hand that leans along it in any case, where
+    one goes. Nothing is asked while the hand holds something."""
     looks = [seen for seen in looks if seen.state.readable]
     own = Own.of(looks[0]) if looks else None
     if own is None or own.holds or not thing.told:
@@ -233,10 +251,34 @@ def whole_hand(looks: Sequence[Any], thing: Any) -> list[str]:
                 its.stuck = f"{NO_ROOM}{_words(grip, first)}, and turned by 180 degrees {by}"
             if named and grip.angles[1] == 90:
                 stuck.append((its, grip))
-    if not goes:
+    thing.leant = _over_thin(over, thing)
+    if not goes and thing.leant is None:
         no_finger = [one for one in thing.told if not hasattr(one, "angles") and one.free == 2]
         _instead(over, thing, [*stuck, *((one, _down(one, thing.top)) for one in no_finger)])
     return out
+
+
+def _over_thin(over: Over, thing: Any) -> Any:
+    """The hand leaned along what lies flat and thin, over a grip across it: from the end that is
+    nearer to the robot first, where the arm has more room to lean, else from the other. None where
+    all of the hand goes in from neither, and where the thing is not thin or has no clear length."""
+    flat = thing.stands is not None and thing.top - thing.stands < THIN_M
+    if not flat or thing.here or thing.of_that or thing.round_:
+        return None
+    if thing.length < 1.1 * thing.width:  # `measure` names no way that its length runs either
+        return None
+    for its in thing.grips:
+        by = its.yaw - thing.yaw
+        if abs(math.cos(by)) < abs(math.sin(by)) or any(its.also):
+            continue
+        at = np.array([*its.at, thing.stands + THIN_UP_M])
+        away = math.atan2(at[1], at[0])
+        for turned in sorted((its.yaw, its.yaw + math.pi), key=lambda yaw: -math.cos(yaw - away)):
+            to = Grip(at, (v._wrapped(turned), THIN_PITCH, 0.0), its.top)
+            if over.meets([to])[0] is None and over.arm_meets(to) is None and over.goes_in(to):
+                same = math.cos(turned - its.yaw) > 0
+                return _leant(over, its if same else _turned(its, _down(its, 0.0).half_round()), to)
+    return None
 
 
 def _instead(over: Over, thing: Any, stuck: Sequence[tuple[Any, Grip]]) -> None:
