@@ -1834,7 +1834,7 @@ def test_closing_says_what_the_gap_proves_and_what_it_does_not() -> None:
     said = fly.ok("gripper", action="close")
     assert said.startswith("Closed on 31 mm, took ") and cost_in(said) <= 1.1
     assert "something that thick is between the pads, or the fingers stick until" in said
-    assert "Lift a little: the gap after that tells which, and a look tells what it is." in said
+    assert "If it lies loose, `take` from right here tells which, and a look tells what" in said
     assert "gripper closed at 31 mm" in said
     empty = Pilot()
     said = empty.ok("gripper", action="close")
@@ -2012,7 +2012,7 @@ def test_fingers_that_stick_are_not_taken_for_a_grip() -> None:
     fly = Pilot(Sticks(40))
     said = fly.ok("gripper", action="close")
     assert said.startswith("Closed on 40 mm, took ")
-    assert "or the fingers stick until the arm moves. Lift a little: the gap after that" in said
+    assert "or the fingers stick until the arm moves. If it lies loose, `take` from right" in said
     sent = len(fly.arm.sent)
     said = fly.ok("gripper", action="close")
     assert said.startswith("Nothing sent: it is closing already. Fingers that stick go on as ")

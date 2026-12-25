@@ -359,7 +359,7 @@ async def _hop(
     if over_m > HIGH_M:
         raise Short(
             f"Not let go: something stopped it from below {there}, still {100 * over_m:.0f} cm "
-            "over that height. Go up and past that, or name another z."
+            "over that height. Go up and past that, or, if that is its place, `set_down` there."
         )
     await body.open()
     # The pads draw back as they open. And the weight has bent the arm: left so, the hand would

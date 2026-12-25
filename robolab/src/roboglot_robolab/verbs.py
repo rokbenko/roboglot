@@ -2119,7 +2119,7 @@ def _why_there(arm: Arm) -> str:
         )
     return (
         ": something that thick is between the pads, or the fingers stick until the arm moves. "
-        "Lift a little: the gap after that tells which, and a look tells what it is"
+        "If it lies loose, `take` from right here tells which, and a look tells what it is"
     )
 
 

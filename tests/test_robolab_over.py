@@ -497,7 +497,7 @@ def test_a_thing_that_stands_reaches_down_to_the_ground_though_others_hide_its_f
     said = over.in_the_way(held, way, low=True)
     assert re.match(
         rf"what stands at \(0\.\d\d, 0\.1\d\) is {0.1 + up:.2f} m high, [67] cm higher than the "
-        r"lower side of what you hold on this way\. Go over it from z 0\.\d\d, or round it\.$",
+        r"lower side of what you hold on this way\. Go over it from z 0\.\d\d\.$",
         said,
     ), said
 

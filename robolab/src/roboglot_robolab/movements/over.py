@@ -433,7 +433,8 @@ def in_the_way(
             turns = np.array([matrix(mount[3:]) for mount in mounts])
             if not kinematics._which_hold(turns, mounts[:, :3]).all():
                 return f"{said} The arm does not get over it like that: go round it."
-            return f"{said} Go over it {over(math.ceil(100 * up[1][0][2]) / 100)}, or round it."
+            past = over(math.ceil(100 * up[1][0][2]) / 100)
+            return f"{said} Go over it {past}{'' if low else ', or round it'}."
     return f"{said} Go round it."
 
 

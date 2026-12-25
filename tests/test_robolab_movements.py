@@ -1512,7 +1512,7 @@ def test_what_would_slide_out_on_the_way_is_not_carried_and_the_answer_names_the
         {"x": 0.567, "y": 0.033},
         {"x": 0.6, "y": 0.1},
     ]
-    assert "With lean 0 it goes all the same. In low hops it stands in between" in said
+    assert "With lean 0 it goes all the same. Low hops lose less: once it stands, and only" in said
     said = fly.no("carry", z=0.2)
     assert "`hop`" not in said and "With lean 0 it goes all the same." in said, "straight up"
     assert fly.arm.point == pytest.approx(stood, abs=0.002)

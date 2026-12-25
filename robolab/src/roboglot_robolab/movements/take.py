@@ -110,8 +110,8 @@ class Params(v._Params):
 
 CARD = (
     "Take what is between the fingers at tool point x, y, z: straight in with the open hand as it "
-    "is turned, to there or until stopped, close if under 5 cm short, and lift_cm up, 3 if left "
-    "out. Over 0.6 kg stays where it stood, in the closed hand, for `hop`, unless you name lean: 0 "
+    "is turned, to there or until stopped, close if under 5 cm short, and lift_cm up (3, leaning "
+    "5). Over 0.6 kg stays where it stood, in the closed hand, for `hop`, unless you name lean: 0 "
     "for a short lift, 30 if gripped within 1 cm of its balance, in height too. Else done only if "
     "it hangs free. Says width and weight: look what it is. Not for fixed handles."
 )
@@ -144,7 +144,7 @@ def _again(body: Body, grip: v.Arm | None = None) -> str:
     return (
         f" That makes {alike} grips here, within {100 * AGAIN_M:.0f} cm and turned alike, that "
         "brought nothing up, and one more seldom does: measure anew what is there now, and take "
-        "another part or side of it."
+        "it across its other sides, with a lean, or by another part."
     )
 
 
