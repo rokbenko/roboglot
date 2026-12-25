@@ -202,7 +202,7 @@ def test_a_carry_asks_the_looks_about_the_side_by_which_it_turns_half_round(
     other, up to 90 degrees from where the hand and what hangs from it went."""
     fly, asked = holding(0.3), list[Any]()
 
-    def in_the_way(_: Any, way: Any) -> str:
+    def in_the_way(_: Any, way: Any, **__: Any) -> str:
         asked.extend(way)
         return ""
 

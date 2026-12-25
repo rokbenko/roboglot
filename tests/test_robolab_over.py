@@ -252,6 +252,32 @@ def test_what_stands_in_the_way_of_what_hangs_from_the_hand_is_told_with_its_hei
     assert re.match(r"what .* is 0\.30 m high, \d+ cm higher than the fingertips on ", said), said
 
 
+def test_what_slides_down_in_the_hand_on_its_way_may_meet_what_it_would_have_passed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A box of 0.9 kg came down by 3.5 cm in a leaning hand before it met a rim that it was to pass
+    by 2, and the looks had shown both."""
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    hand = carries(HELD, WALL)
+    passes = next(z for z in np.arange(0.36, 0.5, 0.01) if not over.in_the_way(hand, across(z)))
+    said = over.in_the_way(hand, across(passes), slides=0.04)
+    told = re.fullmatch(
+        r"what stands at \(0\.\d\d, -?0\.0\d\) is 0\.30 m high, \d cm higher than the lower side "
+        r"of what you hold on this way if that slides down in the hand by ([1-4]) cm, as what is "
+        r"so heavy may\. Go over it from z (0\.4\d), or round it\.",
+        said,
+    )
+    assert told is not None, said
+    for slides in (0.01, 0.02, 0.03, 0.04):  # however far it does by then
+        assert over.in_the_way(hand, across(float(told[2])), slides=slides) == "", slides
+        assert bool(over.in_the_way(hand, across(passes), slides=slides)) == (
+            100 * slides >= int(told[1])
+        ), "nor is it told less the farther it may slide"
+    assert over.in_the_way(carries(HELD), across(passes), slides=0.04) == "", "nothing is there"
+    alone = carries(WALL, wide=0.0)
+    assert over.in_the_way(alone, across(0.36), slides=0.04) == "", "the hand itself stays"
+
+
 def test_after_a_grip_and_nothing_else_the_look_before_it_still_says_what_stands_there(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
