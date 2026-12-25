@@ -409,6 +409,29 @@ def test_what_slips_out_as_the_hand_stands_is_looked_for_there() -> None:
     )
 
 
+def test_where_the_gap_went_on_the_way_the_hand_may_stand_there_alone() -> None:
+    """What is round and lies slips out from between the pads: 9 times in one practice flight it
+    stayed where it was, while the hand went 7 to 11 cm and its fingers ran on shut. The answer
+    said how far on it stood, and that the hand was open round it."""
+    fly = round_it(thing_mm=80, slides=0.0)
+
+    async def beside() -> None:
+        if fly.arm.grips and fly.arm.point[1] < 0.07:
+            fly.arm.thing_mm = 37
+
+    fly.arm.beside = beside
+    said = fly.ok("hop", y=0.0, each_cm=10)
+    assert re.match(
+        r"Closed on 80 mm, (9|10) cm on, on the way the gap went from 80 to 37 mm, stood with the "
+        r"tool point at \(.*, opened to 85 mm, took [23]\.\d s\. The hand is open: look, for by "
+        r"that gap the thing may lean, or stand where it was\. Tool point \(",
+        said,
+    ), said
+    fly.arm.beside, fly.arm.thing_mm = None, 37
+    said = fly.ok("hop", y=0.08)
+    assert "gap" not in said and "open round it still: look whether it stands." in said, said
+
+
 def test_what_is_lost_on_the_way_and_a_hand_that_holds_nothing() -> None:
     fly = round_it(arm=Loses)
     fly.arm.above = GRIP + 0.012
