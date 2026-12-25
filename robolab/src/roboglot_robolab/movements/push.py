@@ -76,12 +76,14 @@ class Params(v._Params):
 
 
 CARD = (
-    "Push something along: straight towards x, y, z (what you leave out stays) until it touches, "
-    "then by_cm on, or to the point. Turn the hand first, its fingers closing across the way "
-    "(pointing down: yaw 0 to push away or towards you, 90 left or right), or its knuckles tip it "
-    "over. Push low, through the middle. What is light it may not feel: name no point past where "
-    "it may go. Gives up at most_n (30). Not over the end of the ground, unless anyway."
+    "Push something: straight towards x, y, z (what you leave out stays) until it touches, then "
+    "by_cm on, or to the point. Turn the hand first, its fingers closing across the way (yaw 0 for "
+    "away or towards you, 90 left or right), or its knuckles tip it over. Push low, through the "
+    "middle; what is tall 2 cm up, fingertips ahead (pitch 55). Light things go unfelt: name no "
+    "point past their goal. Gives up at most_n (30). Not over an edge, unless anyway."
 )
+"""What is over 10 cm high leaned by 7 degrees and more, or fell, before a hand that points straight
+down, and by 3 at the most before one with its fingertips ahead, pushed below 0.4 of its depth."""
 
 
 def _ahead(
