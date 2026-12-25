@@ -982,6 +982,21 @@ def test_the_far_end_of_what_is_light_comes_up_by_the_call_that_the_answer_names
     assert fly.arm.point == pytest.approx([*stood[:2], stood[2] + 0.2], abs=0.01)
 
 
+def test_what_counts_as_taken_and_is_still_pushed_up_is_said(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In our practice flights an end still stood in 30 of 250 takes that were told as done, and no
+    answer had a word of it."""
+    monkeypatch.setattr("roboglot_robolab.movements.take.STAYS_N", 7.0)  # this arm says 5
+    said = stays(0.00125).ok("take", z=0.04, lean=0)
+    assert re.search(
+        r", took \d\.\d s\. But [4-6] N still push up on it, as where an end of it stands on "
+        r"something: look how it hangs before it goes across\. Tool point \(",
+        said,
+    ), said
+    assert " push up on it" not in above(kilos=0.4, thing_mm=36, stands=True).ok("take", z=0.04)
+
+
 def test_the_grip_counts_though_the_answer_names_what_goes_next(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
