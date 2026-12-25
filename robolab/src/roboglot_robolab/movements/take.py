@@ -233,6 +233,7 @@ async def _weigh(body: Body) -> str | None:
     if await body.line(start, speed=NOD_M_S) == LOST or not body.arm.holds:
         memory.weight = None
         raise Short(f"It slipped out of the hand as it was weighed, took {body.took:.1f} s.")
+    memory.left = body.arm.leaves()[:2]
     return (
         f"{v._capital(', '.join(body.done))}, not lifted: it weighs about "
         f"{newtons / v.G_M_S2:.1f} kg, if not more, or something holds it down, and on the way it "
