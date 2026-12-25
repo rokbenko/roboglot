@@ -1267,6 +1267,21 @@ def test_a_push_says_how_far_the_hand_climbed_and_not_how_far_it_was_sent_up(
     assert not found or abs(float(found[1]) - 100 * (fly.arm.point[2] - 0.25)) < 1, said
 
 
+def test_a_push_that_felt_no_touch_says_too_how_far_the_hand_climbed() -> None:
+    """In two practice flights the hand went up by 4 cm on what it had tipped over, and the answer
+    was that it had touched nothing."""
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.08, z=0.25)
+
+    def rises(point: np.ndarray) -> np.ndarray:
+        return np.maximum(point, [-1.0, -1.0, 0.25 + 0.4 * np.clip(-point[1], 0.0, 0.1)])
+
+    fly.arm.wall = rises
+    said = fly.no("push", y=-0.12)
+    assert said.startswith("Felt no touch on 20 cm, took "), said
+    assert " The hand rose 4 cm: it climbed on the thing, or tipped it up. " in said, said
+
+
 def test_a_push_goes_to_its_point_and_not_short_of_it_by_what_it_pushes_with() -> None:
     thing = Slides(-0.02, 15)
     fly = Pilot(SolvedArm("joint"))
@@ -1385,7 +1400,7 @@ def test_a_push_at_nothing_says_so() -> None:
     fly = Pilot(SolvedArm("joint"))
     fly.ok("move_tool", x=0.5, y=0.08, z=0.25)
     said = fly.no("push", y=-0.12, speed=0.2)
-    assert said.startswith("Touched nothing on 20 cm, took "), said
+    assert re.match(r"Felt no touch on 20 cm, took \d\.\d s\. Tool point \(", said), said
     assert fly.arm.point[1] == pytest.approx(-0.12, abs=0.01)
     assert fly.no("push").startswith("Not moved: the tool point is there already.")
 

@@ -174,19 +174,19 @@ async def run(body: Body, p: Params) -> str:
     ended = "Stopped, it goes no further: " if end == BLOCKED else ""
     if gave_up or (ended and float(np.linalg.norm(body.felt)) > p.most_n):
         ended = "Stopped at most_n: "
+    climbed = ""
+    if (rose := float((body.arm.at - (start if met is None else met)) @ up)) > CLIMBS_M:
+        climbed = f" The hand rose {100 * rose:.0f} cm: it climbed on the thing, or tipped it up."
     if met is None:
-        said = (
-            f"{ended}touched nothing on {100 * float((body.arm.at - start) @ way):z.0f} cm, {took}."
-        )
+        went = 100 * float((body.arm.at - start) @ way)
+        said = f"{ended}felt no touch on {went:z.0f} cm, {took}.{climbed}"
         if ended or body.joint:
             raise Short(_upper(said))
         return f"{_upper(said)} This arm does not feel what it pushes."
     said = f"{ended}touched at {v._numbers(met)}, went {past(body.arm.at):z.1f} cm on from there"
     if pushes:
         said += f" with {round(np.median(pushes))} N, up to {round(max(pushes))}"
-    said = f"{_upper(said)}, {took}."
-    if (rose := float((body.arm.at - met) @ up)) > CLIMBS_M:
-        said += f" The hand rose {100 * rose:.0f} cm: it climbed on the thing, or tipped it up."
+    said = f"{_upper(said)}, {took}.{climbed}"
     if abs(float(matrix(turn)[:, 1] @ way)) > ALONG:
         said += " The fingers close along this way: what reaches the knuckles meets them first."
     if past(body.arm.at) > after:
