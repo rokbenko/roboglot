@@ -225,6 +225,12 @@ def test_where_no_grip_has_room_the_answer_begins_with_that_and_with_what_would_
     assert second.startswith("0 by 0 mm from above, ") and not others, "and no grip is offered"
 
 
+def grips_told(thing: measure.Thing) -> list[str]:
+    """What the answer says of each grip, in its order."""
+    starts = ("With the hand at yaw ", "Straight down at yaw ")
+    return [line for line in measure.words(thing).split("\n") if line.startswith(starts)]
+
+
 def test_a_little_farther_along_a_thing_all_of_the_hand_may_have_room() -> None:
     """Something tall beside a bar leaves none for the palm over its middle."""
     bar: Box = (0.55, 0.0, 0.02), (0.24, 0.02, 0.04), 0.0
@@ -233,7 +239,7 @@ def test_a_little_farther_along_a_thing_all_of_the_hand_may_have_room() -> None:
     seen = replace(look(LOW), cameras=cameras)
     thing = under(cameras, (0.45, 0.0, 0.04))
     assert over.whole_hand([seen], thing) == []
-    _, first, second, *_ = measure.words(thing).split("\n")
+    first, second = grips_told(thing)
     said = re.fullmatch(
         r"With the hand at yaw -?(0|180) the pads close on 2\d mm at \((0\.\d+), -?0\.00\d\), and "
         r"both fingers have room, (\d+) mm beside where it balances, since all of the hand has "
@@ -261,7 +267,7 @@ def test_a_grip_with_no_room_for_a_finger_is_not_offered_either() -> None:
         r"no grip found here has room for all of the hand: straight down at yaw 0 " + refused, first
     ), first
     assert over.whole_hand([seen], thing) == []
-    _, first, second, *_ = measure.words(thing).split("\n")
+    first, second = grips_told(thing)
     said = re.fullmatch(
         r"With the hand at yaw -?(0|180) the pads close on 5\d mm at \((0\.\d+), -?0\.00\d\), and "
         r"both fingers have room, [12]\d mm beside where it balances, since all of the hand has "
