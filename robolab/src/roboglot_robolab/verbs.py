@@ -788,11 +788,16 @@ async def _read(ctx: VerbContext) -> Arm:
     return arm
 
 
-async def _sent(ctx: VerbContext, intent: Intent) -> RobotState:
-    """Send one segment, and what the simulator said once it had played."""
+def _go_on(ctx: VerbContext) -> None:
+    """Nothing, or `_Cut` once a stop or the end of the run's time says that the verb ends here."""
     if (why := ctx.interrupted()) is not None:
         ended = {"ended_by": STOP_ENDED} if why == STOPPED else {}
         raise _Cut(f"{why}, so nothing more was sent", interrupted=why, **ended)
+
+
+async def _sent(ctx: VerbContext, intent: Intent) -> RobotState:
+    """Send one segment, and what the simulator said once it had played."""
+    _go_on(ctx)
     began = ctx.transport.now()
     ack = await ctx.transport.send_intent(intent)
     state = await ctx.transport.get_state()
@@ -800,6 +805,7 @@ async def _sent(ctx: VerbContext, intent: Intent) -> RobotState:
         # a segment that the end cut short is refused, though some of it was played
         raise _Cut(ENDED if state.t > began else over)
     if not ack.accepted:
+        _go_on(ctx)  # a stop cuts one short that goes out step by step
         raise _Cut(ack.reason or "the move was refused, and no reason came with it")
     return state
 

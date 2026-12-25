@@ -491,6 +491,8 @@ async def test_connecting_is_a_hello_and_one_reading_and_moves_nothing() -> None
             "lead_s": kinematics.LEAD_S,
             "load_n": 0.0,
             "pinches": None,
+            "loose": False,
+            "turns": 0.0,
             "time_limit_s": 60.0,
             "seconds_left": 60.0,
             "step_s": STEP_S,

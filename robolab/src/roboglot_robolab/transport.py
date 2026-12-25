@@ -1162,8 +1162,9 @@ class RoboLabTransport:
     async def _act(self, wanted: _Segment) -> int:
         """Send a planned segment and enter what came of it: how many of its steps were played.
         It goes out once, and in one piece but for the steps on which the arm may have little hold
-        to the side (`_next`). Where the connection drops before the answer, the arm's own step
-        count says what was played, over the connection opened again."""
+        to the side (`_next`). After a stop no further piece goes out. Where the connection drops
+        before the answer, the arm's own step count says what was played, over the connection opened
+        again."""
         link, reading, q = self._linked(), self._reading, self._q
         wanted.began = 0 if reading is None else reading.steps
         self._sent, self._unsure = wanted, True
@@ -1177,7 +1178,7 @@ class RoboLabTransport:
                     before, q = q, state[9:16]  # as `State.row` has them
                     if before is not None and self.action_space == "joint":
                         self._sideways.feel(before, row[:7], q, self.step_s)
-                if played.steps < len(rows):
+                if played.steps < len(rows) or wanted.let_off:
                     break
         except Refused as e:
             self._sent, self._unsure = None, False

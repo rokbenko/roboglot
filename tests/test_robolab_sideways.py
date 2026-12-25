@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 import pytest
 
+from roboglot.verbs.registry import STOPPED
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import DOWN, base_for_point, pad_forward, point_ahead
 from roboglot_robolab.sideways import _AHEAD, HOLD, NEAR_RAD, TRY_RAD, Sideways
@@ -200,3 +201,20 @@ async def test_a_segment_that_is_refused_on_its_way_leaves_the_books_right() -> 
         state = await robot.transport.get_state()
         assert state.t == pytest.approx(2 * STEP_S) and arm.steps == 2
         assert np.allclose(state.extras["q"], arm.q)
+
+
+async def test_after_a_stop_no_further_step_goes_out_and_the_books_have_what_was_played() -> None:
+    far = Far()
+    far.arm = arm = Loose((0.45, 0.1, 0.1))
+    async with piloted(far) as (_, robot, executor):
+
+        def stopped(_message: Any) -> None:  # with this step in the air, as `stop` does it
+            executor.stops += 1
+            robot.transport.let_off()
+
+        far.script["act"] = [truth, truth, stopped]
+        result = await executor.run_verb(*to(0.46, -0.1, 0.1))
+        assert not result.ok and STOPPED in result.summary
+        state = await robot.transport.get_state()
+        assert state.t == pytest.approx(3 * STEP_S) and arm.steps == len(far.acts) == 3
+        assert np.allclose(state.extras["commanded"], arm.tool)
