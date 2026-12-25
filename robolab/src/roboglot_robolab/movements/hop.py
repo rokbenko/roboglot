@@ -250,15 +250,16 @@ async def run(body: Body, p: Params) -> str:
         f"opened to {body.arm.gap_mm:.0f} mm",
         f"took {body.took:.1f} s",
     ]
-    round_it = "" if slipped else " round it still"
-    said = f"{v._capital(', '.join(body.done))}. The hand is open{round_it}"
+    still, round_it = ("", "") if slipped else (" round it still", " round it")
+    said = f"{v._capital(', '.join(body.done))}. The hand is open{still}"
     if (pushed := float(body.felt[2])) >= TOUCH_N:
-        said += f", and was pushed up with {pushed:.0f} N as it went back down round it"
+        said += f", and was pushed up with {pushed:.0f} N as it went back down{round_it}"
     if slipped:
         # So it was after 41 of the 112 hops of our practice flights that said that it stood, and 22
         # of these times it leaned, or had stayed over 3 cm behind. After the other 71 it was so 5
-        # times.
-        return f"{said}: look, for by that gap the thing may lean, or stand where it was."
+        # times. Of the 14 that had stayed behind 5 were within 1 cm of where they had stood, and 9
+        # were 1.4 to 6.2 cm on.
+        return f"{said}: look, for by that gap the thing may lean, or have stayed behind."
     return f"{said}: look whether it stands."
 
 
@@ -306,9 +307,12 @@ def _gone(body: Body, start: np.ndarray) -> Short:
     the hand is up to 14 cm further by the time they are shut on nothing. In our practice flights
     this said 10 times that it fell over its place, since the hand was there, and 6 times it lay
     over 5 cm from there."""
-    here, held = body.arm.at, start if body.held_at is None else body.held_at
-    went, on = (100 * float(np.linalg.norm((at - start)[:2])) for at in (here, held))
+    here, held = body.arm.at, body.held_at
+    went = 100 * float(np.linalg.norm((here - start)[:2]))
     said = f"What the hand held is gone, {went:.0f} cm on"
+    if held is None:
+        return Short(f"{said} or sooner, so look from where the hop began to here.")
+    on = 100 * float(np.linalg.norm((held - start)[:2]))
     if 100 * float(np.linalg.norm((here - held)[:2])) < 1:
         return Short(f"{said}, so look there.")
     x, y = (round(float(a), 2) + 0.0 for a in held[:2])

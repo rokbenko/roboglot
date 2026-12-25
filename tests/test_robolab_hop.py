@@ -20,7 +20,7 @@ from roboglot_robolab.movements import hop
 from roboglot_robolab.movements.body import Body
 from tests.test_robolab_measure import scene
 from tests.test_robolab_over import ABOVE, FRONT
-from tests.test_robolab_verbs import STEP, Loses, Pilot, SolvedArm, _loops_closed, point_in
+from tests.test_robolab_verbs import STEP, THIN, Loses, Pilot, SolvedArm, _loops_closed, point_in
 
 __all__ = ["_loops_closed"]
 
@@ -395,6 +395,26 @@ def test_what_slips_out_is_looked_for_from_where_the_fingers_began_to_shut(drop:
     assert here >= 18 and there <= here - 7 and y == pytest.approx(0.1 - there / 100, abs=0.011)
 
 
+@pytest.mark.parametrize("drop", [False, True])
+def test_of_something_thin_the_hop_does_not_know_where_it_was_lost(drop: bool) -> None:
+    """The fingers read wholly shut on it from the start, and the wrist says only some steps later
+    that it is gone. The hand was over its place by then, and the answer said to look there alone:
+    it had lost it 15 cm before."""
+    fly = round_it(kilos=0.8, slides=0.0, thing_mm=1.0, wrist=THIN)
+
+    async def beside() -> None:
+        if fly.arm.point[1] < 0.05:
+            fly.arm.thing_mm, fly.arm.kilos, fly.arm.wrist = 0.0, 0.0, np.zeros(7)
+
+    fly.arm.beside = beside
+    said = fly.no("hop", y=-0.1, over_cm=8, each_cm=21, drop=drop)
+    assert re.match(
+        r"What the hand held is gone, (19|20) cm on or sooner, so look from where the hop began to "
+        r"here\. Before that: closed on something thin\. ",
+        said,
+    ), said
+
+
 def test_what_slips_out_as_the_hand_stands_is_looked_for_there() -> None:
     fly = round_it(arm=Loses, kilos=0.3, slides=0.0)
 
@@ -424,12 +444,36 @@ def test_where_the_gap_went_on_the_way_the_hand_may_stand_there_alone() -> None:
     assert re.match(
         r"Closed on 80 mm, (9|10) cm on, on the way the gap went from 80 to 37 mm, stood with the "
         r"tool point at \(.*, opened to 85 mm, took [23]\.\d s\. The hand is open: look, for by "
-        r"that gap the thing may lean, or stand where it was\. Tool point \(",
+        r"that gap the thing may lean, or have stayed behind\. Tool point \(",
         said,
     ), said
     fly.arm.beside, fly.arm.thing_mm = None, 37
     said = fly.ok("hop", y=0.08)
     assert "gap" not in said and "open round it still: look whether it stands." in said, said
+
+
+def test_where_the_gap_went_the_hand_does_not_say_that_it_went_down_round_it() -> None:
+    """What pushes the open hand up there may be the thing itself, half over the fingers. The answer
+    said that it had gone back down round it, and in the same breath that it may stand elsewhere."""
+    fly = round_it(thing_mm=80, slides=0.0)
+    ground = fly.arm.wall
+
+    async def beside() -> None:
+        if fly.arm.grips and fly.arm.point[1] < 0.07:
+            fly.arm.thing_mm = 37
+
+    def wall(point: np.ndarray) -> np.ndarray:
+        x, y, z = ground(point)
+        up = not fly.arm.closed and point[1] < 0.02
+        return np.array([x, y, max(z, GRIP + 0.012) if up else z])
+
+    fly.arm.beside, fly.arm.wall = beside, wall
+    said = fly.ok("hop", y=0.0, each_cm=10)
+    assert re.search(
+        r"The hand is open, and was pushed up with \d+ N as it went back down: look, for by that "
+        r"gap the thing may lean, or have stayed behind\. Tool point \(",
+        said,
+    ), said
 
 
 def test_what_is_lost_on_the_way_and_a_hand_that_holds_nothing() -> None:
