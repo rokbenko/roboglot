@@ -1504,6 +1504,21 @@ def test_what_would_slide_out_on_the_way_is_not_carried_and_the_answer_names_the
     assert "20 cm across" in fly.ok("carry", y=0.1, z=0.2, lean=0), "who names it means it"
 
 
+@pytest.mark.parametrize("lean", [{}, {"lean": 0}])
+def test_the_hops_that_carry_names_go_there_from_the_closed_hand(lean: dict[str, float]) -> None:
+    """The first of them begins where `take` has left the hand: closed on what stands, or with it
+    hanging a little higher, and that one lowers it first."""
+    fly = above(kilos=0.9, thing_mm=36, stands=True)
+    fly.ok("take", z=0.04, **lean)
+    told = [fly.ok("hop", **one) for one in ready(fly.no("carry", x=0.6, y=0.1, z=0.2))]
+    assert ["owered it 3 cm until it stood, closed on 36 mm, " in said for said in told] == [
+        bool(lean),
+        False,
+        False,
+    ], told
+    assert fly.arm.point == pytest.approx([0.6, 0.1, 0.04], abs=0.02) and not fly.arm.closed
+
+
 @pytest.mark.parametrize("kilos", [0.3, 1.5])
 @pytest.mark.parametrize("speed", [0.1, 0.4])
 def test_what_is_held_goes_up_and_then_across_and_touches_nothing(
