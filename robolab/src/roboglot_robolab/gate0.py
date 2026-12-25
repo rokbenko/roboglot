@@ -537,8 +537,8 @@ async def measure(
     arm = Arm(robot)
     first = await arm.extras()
     report.engine = {
-        "engine": getattr(robot, "engine", ""),
-        "versions": dict(getattr(robot, "versions", {}) or {}),
+        "engine": robot.transport.engine,
+        "versions": dict(robot.transport.versions),
         "action_space": first.get("action_space"),
         "step_s": arm.step_s,
         "time_limit_s": first.get("time_limit_s"),

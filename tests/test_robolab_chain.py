@@ -234,6 +234,7 @@ async def test_gate_0_finds_the_small_world_to_be_what_it_says_it_is() -> None:
         report = await gate0.measure(robot, poses=2, say=said.append)
     finally:
         await robot.close()
+    assert report.engine["engine"] == "world" and "python" in report.engine["versions"]
     wrong = [check.name for check in report.checks if check.ok is False]
     assert wrong == ["sideways, in the ring, taken for weak"], "\n".join(report.lines())
     names = [check.name for check in report.checks]
