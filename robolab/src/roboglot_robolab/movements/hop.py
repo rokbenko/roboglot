@@ -25,7 +25,10 @@ the made things, flown both ways, 24 stood within 4 cm of their place, and 23 by
 Hops of 12 cm lose fewer of the flat things and more of the tall ones, which from above can only be
 gripped near their top, and swing. And every centimetre up and down again is time in the air. In
 one hop of 20 cm onto something 15 cm high 6 of 10 flat things from those places stood up there and
-none of 16 that are tall or round.
+none of 16 that are tall or round. On the weaker hand that our practice flights have had since, one
+hop brought 8 of 24 made things that lie flat up by 8 to 16 cm, and 11 of 16 that stand tall. A hand
+that leans brought 19 of the 24, but of things only 2 to 3 cm thick 8 of 24, where hops brought 16
+(`take`).
 
 What is tall can be gripped from the side as well, nearly level, where it balances. It hung upright
 there, but in 5 of 7 ways the hop ended with nothing under it, while it stood: see `BORNE_N`. Of the

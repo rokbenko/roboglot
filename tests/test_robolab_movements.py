@@ -735,6 +735,21 @@ def test_over_a_kilogram_the_answer_names_the_push_too_for_what_stands_high() ->
     assert "`push`" not in above(kilos=0.9, thing_mm=36, stands=True).ok("take", z=0.04)
 
 
+def test_onto_something_the_answer_names_the_hand_that_leans_for_what_lies_flat() -> None:
+    """One hop jerks what is heavy down in the hand as it starts, and that meets the edge then. The
+    hand is closed on it already, and the next `take` leans it from there."""
+    fly = above(kilos=0.9, thing_mm=36, stands=True)
+    said = fly.ok("take", z=0.04)
+    flat = (
+        " What lies flat and is over 3 cm thick goes up surer by `take` with lean 30. `take` with "
+    )
+    assert flat in said, said
+    onto = ' Onto or into something hop close, then in one, with "z" and "each_cm" 20, over a wall '
+    assert onto in said, said
+    assert "leaning 30 degrees" in fly.ok("take", lean=30)
+    assert "which `set_down` levels" in fly.ok("carry", y=0.1, z=0.2)
+
+
 def test_what_does_not_come_free_is_pushed_from_the_same_weight_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1421,6 +1436,43 @@ def test_a_push_that_goes_away_from_the_arm_presses_nothing_down(
     assert said.startswith("Touched at ")
     pushes = np.array(felt[-12:-2])
     assert np.all(pushes[:, 0] < -8) and np.abs(pushes[:, 2]).max() < 2.5, pushes
+
+
+@pytest.mark.parametrize("high", [0.008, 0.012])
+def test_a_push_gives_way_to_what_lifts_the_hand_and_does_not_hold_it_down(
+    high: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Up onto a board, with a thing on it. A hand that kept its height pressed on it all the way,
+    and on our practice engine it stuck there in 8 of 18 pushes."""
+    felt: list[np.ndarray] = []
+    real = Body.felt.fget
+    assert real is not None
+    monkeypatch.setattr(Body, "felt", property(lambda body: felt.append(real(body)) or felt[-1]))
+    thing = Slides(-0.06, 12)
+
+    def board(point: np.ndarray) -> np.ndarray:
+        up = 0.05 + high * np.clip((0.06 - point[1]) / 0.05, 0.0, 1.0)
+        return np.maximum(thing(point), [-1.0, -1.0, up])
+
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.12, z=0.05, pitch=55, yaw=-90)
+    fly.arm.wall = board
+    said = fly.ok("push", y=-0.3, by_cm=8)
+    down = np.array(felt[-12:-2])[:, 2]
+    assert np.abs(down).max() < 5, (said, down)
+
+
+@pytest.mark.parametrize(("high", "tells"), [(0.25, True), (0.15, False)])
+def test_a_push_says_that_the_hand_went_up_on_what_is_tall(high: float, tells: bool) -> None:
+    """From 3 cm on it says so of all. What is tall tips sooner."""
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.08, z=0.05)
+    fly.arm.cameras = scene(((0.5, -0.07, high / 2), (0.08, 0.1, high), 0.0), eyes=(FRONT, ABOVE))
+    fly.arm.wall = Lifts(-0.02, 0.25)
+    fly.ok("observe")
+    said = fly.ok("push", y=-0.3, by_cm=8)
+    rose = " The hand rose 2 cm, and what is tall tips where it is pushed higher up: go back and "
+    assert (rose + "down again before you push on. " in said) is tells, said
 
 
 def test_a_push_gives_up_at_what_was_named_and_says_how_far_it_came() -> None:

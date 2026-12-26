@@ -295,6 +295,8 @@ last in a step stand. The swing is 13.6 mm in all (`geometry.PAD_FORWARD_M`), an
 3.6 mm with the seven that a close on nothing took in the episode RoboLab publishes, made with Isaac
 Sim 5.0. In others' recordings, made with 6.0, a close took three steps, the first of 12 mm. To
 begin with 4 mm instead of 2 closed no sooner in 5 of 5 grips on MuJoCo, and lifted more."""
+PADS_WAIT = 6
+"""So many control steps a hand waits off its tips (`_Drawn`) for them to come free."""
 PADS_HELD_M = 0.001
 """A hand that is held back by more than this while its fingers stand gives way to that (`_Drawn`).
 Over a table on our practice engine, with fingers as weak as in others' recordings, it was 4 mm
@@ -357,7 +359,9 @@ cameras of 1280 by 720."""
 
 LOOK_TIMEOUT_S = 60.0
 """Wall time for a look: a simulator renders every camera for it."""
-READ_TIMEOUT_S = 20.0
+READ_TIMEOUT_S = 60.0
+"""Wall time for a tool that only reads. Its sums take some seconds, and on a crowded computer 29 of
+1,807 measurements took over 20. The clock of the episode stands still meanwhile."""
 MOVE_TIMEOUT_S = 600.0
 """Wall time for a tool that moves: the longest Roboglot allows. The simulator may run well below
 real time, and what bounds a move is its own simulated time."""
@@ -2053,7 +2057,11 @@ class _Drawn:
 
     What holds the hand back meanwhile, against the springs of the arm, is a table too: under the
     tips, which then stick, or under the thing that the pads press on it. The hand gives way by as
-    much as it is held back and no more, which lifts nothing."""
+    much as it is held back and no more, which lifts nothing.
+
+    A hand that was sent too low stands on its tips before it closes. Its fingers stick wide open,
+    or on their way. It lets go of that once: it rises to `PADS_TRY_M` over where it stands, waits
+    there for a while, in which the fingers can go on, and comes back."""
 
     def __init__(self, arm: Arm) -> None:
         self.at, self.turn, self.q = arm.leaves()
@@ -2065,10 +2073,33 @@ class _Drawn:
         self.stands = False
         self.gives = False
         """Whether that was for something that held it back, so that the fingers may go on yet."""
+        self.eases: int | None = None
+        """How many steps it still waits off what its tips stood on, or None before it had to."""
+        self.seen = arm.at
 
-    def _rises(self, went: float, held: float) -> float:
+    def _frees(self, here: float, rests: bool | None) -> bool:
+        """Whether a hand whose fingers stand has to do with what its tips stand on: it comes to
+        rest there first, rises off it, waits, and comes back where that freed nothing. `here`: how
+        far along its fingers it is from where the tool point began."""
+        out = matrix(self.turn)[:, 0]
+        if self.eases is None and rests is not None and (self.rise or 0.0) <= 0:
+            if not rests:
+                self.gives = True
+                return True
+            self.at = self.at + (here - PADS_TRY_M) * out
+            self.began, self.back, self.eases = self.pads, 0.0, PADS_WAIT
+        if not self.eases:
+            return False
+        self.eases -= 1
+        self.gives = self.eases > 0
+        if not self.gives:
+            self.at = self.at + PADS_TRY_M * out
+        return True
+
+    def _rises(self, went: float, held: float, rests: bool | None) -> float:
         """By how much more to draw it back, after a step in which the pads went this far and
-        something held it so far back from where it was sent."""
+        something held it so far back from where it was sent. `rests`: whether the hand stands, or
+        None where it is not held back and its fingers are not wide open either."""
         ahead = self.pads - self.began - self.back
         if self.rise is None:
             return PADS_TRY_M
@@ -2079,6 +2110,8 @@ class _Drawn:
         gave, self.gives = self.gives, self.stands and min(ahead, held) > PADS_HELD_M
         if self.gives:
             return min(ahead, held)
+        if self.stands and self._frees(ahead - held, rests):
+            return 0.0
         if self.stands:  # what was tried is taken back, but not what it gave way to
             return min(ahead, 0.0) or (0.0 if gave else -min(max(self.rise, 0.0), PADS_TRY_M))
         return min(ahead + went, max(PADS_TRY_M, 2 * self.rise))
@@ -2090,7 +2123,11 @@ class _Drawn:
         out = matrix(self.turn)[:, 0]
         sent = self.at + (self.pads - self.began - self.back) * out
         # In `abs_ik` the arm may stand beside where it was sent with nothing in its way.
-        self.rise = self._rises(went, 0.0 if arm.load_n is None else float((sent - arm.at) @ out))
+        held = 0.0 if arm.load_n is None else float((sent - arm.at) @ out)
+        rests = abs(float((arm.at - self.seen) @ out)) < PADS_STILL_M
+        self.seen = arm.at
+        tips = arm.load_n is not None and (held > PADS_HELD_M or arm.gap_mm > OPEN_MM)
+        self.rise = self._rises(went, held, rests if tips else None)
         mount = base_for_point(self.at, self.turn, self.began + self.back + self.rise)
         if arm.load_n is None:  # in `abs_ik`, where the joints are the simulator's to find
             self.back += self.rise
@@ -2156,7 +2193,8 @@ def _gripped(arm: Arm) -> str:
 
 def _why_there(arm: Arm) -> str:
     """What may have stopped the fingers where they are, and what tells one from the other. Tips
-    that press on a table do not close at all: 3 of 3 tries on MuJoCo, under 88 N and more."""
+    that press on a table did not close at all in 3 of 3 tries on MuJoCo, under 88 N and more, as
+    long as the hand did not let go of the table by itself (`_Drawn`)."""
     if not arm.closed:
         return "" if arm.gap_mm > OPEN_MM else ": something holds the pads together"
     if arm.thin:

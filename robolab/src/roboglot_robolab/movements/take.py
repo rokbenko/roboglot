@@ -92,15 +92,21 @@ had nothing between them there, or something that did not come along."""
 HOPS = (
     '`hop` {"x": .., "y": ..}, with the tool point where it is to stand. One hop goes '
     f"{EACH_CM:g} cm at most, so name the places in between, several `hop` in one "
-    "`robot_run_verbs`. Onto something or into it, hop close to that first and then in one, "
-    f'{{"x": .., "y": .., "z": .., "each_cm": {100 * CLOSE_M:.0f}}}, over a wall with "over_cm" 3 '
-    "more than that is high."
+    "`robot_run_verbs`. Onto or into something hop close, then in one, with "
+    f'"z" and "each_cm" {100 * CLOSE_M:.0f}, over a wall with "over_cm" 3 more than that is high. '
+    "What lies flat and is over 3 cm thick goes up surer by `take` with lean 30."
 )
-"""How something heavy is set over from where the hand is round it. Where to, the pilot knows."""
+"""How something heavy is set over from where the hand is round it. Where to, the pilot knows. Onto
+something 8 to 16 cm higher, on the hand that our practice flights have and gripped up to 8 mm off
+their balance, hops brought 14 of 24 made things of 0.6 to 1.2 kg that lie flat and are 2.5 to 5 cm
+thick, and a hand that leans by 30 degrees 20. A hop starts with a jerk that pulls 0.9 kg and more 1
+to 4 cm down between the pads, and that meets the edge then. Of things 2 to 3 cm thick hops brought
+16 of 24, and the leaning hand 8: `take` closes straight down and leans as it lifts, and there the
+pads hold too little of what is thin."""
 PUSHED_KG = 1.0
 PUSHES = (
     "If it stands over 20 cm high and the ground on its way is free, `push` is surer: open, go "
-    "behind it with the closed hand, fingertips ahead (pitch 55), 2 cm up, and push through its "
+    "behind it with the closed hand, fingertips ahead (pitch 55), 2.5 cm up, and push through its "
     "middle, by_cm 8. Then look, and aim the next anew."
 )
 """From what weight on, as it reads here: less than it is where the pads slid up on it. On our

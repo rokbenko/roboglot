@@ -768,11 +768,30 @@ def test_the_prompt_does_not_say_what_ends_an_episode() -> None:
         assert word not in said, word
 
 
+def test_the_prompt_brings_what_is_heavy_up_onto_something_in_a_hand_that_leans() -> None:
+    """On the hand that our practice flights have, one long hop jerked it down between the pads as
+    it started, and it met the edge. What is only 2 or 3 cm thick slid out of the hand that leans
+    though, in the flights and in 16 of 24 tries, and got up by hops in 17. `take` says the same
+    where it has weighed something."""
+    from roboglot_robolab.movements.take import HOPS
+
+    up = cli.default_prompt().partition("Onto something higher")[2].partition("\n")[0]
+    flat, _, other = up.partition(" What is thinner, or stands tall, ")
+    calls = ("over 3 cm thick `take` with lean 30", "`carry` it", "`set_down` with z")
+    places = [flat.find(one) for one in calls]
+    assert -1 < places[0] < places[1] < places[2] and "each_cm" not in flat, flat
+    assert "then up in one, with each_cm 20" in other, other
+    assert HOPS.endswith(
+        " What lies flat and is over 3 cm thick goes up surer by `take` with lean 30."
+    )
+
+
 def test_the_prompt_has_a_pilot_go_round_until_the_episode_is_over() -> None:
     """Most of our practice flights that the big LLM lost were lost by a pilot that took its job for
     done: it named in a report what leaned or stood at the very edge, with a third of its time left
     or more. Told not to end its work it did so all the same, wherever that was said. So the part
-    says what to do instead, step by step, and it is the last that the prompt says."""
+    says what to do instead, step by step, and it is the last that the prompt says. Told to wait
+    once a round, pilots looked and waited until the time was out, so it waits once in all."""
     end = cli.PROMPT.read_text("utf-8").partition("\n# The end\n\n")[2]
     judge, over, steps, last = end.strip().split("\n\n")
     assert judge.startswith("Nobody tells you whether the job counts as done: judge that yourself")
@@ -784,9 +803,19 @@ def test_the_prompt_has_a_pilot_go_round_until_the_episode_is_over() -> None:
         assert seen in name, seen
     assert "take the thing up again" in mend
     assert else_wait.startswith("4. With nothing left to mend, bring one more thing ")
-    assert else_wait.endswith("Never wait the rest of the time out.")
+    assert "`wait` 2 seconds, once: a second wait mends nothing." in else_wait
+    assert "no round ends without a new grip, as long as 12 seconds are left:" in else_wait
+    assert "however good it looks and whatever the risk" in else_wait
+    assert "or, unless it has to stand, lying where it stood." in else_wait
+    assert "one such call a round" not in else_wait and "the rest out" not in else_wait
     assert last.startswith("A report ends your work for good")
     assert cli.default_prompt().endswith(last), "the cards stand before it, and nothing after it"
+
+
+def test_the_prompt_puts_what_is_too_wide_first_only_where_the_order_is_open() -> None:
+    """Where a pilot may choose which things to take at all, "the choice" named the hardest."""
+    said = cli.default_prompt()
+    assert "Where the order is yours, begin with what is too wide for the hand, since" in said
 
 
 def test_the_prompt_has_the_cards_of_what_the_contract_allows(tmp_path: Path) -> None:
