@@ -740,7 +740,10 @@ def test_onto_something_the_answer_names_the_hand_that_leans_for_what_lies_flat(
     hand is closed on it already, and the next `take` leans it from there."""
     fly = above(kilos=0.9, thing_mm=36, stands=True)
     said = fly.ok("take", z=0.04)
-    assert " What lies flat goes up surer by `take` with lean 30. `take` with lean 0 " in said, said
+    flat = (
+        " What lies flat and is over 3 cm thick goes up surer by `take` with lean 30. `take` with "
+    )
+    assert flat in said, said
     onto = ' Onto or into something hop close, then in one, with "z" and "each_cm" 20, over a wall '
     assert onto in said, said
     assert "leaning 30 degrees" in fly.ok("take", lean=30)

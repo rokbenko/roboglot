@@ -94,12 +94,15 @@ HOPS = (
     f"{EACH_CM:g} cm at most, so name the places in between, several `hop` in one "
     "`robot_run_verbs`. Onto or into something hop close, then in one, with "
     f'"z" and "each_cm" {100 * CLOSE_M:.0f}, over a wall with "over_cm" 3 more than that is high. '
-    "What lies flat goes up surer by `take` with lean 30."
+    "What lies flat and is over 3 cm thick goes up surer by `take` with lean 30."
 )
 """How something heavy is set over from where the hand is round it. Where to, the pilot knows. Onto
-something 8 to 16 cm higher one hop brought 8 of 24 made things of 0.6 to 1.5 kg that lie flat, on
-the hand that our practice flights have, and a hand that leans by 30 degrees 19. A hop starts with a
-jerk that pulls 0.9 kg and more 1 to 4 cm down between the pads, and that meets the edge then."""
+something 8 to 16 cm higher, on the hand that our practice flights have and gripped up to 8 mm off
+their balance, hops brought 14 of 24 made things of 0.6 to 1.2 kg that lie flat and are 2.5 to 5 cm
+thick, and a hand that leans by 30 degrees 20. A hop starts with a jerk that pulls 0.9 kg and more 1
+to 4 cm down between the pads, and that meets the edge then. Of things 2 to 3 cm thick hops brought
+16 of 24, and the leaning hand 8: `take` closes straight down and leans as it lifts, and there the
+pads hold too little of what is thin."""
 PUSHED_KG = 1.0
 PUSHES = (
     "If it stands over 20 cm high and the ground on its way is free, `push` is surer: open, go "

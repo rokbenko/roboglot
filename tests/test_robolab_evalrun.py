@@ -770,16 +770,20 @@ def test_the_prompt_does_not_say_what_ends_an_episode() -> None:
 
 def test_the_prompt_brings_what_is_heavy_up_onto_something_in_a_hand_that_leans() -> None:
     """On the hand that our practice flights have, one long hop jerked it down between the pads as
-    it started, and it met the edge. `take` says the same where it has weighed something."""
+    it started, and it met the edge. What is only 2 or 3 cm thick slid out of the hand that leans
+    though, in the flights and in 16 of 24 tries, and got up by hops in 17. `take` says the same
+    where it has weighed something."""
     from roboglot_robolab.movements.take import HOPS
 
     up = cli.default_prompt().partition("Onto something higher")[2].partition("\n")[0]
-    flat, _, tall = up.partition(" What stands tall ")
-    calls = ("`take` what lies flat with lean 30", "`carry` it", "`set_down` with z")
+    flat, _, other = up.partition(" What is thinner, or stands tall, ")
+    calls = ("over 3 cm thick `take` with lean 30", "`carry` it", "`set_down` with z")
     places = [flat.find(one) for one in calls]
     assert -1 < places[0] < places[1] < places[2] and "each_cm" not in flat, flat
-    assert "then up in one, with each_cm 20" in tall, tall
-    assert HOPS.endswith(" What lies flat goes up surer by `take` with lean 30.")
+    assert "then up in one, with each_cm 20" in other, other
+    assert HOPS.endswith(
+        " What lies flat and is over 3 cm thick goes up surer by `take` with lean 30."
+    )
 
 
 def test_the_prompt_has_a_pilot_go_round_until_the_episode_is_over() -> None:
