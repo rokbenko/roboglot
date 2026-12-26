@@ -92,11 +92,14 @@ had nothing between them there, or something that did not come along."""
 HOPS = (
     '`hop` {"x": .., "y": ..}, with the tool point where it is to stand. One hop goes '
     f"{EACH_CM:g} cm at most, so name the places in between, several `hop` in one "
-    "`robot_run_verbs`. Onto something or into it, hop close to that first and then in one, "
-    f'{{"x": .., "y": .., "z": .., "each_cm": {100 * CLOSE_M:.0f}}}, over a wall with "over_cm" 3 '
-    "more than that is high."
+    "`robot_run_verbs`. Onto or into something hop close, then in one, with "
+    f'"z" and "each_cm" {100 * CLOSE_M:.0f}, over a wall with "over_cm" 3 more than that is high. '
+    "What lies flat goes up surer by `take` with lean 30."
 )
-"""How something heavy is set over from where the hand is round it. Where to, the pilot knows."""
+"""How something heavy is set over from where the hand is round it. Where to, the pilot knows. Onto
+something 8 to 16 cm higher one hop brought 8 of 24 made things of 0.6 to 1.5 kg that lie flat, on
+the hand that our practice flights have, and a hand that leans by 30 degrees 19. A hop starts with a
+jerk that pulls 0.9 kg and more 1 to 4 cm down between the pads, and that meets the edge then."""
 PUSHED_KG = 1.0
 PUSHES = (
     "If it stands over 20 cm high and the ground on its way is free, `push` is surer: open, go "

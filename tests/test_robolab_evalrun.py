@@ -768,6 +768,20 @@ def test_the_prompt_does_not_say_what_ends_an_episode() -> None:
         assert word not in said, word
 
 
+def test_the_prompt_brings_what_is_heavy_up_onto_something_in_a_hand_that_leans() -> None:
+    """On the hand that our practice flights have, one long hop jerked it down between the pads as
+    it started, and it met the edge. `take` says the same where it has weighed something."""
+    from roboglot_robolab.movements.take import HOPS
+
+    up = cli.default_prompt().partition("Onto something higher")[2].partition("\n")[0]
+    flat, _, tall = up.partition(" What stands tall ")
+    calls = ("`take` what lies flat with lean 30", "`carry` it", "`set_down` with z")
+    places = [flat.find(one) for one in calls]
+    assert -1 < places[0] < places[1] < places[2] and "each_cm" not in flat, flat
+    assert "then up in one, with each_cm 20" in tall, tall
+    assert HOPS.endswith(" What lies flat goes up surer by `take` with lean 30.")
+
+
 def test_the_prompt_has_a_pilot_go_round_until_the_episode_is_over() -> None:
     """Most of our practice flights that the big LLM lost were lost by a pilot that took its job for
     done: it named in a report what leaned or stood at the very edge, with a third of its time left
