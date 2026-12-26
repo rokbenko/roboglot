@@ -772,7 +772,8 @@ def test_the_prompt_has_a_pilot_go_round_until_the_episode_is_over() -> None:
     """Most of our practice flights that the big LLM lost were lost by a pilot that took its job for
     done: it named in a report what leaned or stood at the very edge, with a third of its time left
     or more. Told not to end its work it did so all the same, wherever that was said. So the part
-    says what to do instead, step by step, and it is the last that the prompt says."""
+    says what to do instead, step by step, and it is the last that the prompt says. Told to wait
+    once a round, pilots looked and waited until the time was out, so it waits once in all."""
     end = cli.PROMPT.read_text("utf-8").partition("\n# The end\n\n")[2]
     judge, over, steps, last = end.strip().split("\n\n")
     assert judge.startswith("Nobody tells you whether the job counts as done: judge that yourself")
@@ -784,7 +785,9 @@ def test_the_prompt_has_a_pilot_go_round_until_the_episode_is_over() -> None:
         assert seen in name, seen
     assert "take the thing up again" in mend
     assert else_wait.startswith("4. With nothing left to mend, bring one more thing ")
-    assert else_wait.endswith("Never wait the rest of the time out.")
+    assert "`wait` 2 seconds, once: a second wait mends nothing." in else_wait
+    again = "Then, with 12 seconds left or more, take up again what lies or stands least well"
+    assert again in else_wait and "one such call a round" not in else_wait
     assert last.startswith("A report ends your work for good")
     assert cli.default_prompt().endswith(last), "the cards stand before it, and nothing after it"
 
