@@ -37,17 +37,12 @@ MET_N, MET_STEPS, EVEN = 1.0, 4, 0.9
 that is what a thing of 100 g needs to slide. In the first of them it did. That holds from where the
 arm goes by so much of the speed that was named."""
 RUBS_N, YIELDS, YIELDS_M = 2.0, 0.001 / 3, 0.02
-"""What it feels up or down over so many newtons it gives way to, by how far in a step for each,
-metres, a third of what the arm itself gives, and how far at the most. As far as it feels less, it
-comes back by the same."""
-OFF_M = 0.004
-"""It does so to stay at its height: pushed back, the arm would go down, and press down what it
-pushes. Once the hand is farther off its way than this, something carries it off, and to that it
-gives way no more, unless it presses harder than the push itself may. What leans takes the
-fingertips up with it, and so does what the hand stood on as it began, and from higher up what is
-tall tips: of 44 that the fingertips pushed below four tenths of their depth none did, of 10 that
-they pushed higher up 5. A hand that holds its height holds it down. Where it stood on something low
-as it began, 5 of 36 tipped, and 2 do now."""
+"""From how much on it gives way up or down to what it feels there, how far in a step for a newton,
+metres, a third of what the arm itself gives, and how far at the most. It gives way to what lifts
+the hand too, and does not come back down. One that held its height against that tipped 2 of 36 tall
+things and not 5, where the hand stood on something low as it began. But what it held down it could
+not push: up onto a board of 8 or 12 mm it gave up in 8 of 18 pushes, and in two of a practice
+flight's, 3 beginnings each, in all 6. This one gave up in none of the 24."""
 HARD_STEPS, KNOCK_N = 4, 70.0
 """It gives up where it has pushed harder than it may for so many steps running, or by so much
 harder in one. As it meets something it knocks on it for a step or two, stretched out and at 6 cm a
@@ -60,8 +55,11 @@ pushes by this much for so many steps running, it fell over, went ahead or was l
 go on would push it about where it lies. That counts from what the hand read in free air just before
 it touched (`Body.usual`)."""
 CLIMBS_M, RISES_M, TALL = 0.03, 0.01, 2.0
-"""From how far above its way on the hand has climbed on what it pushes. What is higher than so many
-times as deep, by the looks, tips sooner, so of that the answer tells from the second on."""
+"""From how far above its way on the hand has climbed on what it pushes. What slides along lifts it
+by up to 2 cm, for so much it gives way to it. What is higher than so many times as deep, by the
+looks, tips sooner once it is pushed higher up: of 44 things that the fingertips pushed below four
+tenths of their depth none did, of 10 that they pushed above that 5. So of that the answer tells
+from the second on, by how far the hand is off the way it began on."""
 HOLDS = 0.5
 """From how much of its push on the hand presses down too that the answer says so where it gave up.
 Near its base above all the arm turns what stands against the hand into that: in 27 of 29 pushes
@@ -195,12 +193,9 @@ async def run(body: Body, p: Params) -> str:
             pushes.append(push - usual)
             gone = len(pushes) >= GONE_STEPS and max(pushes[-GONE_STEPS:]) < GONE_N
             gave_up = len(pushes) >= HARD_STEPS and min(pushes[-HARD_STEPS:]) > p.most_n
-        rubs, off = float(body.felt @ up), float((body.arm.at - start) @ up)
-        gives = float(body.aside @ up)
-        if abs(off) < OFF_M or off * rubs < 0.0 or abs(rubs) > p.most_n:
-            gives += YIELDS * rubs
-        back = max(0.0, abs(gives) - YIELDS * RUBS_N)
-        body.aside = math.copysign(min(back, YIELDS_M), gives) * up
+        if abs(rubs := float(body.felt @ up)) > RUBS_N:
+            gives = float(body.aside @ up) + YIELDS * rubs
+            body.aside = float(np.clip(gives, -YIELDS_M, YIELDS_M)) * up
         there = float((body.arm.at - start) @ way) >= far
         done = p.by_cm is not None and past(body.arm.at) >= p.by_cm
         return gave_up or gone or there or done
@@ -214,8 +209,8 @@ async def run(body: Body, p: Params) -> str:
     if gave_up or (ended and float(np.linalg.norm(body.felt)) > p.most_n):
         ended = "Stopped at most_n: "
     rose, climbed = float((body.arm.at - start) @ up), ""
-    if rose > CLIMBS_M:
-        climbed = f" The hand rose {100 * rose:.0f} cm: it climbed on the thing, or tipped it up."
+    if (since := float((body.arm.at - (start if met is None else met)) @ up)) > CLIMBS_M:
+        climbed = f" The hand rose {100 * since:.0f} cm: it climbed on the thing, or tipped it up."
     elif tall and rose > RISES_M:
         climbed = (
             f" The hand rose {100 * rose:.0f} cm, and what is tall tips where it is pushed higher "
