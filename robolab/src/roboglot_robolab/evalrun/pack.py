@@ -1130,7 +1130,7 @@ def _settled() -> dict[str, str]:
         "push": "It does not set out, by our rule, where the cameras' depth shows that the thing "
         f"would come over the end of the ground by half, {UNLESS} to go there even so. On its way "
         f"the hand gives way up and down, by up to {100 * push.YIELDS_M:g} cm, to what it feels "
-        "there, and it ends where nothing pushes back any more.",
+        "there, and comes back to its height, and it ends where nothing pushes back any more.",
         "wipe": "How deep it goes it tells by the push on the hand. Where it loses the touch it "
         "goes on at the last depth, and ends after "
         f"{_word(wipe.GONE_STEPS)} control steps without one.",

@@ -37,8 +37,17 @@ MET_N, MET_STEPS, EVEN = 1.0, 4, 0.9
 that is what a thing of 100 g needs to slide. In the first of them it did. That holds from where the
 arm goes by so much of the speed that was named."""
 RUBS_N, YIELDS, YIELDS_M = 2.0, 0.001 / 3, 0.02
-"""From how much on it gives way up or down to what it feels there, how far in a step for a newton,
-metres, a third of what the arm itself gives, and how far at the most."""
+"""What it feels up or down over so many newtons it gives way to, by how far in a step for each,
+metres, a third of what the arm itself gives, and how far at the most. As far as it feels less, it
+comes back by the same."""
+OFF_M = 0.004
+"""It does so to stay at its height: pushed back, the arm would go down, and press down what it
+pushes. Once the hand is farther off its way than this, something carries it off, and to that it
+gives way no more, unless it presses harder than the push itself may. What leans takes the
+fingertips up with it, and so does what the hand stood on as it began, and from higher up what is
+tall tips: of 44 that the fingertips pushed below four tenths of their depth none did, of 10 that
+they pushed higher up 5. A hand that holds its height holds it down. Where it stood on something low
+as it began, 5 of 36 tipped, and 2 do now."""
 HARD_STEPS, KNOCK_N = 4, 70.0
 """It gives up where it has pushed harder than it may for so many steps running, or by so much
 harder in one. As it meets something it knocks on it for a step or two, stretched out and at 6 cm a
@@ -50,9 +59,9 @@ GONE_STEPS, GONE_N = 3, 0.5
 pushes by this much for so many steps running, it fell over, went ahead or was left behind, and to
 go on would push it about where it lies. That counts from what the hand read in free air just before
 it touched (`Body.usual`)."""
-CLIMBS_M = 0.03
-"""From how far above its way on the hand has climbed on what it pushes. What slides along lifts it
-by up to 2 cm, for so much it gives way to it."""
+CLIMBS_M, RISES_M, TALL = 0.03, 0.01, 2.0
+"""From how far above its way on the hand has climbed on what it pushes. What is higher than so many
+times as deep, by the looks, tips sooner, so of that the answer tells from the second on."""
 HOLDS = 0.5
 """From how much of its push on the hand presses down too that the answer says so where it gave up.
 Near its base above all the arm turns what stands against the hand into that: in 27 of 29 pushes
@@ -96,26 +105,28 @@ down, and by 3 at the most before one with its fingertips ahead, pushed below 0.
 
 def _ahead(
     body: Body, start: np.ndarray, way: np.ndarray, far: float, by: float | None
-) -> tuple[str, str, float]:
+) -> tuple[str, str, float, bool]:
     """Why what it meets on its way would fall over the end of the ground, by the looks so far, or
-    nothing. And with what to end the answer, and from how many centimetres of pushing on."""
+    nothing. With what to end the answer, and from how many centimetres of pushing on. And whether
+    what it meets is tall."""
     thing, level = None, float(np.linalg.norm(way[:2]))
     if level > LEVEL:
         way = way * [1.0, 1.0, 0.0] / level
         thing = Ahead.of(body, start, way, far, float(start[2]) - v.TIP_M)
     if thing is None:
-        return "", "", math.inf
+        return "", "", math.inf, False
     near, front = thing.near(start, way), thing.near(start, -way)
+    tall = thing.high > TALL * float((front - near) @ way)
     goes = far - max(0.0, float((near - start) @ way))
     goes = goes if by is None else min(goes, by / 100)
     if goes < LEAST_M:
-        return "", "", math.inf
+        return "", "", math.inf, tall
     place, why = thing.strip(front, way, goes, drop=DROP_M), ""
     ends = math.inf if place.ends is None else place.ends
     if goes - float((front - near) @ way) / 2 > ends:
         why = f"it would push the thing {100 * goes:.0f} cm on, and {place.wrong}"
     said = f" By the looks before, {place.wrong}: look what became of it."
-    return why, said, 100 * min(place.on, ends) - NEAR_CM
+    return why, said, 100 * min(place.on, ends) - NEAR_CM, tall
 
 
 def _touches(way: np.ndarray, speed: float) -> Callable[[Body], np.ndarray | None]:
@@ -163,7 +174,7 @@ async def run(body: Body, p: Params) -> str:
         raise Short("Not moved: the tool point is there already. Name a point beyond the thing.")
     way, touches = (to - start) / far, _touches((to - start) / far, p.speed)
     # in a thread, so that a heartbeat need not wait for the sums
-    why, comes_to, after = await asyncio.to_thread(_ahead, body, start, way, far, p.by_cm)
+    why, comes_to, after, tall = await asyncio.to_thread(_ahead, body, start, way, far, p.by_cm)
     if why and not p.anyway:
         raise Short(f"Not moved: {why}, so it would fall. With anyway true it goes there even so.")
     up = np.array([0.0, 0.0, 1.0]) - way[2] * way
@@ -184,9 +195,12 @@ async def run(body: Body, p: Params) -> str:
             pushes.append(push - usual)
             gone = len(pushes) >= GONE_STEPS and max(pushes[-GONE_STEPS:]) < GONE_N
             gave_up = len(pushes) >= HARD_STEPS and min(pushes[-HARD_STEPS:]) > p.most_n
-        if abs(rubs := float(body.felt @ up)) > RUBS_N:
-            gives = float(body.aside @ up) + YIELDS * rubs
-            body.aside = float(np.clip(gives, -YIELDS_M, YIELDS_M)) * up
+        rubs, off = float(body.felt @ up), float((body.arm.at - start) @ up)
+        gives = float(body.aside @ up)
+        if abs(off) < OFF_M or off * rubs < 0.0 or abs(rubs) > p.most_n:
+            gives += YIELDS * rubs
+        back = max(0.0, abs(gives) - YIELDS * RUBS_N)
+        body.aside = math.copysign(min(back, YIELDS_M), gives) * up
         there = float((body.arm.at - start) @ way) >= far
         done = p.by_cm is not None and past(body.arm.at) >= p.by_cm
         return gave_up or gone or there or done
@@ -199,9 +213,14 @@ async def run(body: Body, p: Params) -> str:
     ended = "Stopped, it goes no further: " if end == BLOCKED else ""
     if gave_up or (ended and float(np.linalg.norm(body.felt)) > p.most_n):
         ended = "Stopped at most_n: "
-    climbed = ""
-    if (rose := float((body.arm.at - (start if met is None else met)) @ up)) > CLIMBS_M:
+    rose, climbed = float((body.arm.at - start) @ up), ""
+    if rose > CLIMBS_M:
         climbed = f" The hand rose {100 * rose:.0f} cm: it climbed on the thing, or tipped it up."
+    elif tall and rose > RISES_M:
+        climbed = (
+            f" The hand rose {100 * rose:.0f} cm, and what is tall tips where it is pushed higher "
+            "up: go back and down again before you push on."
+        )
     if ended.startswith("Stopped at most_n"):
         climbed += _pressed(body.felt, way, up, matrix(turn)[:, 0])
     if met is None:
