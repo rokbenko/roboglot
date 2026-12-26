@@ -794,6 +794,12 @@ def test_the_prompt_has_a_pilot_go_round_until_the_episode_is_over() -> None:
     assert cli.default_prompt().endswith(last), "the cards stand before it, and nothing after it"
 
 
+def test_the_prompt_puts_what_is_too_wide_first_only_where_the_order_is_open() -> None:
+    """Where a pilot may choose which things to take at all, "the choice" named the hardest."""
+    said = cli.default_prompt()
+    assert "Where the order is yours, begin with what is too wide for the hand, since" in said
+
+
 def test_the_prompt_has_the_cards_of_what_the_contract_allows(tmp_path: Path) -> None:
     """So the same code flies the same tasks with fewer verbs, by a shorter contract alone."""
     from roboglot_robolab.movements import MOVEMENTS
