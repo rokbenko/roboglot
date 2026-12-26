@@ -1423,47 +1423,28 @@ def test_a_push_that_goes_away_from_the_arm_presses_nothing_down(
     assert np.all(pushes[:, 0] < -8) and np.abs(pushes[:, 2]).max() < 2.5, pushes
 
 
-class Leans(Slides):
-    """Something tall that leans as it is pushed, and takes the hand up with it by a millimetre in a
-    step, as long as that does not press it down with more than so many newtons."""
+@pytest.mark.parametrize("high", [0.008, 0.012])
+def test_a_push_gives_way_to_what_lifts_the_hand_and_does_not_hold_it_down(
+    high: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Up onto a board, with a thing on it. A hand that kept its height pressed on it all the way,
+    and on our practice engine it stuck there in 8 of 18 pushes."""
+    felt: list[np.ndarray] = []
+    real = Body.felt.fget
+    assert real is not None
+    monkeypatch.setattr(Body, "felt", property(lambda body: felt.append(real(body)) or felt[-1]))
+    thing = Slides(-0.06, 12)
 
-    def __init__(self, at: float, newtons: float, holds: float) -> None:
-        super().__init__(at, newtons)
-        self.holds = holds
-
-    def __call__(self, point: np.ndarray) -> np.ndarray:
-        held = super().__call__(point)
-        if self.height is not None:
-            down = self.height - float(point[2])
-            light = down < 0.001 * self.holds * (1 - math.exp(-1 / 15 / kinematics.LAG_S))
-            self.height += 0.001 if light else 0.0
-        return held
-
-
-def test_a_push_holds_down_what_leans_and_does_not_go_up_with_it() -> None:
-    """What stands tall tips once it is pushed high up, and a hand that gives way to what lifts it
-    lets it. This arm is several times as stiff upwards as in the engine, so it may push harder."""
-    fly = Pilot(SolvedArm("joint"))
-    fly.ok("move_tool", x=0.5, y=0.08, z=0.05, pitch=55, yaw=-90)
-    fly.arm.wall = Leans(-0.02, 12, holds=5)
-    said = fly.ok("push", y=-0.3, by_cm=10, most_n=80)
-    assert fly.arm.point[2] < 0.065, said
-
-
-def test_a_push_comes_back_to_its_height_once_nothing_lifts_the_hand_any_more() -> None:
-    """In a practice flight it stood on something round as it began to push, went up on that, and
-    pushed a tall thing over from there."""
-    thing = Slides(-0.06, 6)
-
-    def lifts_at_first(point: np.ndarray) -> np.ndarray:
-        up = 0.05 + 0.3 * (0.12 - point[1]) if point[1] > 0.08 else 0.0
+    def board(point: np.ndarray) -> np.ndarray:
+        up = 0.05 + high * np.clip((0.06 - point[1]) / 0.05, 0.0, 1.0)
         return np.maximum(thing(point), [-1.0, -1.0, up])
 
     fly = Pilot(SolvedArm("joint"))
     fly.ok("move_tool", x=0.5, y=0.12, z=0.05, pitch=55, yaw=-90)
-    fly.arm.wall = lifts_at_first
-    said = fly.ok("push", y=-0.3, by_cm=20, most_n=80)
-    assert thing.height == pytest.approx(0.05, abs=0.003), said
+    fly.arm.wall = board
+    said = fly.ok("push", y=-0.3, by_cm=8)
+    down = np.array(felt[-12:-2])[:, 2]
+    assert np.abs(down).max() < 5, (said, down)
 
 
 @pytest.mark.parametrize(("high", "tells"), [(0.25, True), (0.15, False)])
