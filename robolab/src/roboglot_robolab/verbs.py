@@ -357,7 +357,9 @@ cameras of 1280 by 720."""
 
 LOOK_TIMEOUT_S = 60.0
 """Wall time for a look: a simulator renders every camera for it."""
-READ_TIMEOUT_S = 20.0
+READ_TIMEOUT_S = 60.0
+"""Wall time for a tool that only reads. Its sums take some seconds, and on a crowded computer 29 of
+1,807 measurements took over 20. The clock of the episode stands still meanwhile."""
 MOVE_TIMEOUT_S = 600.0
 """Wall time for a tool that moves: the longest Roboglot allows. The simulator may run well below
 real time, and what bounds a move is its own simulated time."""

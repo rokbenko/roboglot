@@ -100,7 +100,7 @@ HOPS = (
 PUSHED_KG = 1.0
 PUSHES = (
     "If it stands over 20 cm high and the ground on its way is free, `push` is surer: open, go "
-    "behind it with the closed hand, fingertips ahead (pitch 55), 2 cm up, and push through its "
+    "behind it with the closed hand, fingertips ahead (pitch 55), 2.5 cm up, and push through its "
     "middle, by_cm 8. Then look, and aim the next anew."
 )
 """From what weight on, as it reads here: less than it is where the pads slid up on it. On our
