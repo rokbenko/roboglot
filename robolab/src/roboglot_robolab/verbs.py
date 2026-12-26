@@ -2060,8 +2060,8 @@ class _Drawn:
     much as it is held back and no more, which lifts nothing.
 
     A hand that was sent too low stands on its tips before it closes. Its fingers stick wide open,
-    or on their way. It lets go of that once: it rises to `PADS_TRY_M` over where it stands, and
-    waits there for a while. Fingers that go on then close there, and else it comes back."""
+    or on their way. It lets go of that once: it rises to `PADS_TRY_M` over where it stands, waits
+    there for a while, in which the fingers can go on, and comes back."""
 
     def __init__(self, arm: Arm) -> None:
         self.at, self.turn, self.q = arm.leaves()
@@ -2193,7 +2193,8 @@ def _gripped(arm: Arm) -> str:
 
 def _why_there(arm: Arm) -> str:
     """What may have stopped the fingers where they are, and what tells one from the other. Tips
-    that press on a table do not close at all: 3 of 3 tries on MuJoCo, under 88 N and more."""
+    that press on a table did not close at all in 3 of 3 tries on MuJoCo, under 88 N and more, as
+    long as the hand did not let go of the table by itself (`_Drawn`)."""
     if not arm.closed:
         return "" if arm.gap_mm > OPEN_MM else ": something holds the pads together"
     if arm.thin:
