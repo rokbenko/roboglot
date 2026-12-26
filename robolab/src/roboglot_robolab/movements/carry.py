@@ -256,7 +256,7 @@ def _too_heavy(body: Body, p: Params) -> str | None:
     x, y = (float(now if to is None else to) for now, to in zip(here, (p.x, p.y), strict=False))
     if math.hypot(x - here[0], y - here[1]) > OFF_M:
         there = ready(here, Hop.model_validate({"x": x, "y": y}))
-        hops = f" In low hops it stands in between, and loses less: from right here {there}."
+        hops = f" Low hops lose less: once it stands, and only as far as a wall, {there}."
     return (
         f"Not moved: it weighs about {weight[1] / v.G_M_S2:.1f} kg, and that slides out of a hand "
         "that does not lean: in practice 22 of 27 such ways lost it, most of them within 15 cm. "
@@ -268,7 +268,7 @@ async def run(body: Body, p: Params) -> str:
     here, memory = body.arm.leaves()[0], v._memory(body.ctx)
     if p.lean is None and (heavy := _too_heavy(body, p)) is not None:
         raise Short(heavy)
-    if p.lean is None:
+    if not (named := p.lean is not None):
         lean = 0.0 if body.level() is None else abs(tilt(body.arm.leaves()[1]))
         p = p.model_copy(update={"lean": float(round(math.degrees(lean)))})
     goal = _goal(body, p)
@@ -297,7 +297,7 @@ async def run(body: Body, p: Params) -> str:
     leans = f"leaning {p.lean:g} degrees {first}{'' if last == first else f' and then {last}'}"
     held = body.arm.holds
     askew = " What the hand holds may sit askew in it now." if held else ""
-    askew += " Go straight up before anything else."
+    askew += f" Go straight up before anything else{', the lean named again' if named else ''}."
     began, _ = body.level() or (body.arm.leaves()[1], None)
     usual: np.ndarray = np.zeros(2)
     for name, at, turn, lay, level in parts:

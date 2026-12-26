@@ -1748,8 +1748,9 @@ def test_a_move_ends_where_it_has_lost_what_it_held(space: str, shuts: float) ->
     fly.ok("wait", seconds=1)
     assert fly.arm.point == pytest.approx(stood, abs=0.006) and fly.arm.closed
     # what it held as the call began counts too, in a single move and in a path
+    stuck = r" It had shown no weight: [^.]*\." if space == "joint" else ""
     for call, words in (
-        (("move_tool", {"z": 0.45}), r": " + gone + "move ends there\\. Tool "),
+        (("move_tool", {"z": 0.45}), r": " + gone + rf"move ends there\.{stuck} Tool "),
         (("move_tool_path", {"waypoints": [{"z": 0.06}, {"z": 0.45}]}), "waypoint 2 " + gone),
     ):
         fly = Pilot(Drops(0.1, space=space, shuts=shuts))
@@ -1789,6 +1790,148 @@ def test_a_path_goes_on_with_something_thin_that_the_wrist_tells_of() -> None:
         r"\(0\.36\d, -?0\.00\d, 0\.2\d\d\), so ",
         lost,
     ), lost
+
+
+def misreads(arm: SolvedArm, steps: range, gap_mm: float | None = None) -> None:
+    """In these steps from here on, and in no others, shut fingers read as if something were between
+    them: by the wrist, which a push on the tips turns and a fast way through free air, or by their
+    own gap."""
+    feel, began = Wrist.feel.__get__(arm.reads), arm.steps
+
+    def reads(*row: Any) -> None:
+        feel(*row)
+        now = arm.steps - began in steps
+        arm.reads.pinches = now and gap_mm is None
+        if now and gap_mm is not None:
+            arm.closure = float(np.interp(gap_mm / 1000, g.PAD_GAP_M[::-1], g.PAD_CLOSURE[::-1]))
+
+    arm.reads.feel = reads  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize("gap_mm", [None, 3.0])
+@pytest.mark.parametrize(
+    ("verb", "asked"),
+    [
+        ("move_tool", {"y": 0.3, "pitch": 60}),
+        ("move_tool_path", {"waypoints": [{"z": 0.35, "pitch": 60}, {"y": 0.1}]}),
+    ],
+)
+def test_a_hand_that_is_shut_on_nothing_loses_nothing_on_its_way(
+    verb: str, asked: dict[str, Any], gap_mm: float | None
+) -> None:
+    """In our practice flights 7 calls ended there, in 7 flights, and all of these were lost."""
+    fly = Pilot(SolvedArm("joint"))
+    assert "Closed to 2 mm, on nothing" in fly.ok("gripper", action="close")
+    misreads(fly.arm, range(4, 10), gap_mm)
+    said = fly.ok(verb, **asked)
+    assert "eached" in said and "gripper closed at 2 mm, " in said and "thin" not in said, said
+
+
+@pytest.mark.parametrize("gap_mm", [None, 3.0])
+def test_what_a_hand_reads_that_was_shut_on_nothing_is_not_held_in_the_next_call_either(
+    gap_mm: float | None,
+) -> None:
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("gripper", action="close")
+    misreads(fly.arm, range(4, 1000), gap_mm)
+    for y in (0.1, 0.0):  # with the reading there as the second begins
+        said = fly.ok("move_tool", y=y)
+        assert f"gripper closed at {gap_mm or 2:.0f} mm, " in said and "thin" not in said, said
+    misreads(fly.arm, range(5), gap_mm)
+    said = fly.ok("move_tool", y=0.1)
+    assert "gripper closed at 2 mm, " in said and "thin" not in said, said
+
+
+def test_what_was_lost_is_not_lost_once_more_in_the_next_call() -> None:
+    """The wrist has yet to tell then whether something thin is left. In our practice flights 2 of
+    the 5 answers that told of something thin which was not there came right after a loss."""
+    fly = holding(0.5, Loses)
+    fly.ok("move_tool", z=0.1)
+    assert "the gap went from 36 to 2 mm" in fly.no("move_tool", z=0.4)
+    assert fly.arm.reads.pinches is None
+    misreads(fly.arm, range(5, 11))
+    said = fly.ok("move_tool", x=0.4, y=0.2, z=0.45)
+    assert "Reached" in said and "gripper closed at 2 mm, " in said and "thin" not in said, said
+
+
+def test_something_thin_that_is_left_after_a_loss_is_held() -> None:
+    fly = holding(0.5, Loses)
+    fly.arm.left = (0.1, 1.0)  # type: ignore[attr-defined]
+    fly.ok("move_tool", z=0.1)
+    assert "the gap went from 36 to 2 mm" in fly.no("move_tool", z=0.4)
+    fly.arm.wrist[4:] = 0, 6, 0
+    assert "gripper closed at 2 mm, on something thin, " in fly("move_tool", y=0.1).summary
+
+
+def test_a_hand_that_was_shut_on_nothing_holds_what_it_closes_on_next() -> None:
+    fly = Pilot(SolvedArm("joint", wrist=THIN))
+    fly.ok("gripper", action="close")
+    fly.ok("move_tool", z=0.2)
+    fly.ok("gripper", action="open")
+    fly.arm.thing_mm = 1
+    assert fly.ok("gripper", action="close").startswith("Closed on something thin, ")
+    assert "closed at 2 mm, on something thin, " in fly.ok("move_tool", z=0.3)
+    fly.arm.thing_mm = 0
+    assert "the wrist read nothing thin between the fingers any more" in fly.no("move_tool", z=0.1)
+
+
+def test_what_has_forced_shut_fingers_apart_is_held_from_the_next_call_on() -> None:
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("gripper", action="close")
+    fly.ok("move_tool", z=0.2)
+    fly.arm.thing_mm = 30
+    fly.arm.closure = fly.arm.held
+    assert "gripper closed at 30 mm" in fly.ok("move_tool", z=0.3)
+    fly.arm.thing_mm = 0
+    assert "the gap went from 30 to 2 mm just past" in fly.no("move_tool", z=0.1)
+
+
+def test_what_had_shown_no_weight_may_never_have_been_held() -> None:
+    """Fingers that stop on nothing go on closing as the arm moves. In our practice flights 25 of 83
+    answers were of such a hand where no weight had been told, and 3 of 46 where one had."""
+    fly = Pilot(Loses("joint", thing_mm=24))
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.05)
+    fly.ok("gripper", action="close")
+    for call, params in (
+        ("move_tool", {"z": 0.4}),
+        ("move_tool_path", {"waypoints": [{"z": 0.1}, {"z": 0.4}]}),
+    ):
+        said = fly.no(call, **params)
+        assert " ends there. It had shown no weight: the fingers may only have stuck, " in said
+        assert "stuck" not in fly.ok("move_tool", z=0.1), "nothing is lost there"
+        fly.ok("gripper", action="open")
+        fly.arm.thing_mm = 24
+        fly.ok("gripper", action="close")
+    fly = holding(0.5, Loses)
+    fly.ok("move_tool", z=0.1)
+    said = fly.no("move_tool", z=0.4)
+    assert "Nothing is held any more" in said and "stuck" not in said, said
+
+
+@pytest.mark.parametrize("high", [0.008, 0.016])
+def test_a_weight_that_was_told_has_shown_whatever_pushed_the_arm_up_since(high: float) -> None:
+    """A move that ends on something forgets how heavy the thing is, and not that it is there."""
+    fly = holding(0.5, Loses, stands=False)
+    fly.arm.above = 9.0  # type: ignore[attr-defined]
+    assert "carries about 0.5 kg" in fly.ok("move_tool", z=0.2)
+    fly.arm.wall = lambda p: np.array(
+        [p[0], p[1], max(p[2], 0.2 + high * min((p[0] - 0.52) / 0.05, 1.0))]
+    )
+    assert f"{1000 * high:.0f} mm up from there" in fly.no("move_tool", x=0.6)
+    fly.arm.wall, fly.arm.above = lambda p: p, 0.0  # type: ignore[attr-defined]
+    said = fly.no("move_tool", x=0.5, y=0.1)
+    assert "Nothing is held any more" in said and "stuck" not in said, said
+
+
+@pytest.mark.parametrize("verb", ["move_tool", "carry"])
+def test_fingers_that_read_shut_on_something_thin_did_not_only_stick(verb: str) -> None:
+    """They have closed all the way, and what the wrist told of there weighs little."""
+    fly = Pilot(Loses("joint", thing_mm=1, wrist=THIN))
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.05)
+    assert "Closed on something thin" in fly.ok("gripper", action="close")
+    said = fly.no(verb, x=0.5, y=0.1, z=0.4)
+    assert re.match("Nothing is held any more|What the hand held is gone", said), said
+    assert "stuck" not in said, said
 
 
 def test_a_rim_of_three_millimetres_is_held() -> None:
@@ -1834,7 +1977,7 @@ def test_closing_says_what_the_gap_proves_and_what_it_does_not() -> None:
     said = fly.ok("gripper", action="close")
     assert said.startswith("Closed on 31 mm, took ") and cost_in(said) <= 1.1
     assert "something that thick is between the pads, or the fingers stick until" in said
-    assert "Lift a little: the gap after that tells which, and a look tells what it is." in said
+    assert "If it lies loose, `take` from right here tells which, and a look tells what" in said
     assert "gripper closed at 31 mm" in said
     empty = Pilot()
     said = empty.ok("gripper", action="close")
@@ -2012,7 +2155,7 @@ def test_fingers_that_stick_are_not_taken_for_a_grip() -> None:
     fly = Pilot(Sticks(40))
     said = fly.ok("gripper", action="close")
     assert said.startswith("Closed on 40 mm, took ")
-    assert "or the fingers stick until the arm moves. Lift a little: the gap after that" in said
+    assert "or the fingers stick until the arm moves. If it lies loose, `take` from right" in said
     sent = len(fly.arm.sent)
     said = fly.ok("gripper", action="close")
     assert said.startswith("Nothing sent: it is closing already. Fingers that stick go on as ")

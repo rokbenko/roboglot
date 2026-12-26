@@ -73,7 +73,7 @@ async def run(body: Body, p: Params) -> str:
         raise Short(f"What the hand held is gone after {body.took:.1f} s: drawn out, or it slid.")
     if end != TOUCHED:
         blind = "" if body.joint else " Nothing here tells what pushes on the hand."
-        raise Short(f"Nobody took it within {p.seconds:g} s: the hand is as it was.{blind}")
+        raise Short(f"Nobody took it within {p.seconds:g} s: it is still held.{blind}")
     body.done.append(f"the push on the hand changed by {takes} after {body.took:.1f} s")
     await body.open()
     return f"{v._capital(body.done[0])}, and the hand is open to {body.arm.gap_mm:.0f} mm."

@@ -20,7 +20,7 @@ from roboglot_robolab.movements import hop
 from roboglot_robolab.movements.body import Body
 from tests.test_robolab_measure import scene
 from tests.test_robolab_over import ABOVE, FRONT
-from tests.test_robolab_verbs import STEP, Loses, Pilot, SolvedArm, _loops_closed, point_in
+from tests.test_robolab_verbs import STEP, THIN, Loses, Pilot, SolvedArm, _loops_closed, point_in
 
 __all__ = ["_loops_closed"]
 
@@ -372,21 +372,106 @@ def test_of_a_chain_only_the_last_hop_lets_go_up_there_and_that_one_goes_in_one(
     assert "It fell from there" in [fly.ok("hop", **one) for one in ready(said)][-1]
 
 
-@pytest.mark.parametrize(("drop", "from_y"), [(False, -0.1), (True, 0.0)])
-def test_what_slips_out_over_its_place_may_lie_there(drop: bool, from_y: float) -> None:
-    """In practice 1 kg slipped out above the bin that it was meant for, and lay in it. The fingers
-    take half a second to run shut on nothing."""
-    fly = round_it(arm=Loses)
+@pytest.mark.parametrize("drop", [False, True])
+def test_what_slips_out_is_looked_for_from_where_the_fingers_began_to_shut(drop: bool) -> None:
+    """They take a third of a second to run shut on nothing, and the hand goes on meanwhile. In a
+    practice flight it was 6 cm on as the thing slipped out, and 20 cm on, over its place, as
+    nothing was between the pads any more. The answer said that it fell there."""
+    fly = round_it(arm=Loses, thing_mm=67, shuts=0.14)
 
     async def beside() -> None:
-        if fly.arm.point[1] < from_y:
+        if fly.arm.point[1] < 0.09:
             fly.arm.above = 0.0
 
     fly.arm.above, fly.arm.beside = 9.0, beside
-    said = fly.no("hop", y=-0.15, over_cm=15, each_cm=30, drop=drop, speed=0.3)
+    said = fly.no("hop", y=-0.1, over_cm=8, each_cm=21, drop=drop)
+    told = re.match(
+        r"What the hand held is gone, (\d+) cm on\. Its fingers began to shut (\d+) cm on, at "
+        r"\(0\.(?:49|50), (-?0\.\d\d)\), so look from there to here\. Before that: closed on 67 ",
+        said,
+    )
+    assert told and "over its place" not in said, said
+    here, there, y = float(told[1]), float(told[2]), float(told[3])
+    assert here >= 18 and there <= here - 7 and y == pytest.approx(0.1 - there / 100, abs=0.011)
+
+
+@pytest.mark.parametrize("drop", [False, True])
+def test_of_something_thin_the_hop_does_not_know_where_it_was_lost(drop: bool) -> None:
+    """The fingers read wholly shut on it from the start, and the wrist says only some steps later
+    that it is gone. The hand was over its place by then, and the answer said to look there alone:
+    it had lost it 15 cm before."""
+    fly = round_it(kilos=0.8, slides=0.0, thing_mm=1.0, wrist=THIN)
+
+    async def beside() -> None:
+        if fly.arm.point[1] < 0.05:
+            fly.arm.thing_mm, fly.arm.kilos, fly.arm.wrist = 0.0, 0.0, np.zeros(7)
+
+    fly.arm.beside = beside
+    said = fly.no("hop", y=-0.1, over_cm=8, each_cm=21, drop=drop)
     assert re.match(
-        r"What the hand held is gone, 2[2-6] cm on, over its place: it fell there or shortly "
-        r"before, so look\. Before that: closed on 36 mm\. ",
+        r"What the hand held is gone, (19|20) cm on or sooner, so look from where the hop began to "
+        r"here\. Before that: closed on something thin\. ",
+        said,
+    ), said
+
+
+def test_what_slips_out_as_the_hand_stands_is_looked_for_there() -> None:
+    fly = round_it(arm=Loses, kilos=0.3, slides=0.0)
+
+    async def beside() -> None:
+        if fly.arm.point[1] < -0.09 and fly.arm.point[2] < GRIP + 0.01:
+            fly.arm.above = 0.0
+
+    fly.arm.above, fly.arm.beside = 9.0, beside
+    said = fly.no("hop", y=-0.1, each_cm=21)
+    assert re.match(r"What the hand held is gone, (19|20) cm on, so look there\. Before ", said), (
+        said
+    )
+
+
+def test_where_the_gap_went_on_the_way_the_hand_may_stand_there_alone() -> None:
+    """What is round and lies slips out from between the pads: 9 times in one practice flight it
+    stayed where it was, while the hand went 7 to 11 cm and its fingers ran on shut. The answer
+    said how far on it stood, and that the hand was open round it."""
+    fly = round_it(thing_mm=80, slides=0.0)
+
+    async def beside() -> None:
+        if fly.arm.grips and fly.arm.point[1] < 0.07:
+            fly.arm.thing_mm = 37
+
+    fly.arm.beside = beside
+    said = fly.ok("hop", y=0.0, each_cm=10)
+    assert re.match(
+        r"Closed on 80 mm, (9|10) cm on, on the way the gap went from 80 to 37 mm, stood with the "
+        r"tool point at \(.*, opened to 85 mm, took [23]\.\d s\. The hand is open: look, for by "
+        r"that gap the thing may lean, or have stayed behind\. Tool point \(",
+        said,
+    ), said
+    fly.arm.beside, fly.arm.thing_mm = None, 37
+    said = fly.ok("hop", y=0.08)
+    assert "gap" not in said and "open round it still: look whether it stands." in said, said
+
+
+def test_where_the_gap_went_the_hand_does_not_say_that_it_went_down_round_it() -> None:
+    """What pushes the open hand up there may be the thing itself, half over the fingers. The answer
+    said that it had gone back down round it, and in the same breath that it may stand elsewhere."""
+    fly = round_it(thing_mm=80, slides=0.0)
+    ground = fly.arm.wall
+
+    async def beside() -> None:
+        if fly.arm.grips and fly.arm.point[1] < 0.07:
+            fly.arm.thing_mm = 37
+
+    def wall(point: np.ndarray) -> np.ndarray:
+        x, y, z = ground(point)
+        up = not fly.arm.closed and point[1] < 0.02
+        return np.array([x, y, max(z, GRIP + 0.012) if up else z])
+
+    fly.arm.beside, fly.arm.wall = beside, wall
+    said = fly.ok("hop", y=0.0, each_cm=10)
+    assert re.search(
+        r"The hand is open, and was pushed up with \d+ N as it went back down: look, for by that "
+        r"gap the thing may lean, or have stayed behind\. Tool point \(",
         said,
     ), said
 
@@ -395,7 +480,11 @@ def test_what_is_lost_on_the_way_and_a_hand_that_holds_nothing() -> None:
     fly = round_it(arm=Loses)
     fly.arm.above = GRIP + 0.012
     said = fly.no("hop", y=-0.15, each_cm=30, speed=0.2)
-    assert re.match(r"What the hand held is gone, \d+ cm on\. Before that: closed on 36 mm\.", said)
+    assert re.match(
+        r"What the hand held is gone, \d+ cm on\. Its fingers began to shut [0-2] cm on, at \("
+        r"0\.\d\d, 0\.\d\d\), so look from there to here\. Before that: closed on 36 mm\.",
+        said,
+    ), said
     fly = round_it()
     fly.arm.beside = lambda: _falls_over(fly)
     first, second, *_ = ready(fly.no("hop", y=-0.15))

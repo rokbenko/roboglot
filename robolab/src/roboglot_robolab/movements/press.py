@@ -111,11 +111,11 @@ async def run(body: Body, p: Params) -> str:
         went = f"{100 * float((body.arm.at - start) @ way):z.1f} cm, took {body.took:.1f} s"
         if end == LOST:
             raise Short(f"What the hand held is gone, after {went}.")
-        ends = "Stopped, it goes no further: after" if end == BLOCKED else "Touched nothing on"
+        ends = "Stopped, it goes no further: after" if end == BLOCKED else "Felt no touch on"
         raise Short(f"{ends} {went}.")
 
     at, now, _ = body.arm.leaves()  # turned as the touch left it: turning back would press too
-    near, slid = max(OFF_N, OFF * p.newtons), SLID if body.arm.holds else ""
+    near, slid = max(OFF_N, OFF * p.newtons), SLID if body.has else ""
     pushes, felt = list[float](), list[np.ndarray]()
     deep, last = False, at  # as it was pressed: what is soft pushes the hand back as that ends
 

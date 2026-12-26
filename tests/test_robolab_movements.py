@@ -122,7 +122,7 @@ def test_the_arms_own_weight_and_what_it_carries_are_no_touch(
     fly.ok("move_tool", z=0.25)
     for x, y, z, speed in ((0.6, 0.2, 0.15, 0.2), (0.45, -0.2, 0.35, 0.1), (0.5, 0.1, 0.2, 0.05)):
         said = fly.no("feel", x=x, y=y, z=z, speed=speed)
-        assert said.startswith("Touched nothing on "), said
+        assert said.startswith("Felt no push of 5 N on "), said
         assert fly.arm.point == pytest.approx([x, y, z], abs=max(verbs.ARRIVED_M, speed / 15))
 
 
@@ -156,7 +156,7 @@ def test_joints_that_run_as_fast_as_they_can_are_no_touch(speed: float) -> None:
     than they can at the beginning of a step and not at its end."""
     fly = Pilot(SolvedArm("joint", q=np.radians([-43, -5, 53, -157, 19, 183, -9])))
     said = fly.no("feel", x=0.55, y=0.038, z=0.085, speed=speed)
-    assert said.startswith("Touched nothing on 9 cm, "), said
+    assert said.startswith("Felt no push of 5 N on 9 cm, "), said
 
 
 def test_feeling_ends_where_what_was_held_is_gone() -> None:
@@ -165,6 +165,40 @@ def test_feeling_ends_where_what_was_held_is_gone() -> None:
     said = fly.no("feel", z=0.4)
     assert re.match(r"What the hand held is gone, after \d+ cm\. Tool point \(", said), said
     assert fly.arm.point[2] < 0.25, "it was gone at 0.2, and the hand had not shut before 0.23"
+
+
+WAYS: list[tuple[str, dict[str, Any]]] = [
+    ("carry", {"x": 0.5, "y": 0.1, "z": 0.3}),
+    ("swing", {"x": 0.4, "y": -0.1, "z": 0.15, "yaw": 90, "degrees": -60}),
+    ("feel", {"z": 0.3}),
+]
+
+
+@pytest.mark.parametrize(("verb", "asked"), WAYS)
+@pytest.mark.parametrize("kilos", [0.0, 0.5])
+def test_what_is_gone_and_had_shown_no_weight_may_never_have_been_held(
+    verb: str, asked: dict[str, Any], kilos: float
+) -> None:
+    fly = holding(kilos, Loses)
+    fly.ok("move_tool", z=0.15)
+    said = fly.no(verb, **asked)
+    assert "What the hand held is gone, " in said, said
+    stuck = " It had shown no weight: the fingers may only have stuck, with nothing between them. T"
+    assert (stuck in said) is (kilos == 0.0), said
+
+
+@pytest.mark.parametrize(("verb", "asked"), WAYS)
+def test_a_gap_that_changed_on_the_way_is_said_of_every_movement(
+    verb: str, asked: dict[str, Any]
+) -> None:
+    """It slides, or turns in the hand, or something forces the fingers apart. In our practice
+    flights that came up in 34 calls of seven movements, and no answer had a word of it."""
+    fly = holding(0.5, Loses)
+    fly.ok("move_tool", z=0.15)
+    fly.arm.left = (0.5, 24.0)  # type: ignore[attr-defined]
+    said = fly(verb, **asked).summary
+    assert " On the way the gap went from 36 to 24 mm. Tool point (" in said, said
+    assert "the gap went" not in fly(verb, **{**asked, "z": 0.25}).summary, "it said so before"
 
 
 def test_a_way_that_cannot_be_gone_is_refused_before_anything_moves() -> None:
@@ -594,6 +628,50 @@ def test_what_a_look_showed_before_the_last_touch_is_not_held_against_it() -> No
     assert "No look had shown where it falls. Look what became of it." in said, said
 
 
+def pressed(steps: int) -> tuple[Pilot, list[bool]]:
+    """An open hand beside what tips over. From the first touch on its wrist reads for so many steps
+    as with something thin in the hand, and then as with nothing: what it read, step by step."""
+    fly = tips_over(np.array([0.0, 1.0, 0.0]), high=0.13)
+    wall, feel, met, read = fly.arm.wall, fly.arm.reads.feel, [], []
+
+    def pushes(point: np.ndarray) -> np.ndarray:
+        held = wall(point)
+        if np.any(held != point):
+            met.append(held)
+        return held
+
+    def misreads(*row: Any) -> None:
+        feel(*row)
+        if met:
+            read.append(len(read) < steps)
+            fly.arm.reads.pinches = read[-1]
+
+    fly.arm.wall, fly.arm.reads.feel = pushes, misreads
+    return fly, read
+
+
+@pytest.mark.parametrize("steps", [4, 8, 12, 16])
+def test_what_pushes_on_shut_tips_is_nothing_that_they_can_lose(steps: int) -> None:
+    """The push turns the wrist as something thin between the tips does, and reads so for a while.
+    In our practice flights 3 of 54 calls ended there, with something "gone" that was never held."""
+    fly, read = pressed(steps)
+    said = fly.ok("tip_over", x=EDGE[0], y=EDGE[1], z=EDGE[2], degrees=60)
+    assert "gone" not in said and re.search(r"went (5[789]|6[0-3]) degrees round", said), said
+    assert read.count(True) == steps
+
+
+@pytest.mark.parametrize("steps", [40, 400])
+def test_a_hand_that_shut_itself_for_a_push_holds_nothing_after_it_either(steps: int) -> None:
+    """The wrist may read so up to the end of the call and beyond it."""
+    fly, _ = pressed(steps)
+    for verb, asked in (
+        ("tip_over", {"x": EDGE[0], "y": EDGE[1], "z": EDGE[2], "degrees": 60}),
+        ("move_tool", {"z": 0.3}),
+    ):
+        said = fly.ok(verb, **asked)
+        assert "gripper closed at 2 mm, " in said and "something thin" not in said, said
+
+
 def test_a_hand_that_holds_something_tips_nothing_over() -> None:
     fly = holding(0.3)
     sent = len(fly.arm.sent)
@@ -646,6 +724,24 @@ def test_what_is_heavy_stays_where_it_stands_until_somebody_names_a_lean() -> No
     said = fly.ok("take", z=0.04, lean=30)
     assert "lifted 5 cm, leaning 30 degrees" in said and "carries about 0.9 kg" in said
     assert "grips here" not in said
+
+
+def test_over_a_kilogram_the_answer_names_the_push_too_for_what_stands_high() -> None:
+    """Named after the hop, which is what goes from right here, and only from that weight on."""
+    push = "If it stands over 20 cm high and the ground on its way is free, `push` is surer: "
+    said = above(kilos=1.4, thing_mm=36, stands=True).ok("take", z=0.04)
+    assert ", not lifted: it weighs about 1.4 kg, " in said and push in said, said
+    assert said.index("`hop`") < said.index(push) < said.index("`take` with lean 0 lifts it all ")
+    assert "`push`" not in above(kilos=0.9, thing_mm=36, stands=True).ok("take", z=0.04)
+
+
+def test_what_does_not_come_free_is_pushed_from_the_same_weight_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert "`push`" not in stays(0.006).no("take", z=0.04, lean=0)
+    monkeypatch.setattr("roboglot_robolab.movements.take.PUSHED_KG", 0.5)  # this arm reads 0.6
+    said = stays(0.006).no("take", z=0.04, lean=0)
+    assert "as it is in the hand, by `hop` " in said and "`push` is surer: open, go " in said
 
 
 def test_a_hand_that_leans_already_lifts_what_is_heavy_as_it_is() -> None:
@@ -923,6 +1019,21 @@ def test_the_far_end_of_what_is_light_comes_up_by_the_call_that_the_answer_names
     assert fly.arm.point == pytest.approx([*stood[:2], stood[2] + 0.2], abs=0.01)
 
 
+def test_what_counts_as_taken_and_is_still_pushed_up_is_said(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In our practice flights an end still stood in 30 of 250 takes that were told as done, and no
+    answer had a word of it."""
+    monkeypatch.setattr("roboglot_robolab.movements.take.STAYS_N", 7.0)  # this arm says 5
+    said = stays(0.00125).ok("take", z=0.04, lean=0)
+    assert re.search(
+        r", took \d\.\d s\. But [4-6] N still push up on it, as where an end of it stands on "
+        r"something: look how it hangs before it goes across\. Tool point \(",
+        said,
+    ), said
+    assert " push up on it" not in above(kilos=0.4, thing_mm=36, stands=True).ok("take", z=0.04)
+
+
 def test_the_grip_counts_though_the_answer_names_what_goes_next(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1045,7 +1156,7 @@ def test_at_a_height_that_was_named_too_high_it_is_not_let_go() -> None:
     foot = float(fly.arm.point[2])
     fly.ok("move_tool", z=foot + 0.15)
     said = fly.no("set_down", z=foot + 0.06)
-    assert said.startswith("Not let go: it touched nothing on 13 cm down. Something thin may have ")
+    assert said.startswith("Not let go: it felt no touch on 13 cm down. Something thin may have ")
     assert " slid up between the fingers, so look where its lower end is. Tool point (" in said
     said = fly.no("set_down", z=foot + 0.08)
     assert said.startswith("Not moved: the tool point is more than 4 cm under this z.")
@@ -1110,7 +1221,7 @@ def test_where_the_arm_gets_no_lower_it_says_so_before_it_moves_and_names_what_g
     # and where it gets as low as that, it looks no lower than it can
     for asked in ({"z": low + 0.04}, {"down_cm": 30}):
         said = held().no("set_down", **asked)
-        nothing = r"Not let go: it touched nothing on 1[3-6] cm down, and the arm gets no lower "
+        nothing = r"Not let go: it felt no touch on 1[3-6] cm down, and the arm gets no lower "
         assert re.match(rf"{nothing}there\. Something thin may ", said), said
 
 
@@ -1147,7 +1258,7 @@ def test_what_touches_nothing_is_not_let_go() -> None:
     fly = holding(0.5)
     fly.ok("move_tool", z=0.25)
     said = fly.no("set_down", down_cm=6)
-    assert said.startswith("Not let go: it touched nothing on 6 cm down. Something thin may have ")
+    assert said.startswith("Not let go: it felt no touch on 6 cm down. Something thin may have ")
     assert "gripper closed at 36 mm" in said
 
 
@@ -1323,6 +1434,38 @@ def test_a_push_gives_up_at_what_was_named_and_says_how_far_it_came() -> None:
     stood = fly.arm.point.copy()
     fly.ok("wait", seconds=1)
     assert fly.arm.point == pytest.approx(stood, abs=0.003), "it had gone on pressing"
+
+
+def stands_fast(x: float, way: tuple[float, float], pitch: int = 90) -> tuple[Pilot, str]:
+    """A push from there at something 4 cm ahead that does not give way."""
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=x, y=0.0, z=0.05, pitch=pitch)
+    start = fly.arm.point.copy()
+    fly.arm.wall = Slides(float(start @ [*way, 0.0]) + 0.04, 1e6, way)
+    return fly, fly.no("push", x=x + 0.2 * way[0], y=0.2 * way[1], by_cm=8)
+
+
+@pytest.mark.parametrize("x", [0.26, 0.5])
+def test_what_stands_fast_ends_a_push_near_the_base_and_far_out(x: float) -> None:
+    fly, said = stands_fast(x, (1, 0))
+    assert re.match(r"Stopped at most_n: touched at \(.*\), went -?0\.\d cm on from there", said)
+    assert fly.arm.point[0] == pytest.approx(x + 0.04, abs=0.01), said
+
+
+def test_a_push_that_gives_up_says_that_the_hand_pressed_down_too() -> None:
+    """A pilot took such a stop for a false alarm, raised most_n to 80 and tried five times. The
+    push was real, and near its base this arm presses down harder than on."""
+    _, said = stands_fast(0.26, (1, 0))
+    assert (
+        " The hand also pressed down hard, which holds a thing fast or tips it, and a higher "
+        "most_n does not help. With the fingertips ahead (pitch 55) it goes better. "
+    ) in said
+    assert "also pressed down" not in stands_fast(0.5, (0, 1))[1]
+
+
+def test_a_push_with_its_fingertips_ahead_is_not_told_to_put_them_there() -> None:
+    _, said = stands_fast(0.34, (1, 0), pitch=55)
+    assert "The hand also pressed down hard" in said and "fingertips ahead" not in said
 
 
 @pytest.mark.parametrize(("yaw", "along"), [(0, True), (90, False)])
@@ -1512,7 +1655,7 @@ def test_what_would_slide_out_on_the_way_is_not_carried_and_the_answer_names_the
         {"x": 0.567, "y": 0.033},
         {"x": 0.6, "y": 0.1},
     ]
-    assert "With lean 0 it goes all the same. In low hops it stands in between" in said
+    assert "With lean 0 it goes all the same. Low hops lose less: once it stands, and only" in said
     said = fly.no("carry", z=0.2)
     assert "`hop`" not in said and "With lean 0 it goes all the same." in said, "straight up"
     assert fly.arm.point == pytest.approx(stood, abs=0.002)
@@ -1554,6 +1697,14 @@ def test_what_is_held_goes_up_and_then_across_and_touches_nothing(
     for x, y, z in points:
         beside = np.hypot(x - 0.5, y + 0.1)  # and by how much the weight bends the arm
         assert z > 0.24 or beside < 0.005 + 0.005 * kilos, "it went across too low"
+
+
+def test_who_named_a_lean_is_told_to_name_it_again_for_the_way_up() -> None:
+    """What is heavy is not carried without one, straight up neither."""
+    fly = holding(0.9)
+    fly.arm.wall = beside_of_what_is_held(fly.arm, 0.05)
+    said = fly.no("carry", x=0.5, y=0.3, z=0.2, lean=0)
+    assert " Go straight up before anything else, the lean named again. " in said, said
 
 
 @pytest.mark.parametrize("speed", [0.1, 0.2, 0.4])
@@ -2109,7 +2260,7 @@ def test_a_hand_that_leans_and_touches_nothing_does_not_let_go() -> None:
     fly.ok("carry", y=0.2, z=0.25)
     fly.arm.wall = floor(-0.5)
     said = fly.no("set_down", z=0.14)
-    assert said.startswith("Not let go: it touched nothing on ") and "gripper closed" in said
+    assert said.startswith("Not let go: it felt no touch on ") and "gripper closed" in said
 
 
 def test_a_leaning_hand_that_is_stopped_far_too_high_says_that_it_leans() -> None:

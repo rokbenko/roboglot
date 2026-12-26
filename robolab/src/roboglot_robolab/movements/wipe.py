@@ -99,7 +99,7 @@ def _fast(gives: np.ndarray, into: np.ndarray, along: np.ndarray, p: Params) -> 
 
 async def run(body: Body, p: Params) -> str:
     start, turn, _ = body.arm.leaves()
-    slid = SLID if body.arm.holds else ""
+    slid = SLID if body.has else ""
     to = np.array([a if b is None else b for a, b in zip(start, (p.x, p.y, p.z), strict=True)])
     into = matrix(turn)[:, 0]
     across = to - start - float((to - start) @ into) * into
@@ -121,7 +121,7 @@ async def run(body: Body, p: Params) -> str:
         way_in = f"{100 * float((body.arm.at - start) @ into):z.1f} cm along the fingers"
         if end == LOST:
             raise Short(f"What the hand held is gone, after {way_in}.")
-        ends = "Stopped, it goes no further: after" if end == BLOCKED else "Touched nothing on"
+        ends = "Stopped, it goes no further: after" if end == BLOCKED else "Felt no touch on"
         raise Short(f"{ends} {way_in}, took {body.took:.1f} s.")
     body.done.append(f"touched at {v._numbers(met)}")
 

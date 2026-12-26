@@ -169,7 +169,7 @@ def test_a_press_at_nothing_says_so_and_one_that_cannot_be_gone_moves_nothing() 
     assert fly.no("press", x=1.4).startswith("Not moved: ")
     assert len(fly.arm.sent) == sent
     said = fly.no("press", z=0.3)
-    assert re.match(r"Touched nothing on 4\.\d cm, took \d\.\d s\. Tool point \(", said), said
+    assert re.match(r"Felt no touch on 4\.\d cm, took \d\.\d s\. Tool point \(", said), said
 
 
 def test_an_arm_whose_joints_nobody_knows_presses_no_named_push() -> None:
@@ -348,7 +348,7 @@ def test_a_wipe_over_nothing_says_so_and_one_that_cannot_be_gone_moves_nothing()
     assert fly.no("wipe", x=1.4).startswith("Not moved: ")
     assert len(fly.arm.sent) == sent
     said = fly.no("wipe", y=0.1)
-    assert re.match(r"Touched nothing on [45]\.\d cm along the fingers, took \d", said), said
+    assert re.match(r"Felt no touch on [45]\.\d cm along the fingers, took \d", said), said
 
 
 def test_a_wipe_with_something_held_says_that_the_tips_may_have_pressed() -> None:
@@ -447,9 +447,17 @@ def test_nothing_but_somebody_who_draws_at_it_opens_a_hand_that_gives(
     stood = fly.arm.point
     pushed(fly.arm, push, begins, ends)
     said = fly.no("give", seconds=4)
-    assert said.startswith("Nobody took it within 4 s: the hand is as it was.")
+    assert said.startswith("Nobody took it within 4 s: it is still held.")
     assert fly.arm.grips, "it holds it as before"
     assert np.linalg.norm(fly.arm.point - stood) < 0.01
+
+
+def test_what_slid_in_a_hand_that_nobody_took_it_from_is_not_as_it_was() -> None:
+    fly = held_out(Loses)
+    fly.arm.left, fly.arm.above = (0.3, 24.0), 0.0  # type: ignore[attr-defined]
+    said = fly.no("give", seconds=2)
+    slid = "On the way the gap went from 36 to 24 mm."
+    assert said.startswith(f"Nobody took it within 2 s: it is still held. {slid} Tool "), said
 
 
 def test_what_is_drawn_out_of_a_hand_that_gives_is_said_to_be_gone() -> None:

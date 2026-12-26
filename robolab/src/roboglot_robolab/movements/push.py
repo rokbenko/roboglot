@@ -53,6 +53,14 @@ it touched (`Body.usual`)."""
 CLIMBS_M = 0.03
 """From how far above its way on the hand has climbed on what it pushes. What slides along lifts it
 by up to 2 cm, for so much it gives way to it."""
+HOLDS = 0.5
+"""From how much of its push on the hand presses down too that the answer says so where it gave up.
+Near its base above all the arm turns what stands against the hand into that: in 27 of 29 pushes
+that gave up on our practice engine it pressed down 0.5 to 2.1 times as hard as on, by the forces of
+the contacts. Nine of them went on with no limit, and each thing leaned by 15 degrees and more. With
+its fingertips ahead the hand pushed 10 of 10 made things along, pointing straight down 3 of 14."""
+AHEAD = 0.4
+"""From how much of the way on that the fingers point along they are ahead: at pitch 66 and less."""
 ALONG = 0.7
 """From how much of the way on that lies along the line on which the fingers close the hand meets a
 thing with its knuckles, which stand out to both sides and sit 6 cm and more above the tips."""
@@ -132,6 +140,21 @@ def _touches(way: np.ndarray, speed: float) -> Callable[[Body], np.ndarray | Non
     return rule
 
 
+def _pressed(felt: np.ndarray, way: np.ndarray, up: np.ndarray, fingers: np.ndarray) -> str:
+    """What to say of a push that gave up, where the hand pressed down as well as on. It names no
+    number: by what is read there that was up to about twice the true one."""
+    on, down = -float(felt @ way), float(felt @ up)
+    if on <= 0.0 or down < HOLDS * on:
+        return ""
+    said = (
+        " The hand also pressed down hard, which holds a thing fast or tips it, and a higher "
+        "most_n does not help."
+    )
+    if float(fingers @ way) < AHEAD:
+        said += " With the fingertips ahead (pitch 55) it goes better."
+    return said
+
+
 async def run(body: Body, p: Params) -> str:
     start, turn, _ = body.arm.leaves()
     to = np.array([a if b is None else b for a, b in zip(start, (p.x, p.y, p.z), strict=True)])
@@ -179,6 +202,8 @@ async def run(body: Body, p: Params) -> str:
     climbed = ""
     if (rose := float((body.arm.at - (start if met is None else met)) @ up)) > CLIMBS_M:
         climbed = f" The hand rose {100 * rose:.0f} cm: it climbed on the thing, or tipped it up."
+    if ended.startswith("Stopped at most_n"):
+        climbed += _pressed(body.felt, way, up, matrix(turn)[:, 0])
     if met is None:
         went = 100 * float((body.arm.at - start) @ way)
         said = f"{ended}felt no touch on {went:z.0f} cm, {took}.{climbed}"

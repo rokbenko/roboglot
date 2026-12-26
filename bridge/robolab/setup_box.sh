@@ -27,12 +27,11 @@
 # and never by a branch: that moves, and stood 145 commits behind once. Both are kept on the
 # machine, so a later line may leave them out, and the machine counts the movements itself.
 #
-# What has been run, on 22 December 2026. On GitHub's Ubuntu 22.04 and 24.04: check, which refused
-# them, claude, roboglot, docker up to where a card is needed, and python with a small image in the
-# place of RoboLab's. The whole order has run on a Windows PC alone, against stand-ins for the
-# commands it calls. Since then roboglot takes a commit and no branch, and version is new: both run
-# in tests/test_robolab_setup_box.py, with a small repository in the place of GitHub's. Nothing here
-# has met a card, a driver, NVIDIA's image or an episode yet.
+# What has been run, on 25 December 2026. On GitHub's Ubuntu 22.04 and 24.04: check, which refused
+# them, claude, roboglot and version with the commit that main was at, docker up to where a card is
+# needed, and python with a small image in the place of RoboLab's. The whole order has run on a
+# Windows PC alone, against stand-ins for the commands it calls. Nothing here has met a card, a
+# driver, NVIDIA's image or an episode yet.
 #
 # Why RoboLab's own Docker image, and not Isaac Sim installed with pip: it is what RoboLab ships for
 # the stack both top entries on its board ran (Isaac Lab 2.2.0 with Isaac Sim 5.0), and one image id

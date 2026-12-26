@@ -65,6 +65,10 @@ before or after, says that the thing does not come along. On our practice engine
 to 0.9 kg, left 0 to 1 N down on it. What stayed where it was had read as a weight of up to 1.8 kg
 on the lift, and pushed up with 4 to 13 N: blocks of 1.5 to 4 kg, a fixed rim, a bar whose far end
 was caught."""
+FREE_N = 1.0
+"""What hangs free leaves no more than so much there, either way. Between this and `STAYS_N` a take
+counts as done, and its answer says what pushes. In our practice flights an end still stood in 30 of
+250 told as done. 18 of these were lost before the hand opened, and 33 of the 220 others."""
 LIGHT_N, RISES_M = 2.5, (0.2, 0.15, 0.1)
 """Under so much push up something light has its far end on the ground still, and that comes up too
 as the hand goes on, so far or as far as the arm gets. On our practice engine 12 things of up to 0.5
@@ -93,10 +97,27 @@ HOPS = (
     "more than that is high."
 )
 """How something heavy is set over from where the hand is round it. Where to, the pilot knows."""
+PUSHED_KG = 1.0
+PUSHES = (
+    "If it stands over 20 cm high and the ground on its way is free, `push` is surer: open, go "
+    "behind it with the closed hand, fingertips ahead (pitch 55), 2 cm up, and push through its "
+    "middle, by_cm 8. Then look, and aim the next anew."
+)
+"""From what weight on, as it reads here: less than it is where the pads slid up on it. On our
+practice engine things of 1.1 to 1.6 kg, 20 to 27 cm high, went 15 to 40 cm over a bare table. In
+goes of 11 cm at the most, each aimed anew, 9 of 9 still stood at the end and 8 of them within 4 cm
+of their place, turned by up to 76 degrees. In one go of 25 cm both that were tried turned by 50 and
+fell. By hops from above, near their top, 2 of 7 got there. Of five as high and lighter all did."""
 AGAIN_M, AGAIN_DEG = 0.03, 20.0
 """What counts as the same grip. In our practice flights the next `take` after one that failed went
 that near to it in 26 of 70 cases and brought something up in 4 of them, and the others in 17 of
 44."""
+
+
+ENDS = (
+    " But {:.0f} N still push up on it, as where an end of it stands on something: look how it "
+    "hangs before it goes across."
+)
 
 
 class Params(v._Params):
@@ -110,8 +131,8 @@ class Params(v._Params):
 
 CARD = (
     "Take what is between the fingers at tool point x, y, z: straight in with the open hand as it "
-    "is turned, to there or until stopped, close if under 5 cm short, and lift_cm up, 3 if left "
-    "out. Over 0.6 kg stays where it stood, in the closed hand, for `hop`, unless you name lean: 0 "
+    "is turned, to there or until stopped, close if under 5 cm short, and lift_cm up (3, leaning "
+    "5). Over 0.6 kg stays where it stood, in the closed hand, for `hop`, unless you name lean: 0 "
     "for a short lift, 30 if gripped within 1 cm of its balance, in height too. Else done only if "
     "it hangs free. Says width and weight: look what it is. Not for fixed handles."
 )
@@ -144,7 +165,7 @@ def _again(body: Body, grip: v.Arm | None = None) -> str:
     return (
         f" That makes {alike} grips here, within {100 * AGAIN_M:.0f} cm and turned alike, that "
         "brought nothing up, and one more seldom does: measure anew what is there now, and take "
-        "another part or side of it."
+        "it across its other sides, with a lean, or by another part."
     )
 
 
@@ -210,7 +231,13 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     took = f"took {body.took:.1f} s"
     leans = f"leaning {p.lean:g} degrees {lower_side(leant)}" if leant is not None else None
     said = [*body.done, f"lifted {lift_cm:g} cm", leans, v._slipped(closed, body.arm), weighs, took]
-    return v._capital(", ".join(filter(None, said))) + "."
+    stands = ENDS.format(pushed) if pushed > FREE_N else ""
+    return v._capital(", ".join(filter(None, said))) + f".{stands}"
+
+
+def _over(newtons: float) -> str:
+    """How to set over something of so much weight from where the hand is round it."""
+    return f"{HOPS} {PUSHES}" if newtons >= PUSHED_KG * v.G_M_S2 else HOPS
 
 
 def _leans(turn: np.ndarray) -> bool:
@@ -239,8 +266,8 @@ async def _weigh(body: Body) -> str | None:
         f"{v._capital(', '.join(body.done))}, not lifted: it weighs about "
         f"{newtons / v.G_M_S2:.1f} kg, if not more, or something holds it down, and on the way it "
         "would slide out of a hand that does not lean. It is back where it was, in the closed "
-        f"hand. From right here it can be set over by {HOPS} `take` with lean 0 lifts it all the "
-        f"same. Took {body.took:.1f} s."
+        f"hand. From right here it can be set over by {_over(newtons)} `take` with lean 0 lifts it "
+        f"all the same. Took {body.took:.1f} s."
     )
 
 
@@ -358,7 +385,8 @@ def _stays(body: Body, grips: list[v.Arm], pushed: float = math.inf) -> str:
             "down, and it or an end of it still stands: carried on it would slide out. If nothing "
             "moved, it is fixed or too heavy, and the fingers slid on it. If its other end is "
             "still in something, it has to go straight up until that is out, 20 cm in all. Else "
-            f"it can be set over from right here, as it is in the hand, by {HOPS} {took}"
+            "it can be set over from right here, as it is in the hand, by "
+            f"{_over(weight[1])} {took}"
         )
     if pushed < LIGHT_N and (up := _goes_up(body)) is not None:
         _again(body, grips.pop())
