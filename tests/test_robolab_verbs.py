@@ -2087,6 +2087,36 @@ def test_a_closing_hand_gives_way_to_a_table_that_its_tips_stick_on(
     assert 0.018 < fly.arm.point[2] < 0.023 and cost_in(said) <= 1.0
 
 
+@pytest.mark.parametrize("shuts", [0.14, 0.3, 0.55])
+@pytest.mark.parametrize("thing_mm", [0.0, 25.0, 66.0])
+@pytest.mark.parametrize("low", [0.016, 0.0175])
+def test_a_hand_that_was_sent_too_low_rises_off_its_tips_and_closes(
+    shuts: float, thing_mm: float, low: float
+) -> None:
+    """It stands on them, and what it presses with holds the fingers. In our practice flights 7 of
+    13 hops that began so with something thin set off with the fingers 74 to 85 mm apart, and they
+    shut over its edge, or over nothing, as the hand went up."""
+    fly = Pilot(Rubs(thing_mm=thing_mm, shuts=shuts))
+    fly.ok("move_tool", x=0.5, y=0.1, z=0.04)
+    fly.ok("move_tool", z=low)
+    fly.ok("wait", seconds=1)
+    assert fly.arm.pressed_m > 0.001
+    said = fly.ok("gripper", action="close")
+    assert f"losed {'on' if thing_mm else 'to'} {thing_mm or 2:.0f} mm" in said, said
+    assert 0.018 < fly.arm.point[2] < 0.023 and cost_in(said) <= 1.9
+
+
+def test_a_hand_as_wide_as_what_is_jammed_in_it_comes_back_to_where_it_stood() -> None:
+    """It rises by 2 mm to see whether that frees its tips, and takes those back."""
+    fly = Pilot(SolvedArm("joint", thing_mm=84.0))
+    fly.ok("move_tool", x=0.5, y=0.1, z=0.2)
+    fly.ok("wait", seconds=1)
+    said = fly.ok("gripper", action="close")
+    assert "Told to close, still 84 mm open" in said and cost_in(said) <= 1.4, said
+    fly.ok("wait", seconds=1)
+    assert fly.arm.point[2] == pytest.approx(0.2, abs=0.001)
+
+
 def test_where_the_arm_cannot_draw_the_hand_back_the_fingers_close_all_the_same(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
