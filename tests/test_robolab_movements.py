@@ -735,6 +735,18 @@ def test_over_a_kilogram_the_answer_names_the_push_too_for_what_stands_high() ->
     assert "`push`" not in above(kilos=0.9, thing_mm=36, stands=True).ok("take", z=0.04)
 
 
+def test_onto_something_the_answer_names_the_hand_that_leans_for_what_lies_flat() -> None:
+    """One hop jerks what is heavy down in the hand as it starts, and that meets the edge then. The
+    hand is closed on it already, and the next `take` leans it from there."""
+    fly = above(kilos=0.9, thing_mm=36, stands=True)
+    said = fly.ok("take", z=0.04)
+    assert " What lies flat goes up surer by `take` with lean 30. `take` with lean 0 " in said, said
+    onto = ' Onto or into something hop close, then in one, with "z" and "each_cm" 20, over a wall '
+    assert onto in said, said
+    assert "leaning 30 degrees" in fly.ok("take", lean=30)
+    assert "which `set_down` levels" in fly.ok("carry", y=0.1, z=0.2)
+
+
 def test_what_does_not_come_free_is_pushed_from_the_same_weight_on(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
