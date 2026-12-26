@@ -788,6 +788,7 @@ def test_the_prompt_has_a_pilot_go_round_until_the_episode_is_over() -> None:
     assert "`wait` 2 seconds, once: a second wait mends nothing." in else_wait
     assert "no round ends without a new grip, as long as 12 seconds are left:" in else_wait
     assert "however good it looks and whatever the risk" in else_wait
+    assert "or, unless it has to stand, lying where it stood." in else_wait
     assert "one such call a round" not in else_wait and "the rest out" not in else_wait
     assert last.startswith("A report ends your work for good")
     assert cli.default_prompt().endswith(last), "the cards stand before it, and nothing after it"
