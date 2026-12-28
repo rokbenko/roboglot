@@ -966,7 +966,7 @@ def test_the_command_line_of_a_session_without_claude_code(
         *("--llm", OPEN_LLM, "--effort", "high", "--system-prompt", "You drive an arm."),
         *("--mcp-config", str(air.robot_json), "--api", "https://api.tokenfactory.nebius.com/v1"),
         *("--longest-answer", "16384", "--temperature", "0.6", "--top-p", "0.95"),
-        *("--pictures", "24"),
+        *("--pictures", "24", "--most-answers", "300"),
     ]
     program = [sys.executable, "-m", "roboglot_robolab.evalrun.chat"]
     where = ["--folder", str(air.config)]
