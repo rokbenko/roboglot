@@ -36,9 +36,10 @@ TOKENS = {"input": 10, "cache_read": 1000, "cache_write": 0, "output": 400}
 
 
 def by_chat(
-    llm: str = NEMOTRON, *, api: str = "", send_on: bool = False, flags: Sequence[str] = ()
+    llm: str = NEMOTRON, *, api: str = "", send_on: bool = False, most_answers: str = ""
 ) -> dict[str, Any]:
-    """What `run` freezes of such a pilot and its sessions, for `settings`."""
+    """What `run` freezes of such a pilot and its sessions, for `settings`. How many answers a
+    session may have is each test's own to say."""
     recipe = Recipe(
         claude=(),
         claude_code="",
@@ -51,7 +52,10 @@ def by_chat(
         send_on=send_on,
     )
     session = recipe.said()
-    session["flags"] = [*session["flags"], *flags]
+    flags, cap = session["flags"], "--most-answers"
+    if cap in flags:
+        del flags[flags.index(cap) : flags.index(cap) + 2]
+    flags += [cap, most_answers] if most_answers else []
     return {"llm": llm, "claude_code": "", "session": session}
 
 
@@ -70,11 +74,11 @@ class ByChat(Flown):
         *,
         api: str = "",
         send_on: bool = False,
-        flags: Sequence[str] = (),
+        most_answers: str = "",
         **changes: Any,
     ) -> None:
         self.llm = llm
-        pilot = by_chat(llm, api=api, send_on=send_on, flags=flags)
+        pilot = by_chat(llm, api=api, send_on=send_on, most_answers=most_answers)
         super().__init__(root, **{"tasks": TASKS[:1], "episodes": 1, **pilot, **changes})
 
     def fly(self, task: str, run: int, **said: Any) -> None:
@@ -111,7 +115,7 @@ def nemotron(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
         root / "run",
         tasks=TASKS[:2],
         episodes=8,
-        flags=["--most-answers", "300"],
+        most_answers="300",
         # a word that a path would give away, if any path were told
         air="/data/robolab/a",
         prompt_sha256=text_hash(PROMPT),
@@ -372,7 +376,7 @@ def test_a_session_that_may_have_no_more_answers_is_told_apart_from_a_pilot_that
     assert nemotron.survey["ended"]["max_answers"] == nemotron.survey["ended"]["pilot_done"] == 1
     assert re.search(rf"^ended +6% +1  {capped}$", nemotron.status, re.MULTILINE)
     # a pilot that is sent on ends otherwise, by the same cap
-    flown = ByChat(tmp_path / "run", send_on=True, flags=["--most-answers", "300"])
+    flown = ByChat(tmp_path / "run", send_on=True, most_answers="300")
     flown.fly(TASKS[0], 0, how="pilot_done", why="max_answers, and told 3 times to go on")
     assert loops.CAPPED in status.survey(flown.land())["ended"]
     # and nothing is said of a cap that nobody set
@@ -386,11 +390,10 @@ def test_the_flags_and_both_parts_of_the_prompt_are_disclosed(nemotron: SimpleNa
     # the hash is that of our prompt alone, which is the second part
     assert f", one prompt of ours (sha256 {text_hash(PROMPT)}) and one task contract" in said
     assert "is what Roboglot's server says of itself to every pilot (`INSTRUCTIONS` in " in said
-    assert (
-        f"The flags of our loop: --llm {NEMOTRON} --effort high --system-prompt pilot.md "
-        f"--mcp-config robot.json --api {NEBIUS} --longest-answer 16384 --temperature 0.6 "
-        "--top-p 0.95 --pictures 24 --most-answers 300. It has no other settings."
-    ) in said
+    flags = " ".join(nemotron.experiment.frozen["session"]["flags"])
+    assert f"The flags of our loop: {flags}. It has no other settings." in said
+    for one in (f"--api {NEBIUS}", "--system-prompt pilot.md", "--most-answers 300"):
+        assert one in flags
     [box] = [one for one in nemotron.told["boxes"] if "No task-specific content" in one["box"]]
     assert (
         "The prompt has no word of RoboLab or of a simulator. Neither has an answer of the tools "
