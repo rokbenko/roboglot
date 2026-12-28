@@ -4494,6 +4494,13 @@ def test_probe_says_whether_a_session_may_fly(
         ({"opens_once": True}, on, DONE, (well, "2 in one process, with 1 opening"), 2),
         ({"leaves": True}, on, WRONG, ("MAY NOT FLY", "left after its first turn"), 1),
         ({"opens": more}, [], WRONG, ("it has tools that are not the robot's: Bash",), 1),
+        (
+            {"steps": [["llm", "claude-haiku-5-5"], ["think", 0.1]]},
+            [],
+            WRONG,
+            ("MAY NOT FLY", f"claude-haiku-5-5 answered in place of {LLM}"),
+            1,
+        ),
     ):
         field.script.write_text(json.dumps({"sessions": [plan]}), "utf-8")
         record = field.folder / "probe"
