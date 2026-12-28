@@ -10,7 +10,8 @@ It is started as `claude -p` is (`pilot.Recipe`) and says what it does in the sa
 **The loop.** It starts the robot's server, gives the LLM the four tools of `pilot.OFFERED`, asks,
 plays the calls of the answer one after another in the LLM's order, hands back what each said, and
 asks again. An answer without a call is the pilot's last word. Nothing else is decided here: no call
-is changed, left out or made up, and what is wrong with one is told to the LLM and not mended.
+is changed, left out or made up, and what is wrong with one is told to the LLM and not mended. Each
+answer is paid for, so a session gets no more than `--most-answers` of them, over all its processes.
 
 **What the LLM is given to read.** The words that the robot's server has for every pilot, then our
 prompt, so that ours are the later ones where the two differ. Then the task's instruction, and after
@@ -271,8 +272,9 @@ def _asked_to_wait(said: str | None) -> float:
 
 
 def answer_of(body: Mapping[str, Any], number: int, taken: set[str]) -> Answer:
-    """The first choice of a service's answer. `number` names what the service left without a name,
-    and `taken` are the calls' names that the conversation has already."""
+    """The first choice of a service's answer. `number` is the answer's own in its session, and
+    `taken` are the calls' names that the conversation has already. Both keep apart what a service
+    names alike or not at all: the record counts answers and calls by their names."""
     choice = body["choices"][0]
     choice = choice if isinstance(choice, dict) else {}
     message = choice.get("message")
@@ -288,8 +290,9 @@ def answer_of(body: Mapping[str, Any], number: int, taken: set[str]) -> Answer:
             name = next(free)
         taken.add(name)
         calls.append(_call_of(name, str(said.get("name") or ""), said.get("arguments")))
+    named = body.get("id")
     return Answer(
-        id=str(body.get("id") or f"answer-{number}"),
+        id=f"answer-{number}-{named}" if named else f"answer-{number}",
         llm=str(body.get("model") or ""),
         text=_text_in(message.get("content")).strip(),
         thought=_text_in(message.get("reasoning_content") or message.get("reasoning")).strip(),
@@ -559,7 +562,9 @@ async def connected(server: Mapping[str, Any]) -> AsyncIterator[Robot]:
         args=list(server["args"]),
         env={**os.environ, **(server.get("env") or {})},
     )
-    async with stdio_client(asked) as (read, write), ClientSession(read, write) as client:
+    # its errors go where ours do now, and not where they did as that module was imported
+    pipes = stdio_client(asked, sys.stderr)
+    async with pipes as (read, write), ClientSession(read, write) as client:
         with anyio.fail_after(SERVER_START_MS / 1000):
             about = await client.initialize()
             listed = {tool.name: tool for tool in (await client.list_tools()).tools}
@@ -696,6 +701,10 @@ class Pilot:
     async def _turn_to_its_end(self, robot: Robot, service: Service, system: str) -> bool:
         poor = 0
         while True:
+            if self.kept.answers >= self.asked.most_answers:
+                words = f"it had all of the {self.asked.most_answers} answers that a session gets"
+                self._end(words, reason="max_answers")
+                return True
             answer = await self._answer(service, system)
             if answer.poor:
                 poor += 1
@@ -831,12 +840,15 @@ class Pilot:
         *,
         failed: bool = False,
         broken: bool = False,
+        reason: str = "completed",
         stopped: str = "",
         status: int | None = None,
     ) -> None:
         """The account of the session until here, over every process of it. `broken` is an end that
-        is not the LLM's doing and may not come again."""
-        by_llm, cost = {}, 0.0
+        is not the LLM's doing and may not come again, and `reason` says why one came that is no
+        failure."""
+        by_llm: dict[str, Any] = {}
+        cost: float | None = 0.0
         for llm, counts in self.kept.account().items():
             usd = cost_of(llm, counts)
             cost = cost + usd if usd is not None and cost is not None else None
@@ -854,7 +866,7 @@ class Pilot:
             result=words,
             num_turns=self.kept.answers,
             stop_reason=stopped or None,
-            terminal_reason="" if failed else "completed",
+            terminal_reason="" if failed else reason,
             modelUsage=by_llm,
             **({} if cost is None else {"total_cost_usd": cost}),
             **({} if status is None else {"api_error_status": status}),
@@ -921,6 +933,7 @@ def parser() -> argparse.ArgumentParser:
     asked.add_argument("--temperature", type=float, required=True)
     asked.add_argument("--top-p", type=float, required=True)
     asked.add_argument("--pictures", type=int, required=True, metavar="N")
+    asked.add_argument("--most-answers", type=int, required=True, metavar="N")
     asked.add_argument("--input-format", choices=("stream-json",), help="read messages from stdin")
     asked.add_argument("words", nargs="?", help="the first message, where stdin has none")
     return asked

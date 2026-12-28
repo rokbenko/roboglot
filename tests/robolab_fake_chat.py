@@ -9,9 +9,9 @@ side of the program that asks it.
 request for a test to look at. It is as strict as a vLLM server that reads what was said before: it
 turns a request down (400) whose earlier calls have arguments that are no JSON object, whose `tool`
 messages do not follow at once on the answer that made those calls, or which leaves a call without
-one. `most_pictures` and `longest` are limits of its own, in vLLM's words. A request that was turned
-down for one of these takes no answer from the script, and one that comes after the script's end is
-turned down with 418, which no service says.
+one. `most_pictures` is a limit of its own, in vLLM's words. A request that was turned down for one
+of these takes no answer from the script, and one that comes after the script's end is turned down
+with 418, which no service says.
 
 **`robot`** is a quick robot server with the names of the real one's tools. PLAN is a JSON file:
 `{"instructions": TEXT, "starts": true, "calls": [CALL, ...]}`. The calls are answered in their
@@ -23,8 +23,9 @@ What it was asked is in `PLAN.log`, a line as each call begins and one as it end
 **`chat`** is the program itself, with its waits cut short from outside. WAITS is how long it waits
 before each new try, such as `0.1,0.2`.
 
-**Where the shapes come from.** From the published reference of the API and vLLM's own source as
-they are remembered, and none has been seen on the service that is flown with: there was no key.
+**Where the shapes come from.** The errors are the examples of Nebius Token Factory's own
+description (`DOCUMENTED`), and the rest is the published reference of the API and vLLM's source as
+they are remembered. None has been seen on the service that is flown with: there was no key.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from __future__ import annotations
 import base64
 import binascii
 import contextlib
+import importlib.util
 import json
 import os
 import sys
@@ -45,8 +47,9 @@ from typing import Any
 
 KEY = "stand-in-key-0123456789"
 LLM = "nvidia/Nemotron-3.5-Super-VL"
-PATIENCE_S = 90.0
-"""How long is waited here for another process, on a machine that is busy with everything else."""
+PATIENCE_S = 240.0
+"""How long is waited here for another process, on a machine that is busy with everything else: the
+program has taken more than 90 s to start on one."""
 TOOLS = (
     "robot_list",
     "robot_list_verbs",
@@ -146,13 +149,105 @@ def calls(*asked: Mapping[str, Any], text: str | None = None, **more: Any) -> Re
     return answer(text, asked, **more)
 
 
-def refuses(status: int, words: str = "", **headers: str) -> Reply:
-    """An error as vLLM words one, with `Retry_After="2"` and the like as headers."""
+def refuses(
+    status: int,
+    words: str = "",
+    kind: str = "invalid_request_error",
+    code: str | None = None,
+    **headers: str,
+) -> Reply:
+    """An error in the service's own shape, with `Retry_After="2"` and the like as headers. Its
+    code is a word, the status as a string where it hands on what vLLM said, or not there at all
+    (`""`)."""
+    words = words or f"it says {status}"
+    error = {"type": kind, "message": words, "code": str(status) if code is None else code}
+    if not error["code"]:
+        del error["code"]
+    before = "Invalid request. Please check the parameters and try again. Details: "
     return Reply(
         status,
-        {"error": {"message": words or f"it says {status}", "type": "Error", "code": status}},
+        {"error": error, "detail": f"{before if status < 500 else ''}{words}"},
         {name.replace("_", "-"): value for name, value in headers.items()},
     )
+
+
+TOO_MANY = "At most {} image(s) may be provided in one prompt."
+TOO_LONG = (
+    "This model's maximum context length is 131072 tokens. However, you requested 140000 tokens "
+    "(123616 in the messages, 16384 in the completion). Please reduce the length of the messages."
+)
+"""How vLLM words two limits, as remembered."""
+TOO_BIG = "Request body exceeds the maximum size of 128 MiB"
+LATER = "Unable to process request. Repeat the request later."
+
+DOCUMENTED: tuple[tuple[Reply, str], ...] = (
+    (refuses(400, "Project ID is missing or invalid", code=""), "invalid_request"),
+    (
+        refuses(
+            400,
+            "Requested sample logprobs of 100, which is greater than max allowed: 20 "
+            "(parameter=logprobs, value=100)",
+            "BadRequestError",
+        ),
+        "invalid_request",
+    ),
+    (
+        refuses(
+            401,
+            "Couldn't authenticate. Reason: token is not present",
+            code="unauthenticated",
+        ),
+        "authentication_failed",
+    ),
+    (
+        refuses(
+            402,
+            "Payment Required: You have exhausted your budget. Please add funds to continue using "
+            "the API.",
+            "insufficient_quota",
+            "credit_balance_exhausted",
+        ),
+        "billing_error",
+    ),
+    (
+        refuses(
+            403,
+            "You don't have access to the resource or it does not exist",
+            code="unauthorized",
+        ),
+        "authentication_failed",
+    ),
+    (
+        refuses(404, "The model `unknown-model` does not exist.", code="model_not_found"),
+        "model_not_found",
+    ),
+    (refuses(413, TOO_BIG, code=""), "invalid_request"),
+    (refuses(415, "Unsupported Content-Encoding", code=""), "invalid_request"),
+    (refuses(422, "body.model: Field required", code=""), "invalid_request"),
+    (
+        refuses(
+            429,
+            f"You exceeded your rate limits for `{LLM}`. Retry the request after 30 sec. Read "
+            "more: https://docs.tokenfactory.nebius.com/ai-models-inference/rate-limits",
+            "rate_limit_error",
+            "rate_limit_exceeded",
+            Retry_After="30",
+        ),
+        "rate_limit",
+    ),
+    (refuses(429, "System is overloaded", "rate_limit_error", "slow_down"), "rate_limit"),
+    (refuses(429, "Time to first token exceeded 30 s", "timeout", "slow_down"), "rate_limit"),
+    (refuses(500, LATER, "server_error", ""), "server_error"),
+    (
+        refuses(500, "The model failed to process the request.", "InternalServerError"),
+        "server_error",
+    ),
+    (refuses(503, LATER, "service_unavailable_error", ""), "overloaded"),
+    (refuses(503, "No available endpoints\n", "service_unavailable_error", ""), "overloaded"),
+    (refuses(529, "System is overloaded\n", "server_error", ""), "overloaded"),
+)
+"""Every error that the service's own description shows for this path (its version of 22 December
+2026, read on the 28th), and what each is in the words of Claude Code's `error` field."""
 
 
 @dataclass(frozen=True)
@@ -191,12 +286,9 @@ class Asked:
 class Chat:
     """The service, for as long as the `with` lasts."""
 
-    def __init__(
-        self, *script: Reply, most_pictures: int | None = None, longest: int | None = None
-    ) -> None:
+    def __init__(self, *script: Reply, most_pictures: int | None = None) -> None:
         self.script = list(script)
         self.most_pictures = most_pictures
-        self.longest = longest
         self.asked: list[Asked] = []
         """Every request, those among them that were turned down."""
         self.at = 0
@@ -244,23 +336,14 @@ class Chat:
                 return refuses(404, f"nothing is at {path}")
             if not asked.signed_in:
                 return refuses(401, "that is not the key")
-            wrong = objection(asked.body) or self._too_much(asked)
-            if wrong:
+            if wrong := objection(asked.body):
                 return refuses(400, wrong)
+            if self.most_pictures is not None and len(asked.pictures) > self.most_pictures:
+                return refuses(400, TOO_MANY.format(self.most_pictures))
             if self.at >= len(self.script):
                 return refuses(418, "the script is over")
             self.at += 1
             return self.script[self.at - 1]
-
-    def _too_much(self, asked: Asked) -> str:
-        if self.most_pictures is not None and len(asked.pictures) > self.most_pictures:
-            return f"At most {self.most_pictures} image(s) may be provided in one prompt."
-        if self.longest is not None and asked.length > self.longest:
-            return (
-                "This model's maximum context length is 131072 tokens. However, you requested "
-                f"{asked.length} tokens. Please reduce the length of the messages."
-            )
-        return ""
 
     def _handler(service) -> type[BaseHTTPRequestHandler]:
         class Handler(BaseHTTPRequestHandler):
@@ -464,6 +547,11 @@ def _with_the_key(env: Mapping[str, str]) -> list[str]:
 
 
 def chat(argv: Sequence[str]) -> int:
+    # The package as it is found, without what its own first file brings: that is the simulator's
+    # side, which takes longer to import than all that a test asks of the program.
+    package = importlib.util.find_spec("roboglot_robolab")
+    assert package is not None
+    sys.modules[package.name] = importlib.util.module_from_spec(package)
     from roboglot_robolab.evalrun import chat as program
 
     waits, answer_s, *rest = argv

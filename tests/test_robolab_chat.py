@@ -1,9 +1,10 @@
 """The program that flies where the LLM answers by a Chat Completions API (`evalrun/chat.py`).
 
-It runs here as the runner starts it, by the command, the environment and the process of
-`pilot.Session`. The service and the robot's server on either side of it are stand-ins
-(`robolab_fake_chat.py`), and the service turns down whatever a strict one would. One test has the
-real server of Roboglot's, and one the whole runner around it.
+The service and the robot's server on either side of it are stand-ins (`robolab_fake_chat.py`), and
+the service turns down whatever a strict one would. The program always has the command line that
+`pilot.Recipe` makes. Where its process is what is tried, `pilot.Session` starts it as the runner
+does, and elsewhere it runs in the test's own (`Seat.here`), since its imports take longer than all
+it does. One test has the real server of Roboglot's, and two have the whole runner around it.
 
 What only the real service can show is not here: whether its LLM thinks and calls as it is asked
 to, and what its own words for a limit are.
@@ -11,16 +12,20 @@ to, and what its own words for a limit are.
 
 from __future__ import annotations
 
+import _thread
 import json
 import os
+import signal
 import ssl
 import sys
 import threading
 import time
 import urllib.error
+from collections import deque
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from email.utils import formatdate
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -28,9 +33,13 @@ import pytest
 from roboglot_robolab.evalrun import chat, cli, pilot, stream
 from roboglot_robolab.evalrun import ledger as ledgers
 from tests.robolab_fake_chat import (
+    DOCUMENTED,
     KEY,
     LLM,
     PATIENCE_S,
+    TOO_BIG,
+    TOO_LONG,
+    TOO_MANY,
     USAGE,
     Asked,
     Chat,
@@ -67,7 +76,7 @@ def soon(true: Callable[[], Any], what: str) -> Any:
 
 
 class Seat:
-    """One session: the folder it flies from, its processes and its record, which here would hold
+    """One session: the folder it flies from, what it runs in and its record, which here would hold
     the key where anything said it."""
 
     def __init__(
@@ -82,6 +91,7 @@ class Seat:
         self.folder = folder
         self.plan = folder / "plan.json"
         self.plan.write_text(json.dumps(plan), "utf-8")
+        self.base = {NAME: KEY, **base}
         self.recipe = pilot.Recipe(
             **{
                 "claude": (),
@@ -106,14 +116,42 @@ class Seat:
             session=SESSION,
             instruction=INSTRUCTION,
             address=None,
-            base={**os.environ, NAME: KEY, **base},
+            base={**os.environ, **self.base},
             folder=folder,
         )
 
-    def flies(self, *, resume: bool = False) -> stream.Ending:
-        """One process of it, from its start to its end."""
-        self.session.start(resume=resume)
-        return self.ends()
+    def here(self, *more: str, resume: bool = False) -> list[stream.Ending]:
+        """The program in this very process, by the same words and between streams of the test's.
+        Answers what each of its turns ended with: the first, and one for each of `more`, which it
+        is told as soon as it asks what else there is."""
+        words = [pilot.RESUME_PROMPT if resume else INSTRUCTION, *more]
+        command = self.recipe.command(self.air, words[0], SESSION, resume=resume)
+        self.record.begin_process(session=SESSION, resume=resume, said=words[0], argv=command)
+        endings: list[stream.Ending] = []
+        left = deque(words)
+
+        def next_line() -> bytes:
+            begun = len(left) < len(words)
+            if begun:
+                endings.append(stream.ending_of(self.record))
+            if not left:
+                return b""
+            if begun:
+                self.record.send_on(SESSION, left[0])
+            return pilot.message(left.popleft())
+
+        if not self.recipe.send_on:
+            left.popleft()  # that one is on the command line
+        said = SimpleNamespace(write=self.record.feed, flush=lambda: None)
+        with pytest.MonkeyPatch.context() as here:
+            for name, value in self.base.items():
+                here.setenv(name, value)
+            here.setattr(sys, "stdin", SimpleNamespace(buffer=SimpleNamespace(readline=next_line)))
+            here.setattr(sys, "stdout", SimpleNamespace(buffer=said))
+            code = chat.main(command[len(pilot.CHAT_PROGRAM) :])
+        if len(endings) < len(words) - len(left):  # it left without asking what else there is
+            endings.append(stream.ending_of(self.record, code))
+        return endings
 
     def ends(self) -> stream.Ending:
         soon(lambda: not self.session.runs, "its process has ended")
@@ -170,7 +208,8 @@ def seats(tmp_path: Path) -> Iterator[Callable[..., Seat]]:
 
 @pytest.fixture
 def hurried(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The same program, which waits next to nothing before it tries again, and tries twice."""
+    """As a process it is the same program, which starts sooner, waits next to nothing before it
+    asks again, and does that twice."""
     program = (sys.executable, "-P", str(FAKE), "chat", "0.01,0.02", "60")
     monkeypatch.setattr(pilot, "CHAT_PROGRAM", program)
 
@@ -193,7 +232,8 @@ def is_begun_by(later: Asked, earlier: Asked) -> bool:
 
 
 def test_a_session_from_its_opening_to_its_last_word(seats: Callable[..., Seat]) -> None:
-    """The proxy of the environment is not asked the way to this computer, and so hears no key."""
+    """The process itself, as the runner starts it, and a second turn in the same one. The proxy of
+    the environment is not asked the way to this computer, and so hears no key."""
     steps = [{"step": n, "verb": "move", "ok": True, "summary": "took 1.0 s"} for n in (1, 2)]
     report = json.dumps({"ok": True, "summary": "2 of 2 done", "steps": steps})
     plan = {
@@ -206,16 +246,22 @@ def test_a_session_from_its_opening_to_its_last_word(seats: Callable[..., Seat])
         calls(call("robot_assess_task", asked), look(), text=" I look.\n", thinks="Where is it?"),
         calls(call("robot_run_verbs", chain), finish="stop"),
         says("Done."),
+        says("Still done."),
     )
     with Chat(*script) as service, Chat() as proxy:
-        seat = seats(service, plan=plan, base={"HTTP_PROXY": proxy.url, "NO_PROXY": ""})
-        ending = seat.flies()
+        proxies = {"HTTP_PROXY": proxy.url, "NO_PROXY": ""}
+        seat = seats(service, plan=plan, base=proxies, send_on=True)
+        seat.session.start()
+        ending = seat.turned()
         assert (ending.kind, ending.why) == ("done", "completed"), seat.events("result")
+        told = seat.record.totals()
+        assert seat.turn("Go on.").kind == "done"
+        seat.session.finish()
+        assert seat.ends().kind == "done"
         assert proxy.asked == []
     [opening] = seat.events("system", "init")
     assert stream.objections(opening, seat.recipe.expected(SESSION)) == []
 
-    told = seat.record.totals()
     assert (told["whole"], told["turns"], told["llms"]) == (True, 3, [LLM])
     each = {"robot_assess_task": 1, "robot_observe": 1, "robot_run_verbs": 1}
     assert (told["tool_calls"], told["verbs"], told["pictures"]) == (each, {"move": 2}, 2)
@@ -226,7 +272,7 @@ def test_a_session_from_its_opening_to_its_last_word(seats: Callable[..., Seat])
     assert told["cost_usd"] == pytest.approx((1200 * 0.30 + 1800 * 0.06 + 150 * 0.90) / 1e6)
     assert told["by_llm"] == {LLM: {**tokens, "cost_usd": told["cost_usd"]}}
 
-    first, second, third = service.asked
+    first, second, third, last = service.asked
     assert all(one.signed_in for one in service.asked)
     assert first.messages == [
         {"role": "system", "content": f"What the server tells every pilot.\n\n{PROMPT}"},
@@ -267,6 +313,9 @@ def test_a_session_from_its_opening_to_its_last_word(seats: Callable[..., Seat])
     ]
     assert (shown["role"], second.pictures) == ("user", ["2.1", "2.2"])
     assert is_begun_by(second, first) and is_begun_by(third, second)
+    assert is_begun_by(last, third) and last.told("user")[-1] == "Go on."
+    totals = seat.record.totals()
+    assert (totals["whole"], totals["turns"], totals["sent_on"]) == (True, 4, 1)
 
     # one call after another, and the key nowhere but in the requests
     log = log_of(seat.plan)
@@ -293,7 +342,7 @@ def test_what_an_llm_does_wrong_is_told_to_it(seats: Callable[..., Seat]) -> Non
     )
     with Chat(*script) as service:
         seat = seats(service, plan=plan)
-        assert seat.flies().kind == "done", seat.events("result")
+        assert [ending.kind for ending in seat.here()] == ["done"], seat.events("result")
         assert len(service.asked) == 3, "none was turned down"
     assert seat.played() == ["robot_observe"] * 3 + ["robot_run_verb"]
     told = service.asked[-1].told("tool")
@@ -327,15 +376,9 @@ def test_an_answer_that_is_none_is_asked_for_again(seats: Callable[..., Seat]) -
     )
     with Chat(*script) as service:
         seat = seats(service, send_on=True)
-        seat.session.start()
-        assert seat.turned().kind == "done"
-        first = seat.record.totals()
-        assert (first["whole"], first["turns"], first["sent_on"]) == (True, 4, 0)
-        assert (first["tokens"]["output"], first["tool_calls"]) == (200, {"robot_observe": 1})
-        ending = seat.turn("Go on.")
-        assert (ending.kind, ending.why) == ("error", "error: 3 answers in a row were empty")
-        seat.session.finish()
-        assert seat.ends().kind == "error"
+        first, second = seat.here("Go on.")
+    assert (first.kind, first.why) == ("done", "completed")
+    assert (second.kind, second.why) == ("error", "error: 3 answers in a row were empty")
     assert len(service.asked) == 7
     same = [json.dumps(one.body) for one in service.asked]
     assert same[0] == same[1] == same[2] and same[4] == same[5] == same[6]
@@ -354,64 +397,56 @@ TWICE = 1 + 2
 """How often the hurried program asks before it gives up."""
 
 
-def test_what_the_service_says_is_judged(seats: Callable[..., Seat], hurried: None) -> None:
-    """Each in a turn of its own. The service repeats the key as it turns it down, which came with
-    a line's end on it."""
-    busy = {"error": {"message": "the engine is overloaded", "code": 503}}
-    with Chat() as elsewhere:
-        once = {
-            "operator": [
-                refuses(401, f"Incorrect API key provided: {KEY}"),
-                *(refuses(402), refuses(403), refuses(404)),
-                *(Reply(code, headers={"Location": elsewhere.url}) for code in (302, 307)),
-                Reply(body={"error": {"message": "no credits are left", "code": 402}}),
-            ],
-            "error": [refuses(400, "temperature: at most 2"), refuses(422), refuses(413)],
-            "declined": [answer(None, finish="content_filter")],
-        }
-        waited_out = {
-            "rate_limit": [refuses(429), refuses(429, Retry_After="0.03")],
-            "server_error": [
-                *(refuses(500), refuses(502), refuses(408)),
-                Reply(body=b"<html>busy</html>"),
-                Reply(body={"choices": []}),
-            ],
-            "overloaded": [refuses(503), refuses(529), Reply(body=busy)],
-            "unknown": [
-                Reply(hangs_up="at once"),
-                Reply(hangs_up="halfway", body={"choices": ["x" * 1000]}),
-            ],
-        }
-        with Chat() as service:
-            seat = seats(service, send_on=True, base={NAME: f"{KEY}\r\n"})
-            service.more(says("Done."))
-            seat.session.start()
-            assert seat.turned().kind == "done"
-            for kind, replies in once.items():
-                for reply in replies:
-                    service.more(reply)
-                    ending = seat.turn("Go on.")
-                    assert (ending.kind, ending.sure) == (kind, True), (reply, ending)
-            assert seat.events("system", "api_retry") == []
-            for error, replies in waited_out.items():
-                for reply in replies:
-                    asked = service.at
-                    service.more(*[reply] * TWICE)
-                    ending = seat.turn("Go on.")
-                    assert (ending.kind, ending.sure) == ("outside", True), (reply, ending)
-                    waits = seat.events("system", "api_retry")[-2:]
-                    assert [wait["error"] for wait in waits] == [error] * 2, (reply, waits)
-                    assert service.at - asked == TWICE
-            # the last of them is over before the program gives up
-            service.more(refuses(503), Reply(hangs_up="at once"), says("Done."))
-            assert seat.turn("Go on.").kind == "done"
-            seat.session.finish()
-            assert seat.ends().kind == "done"
-            assert service.at == len(service.script) == len(service.asked)
-            assert all(asked.signed_in for asked in service.asked)
+ENDS = dict.fromkeys(chat.WAITED_OUT, "outside") | {"invalid_request": "error"}
+"""What a turn ends as by the kind of the error. It is `operator` for every other."""
+
+
+def test_what_the_service_says_is_judged(
+    seats: Callable[..., Seat], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """All that its own description shows, what else a service may do, and no answer at all, each in
+    a turn of its own. One repeats the key as it turns it down, which came with a line's end."""
+    monkeypatch.setattr(chat, "RETRIES_S", (0.01, 0.02))
+    monkeypatch.setattr(chat, "LONGEST_WAIT_S", 0.03)
+    with Chat() as elsewhere, Chat(says("Done.")) as service:
+        cases: list[tuple[Reply, str]] = [
+            *DOCUMENTED,
+            (refuses(401, f"Incorrect API key provided: {KEY}"), "authentication_failed"),
+            (refuses(408), "server_error"),
+            (Reply(302, headers={"Location": elsewhere.url}), "model_not_found"),
+            (Reply(307, headers={"Location": elsewhere.url}), "model_not_found"),
+            # an error that comes as an answer
+            (Reply(body=refuses(402, "no credits are left").body), "billing_error"),
+            (Reply(body=refuses(503, "the engine is overloaded").body), "overloaded"),
+            (Reply(body={"choices": []}), "server_error"),
+            (Reply(body=b"<html>busy</html>"), "server_error"),
+            (Reply(hangs_up="at once"), "unknown"),
+            (Reply(hangs_up="halfway", body={"choices": ["x" * 1000]}), "unknown"),
+        ]
+        for reply, error in cases:
+            service.more(*[reply] * (TWICE if error in chat.WAITED_OUT else 1))
+        # and what is over before the program gives up is no more than a wait
+        service.more(refuses(503), Reply(hangs_up="at once"), says("Done."))
+        service.more(answer(None, finish="content_filter"))
+        seat = seats(service, send_on=True, base={NAME: f"{KEY}\r\n"})
+        first, *endings, after, declined = seat.here(*["Go on."] * (len(cases) + 2))
+        assert service.at == len(service.script) == len(service.asked)
+        assert all(asked.signed_in for asked in service.asked)
         assert elsewhere.asked == [], "a redirect is not followed"
-    waits = [round(e["retry_delay_ms"]) for e in seat.events("system", "api_retry")]
-    assert waits[:4] == [10, 20, 30, 30], "as long as the service asks for, where it does"
+    assert [first.kind, after.kind, declined.kind] == ["done", "done", "declined"]
+    waited: list[str] = []
+    for (reply, error), ending in zip(cases, endings, strict=True):
+        assert (ending.kind, ending.sure) == (ENDS.get(error, "operator"), True), (reply, ending)
+        assert ending.why.startswith((f"{error}: ", "error: ", "connection: ")), ending
+        if isinstance(reply.body, dict) and "error" in reply.body and error != "unknown":
+            words = reply.body["error"]["message"].strip().replace(KEY, "<removed>")
+            assert words in ending.why, ending
+        waited += [error] * 2 * (error in chat.WAITED_OUT)
+    waits = seat.events("system", "api_retry")
+    assert [wait["error"] for wait in waits] == [*waited, "overloaded", "unknown"]
+    # as long as the service asks for, where it does: 30 s, which this test has no time for
+    assert {wait["retry_delay_ms"] for wait in waits if "rate limits" in wait["words"]} == {30}
+    assert {wait["retry_delay_ms"] for wait in waits if wait["error"] == "overloaded"} == {10, 20}
     totals = seat.record.totals()
     assert totals["whole"] and totals["turns"] == 3
     holds_no_key(seat.folder)
@@ -420,7 +455,7 @@ def test_what_the_service_says_is_judged(seats: Callable[..., Seat], hurried: No
 def test_a_robots_server_that_does_not_come_up(seats: Callable[..., Seat]) -> None:
     with Chat() as service:
         seat = seats(service, plan={"starts": False})
-        seat.flies()
+        assert len(seat.here()) == 1
         assert service.asked == []
     [opening] = seat.events("system", "init")
     assert stream.server_failed(opening, seat.recipe.expected(SESSION))
@@ -428,7 +463,9 @@ def test_a_robots_server_that_does_not_come_up(seats: Callable[..., Seat]) -> No
     assert "did not come up" in seat.events("result")[0]["result"]
 
 
-def test_a_session_goes_on_after_whatever_ended_its_process(seats: Callable[..., Seat]) -> None:
+def test_a_session_goes_on_after_whatever_ended_its_process(
+    seats: Callable[..., Seat], hurried: None
+) -> None:
     """Killed in the middle of a call, with half a line in its file, and then by its robot's server,
     which dies. The LLM is told of every call whose answer nobody heard, and all that was said
     before is there."""
@@ -449,10 +486,10 @@ def test_a_session_goes_on_after_whatever_ended_its_process(seats: Callable[...,
         assert seat.session.ending().kind == "outside"
         with open(seat.air.config / "conversation.jsonl", "a", encoding="ascii") as kept:
             kept.write('{"kind": "result", "call": "')
-        ending = seat.flies(resume=True)
+        [ending] = seat.here(resume=True)
         assert (ending.kind, ending.sure) == ("outside", False), ending
         assert "the robot's server is gone" in ending.why
-        assert seat.flies(resume=True).kind == "done"
+        assert [ending.kind for ending in seat.here(resume=True)] == ["done"]
         assert len(service.asked) == 5, "none was turned down"
     assert seat.played("ended") == ["robot_observe", "robot_observe"]
     _, second, third, fourth, last = service.asked
@@ -477,12 +514,12 @@ def test_a_service_that_takes_fewer_pictures_is_asked_with_as_many(
     looks = [calls(look()) for _ in range(4)]
     with Chat(*looks, says("Done."), most_pictures=5) as service:
         seat = seats(service, plan=plan)
-        assert seat.flies().kind == "done", seat.events("result")
+        assert [ending.kind for ending in seat.here()] == ["done"], seat.events("result")
         assert service.at == 5
         sent = [len(asked.pictures) for asked in service.asked]
         assert sent == [0, 2, 4, 6, 2, 4], "the fourth was turned down, and went again"
         service.more(calls(look()), says("Done."))
-        assert seat.flies(resume=True).kind == "done", seat.events("result")
+        assert [ending.kind for ending in seat.here(resume=True)] == ["done"]
         sent = [len(asked.pictures) for asked in service.asked[6:]]
         assert sent == [4, 2], "none was turned down"
     assert is_begun_by(service.asked[6], service.asked[5])
@@ -493,19 +530,63 @@ def test_a_service_that_takes_fewer_pictures_is_asked_with_as_many(
     assert json.dumps(service.asked[-1].messages).count(left_out) == 4
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no Ctrl-C to send it")
-def test_a_session_that_is_interrupted_says_its_last_account(seats: Callable[..., Seat]) -> None:
-    never = threading.Event()
-    with Chat(calls(look()), says("Too late.", held=never)) as service:
-        seat = seats(service)
-        seat.session.start()
-        service.soon(2)
-        seat.session.interrupt()
-        ending = seat.ends()
+def test_a_session_has_only_so_many_answers(
+    seats: Callable[..., Seat], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each is paid for, so a pilot that goes round in a loop is ended, and for good: whatever it is
+    told after that, in this process or a later one, nobody is asked. To the runner it has stopped
+    by itself, and is no fault of the service's."""
+    monkeypatch.setattr(pilot, "MOST_ANSWERS", 3)
+    with Chat(calls(look()), answer(None), calls(look())) as service:
+        seat = seats(service, send_on=True)
+        endings = [*seat.here("Go on.", "Go on."), *seat.here(resume=True)]
+        assert len(service.asked) == 3
+    assert [(ending.kind, ending.why) for ending in endings] == [("done", "max_answers")] * 4
+    assert seat.played() == ["robot_observe"] * 2, "what the last of them asks for is done yet"
+    results = seat.events("result")
+    assert [(said["subtype"], said["num_turns"]) for said in results] == [("success", 3)] * 4
+    assert "3 answers" in results[0]["result"]
+    totals = seat.record.totals()
+    assert (totals["whole"], totals["turns"], totals["tokens"]["output"]) == (True, 3, 150)
+
+
+def interrupted(seat: Seat, ending: stream.Ending) -> None:
     assert (ending.kind, ending.sure) == ("outside", False)
     assert "it was interrupted" in ending.why
     totals = seat.record.totals()
     assert (totals["whole"], totals["turns"], totals["tokens"]["output"]) == (True, 1, 50)
+
+
+def test_an_interrupted_session_says_its_last_account(seats: Callable[..., Seat]) -> None:
+    """The signal comes while the service thinks."""
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        with Chat(calls(look()), says("Too late.", held=threading.Event())) as service:
+
+            def ctrl_c() -> None:
+                service.soon(2)
+                _thread.interrupt_main()
+
+            presses = threading.Thread(target=ctrl_c, daemon=True)
+            presses.start()
+            seat = seats(service)
+            [ending] = seat.here()
+            presses.join()
+    finally:
+        signal.signal(signal.SIGINT, before)
+    interrupted(seat, ending)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no Ctrl-C to send it")
+def test_a_process_that_is_interrupted_does_so_too(
+    seats: Callable[..., Seat], hurried: None
+) -> None:
+    with Chat(calls(look()), says("Too late.", held=threading.Event())) as service:
+        seat = seats(service)
+        seat.session.start()
+        service.soon(2)
+        seat.session.interrupt()
+        interrupted(seat, seat.ends())
 
 
 def test_the_real_server_is_flown_with(seats: Callable[..., Seat]) -> None:
@@ -521,7 +602,7 @@ def test_the_real_server_is_flown_with(seats: Callable[..., Seat]) -> None:
     )
     with Chat(*script) as service:
         seat = seats(service, server=pilot.ROBOGLOT)
-        assert seat.flies().kind == "done", seat.events("result")
+        assert [ending.kind for ending in seat.here()] == ["done"], seat.events("result")
     [opening] = seat.events("system", "init")
     assert stream.objections(opening, seat.recipe.expected(SESSION)) == []
     first, second = service.asked
@@ -541,64 +622,88 @@ def test_the_real_server_is_flown_with(seats: Callable[..., Seat]) -> None:
 # ── the whole runner around it ────────────────────────────────────────────────────────────────
 
 
+def experiment(under: Path, service: Chat, episodes: int) -> list[ledgers.Flight]:
+    """What the ledger has of so many episodes of one task, once the runner has flown them."""
+    prompt, contract = under / "prompt.md", under / "contract.glot"
+    prompt.write_text(PROMPT, "utf-8")
+    contract.write_text(cli.CONTRACT.read_text("utf-8"), "utf-8")
+    root = under / "experiment"
+    code = cli.main(
+        [
+            *("run", str(root), "--max-sessions", "5", "--poll-s", "0.02", "--keep-free-gb", "0"),
+            *("--billing", "nebius", "--llm", LLM, "--effort", "high", "--api", service.url),
+            *("--pilot-prompt", str(prompt), "--glotfile", str(contract)),
+            *("--roboglot", json.dumps([sys.executable, str(WORLD), "robot"])),
+            *("--engine", json.dumps([sys.executable, str(WORLD), "engine"])),
+            *("--tasks", "A", "--episodes", str(episodes), "--init-pose-noise", "0.05"),
+            *("--practice", "--roboglot-commit", "a" * 40, "--robolab-commit", "b" * 40),
+            *("--backoff-s", "0.1"),
+        ]
+    )
+    assert code == 0
+    assert service.at == len(service.script) == len(service.asked)
+    assert cli.main(["status", str(root)]) == 0
+    holds_no_key(root)
+    found = ledgers.fold(ledgers.read(root / "ledger.jsonl"))
+    assert len(found) == episodes
+    for flight in found.values():
+        assert (flight.told["whole"], flight.told["llms"], flight.tries) == (True, [LLM], 1)
+        assert flight.told["cost_usd"] > 0
+    return sorted(found.values(), key=lambda flight: flight.run)
+
+
+MOVE = {"verb": "move", "params": {"steps": 5}}
+WIN = {"verb": "grip", "params": {"steps": 2, "closed": True}}
+
+
 def test_an_experiment_is_flown_through_the_runner(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     hurried: None,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Two episodes. In the second the service is gone for longer than the program waits, and the
-    runner goes on in the same session once it is back."""
+    """Two episodes. The second pilot looks and looks, until it has had all of its answers, which
+    the service names alike, and their calls too. They are counted as four all the same."""
     monkeypatch.setenv(NAME, KEY)
-    prompt, contract = tmp_path / "prompt.md", tmp_path / "contract.glot"
-    prompt.write_text(PROMPT, "utf-8")
-    contract.write_text(cli.CONTRACT.read_text("utf-8"), "utf-8")
-    move = call("robot_run_verb", {"verb": "move", "params": {"steps": 5}})
-    win = {"verb": "grip", "params": {"steps": 2, "closed": True}}
-    gone = Reply(hangs_up="at once")
+    monkeypatch.setattr(pilot, "MOST_ANSWERS", 4)
     script = (
-        calls(look(), move),
-        calls(call("robot_run_verb", win)),
+        calls(look(), call("robot_run_verb", MOVE)),
+        calls(call("robot_run_verb", WIN)),
         says("Done."),
-        calls(call("robot_run_verb", {"verb": "move", "params": {"steps": 5}})),
-        *[gone] * TWICE,
-        calls(call("robot_run_verb", win)),
+        *[calls(look())] * 4,
+    )
+    with Chat(*script) as service:
+        first, second = experiment(tmp_path, service, 2)
+    assert (first.how, first.success, first.waits) == ("episode_over", True, []), first
+    assert (first.told["turns"], first.told["pictures"]) == (3, 1)
+    assert first.told["verbs"] == {"grip": 1, "move": 1}
+    assert (second.how, second.why, second.success) == ("pilot_done", "max_answers", False), second
+    assert (second.told["turns"], second.told["pictures"], second.waits) == (4, 4, [])
+    assert service.asked[3].messages[1]["content"] == "Do what the test asks, run 1."
+    assert "2 of 2 done, 0 in the air, 0 left" in capsys.readouterr().out
+
+
+def test_the_runner_goes_on_in_the_same_session_once_the_service_is_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hurried: None
+) -> None:
+    """It was gone for longer than the program waits by itself."""
+    monkeypatch.setenv(NAME, KEY)
+    script = (
+        calls(call("robot_run_verb", MOVE)),
+        *[Reply(hangs_up="at once")] * TWICE,
+        calls(call("robot_run_verb", WIN)),
         says("Done."),
     )
-    root = tmp_path / "experiment"
     with Chat(*script) as service:
-        flags = [
-            *("run", str(root), "--max-sessions", "5", "--poll-s", "0.02", "--keep-free-gb", "0"),
-            *("--billing", "nebius", "--llm", LLM, "--effort", "high", "--api", service.url),
-            *("--pilot-prompt", str(prompt), "--glotfile", str(contract)),
-            *("--roboglot", json.dumps([sys.executable, str(WORLD), "robot"])),
-            *("--engine", json.dumps([sys.executable, str(WORLD), "engine"])),
-            *("--tasks", "A", "--episodes", "2", "--init-pose-noise", "0.05", "--practice"),
-            *("--roboglot-commit", "a" * 40, "--robolab-commit", "b" * 40, "--backoff-s", "0.1"),
-        ]
-        code = cli.main(flags)
-        said = capsys.readouterr()
-        assert code == 0, said
-        assert service.at == len(service.script) == len(service.asked)
-    found = ledgers.fold(ledgers.read(root / "ledger.jsonl"))
-    first, second = sorted(found.values(), key=lambda flight: flight.run)
-    for flight in (first, second):
-        assert (flight.how, flight.success, flight.tries) == ("episode_over", True, 1), said
-        assert (flight.told["whole"], flight.told["llms"]) == (True, [LLM])
-        assert flight.told["cost_usd"] > 0
-    assert (first.told["turns"], first.told["pictures"], len(first.waits)) == (3, 1, 0)
-    assert first.told["verbs"] == {"grip": 1, "move": 1}
-    assert (second.told["turns"], len(second.waits)) == (3, 1)
-    assert second.told["retries"] == {"unknown": 2}
-    assert "connection error" in second.waits[0]["why"]
-    # the same session, which was told all of it again
-    back = service.asked[-2]
+        [flight] = experiment(tmp_path, service, 1)
+    assert (flight.how, flight.success) == ("episode_over", True), flight
+    assert (flight.told["turns"], flight.told["retries"]) == (3, {"unknown": 2})
+    [wait] = flight.waits
+    assert "connection error" in wait["why"]
+    # it was told all of it again, and why
+    _, *_, before, back, _ = service.asked
+    assert is_begun_by(back, before)
     assert back.told("user")[-1] == pilot.RESUME_PROMPT
-    assert back.messages[1]["content"] == "Do what the test asks, run 1."
-    assert is_begun_by(back, service.asked[-3])
-    holds_no_key(root)
-    assert cli.main(["status", str(root)]) == 0
-    assert "2 of 2 done, 0 in the air, 0 left" in capsys.readouterr().out
 
 
 # ── what one function says of one thing ───────────────────────────────────────────────────────
@@ -620,6 +725,7 @@ def test_an_answer_is_read_however_a_service_writes_it() -> None:
     said = chat.answer_of(bare, 7, set())
     assert (said.id, said.llm, said.text, said.thought) == ("answer-7", "", "Done.", "So it is.")
     assert (said.calls, said.poor, set(said.usage.values())) == ((), "", {0})
+    assert chat.answer_of({**bare, "id": "one"}, 8, set()).id == "answer-8-one"
 
     parts = {"content": [{"type": "text", "text": "In "}, {"type": "text", "text": "parts."}]}
     for usage in ({"prompt_tokens": 5}, {"prompt_tokens": 5, "prompt_tokens_details": None}, None):
@@ -657,6 +763,44 @@ def test_how_long_a_service_asks_to_wait() -> None:
     assert (wait("2"), wait("0.5"), wait("86400")) == (2.0, 0.5, chat.LONGEST_WAIT_S)
     assert 50 < wait(formatdate(time.time() + 60, usegmt=True)) <= 60
     assert wait(formatdate(time.time() - 60, usegmt=True)) == 0.0
+    [limited] = [reply for reply, _ in DOCUMENTED if reply.headers]
+    with Chat(limited) as service, pytest.raises(chat.Trouble) as busy:
+        chat.Service(service.url, KEY, {}).ask([{"role": "user", "content": "Go."}])
+    assert (busy.value.error, busy.value.after_s) == ("rate_limit", 30.0)
+
+
+@pytest.mark.parametrize(
+    ("status", "words", "most"),
+    [
+        (400, TOO_MANY.format(8), 8),
+        (400, TOO_LONG, 12),
+        (413, TOO_BIG, 12),
+        (400, TOO_MANY.format(0), None),
+        (400, TOO_MANY.format(24), None),
+        (400, "temperature must be at most 2", None),
+        (500, TOO_LONG, None),
+    ],
+)
+def test_a_refusal_for_its_pictures_or_its_length_is_met_with_fewer(
+    tmp_path: Path,
+    capsysbinary: pytest.CaptureFixture[bytes],
+    status: int,
+    words: str,
+    most: int | None,
+) -> None:
+    """Of two dozen. As many as the service names, or else half of them."""
+    recipe = pilot.Recipe((), "", LLM, "high", PROMPT, None, billing="nebius")
+    command = recipe.command(pilot.Air(tmp_path), INSTRUCTION, SESSION, resume=False)
+    asked = chat.parser().parse_args(command[len(pilot.CHAT_PROGRAM) :])
+    asked.folder.mkdir()
+    flown = chat.Pilot(asked, KEY)
+    with Chat(refuses(status, words)) as service, pytest.raises(chat.Trouble) as refused:
+        chat.Service(service.url, KEY, {}).ask([{"role": "user", "content": "Go."}])
+    assert flown._takes_fewer(refused.value, 24) is (most is not None)
+    assert flown.most == (most or 24)
+    flown.kept.close()
+    said = capsysbinary.readouterr().out
+    assert [json.loads(line)["most"] for line in said.splitlines()] == ([most] if most else [])
 
 
 def conversation(path: Path, looks: Sequence[int]) -> chat.Conversation:

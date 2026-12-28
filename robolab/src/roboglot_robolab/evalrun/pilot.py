@@ -180,6 +180,10 @@ PICTURES = 24
 """The most pictures in one request (`chat.Conversation.make_room`): some ten looks of the arm's two
 cameras, and after a cut the last six. Nebius names no limit of its own, and one that a refusal
 names is kept to."""
+MOST_ANSWERS = 300
+"""The most answers of one session, those that were asked for again among them. A pilot that goes
+round in a loop without a move would go on for as long as the runner lets it, and each answer is
+paid for. The longest of 91 practice sessions of Opus 5.6 had 83 (December 2026)."""
 
 RESUME_PROMPT = "Continue from where you left off."
 """What a session is told when it goes on after an outage: Claude Code's own default words for it
@@ -270,6 +274,8 @@ class Recipe:
                 *(word for pair in SAMPLING for word in pair),
                 "--pictures",
                 str(PICTURES),
+                "--most-answers",
+                str(MOST_ANSWERS),
                 *(["--input-format", "stream-json"] if self.send_on else []),
             ]
         return [
@@ -654,6 +660,7 @@ __all__ = [
     "EFFORTS",
     "KEPT_BACK",
     "LONGEST_ANSWER",
+    "MOST_ANSWERS",
     "OFFERED",
     "PICTURES",
     "RESUME_PROMPT",
