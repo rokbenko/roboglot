@@ -333,6 +333,7 @@ def test_what_an_llm_does_wrong_is_told_to_it(seats: Callable[..., Seat]) -> Non
             call("robot_run_verb", '{"verb": "move", '),
             call("robot_run_verb", '["move"]'),
             call("robot_run_verb", '{"verb": "move", "params": {"z": NaN}}'),
+            call("robot_run_verb", '{"verb": "move", "params": {"z": 1e999}}'),
             call("robot_list"),
             call("robot_observe", "", id=None),
             call("robot_observe", id="twice"),
@@ -350,16 +351,17 @@ def test_what_an_llm_does_wrong_is_told_to_it(seats: Callable[..., Seat]) -> Non
     assert told[0].startswith("Nothing was called: the arguments are no JSON (Expecting property")
     assert told[1] == "Nothing was called: the arguments have to be one JSON object."
     assert told[2] == "Nothing was called: the arguments are no JSON (NaN is no number of JSON's)."
+    assert told[3].startswith("Nothing was called: the arguments are no JSON (Out of range float")
     offered = ", ".join(pilot.OFFERED)
-    assert told[3] == f"There is no tool 'robot_list'. Your tools are {offered}."
-    assert told[4:6] == ["call 1 is done", "call 2 is done"]
-    assert told[6] == "robot_observe failed: nothing to see"
-    assert told[7] == "call 4 is done"
+    assert told[4] == f"There is no tool 'robot_list'. Your tools are {offered}."
+    assert told[5:7] == ["call 1 is done", "call 2 is done"]
+    assert told[7] == "robot_observe failed: nothing to see"
+    assert told[8] == "call 4 is done"
     results = [event["message"]["content"][0] for event in seat.events("user")]
-    assert [result["is_error"] for result in results] == [*[True] * 4, *[False, True, True, False]]
-    assert len({result["tool_use_id"] for result in results}) == 8
+    assert [result["is_error"] for result in results] == [*[True] * 5, *[False, True, True, False]]
+    assert len({result["tool_use_id"] for result in results}) == 9
     totals = seat.record.totals()
-    assert totals["tool_calls"] == {"robot_list": 1, "robot_observe": 3, "robot_run_verb": 4}
+    assert totals["tool_calls"] == {"robot_list": 1, "robot_observe": 3, "robot_run_verb": 5}
 
 
 def test_an_answer_that_is_none_is_asked_for_again(seats: Callable[..., Seat]) -> None:

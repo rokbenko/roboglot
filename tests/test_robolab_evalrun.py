@@ -1068,7 +1068,8 @@ def test_a_session_has_one_credential_and_none_of_anybodys_settings(
     assert recipe.expected("s").sign_in == ("none",)
     by_token = dataclasses.replace(recipe, billing="nebius")
     env = by_token.environment(air, base)
-    assert env == {"PATH": "/bin", "HOME": "/home/x", "NEBIUS_API_KEY": "neb-key"}
+    one_thread = dict.fromkeys(pilot.ONE_THREAD, "1")
+    assert env == {"PATH": "/bin", "HOME": "/home/x", "NEBIUS_API_KEY": "neb-key", **one_thread}
     as_a_shell_may_have_them = {name: f"{value}\r\n" for name, value in base.items()}
     for one in (recipe, by_key, by_token):
         assert one.secrets(base) == [TOKEN, "sk-key", "neb-key"]

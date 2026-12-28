@@ -326,6 +326,7 @@ def _call_of(id: str, name: str, said: Any) -> Call:
         return Call(id, name, said)
     try:
         asked = json.loads(said, parse_constant=_no_number) if said else {}
+        json.dumps(asked, allow_nan=False)  # it goes back as JSON, and 1e999 is read as infinity
     except (ValueError, TypeError, RecursionError) as e:
         why = f"Nothing was called: the arguments are no JSON ({_words_of(e)})."
         return Call(id, name, {}, why, str(said))
