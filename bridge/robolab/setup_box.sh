@@ -247,6 +247,13 @@ need_docker() {
   exec sg docker -c "$(printf '%q ' bash "$SELF" "${ORIGINAL[@]}")"
 }
 
+# What a container gets of the card, asked of a small image (30 MB) before the large one is
+# downloaded.
+in_container() {
+  docker run --rm --gpus all -e NVIDIA_DRIVER_CAPABILITIES=all ubuntu:24.04 \
+    sh -c 'nvidia-smi -L && ldconfig -p'
+}
+
 do_docker() {
   local seen key=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
   local toolkit=https://nvidia.github.io/libnvidia-container
@@ -271,9 +278,13 @@ do_docker() {
   sudo systemctl restart nvidia-cdi-refresh.service 2> /dev/null || true
   sudo usermod -aG docker "$(id -un)"
   need_docker
-  # Asked of a small image (30 MB) before the large one is downloaded.
-  seen=$(docker run --rm --gpus all -e NVIDIA_DRIVER_CAPABILITIES=all ubuntu:24.04 \
-    sh -c 'nvidia-smi -L && ldconfig -p')
+  # Docker looks for the toolkit when it starts, and never again. Vast.ai's image names it in the
+  # settings of Docker and comes without it, so nothing above has started Docker again there.
+  seen=$(in_container) || {
+    say "    no container gets the card, so Docker starts again, now that the toolkit is here"
+    sudo systemctl restart docker
+    seen=$(in_container)
+  }
   [[ $seen == *libGLX_nvidia.so.0* && $seen == *libnvidia-rtcore.so* ]] \
     || die "a container sees the card but not the driver's graphics libraries."
   ok "a container can draw on ${seen%%$'\n'*}"
