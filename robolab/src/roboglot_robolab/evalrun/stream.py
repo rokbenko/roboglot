@@ -17,6 +17,8 @@ Three questions are answered here from those lines:
   connection or a crash is not the pilot's doing, and the same session goes on after it. Everything
   else is how the episode ended, or how a turn did that the runner sends on (`pilot.SEND_ON`).
 
+`chat.py`, which flies in Claude Code's place where the LLM is not Claude, prints the same events.
+
 The shapes are those of a real session of Claude Code 2.1.353 and of the pages at
 code.claude.com/docs (headless, agent-sdk/typescript, errors), read on 21 December 2026.
 """
@@ -250,6 +252,8 @@ class Record:
         self._pictures_seen = self._picture_bytes = 0
         self._summed_up: list[int] = []
         """How many answers there were each time its context was summed up."""
+        self._fewer = 0
+        """The most pictures the service took in one request, where it turned more of them down."""
         self.sent_on = 0
         """How often it was sent on after a turn that ended while its episode ran."""
         self.unheard = False
@@ -304,7 +308,7 @@ class Record:
         """What a session that never could act added up to is not the episode's."""
         self._results, self._answers, self._calls, self._chains = {}, {}, {}, {}
         self._spans, self._asked_in = {}, {}
-        self._pictures_seen = self._picture_bytes = self.sent_on = 0
+        self._pictures_seen = self._picture_bytes = self.sent_on = self._fewer = 0
         self._summed_up = []
         self._retries, self._denied = Counter(), Counter()
         self.limit_waits = []
@@ -384,6 +388,8 @@ class Record:
                 self.limit_waits[-1][1] = received + wait_s
         elif kind == "system" and subtype == "compact_boundary":
             self._summed_up.append(len(self._answers))
+        elif kind == "system" and subtype == "fewer_pictures":
+            self._fewer = int(_number(event.get("most")))
         elif kind == "system" and subtype == "permission_denied":
             self._denied[str(event.get("tool_name") or "")] += 1
         elif kind == "rate_limit_event":
@@ -478,13 +484,13 @@ class Record:
         A turn is one answer of the LLM's, by our own count. The result's `num_turns` is something
         else: it was 16 after 8 answers that called 15 tools (22 December 2026)."""
         result = self._results
-        by_llm = {
+        by_llm: dict[str, dict[str, Any]] = {
             str(name): {
                 "input": int(_number(said.get("inputTokens"))),
                 "output": int(_number(said.get("outputTokens"))),
                 "cache_read": int(_number(said.get("cacheReadInputTokens"))),
                 "cache_write": int(_number(said.get("cacheCreationInputTokens"))),
-                "cost_usd": _number(said.get("costUSD")),
+                "cost_usd": _number(said["costUSD"]) if "costUSD" in said else None,
             }
             for name, said in (result.get("modelUsage") or {}).items()
             if isinstance(said, dict)
@@ -517,7 +523,10 @@ class Record:
             "llms": self.llms,
             "tokens": dict(tokens),
             "by_llm": by_llm,
-            "cost_usd": _number(result.get("total_cost_usd")) if whole else None,
+            # `chat.py` leaves both out where it knows no price
+            "cost_usd": _number(result["total_cost_usd"])
+            if whole and "total_cost_usd" in result
+            else None,
             "pictures": self._pictures_seen,
             "picture_bytes": self._picture_bytes,
             # how full its context got, how often it was summed up to make room, and how often it
@@ -525,6 +534,8 @@ class Record:
             "largest_context": max((_read(t) for t in each), default=0),
             "compactions": len(self._summed_up),
             "context_cuts": self._cuts([_read(t) for t in each]),
+            # to how many pictures in one request `chat.py` went down, where the service wanted that
+            **({"fewer_pictures": self._fewer} if self._fewer else {}),
             "retries": dict(sorted(self._retries.items())),
             "denied": dict(sorted(self._denied.items())),
             "limit_waits": self.limit_waits,

@@ -363,8 +363,9 @@ def commit_of(folder: Path) -> str:
 FLIES = ("roboglot", "roboglot_robolab")
 """The packages whose code is between the pilot and the simulator."""
 RUNNER = "roboglot_robolab/evalrun/"
-STARTS = RUNNER + "pilot.py"
-"""This runner decides nothing in an episode, but for how its session is started."""
+STARTS = (RUNNER + "pilot.py", RUNNER + "chat.py")
+"""This runner decides nothing in an episode, but for how its session is started, and for the
+session itself where that is our own."""
 BRIDGE = "bridge/robolab"
 """RoboLab's end of the wire. It is in no package, so what was installed without a checkout has
 none, and the commit its engine says it is at is then all that is known of it."""
@@ -375,7 +376,7 @@ def flies(name: str) -> bool:
     """Whether a file has a part in an episode, by its path from the package or the checkout."""
     if name.startswith(BRIDGE):
         return name.endswith((".py", ".sh"))
-    return name.endswith(READ) and (name == STARTS or not name.startswith(RUNNER))
+    return name.endswith(READ) and (name in STARTS or not name.startswith(RUNNER))
 
 
 class Code:

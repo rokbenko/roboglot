@@ -14,7 +14,8 @@ from typing import Any
 
 from .experiment import Experiment, groups_of, whole_of
 from .figures import cut_short, in_words, many, mean, named, percentile, wilson
-from .ledger import CLOSED, ENDED, FLYING, HOW, Flight, fold, read, stamp
+from .ledger import CLOSED, ENDED, FLYING, Flight, fold, read, stamp
+from .loops import by_chat, end_of, kept_of, loop_of
 from .pack import not_for_the_form
 from .runner import WRONG
 
@@ -58,6 +59,7 @@ def survey(experiment: Experiment, groups: str | None = None) -> dict[str, Any]:
         "experiment": str(experiment.root),
         "llm": experiment.frozen["llm"],
         "effort": experiment.frozen["effort"],
+        **kept_of(experiment.frozen),
         "action_space": experiment.frozen["action_space"],
         "init_pose_noise": experiment.frozen["init_pose_noise"],
         "practice": bool(experiment.frozen.get("practice")),
@@ -98,9 +100,11 @@ def survey(experiment: Experiment, groups: str | None = None) -> dict[str, Any]:
         "context": _context(flown),
         "chains": _chains(flown),
         "sent_on": {f"{f.task} run {f.run}": n for f in flown if (n := f.told.get("sent_on"))},
-        "cost_usd": sum(float(t["cost_usd"] or 0) for t in told),
+        "cost_usd": None
+        if by_chat(experiment.frozen) and told and all(t["cost_usd"] is None for t in told)
+        else sum(float(t["cost_usd"] or 0) for t in told),
         "limits": limits(flown),
-        "ended": dict(Counter(f.how for f in flown).most_common()),
+        "ended": dict(Counter(end_of(f) for f in flown).most_common()),
         "lost": dict(Counter(f.fault for f in flown if f.fault).most_common()),
         "no_verdict": [f"{f.task} run {f.run}" for f in closed if f.no_verdict],
         "grounded": sum(len(f.grounded) for f in flights.values()),
@@ -156,7 +160,7 @@ def _in_short(
     if hours is None:
         return f"all is well: {share}"
     until = stamp(now + hours * 3600)[:16].replace("T", " ")
-    return f"all is well: {share}, until {until} UTC if no usage limit stops it before"
+    return f"all is well: {share}, until {until} UTC {loop_of(said).unless}"
 
 
 def _waits(events: list[dict[str, Any]], air: list[Flight]) -> str:
@@ -206,8 +210,8 @@ def _tokens(told: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _context(flown: list[Flight]) -> dict[str, Any]:
-    """How full the sessions' contexts got, by tokens and by pictures, and from which of them Claude
-    Code took something on their way: all of it but a summary, or something older."""
+    """How full the sessions' contexts got, by tokens and by pictures, and from which of them
+    something was taken on their way: all of it but a summary, or something older."""
     counted = [f for f in flown if "compactions" in f.told]
 
     def those(name: str) -> dict[str, int]:
@@ -312,6 +316,7 @@ def limits(flown: Iterable[Flight]) -> dict[str, dict[str, Any]]:
 def table(said: dict[str, Any]) -> list[str]:
     """The survey as lines that read as well in a log as on a screen."""
     episodes, runner, minutes = said["episodes"], said["runner"], said["minutes"]
+    loop = loop_of(said)
     noise = " ".join(f"{value:g}" for value in said["init_pose_noise"]) or "none"
     lines = [
         f"in short     {said['in_short']}",
@@ -358,16 +363,16 @@ def table(said: dict[str, Any]) -> list[str]:
     if minutes["p50"] is not None:
         lines.append(
             f"minutes      {minutes['mean']:.1f} an episode (P50 {minutes['p50']:.1f}, "
-            f"P90 {minutes['p90']:.1f}), of them {minutes['waited_mean']:.1f} waiting for a limit "
-            "or an outage"
+            f"P90 {minutes['p90']:.1f}), of them {minutes['waited_mean']:.1f} {loop.waiting}"
         )
     tokens = said["tokens"]
     if tokens["episodes"]:
+        usd = said["cost_usd"]
+        cost = loop.no_price if usd is None else f"${usd:.2f} in all {loop.price}"
         lines += [
             f"tokens       {_in_words(tokens, '')}, by the account of "
             f"{many(tokens['episodes'], 'session')}",
-            f"turns        {said['turns']:.1f} an episode, and ${said['cost_usd']:.2f} in all at "
-            "list price, as Claude Code reckons it",
+            f"turns        {said['turns']:.1f} an episode, and {cost}",
         ]
     summed = said["tokens_summed"]
     if summed["episodes"]:
@@ -377,14 +382,12 @@ def table(said: dict[str, Any]) -> list[str]:
         )
     context = said["context"]
     if context["sessions"]:
-        summed_up = "summed up by Claude Code on its way"
-        cut = "went on with less to read, as where Claude Code takes the oldest pictures out"
         lines += [
             f"context      {context['largest']:,} tokens at the most, and "
-            + _those(context["compacted"], context["sessions"], summed_up),
+            + _those(context["compacted"], context["sessions"], loop.summed_up),
             f"pictures     {context['pictures']:.1f} an episode, "
             f"{context['most_picture_bytes'] / 1e6:.1f} MB at the most, and "
-            + _those(context["cut"], context["sessions"], cut),
+            + _those(context["cut"], context["sessions"], loop.cut),
         ]
     chains = said["chains"]
     if chains["sent"]:
@@ -407,7 +410,7 @@ def table(said: dict[str, Any]) -> list[str]:
         lines.append(f"time left    about {said['hours_left']:.1f} h at the last runner's pace")
     total = sum(said["ended"].values())
     for how, count in said["ended"].items():
-        lines.append(f"ended        {count / total:4.0%}  {count:4d}  {HOW.get(how, how)}")
+        lines.append(f"ended        {count / total:4.0%}  {count:4d}  {loop.ends.get(how, how)}")
     if said["lost"]:
         lines.append(
             f"lost         {sum(said['lost'].values())} of {total} to a fault that was not the "

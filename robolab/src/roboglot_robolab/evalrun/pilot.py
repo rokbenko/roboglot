@@ -1,4 +1,5 @@
-"""One episode's pilot: a headless Claude Code session whose only tools are the robot's.
+"""One episode's pilot: a headless session whose only tools are the robot's, of Claude Code where
+Claude flies, and of our own `chat.py` where the LLM answers by a Chat Completions API.
 
 `Recipe` says how every session of an experiment is started, and is part of what the experiment
 freezes. `Air` is the folder one session flies from. `Session` is its process, resumed where the
@@ -17,10 +18,10 @@ told that it runs on (`SEND_ON`): its session reads that from its standard input
 so that the end of a turn is not the end of its process, and the robot's server, its seat at the
 robot and all that it was told live on into the next turn.
 
-Every flag is in `claude --help` of 2.1.353 and ran in real sessions of 21 and 22 December 2026.
-`--resume` did so after the session's process had been killed in the middle of an episode: the LLM
-went on from all it had seen, and the server, which was a new process, asked it for its verdict on
-the task once more.
+Every flag of Claude Code's is in `claude --help` of 2.1.353 and ran in real sessions of 21 and 22
+December 2026. `--resume` did so after the session's process had been killed in the middle of an
+episode: the LLM went on from all it had seen, and the server, which was a new process, asked it for
+its verdict on the task once more.
 """
 
 from __future__ import annotations
@@ -146,15 +147,43 @@ ONE_THREAD = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS")
 """What tells numpy to stay in one thread. A Python that had imported it held 273 MB on a
 machine of 8 threads, and 48 like this."""
 
-BILLINGS = {"subscription": "CLAUDE_CODE_OAUTH_TOKEN", "api": "ANTHROPIC_API_KEY"}
+BILLINGS = {
+    "subscription": "CLAUDE_CODE_OAUTH_TOKEN",
+    "api": "ANTHROPIC_API_KEY",
+    "nebius": "NEBIUS_API_KEY",
+}
 """The one credential each way of paying signs in with. `claude setup-token` makes the first."""
-SIGN_IN_NAMES = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")
-"""The same two names, for the lines that say them. Whatever is looked up in `BILLINGS` is then
-looked up in an environment, and a line for a person takes no part in that."""
-KEY_SOURCES = {"subscription": ("none",), "api": ("ANTHROPIC_API_KEY",)}
+SIGN_IN_NAMES = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "NEBIUS_API_KEY")
+"""The same names, for the lines that say them. Whatever is looked up in `BILLINGS` is then looked
+up in an environment, and a line for a person takes no part in that."""
+KEY_SOURCES = {
+    "subscription": ("none",),
+    "api": ("ANTHROPIC_API_KEY",),
+    "nebius": ("NEBIUS_API_KEY",),
+}
 """What `apiKeySource` then is in the opening event, from the table in the agent-sdk/typescript
 page: `none` is a sign-in that is no API key, a subscription's token among them."""
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+CHAT = ("nebius",)
+"""The ways of paying whose LLM answers by a Chat Completions API. `chat.py` flies those, and Claude
+Code has no part in it."""
+APIS = {"nebius": "https://api.tokenfactory.nebius.com/v1"}
+"""Where each of them answers, unless `--api` says another place."""
+CHAT_PROGRAM = (sys.executable, "-m", "roboglot_robolab.evalrun.chat")
+LONGEST_ANSWER = 16_384
+"""The most tokens of one answer, its thinking among them: as many as NVIDIA's own examples for
+Nemotron 3.5 Super VL ask for (its card on Hugging Face, read on 28 December 2026)."""
+SAMPLING = (("--temperature", "0.6"), ("--top-p", "0.95"))
+"""What the same card recommends for Nemotron where pictures are in the request."""
+PICTURES = 24
+"""The most pictures in one request (`chat.Conversation.make_room`): some ten looks of the arm's two
+cameras, and after a cut the last six. Nebius names no limit of its own, and one that a refusal
+names is kept to."""
+MOST_ANSWERS = 300
+"""The most answers of one session, those that were asked for again among them. A pilot that goes
+round in a loop without a move would go on for as long as the runner lets it, and each answer is
+paid for. The longest of 91 practice sessions of Opus 5.6 had 83 (December 2026)."""
 
 RESUME_PROMPT = "Continue from where you left off."
 """What a session is told when it goes on after an outage: Claude Code's own default words for it
@@ -185,8 +214,11 @@ def passed_on(base: Mapping[str, str]) -> dict[str, str]:
     return {name: value for name, value in base.items() if name.upper() in PASSED_ON}
 
 
-def full_name(llm: str) -> bool:
-    """Whether this names one LLM for good. `opus` and the like are aliases, which move."""
+def full_name(llm: str, billing: str = "subscription") -> bool:
+    """Whether this names one LLM for good. `opus` and the like are aliases, which move. Where many
+    makers' LLMs are to be had, the maker is a part of the name."""
+    if billing in CHAT:
+        return re.fullmatch(r"[\w.\-]+/[\w.\-]*\d[\w.\-]*", llm, re.ASCII) is not None
     return re.fullmatch(r"claude-[a-z0-9.\-]*\d[a-z0-9.\-]*(\[1m\])?", llm) is not None
 
 
@@ -195,7 +227,7 @@ class Recipe:
     """How a session is started: the same way for every episode of an experiment."""
 
     claude: tuple[str, ...]
-    """The command that is Claude Code."""
+    """The command that is Claude Code, and nothing where it has no part (`CHAT`)."""
     claude_code: str
     """The version it says it is."""
     llm: str
@@ -215,9 +247,37 @@ class Recipe:
     """How long a session may wait for a limit or an outage."""
     send_on: bool = False
     """Whether a pilot that stops while its episode runs on is told so (`SEND_ON`)."""
+    api: str = ""
+    """Where the LLM answers, for one of `CHAT`: another place than `APIS` has for it."""
+
+    @property
+    def by_chat(self) -> bool:
+        """Whether `chat.py` flies, and not Claude Code."""
+        return self.billing in CHAT
 
     def flags(self, mcp_config: str) -> list[str]:
         """Everything after the prompt that is the same for each session but its id."""
+        if self.by_chat:
+            return [
+                "--llm",
+                self.llm,
+                "--effort",
+                self.effort,
+                "--system-prompt",
+                self.prompt,
+                "--mcp-config",
+                mcp_config,
+                "--api",
+                self.api or APIS[self.billing],
+                "--longest-answer",
+                str(LONGEST_ANSWER),
+                *(word for pair in SAMPLING for word in pair),
+                "--pictures",
+                str(PICTURES),
+                "--most-answers",
+                str(MOST_ANSWERS),
+                *(["--input-format", "stream-json"] if self.send_on else []),
+            ]
         return [
             "--" + "model",
             self.llm,
@@ -251,10 +311,19 @@ class Recipe:
         words as follow them."""
         which = ["--resume", session] if resume else ["--session-id", session]
         prompt = [] if self.send_on else [words]
-        return [*self.claude, "-p", *prompt, *which, *self.flags(str(air.robot_json))]
+        flags = self.flags(str(air.robot_json))
+        if self.by_chat:
+            # The words may begin with a dash of their own. Where they come later there is no `--`
+            # either: the keeper takes one at the very end for a command that was left out.
+            behind = ["--", *prompt] if prompt else []
+            return [*CHAT_PROGRAM, *which, "--folder", str(air.config), *flags, *behind]
+        return [*self.claude, "-p", *prompt, *which, *flags]
 
     def settings(self) -> dict[str, str]:
-        """The variables a session is given, less its folder and its credential."""
+        """The variables a session is given, less its folder and its credential. All of them are
+        Claude Code's, and `chat.py` has what it needs on its command line."""
+        if self.by_chat:
+            return {}
         return {
             **{name: value for name, value, _why in SETTINGS},
             WAIT_CAP: str(int(self.wait_s * 1000)),
@@ -264,22 +333,26 @@ class Recipe:
         """The session's whole environment, from the runner's."""
         given = {**passed_on(base), **self.settings()}
         if not self.own_sign_in:
-            given["CLAUDE_CONFIG_DIR"] = str(air.config)
+            if not self.by_chat:
+                given["CLAUDE_CONFIG_DIR"] = str(air.config)
             name = BILLINGS[self.billing]
             given[name] = base[name]
         return given
 
     def secrets(self, base: Mapping[str, str]) -> list[str]:
-        """The values that may be written nowhere: this run's credential, and any other there is."""
-        return [base[name] for name in BILLINGS.values() if base.get(name)]
+        """The values that may be written nowhere: this run's credential, and any other there is. A
+        shell may have left a line's end on one, with which nobody would say it again."""
+        given = (base.get(name, "").strip() for name in BILLINGS.values())
+        return [value for value in given if value]
 
     def sign_in_missing(self, base: Mapping[str, str]) -> str | None:
         """Why a session could not sign in, in words, or None where it could."""
         if self.own_sign_in or base.get(BILLINGS[self.billing]):
             return None
-        by_subscription, by_api = SIGN_IN_NAMES
-        if self.billing == "api":
-            return f"--billing api signs in with {by_api}, and it is not set"
+        by_subscription, *by_key = SIGN_IN_NAMES
+        for billing, name in zip(("api", "nebius"), by_key, strict=True):
+            if self.billing == billing:
+                return f"--billing {billing} signs in with {name}, and it is not set"
         return (
             f"{by_subscription} is not set. `claude setup-token` prints a token for a "
             "subscription: put it in this shell's environment, never on a command line. To try "
@@ -353,8 +426,9 @@ class Recipe:
             "billing": self.billing,
             "own_sign_in": self.own_sign_in,
             "flags": flags,
-            "environment": {name: value for name, value, _why in SETTINGS},
+            "environment": {} if self.by_chat else {name: value for name, value, _why in SETTINGS},
             "send_on": SEND_ON if self.send_on else "",
+            **({"api": self.api or APIS[self.billing]} if self.by_chat else {}),
         }
 
 
@@ -580,15 +654,21 @@ def too_long(recipe: Recipe) -> str | None:
 
 
 __all__ = [
+    "APIS",
     "BILLINGS",
     "CHAIN_MAX",
+    "CHAT",
     "COMPACT_WINDOW",
     "EFFORTS",
     "KEPT_BACK",
+    "LONGEST_ANSWER",
+    "MOST_ANSWERS",
     "OFFERED",
+    "PICTURES",
     "RESUME_PROMPT",
     "ROBOGLOT",
     "ROBOT_TOOLS",
+    "SAMPLING",
     "SEND_ON",
     "SENT_IN_A_ROW",
     "SERVER",

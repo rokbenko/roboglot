@@ -75,6 +75,7 @@ WHOLE_FILES: dict[str, str] = {
     r"tests/fake_(openai_.*|openrouter)\.py": "stands in for one",
     r"tests/fake_(anthropic|gemini)_api\.py": "stands in for one",
     r"tests/robolab_fake_claude\.py": "stands in for Claude Code, which names its flag so",
+    r"tests/robolab_fake_chat\.py": "stands in for a service, which words its limit so",
 }
 
 ANYWHERE: dict[str, str] = {
