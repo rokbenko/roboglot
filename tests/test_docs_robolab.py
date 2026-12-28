@@ -239,19 +239,21 @@ def test_the_runners_examples_would_start(
 ) -> None:
     """A command can have every flag right and be refused all the same: `run` turns down whatever
     could be no entry for the leaderboard unless it is called practice, which every example is. A
-    dry run says at its end why it would not start. The one that flies in the small world is typed
-    as it is, but for a stand-in in Claude Code's place, and the other says that it is practice."""
+    dry run says at its end why it would not start. The two that fly in the small world are typed as
+    they are, but for a stand-in in Claude Code's place, and the other says that it is practice."""
     from roboglot_robolab.evalrun import cli, runner
 
     flown = [words for words in _typed(f"{UV} roboglot-robolab") if words[0] == "run"]
     assert flown and all("--practice" in words for words in flown)
-    (rehearsal,) = [words for words in flown if "world" in words]
-    assert "--dry-run" in rehearsal
+    claude, nemotron = [words for words in flown if "world" in words]
+    assert "--dry-run" in claude and "--dry-run" in nemotron
     fake = [sys.executable, str(REPO / "tests" / "robolab_fake_claude.py"), "claude"]
     monkeypatch.chdir(tmp_path)
-    assert cli.main([*rehearsal, "--claude", json.dumps(fake)]) == runner.DONE
-    printed = capsys.readouterr().out
-    assert "this is practice" in printed and "would not start" not in printed, printed
+    monkeypatch.setenv("NEBIUS_API_KEY", "made-up")
+    for words in ([*claude, "--claude", json.dumps(fake)], nemotron):
+        assert cli.main(words) == runner.DONE
+        printed = capsys.readouterr().out
+        assert "this is practice" in printed and "would not start" not in printed, printed
     assert not list(tmp_path.iterdir()), "a dry run writes nothing"
 
 
@@ -271,6 +273,18 @@ def test_the_guide_says_when_a_run_stops_by_itself() -> None:
     assert (asked.stop_at, asked.wait_s) == (0.9, 6 * 3600)
     assert "once nine tenths of one of the account's limits are used" in said
     assert "waits for the reset either way, up to six hours," in said
+
+
+def test_both_pages_say_what_nemotron_costs_and_the_guide_what_it_sees() -> None:
+    """The prices and the pictures of one request are those of the loop that asks it."""
+    from roboglot_robolab.evalrun import chat, pilot
+
+    (typed,) = [words for words in _typed(f"{UV} roboglot-robolab") if words[0] == "probe"]
+    read, cached, written = chat.PRICES[typed[typed.index("--llm") + 1]]
+    costs = f"${read:.2f} read, ${cached:.2f} read from the cache and ${written:.2f} written."
+    bridge = (REPO / "bridge" / "robolab" / "README.md").read_text(encoding="utf-8")
+    assert costs in " ".join(_guide().split()) and costs in " ".join(bridge.split())
+    assert f"**One request holds {pilot.PICTURES} pictures at most,**" in _guide()
 
 
 def test_the_guide_quotes_what_a_pilot_that_stops_too_early_is_told() -> None:

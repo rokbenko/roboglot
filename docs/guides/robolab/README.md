@@ -185,7 +185,7 @@ The hop was not among them yet, and a script goes by little of what an answer sa
 |---|---|---|
 | RoboLab, with `bridge/robolab/` and `farend/` in its process | an environment of RoboLab's own: Python 3.11, Isaac Sim 5.0 and Isaac Lab 2.2.0 | Linux and an NVIDIA RTX card. RoboLab recommends 48 GB of its memory or more |
 | `roboglot serve-mcp` and the runner | Roboglot's environment, on the same computer | Python 3.12 or newer and `roboglot[robolab]` |
-| The pilot | Claude Code, on the same computer | signed in |
+| The pilot | Claude Code, on the same computer. For [Nemotron](#nemotron-as-the-pilot) a loop of the runner's own | signed in. For Nemotron a key of Nebius Token Factory |
 | `robolab:mock` | Roboglot's environment alone, on Linux, macOS or Windows | no card and no simulator |
 
 ## Try it with no simulator
@@ -428,9 +428,47 @@ uv run --no-sync roboglot-robolab status scored --groups 20261222:40,24,56
   still.
 - **Who pays is said too.** A session signs in with the token in `CLAUDE_CODE_OAUTH_TOKEN`, or with
   the key in `ANTHROPIC_API_KEY` under `--billing api`. `--own-sign-in` takes the sign-in that
-  Claude Code has on this computer, for trying things out.
+  Claude Code has on this computer, for trying things out. With `--billing nebius` the key is in
+  `NEBIUS_API_KEY`, and [Nemotron flies](#nemotron-as-the-pilot).
 - **RoboLab judges each episode,** in its own process, and the runner reads the verdict from the row
   RoboLab writes. None is sent to the pilot, which sees only [that an episode is over](#the-chain).
+
+### Nemotron as the pilot
+
+Nemotron 3.5 Super VL, NVIDIA's open LLM, can fly in Claude's place. Nebius Token Factory hosts it.
+No practice flight has been made with it yet, and all there were had Claude as their pilot.
+
+It signs in with a key, which is made on the page for API keys of
+[Nebius's console](https://tokenfactory.nebius.com). It goes into this shell's environment as
+`NEBIUS_API_KEY` and never on a command line. In bash the first line takes it unseen. The second
+tries it, with one session that calls nothing:
+
+```bash
+read -rs NEBIUS_API_KEY && export NEBIUS_API_KEY
+uv run --no-sync roboglot-robolab probe --billing nebius --llm nvidia/Nemotron-3.5-Super-VL \
+  --effort high
+```
+
+`run` takes the same three flags. This is the rehearsal from above, and Nemotron flies it once
+`--dry-run` is left out:
+
+```bash
+uv run --no-sync roboglot-robolab run nemotron --billing nebius \
+  --llm nvidia/Nemotron-3.5-Super-VL --effort high --engine world --tasks one-in-the-tray \
+  --episodes 1 --init-pose-noise 0.1 --practice --max-sessions 1 --dry-run
+```
+
+- **Claude Code has no part in it.** A loop of the runner's own asks the LLM, by OpenAI's Chat
+  Completions API. The pilot has the same prompt and the same four tools, and what it says is kept
+  in the same way. `--claude` and `--own-sign-in` are refused, and `--api` names another address.
+- **One request holds 24 pictures at most,** and the oldest go first.
+- **It is paid by the token, and no subscription's limit stops it.** For a million of them Nebius's
+  list, read on 28 December 2026, says $0.30 read, $0.06 read from the cache and $0.90 written. The
+  account needs a bank card, which is charged automatically once the credits are used up. No flag
+  stops a run at a sum of money: `--max-sessions` is what bounds it.
+- **Nebius has limits of its own, by the minute.** The account's stand in the console, and the
+  example on Nebius's page begins at 60 requests and 400,000 tokens. A session that meets one waits
+  and goes on, so more than one or two `--slots` may bring nothing.
 
 ## What is built, and what has not been run
 
@@ -438,6 +476,7 @@ uv run --no-sync roboglot-robolab status scored --groups 20261222:40,24,56
 |---|---|
 | The wire, the far end and the arm's verbs | built, and tested against the package's own tabletop |
 | The runner, `roboglot-robolab` | built, and tested with a scripted stand-in for Claude Code, over the same tabletop too. Real sessions have flown through it there, the first on 22 December 2026, and none in RoboLab |
+| [Nemotron as the pilot](#nemotron-as-the-pilot), through the runner's own loop | built, and no practice flight has been made with it yet |
 | The far end on the simulator's Python | its tests run on Python 3.11 with numpy alone, in CI |
 | RoboLab's side, `bridge/robolab/run.py` and its client | written against RoboLab's source, tested against stand-ins for it, and never run inside RoboLab |
 | `bridge/robolab/setup_box.sh`, which sets a rented machine up for it | written. The parts that need no card have run on GitHub's Ubuntu 22.04 and 24.04, and none of it on a machine with an NVIDIA card |
