@@ -307,7 +307,10 @@ class Recipe:
         prompt = [] if self.send_on else [words]
         flags = self.flags(str(air.robot_json))
         if self.by_chat:
-            return [*CHAT_PROGRAM, *which, "--folder", str(air.config), *flags, "--", *prompt]
+            # The words may begin with a dash of their own. Where they come later there is no `--`
+            # either: the keeper takes one at the very end for a command that was left out.
+            behind = ["--", *prompt] if prompt else []
+            return [*CHAT_PROGRAM, *which, "--folder", str(air.config), *flags, *behind]
         return [*self.claude, "-p", *prompt, *which, *flags]
 
     def settings(self) -> dict[str, str]:

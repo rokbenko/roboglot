@@ -975,7 +975,7 @@ def test_the_command_line_of_a_session_without_claude_code(
     assert resumed == [*program, "--resume", "an-id", *where, *flags, "--", pilot.RESUME_PROMPT]
     on = dataclasses.replace(told, send_on=True).command(air, "Do it.", "an-id", resume=False)
     listens = ["--input-format", "stream-json"]
-    assert on == [*program, "--session-id", "an-id", *where, *flags, *listens, "--"]
+    assert on == [*program, "--session-id", "an-id", *where, *flags, *listens]
     for line in (first, resumed, on):
         asked = chat.parser().parse_args(line[len(program) :])  # and it takes every one of them
         assert (asked.llm, asked.folder, asked.pictures) == (OPEN_LLM, air.config, pilot.PICTURES)
