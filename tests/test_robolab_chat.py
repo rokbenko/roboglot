@@ -364,7 +364,7 @@ def test_what_an_llm_does_wrong_is_told_to_it(seats: Callable[..., Seat]) -> Non
 
 def test_an_answer_that_is_none_is_asked_for_again(seats: Callable[..., Seat]) -> None:
     """It was paid for, and nobody is told of it. The second turn of the same process ends with
-    three in a row."""
+    three in a row, as the LLM's own doing. Where the service broke off all three, it is not."""
     half = call("robot_run_verb", '{"verb": "mo')
     script = (
         answer(None, thinks="I think, and say nothing."),
@@ -379,7 +379,7 @@ def test_an_answer_that_is_none_is_asked_for_again(seats: Callable[..., Seat]) -
         seat = seats(service, send_on=True)
         first, second = seat.here("Go on.")
     assert (first.kind, first.why) == ("done", "completed")
-    assert (second.kind, second.why) == ("error", "error: 3 answers in a row were empty")
+    assert (second.kind, second.why) == ("done", "no_answer")
     assert len(service.asked) == 7
     same = [json.dumps(one.body) for one in service.asked]
     assert same[0] == same[1] == same[2] and same[4] == same[5] == same[6]
@@ -392,6 +392,10 @@ def test_an_answer_that_is_none_is_asked_for_again(seats: Callable[..., Seat]) -
     totals = seat.record.totals()
     assert (totals["whole"], totals["turns"], totals["sent_on"]) == (True, 7, 1)
     assert (totals["tokens"]["output"], totals["tokens"]["cache_read"]) == (257, 3000)
+    with Chat(*[says("I mov", finish=how) for how in ("abort", "error", "abort")]) as service:
+        [ending] = seats(service).here()
+    assert (ending.kind, ending.sure) == ("outside", False)
+    assert ending.why.endswith("3 answers in a row were cut off")
 
 
 TWICE = 1 + 2

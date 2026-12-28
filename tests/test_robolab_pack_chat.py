@@ -128,6 +128,7 @@ def nemotron(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
     flown.fly(one, 4, how="pilot_done", why="max_answers")
     flown.fly(one, 5, how="outage", why="overloaded: HTTP 503")
     flown.fly(one, 6, waits=[("rate_limit: HTTP 429", 60.0), ("connection: lost", 30.0)])
+    flown.fly(one, 7, how="pilot_done", why="no_answer")
     flown.fly(TASKS[1], 0)
     flown.lines[-2]["told"] = {}  # as of a session that never said a word
     with pytest.MonkeyPatch.context() as patch:
@@ -375,6 +376,10 @@ def test_a_session_that_may_have_no_more_answers_is_told_apart_from_a_pilot_that
     assert nemotron.told["numbers"]["ended"]["max_answers"] == 1
     assert nemotron.survey["ended"]["max_answers"] == nemotron.survey["ended"]["pilot_done"] == 1
     assert re.search(rf"^ended +6% +1  {capped}$", nemotron.status, re.MULTILINE)
+    # nor is one a pilot that stopped whose LLM thought until it was cut off, over and over
+    speechless = "the LLM came to no answer, 3 times in a row, with the episode still running"
+    assert f"Once {speechless}." in nemotron.disclosed
+    assert nemotron.told["numbers"]["ended"]["no_answer"] == 1
     # a pilot that is sent on ends otherwise, by the same cap
     flown = ByChat(tmp_path / "run", send_on=True, most_answers="300")
     flown.fly(TASKS[0], 0, how="pilot_done", why="max_answers, and told 3 times to go on")
@@ -513,4 +518,4 @@ def test_both_loops_have_a_word_for_everything() -> None:
         False: {"plays", "shows", "begins", "lost", "held", "no_price"},
         True: set(),
     }
-    assert set(claude.ends) == set(ours.ends) - {loops.CAPPED}
+    assert set(claude.ends) == set(ours.ends) - {loops.CAPPED, loops.SPEECHLESS}

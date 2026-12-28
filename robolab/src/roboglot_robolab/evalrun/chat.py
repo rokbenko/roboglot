@@ -101,11 +101,13 @@ however often it is sent."""
 HERE = ("127.0.0.1", "::1", "localhost")
 """This computer's own names. No proxy is asked the way to them, whatever the environment says."""
 
-CUT_SHORT = ("length", "abort", "error", "repetition")
-"""How `finish_reason` names an answer that is not at its end: at the most tokens there may be, or
-where the service itself broke it off (vLLM's words)."""
+CUT_SHORT = ("length", "repetition")
+"""How `finish_reason` names an answer that the LLM did not bring to its end: it had the most tokens
+there may be, or said the same over and over (vLLM's word)."""
+BROKEN_OFF = ("abort", "error")
+"""And one that the service itself broke off (vLLM's words)."""
 POOR_IN_A_ROW = 3
-"""How many answers in a row may be cut off or empty before the session ends as a failed one."""
+"""The answer that ends the session, where none before it in a row was whole either."""
 
 PRICES = {"nvidia/Nemotron-3.5-Super-VL": (0.30, 0.06, 0.90)}
 """US dollars for a million tokens read, read from the cache, and written, by the service's own list
@@ -165,7 +167,7 @@ class Answer:
     @property
     def poor(self) -> str:
         """What keeps this from being an answer, or nothing."""
-        if self.ended in CUT_SHORT:
+        if self.ended in (*CUT_SHORT, *BROKEN_OFF):
             return "cut off"
         return "" if self.text or self.calls or self.ended == "content_filter" else "empty"
 
@@ -714,7 +716,7 @@ class Pilot:
             raise
 
     async def _turn_to_its_end(self, robot: Robot, service: Service, system: str) -> bool:
-        poor = 0
+        poor: list[Answer] = []
         while True:
             if self.kept.answers >= self.asked.most_answers:
                 words = f"it had all of the {self.asked.most_answers} answers that a session gets"
@@ -722,12 +724,16 @@ class Pilot:
                 return True
             answer = await self._answer(service, system)
             if answer.poor:
-                poor += 1
-                if poor >= POOR_IN_A_ROW:
-                    self._end(f"{poor} answers in a row were {answer.poor}", failed=True)
-                    return False
+                poor.append(answer)
+                if len(poor) >= POOR_IN_A_ROW:
+                    # an LLM that comes to no answer has failed, as one that gives up has, and that
+                    # is no fault of anybody else's. Only a service that broke off every one is
+                    words = f"{len(poor)} answers in a row were {answer.poor}"
+                    broken = all(one.ended in BROKEN_OFF for one in poor)
+                    self._end(words, failed=broken, broken=broken, reason="no_answer")
+                    return not broken
                 continue
-            poor = 0
+            poor.clear()
             for call in answer.calls:
                 await self._play(robot, call)
             if not answer.calls:

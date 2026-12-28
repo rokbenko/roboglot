@@ -20,6 +20,8 @@ WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 CAPPED = "max_answers"
 """Why a pilot has stopped, by the ledger, where its session had had as many answers as
 `--most-answers` gives it."""
+SPEECHLESS = "no_answer"
+"""And where the LLM came to no answer: each was cut off at its most tokens, or empty."""
 
 
 @dataclass(frozen=True)
@@ -124,10 +126,11 @@ def kept_of(frozen: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def end_of(flight: Flight) -> str:
-    """How a flight ended, as `ledger.HOW` has it, but for a session that was given no more answers.
-    To the ledger its pilot has stopped, and whoever reads of it has to know the two apart."""
-    capped = flight.how == "pilot_done" and flight.why.startswith(CAPPED)
-    return CAPPED if capped else flight.how
+    """How a flight ended, as `ledger.HOW` has it, but for a session that was given no more answers,
+    and one whose LLM came to none. To the ledger the pilot of each has stopped, and whoever reads
+    of it has to know them apart."""
+    named = (why for why in (CAPPED, SPEECHLESS) if flight.why.startswith(why))
+    return next(named, flight.how) if flight.how == "pilot_done" else flight.how
 
 
 def flag(frozen: Mapping[str, Any], name: str) -> str:
@@ -267,6 +270,8 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
             "outage": "a rate limit or an outage of the service outlasted the wait allowed",
             CAPPED: "the session had had all the answers it may have, with the episode still "
             "running",
+            SPEECHLESS: f"the LLM came to no answer, {POOR_IN_A_ROW} times in a row, with the "
+            "episode still running",
         },
         summed_up="summed up (our loop never does that)",
         cut="went on with less to read, as where our loop takes the oldest pictures out",
