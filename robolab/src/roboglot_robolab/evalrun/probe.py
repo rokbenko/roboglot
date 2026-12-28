@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from .pilot import Air, Recipe, Session
-from .stream import Record, ending_of, objections, signed_in_by
+from .stream import Record, ending_of, is_ours, objections, signed_in_by
 
 ASK = "Reply with the one word: ready. Call no tool."
 LONGEST_S = 600.0
@@ -87,6 +87,9 @@ def probe(
         left = record.unheard or (ending.kind == "done" and turns < 2)
         if recipe.send_on and left and not late and not found:
             found = ["its process left after its first turn, so no pilot can be sent on in it"]
+        # the runner ends a run over this, and here it costs nothing yet
+        others = [name for name in record.llms if not is_ours(name, recipe.llm)]
+        found += [f"{name} answered in place of {recipe.llm}" for name in others]
         ended = f"it was stopped after {longest_s:g} s" if late else ending.why
         kind = "stopped" if late or found else ending.kind
     finally:

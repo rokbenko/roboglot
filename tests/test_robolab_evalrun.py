@@ -35,6 +35,7 @@ import numpy as np
 import pytest
 
 from roboglot_robolab.evalrun import (
+    chat,
     cli,
     engine,
     far,
@@ -72,6 +73,8 @@ from tests.robolab_fake_claude import VERSION, Events, calls, png
 
 FAKE = Path(__file__).with_name("robolab_fake_claude.py")
 LLM = "claude-opus-5-6"
+OPEN_LLM = "nvidia/Nemotron-3.5-Super-VL"
+"""One that flies without Claude Code (`pilot.CHAT`). `test_robolab_chat.py` flies it."""
 TOKEN = "stand-in-token-0123456789"
 PATIENCE_S = 90.0
 """How long a test waits for a real process, on a machine that is busy with everything else."""
@@ -182,6 +185,7 @@ def test_the_hash_of_what_flies_leaves_out_what_does_not(tmp_path: Path) -> None
         package / "pilot.md": True,
         package / "tasks" / "tabletop.glot": True,
         package / "evalrun" / "pilot.py": True,
+        package / "evalrun" / "chat.py": True,
         package / "evalrun" / "runner.py": False,
         package / "__pycache__" / "verbs.py": False,
         package / "notes.txt": False,
@@ -245,6 +249,25 @@ def test_tasks_come_from_a_file_with_its_comments(tmp_path: Path) -> None:
 )
 def test_an_alias_is_no_llms_name(name: str, full: bool) -> None:
     assert pilot.full_name(name) is full
+
+
+@pytest.mark.parametrize(
+    ("name", "full"),
+    [
+        (OPEN_LLM, True),
+        ("Qwen/Qwen3.5-VL-72B-Instruct", True),
+        ("Nemotron-3.5-Super-VL", False),
+        ("nvidia/nemotron", False),
+        ("nvidia/", False),
+        ("nvidia/Nemotron 3.5", False),
+        ("nvidia/one/2", False),
+        (LLM, False),
+    ],
+)
+def test_a_name_among_many_makers_has_its_makers(name: str, full: bool) -> None:
+    for billing in pilot.CHAT:
+        assert pilot.full_name(name, billing) is full
+        assert not (full and pilot.full_name(name)), "and Claude Code knows none of these"
 
 
 def test_a_command_is_words_or_a_list(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -510,6 +533,27 @@ def test_what_a_session_came_to(tmp_path: Path) -> None:
     assert Record.reread(record.path, "s").totals() == whole
     record.forget()
     assert (record.totals()["largest_context"], record.totals()["compactions"]) == (0, 0)
+
+
+def test_what_only_our_own_loop_says_of_a_session(tmp_path: Path) -> None:
+    """It names no cost of an LLM whose price it does not know, which is not a cost of nothing. And
+    it says to how many pictures it went down where the service would not have more."""
+    record = Record(tmp_path / "stream.jsonl")
+    events = Events("s", LLM)
+    record.feed(event_line(events.calls("robot_observe", {})))
+    fewer = {"type": "system", "subtype": "fewer_pictures", "session_id": "s"}
+    for most in (8, 4):
+        record.feed(event_line({**fewer, "most": most}))
+    last = events.result("Done.")
+    del last["total_cost_usd"], last["modelUsage"][LLM]["costUSD"]
+    record.feed(event_line(last))
+    record.close()
+    said = record.totals()
+    assert (said["whole"], said["fewer_pictures"]) == (True, 4)
+    assert (said["cost_usd"], said["by_llm"][LLM]["cost_usd"]) == (None, None)
+    assert Record.reread(record.path, "s").totals() == said
+    record.forget()
+    assert "fewer_pictures" not in record.totals()
 
 
 def test_a_step_of_a_chain_that_ran_is_a_call_of_its_verb(tmp_path: Path) -> None:
@@ -910,6 +954,45 @@ def test_the_sessions_command_line(recipe: pilot.Recipe, tmp_path: Path) -> None
     assert pilot.SEND_ON.count("N s") == 1
 
 
+def test_the_command_line_of_a_session_without_claude_code(
+    recipe: pilot.Recipe, tmp_path: Path
+) -> None:
+    """The same prompt, server and words go to our own program. How it asks the LLM is on the line
+    too, so an experiment freezes it with the rest and the form can tell of it."""
+    air = pilot.Air(tmp_path / "air")
+    told = dataclasses.replace(recipe, billing="nebius", llm=OPEN_LLM, claude=(), claude_code="")
+    first = told.command(air, "Do it.", "an-id", resume=False)
+    flags = [
+        *("--llm", OPEN_LLM, "--effort", "high", "--system-prompt", "You drive an arm."),
+        *("--mcp-config", str(air.robot_json), "--api", "https://api.tokenfactory.nebius.com/v1"),
+        *("--longest-answer", "16384", "--temperature", "0.6", "--top-p", "0.95"),
+        *("--pictures", "24"),
+    ]
+    program = [sys.executable, "-m", "roboglot_robolab.evalrun.chat"]
+    where = ["--folder", str(air.config)]
+    assert first == [*program, "--session-id", "an-id", *where, *flags, "--", "Do it."]
+    resumed = told.command(air, pilot.RESUME_PROMPT, "an-id", resume=True)
+    assert resumed == [*program, "--resume", "an-id", *where, *flags, "--", pilot.RESUME_PROMPT]
+    on = dataclasses.replace(told, send_on=True).command(air, "Do it.", "an-id", resume=False)
+    listens = ["--input-format", "stream-json"]
+    assert on == [*program, "--session-id", "an-id", *where, *flags, *listens]
+    for line in (first, resumed, on):
+        asked = chat.parser().parse_args(line[len(program) :])  # and it takes every one of them
+        assert (asked.llm, asked.folder, asked.pictures) == (OPEN_LLM, air.config, pilot.PICTURES)
+        assert asked.words == (None if line is on else line[-1])
+    elsewhere = dataclasses.replace(told, api="http://127.0.0.1:8000/v1")
+    assert "http://127.0.0.1:8000/v1" in elsewhere.flags("robot.json")
+
+    said, theirs = told.said(), recipe.said()
+    assert (said["api"], said["environment"]) == ("https://api.tokenfactory.nebius.com/v1", {})
+    assert said["flags"][:7] == [*flags[:5], "pilot.md", "--mcp-config"]
+    assert elsewhere.said()["api"] == "http://127.0.0.1:8000/v1"
+    assert "api" not in theirs, "what is frozen of a Claude pilot is as it was"
+    assert told.expected("an-id") == dataclasses.replace(
+        recipe.expected("an-id"), llm=OPEN_LLM, claude_code="", sign_in=("NEBIUS_API_KEY",)
+    )
+
+
 def test_the_robots_server_is_roboglot_held_to_its_contract(
     recipe: pilot.Recipe, tmp_path: Path
 ) -> None:
@@ -951,6 +1034,7 @@ def test_a_session_has_one_credential_and_none_of_anybodys_settings(
         "HOME": "/home/x",
         "CLAUDE_CODE_OAUTH_TOKEN": TOKEN,
         "ANTHROPIC_API_KEY": "sk-key",
+        "NEBIUS_API_KEY": "neb-key",
         "ANTHROPIC_AUTH_TOKEN": "bearer",
         "ANTHROPIC_BASE_URL": "http://elsewhere",
         "ANTHROPIC_MODEL": "opus",
@@ -982,8 +1066,11 @@ def test_a_session_has_one_credential_and_none_of_anybodys_settings(
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in env
     assert by_key.expected("s").sign_in == ("ANTHROPIC_API_KEY",)
     assert recipe.expected("s").sign_in == ("none",)
-    for one in (recipe, by_key):
-        assert one.secrets(base) == [TOKEN, "sk-key"]
+    by_token = dataclasses.replace(recipe, billing="nebius")
+    env = by_token.environment(air, base)
+    assert env == {"PATH": "/bin", "HOME": "/home/x", "NEBIUS_API_KEY": "neb-key"}
+    for one in (recipe, by_key, by_token):
+        assert one.secrets(base) == [TOKEN, "sk-key", "neb-key"]
         assert one.sign_in_missing(base) is None
         assert f"{pilot.BILLINGS[one.billing]}" in (one.sign_in_missing({}) or "")
     own = dataclasses.replace(recipe, own_sign_in=True).environment(air, base)
@@ -995,8 +1082,10 @@ def test_an_engine_is_given_no_credential_of_the_llms() -> None:
         "PATH": "/bin",
         "CLAUDE_CODE_OAUTH_TOKEN": TOKEN,
         "ANTHROPIC_API_KEY": "k",
+        "NEBIUS_API_KEY": "k",
         "DISPLAY": ":0",
     }
+    assert set(pilot.BILLINGS.values()) < set(base), "a new one belongs in here"
     assert engine.engine_environment(base, {"OMNI_KIT": "1"}) == {
         "PATH": "/bin",
         "DISPLAY": ":0",
@@ -3920,6 +4009,80 @@ def test_a_dry_run_shows_what_a_session_would_get_and_starts_nothing(
     assert not field.calls()
 
 
+def test_a_dry_run_without_claude_code(
+    field: Field, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Nobody asks for its version, and whoever flies so needs no Claude Code at all."""
+    monkeypatch.setattr(cli, "_claude", lambda _given: pytest.fail("Claude Code was looked for"))
+    flags = [*field.first("--tasks", "A"), "--dry-run"]
+    del flags[flags.index("--claude") : flags.index("--claude") + 2]
+    open_one = ["--billing", "nebius", "--llm", OPEN_LLM]
+    assert cli.main([*flags, *open_one]) == DONE
+    said = capsys.readouterr().out
+    assert "it would not start: --billing nebius signs in with NEBIUS_API_KEY, and" in said
+    monkeypatch.setenv("NEBIUS_API_KEY", "neb-key-of-somebody")
+    assert cli.main([*flags, *open_one]) == DONE
+    said = capsys.readouterr().out
+    assert "it would not start" not in said
+    assert "neb-key-of-somebody" not in said
+    shown = said.partition("\nenvironment\n")[2].splitlines()
+    assert [line for line in shown if "=" in line] == ["  NEBIUS_API_KEY=<this shell's>"]
+    assert "-m roboglot_robolab.evalrun.chat --session-id" in said
+    assert "characters of it>'" in said
+    asked = json.loads(said.partition("settings\n")[2].partition("\n\n")[0])
+    assert (asked["llm"], asked["claude_code"]) == (OPEN_LLM, "")
+    assert asked["session"]["billing"] == "nebius"
+
+    for more, why in (
+        (["--claude", "claude"], "--claude is Claude Code's, which has no part in --billing"),
+        (["--own-sign-in"], "--own-sign-in is Claude Code's, which has no part in --billing"),
+        (["--llm", LLM], f"'{LLM}' is no LLM of --billing nebius, and --billing subscription"),
+        (["--llm", "nemotron"], f"no LLM's full name. .*Give it as {OPEN_LLM} is given"),
+        (["--billing", "api"], f"'{OPEN_LLM}' is no LLM of --billing api, and --billing nebius"),
+        (["--api", "http://api.tokenfactory.nebius.com/v1"], "takes an https address"),
+        (["--api", "https://me:word@one.example/v1"], "takes an https address"),
+        (["--api", "https://one.example/v1?key=1"], "takes an https address"),
+        (["--api", "http://localhost.one.example/v1"], "takes an https address"),
+    ):
+        assert cli.main([*flags, *open_one, *more]) == REFUSED, more
+        assert re.search(why, capsys.readouterr().err), more
+    for url in ("https://one.example:8443/v1", "http://127.0.0.1:8000/v1", "http://localhost"):
+        assert cli.main([*flags, *open_one, "--api", url]) == DONE, url
+        assert f"--api {url} " in capsys.readouterr().out
+
+
+def test_an_address_is_for_an_llm_that_has_one(
+    field: Field, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli, "claude_version", lambda _claude: VERSION)
+    flags = [*field.first("--tasks", "A"), "--dry-run", "--api", "https://one.example/v1"]
+    assert cli.main(flags) == REFUSED
+    assert "--api is for --billing nebius: Claude Code has its own" in capsys.readouterr().err
+
+
+def test_a_later_start_without_claude_code_flies_as_the_first_did(
+    field: Field, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Whom it asks, and where, is the folder's own as every other setting is."""
+    monkeypatch.setenv("NEBIUS_API_KEY", "neb-key-of-somebody")
+    flown: list[pilot.Recipe] = []
+    monkeypatch.setattr(cli, "_fly", lambda *given: flown.append(given[3]) or DONE)
+    first, again = field.first("--tasks", "A"), field.again()
+    for flags in (first, again):
+        del flags[flags.index("--claude") : flags.index("--claude") + 2]
+    api = "http://127.0.0.1:8000/v1"
+    first += ["--billing", "nebius", "--llm", OPEN_LLM, "--api", api]
+    assert cli.main(first) == DONE
+    assert cli.main(again) == DONE
+    assert [(one.billing, one.llm, one.api, one.claude) for one in flown] == [
+        ("nebius", OPEN_LLM, api, ())
+    ] * 2
+    capsys.readouterr()
+    assert cli.main([*again, "--api", "https://one.example/v1"]) == REFUSED
+    assert "session.api: it has" in capsys.readouterr().err
+    assert "neb-key" not in (field.experiment / "experiment.json").read_text("utf-8")
+
+
 def test_a_later_start_with_other_settings_is_refused(
     field: Field, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -4352,6 +4515,13 @@ def test_probe_says_whether_a_session_may_fly(
         ({"opens_once": True}, on, DONE, (well, "2 in one process, with 1 opening"), 2),
         ({"leaves": True}, on, WRONG, ("MAY NOT FLY", "left after its first turn"), 1),
         ({"opens": more}, [], WRONG, ("it has tools that are not the robot's: Bash",), 1),
+        (
+            {"steps": [["llm", "claude-haiku-5-5"], ["think", 0.1]]},
+            [],
+            WRONG,
+            ("MAY NOT FLY", f"claude-haiku-5-5 answered in place of {LLM}"),
+            1,
+        ),
     ):
         field.script.write_text(json.dumps({"sessions": [plan]}), "utf-8")
         record = field.folder / "probe"

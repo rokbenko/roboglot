@@ -16,6 +16,7 @@ from typing import Any
 from .far import Gone, Line, read_log
 from .keeper import LOCKED, rows_in, take_lock
 from .kept import Kept
+from .pilot import BILLINGS
 from .rows import NAME
 
 START_S = 1800.0
@@ -65,10 +66,10 @@ def world() -> tuple[list[str], dict[str, str]]:
 
 def engine_environment(base: Mapping[str, str], extra: Mapping[str, str]) -> dict[str, str]:
     """What an engine gets of the runner's environment: all of it, since a simulator needs more
-    than anyone can list, but for whatever has to do with Claude Code. The LLM's credential has no
-    business in the simulator."""
-    kept = {k: v for k, v in base.items() if not k.upper().startswith(("CLAUDE", "ANTHROPIC"))}
-    return {**kept, **extra}
+    than anyone can list, but for whatever has to do with Claude Code, and for every credential that
+    a pilot can sign in with. None of them has any business in the simulator."""
+    ours = ("CLAUDE", "ANTHROPIC", *BILLINGS.values())
+    return {**{k: v for k, v in base.items() if not k.upper().startswith(ours)}, **extra}
 
 
 class Engine:
