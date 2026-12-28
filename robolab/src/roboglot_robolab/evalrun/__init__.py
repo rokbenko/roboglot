@@ -1,4 +1,5 @@
-"""Flying the benchmark: one headless Claude Code session per episode, and the record of each.
+"""Flying the benchmark: one headless session per episode, Claude Code's or our own, and the record
+of each.
 
 The console script `roboglot-robolab` (`cli.py`) runs episodes, keeps the ledger, measures the times
 the leaderboard's form asks for and packs what is sent.
@@ -29,6 +30,8 @@ still running, the runner connects as the pilot and says `end`. Nobody flies an 
 - `ledger.py`: what was flown, a line for each thing that happened.
 - `runner.py`: the slots, and what each way a flight can end means for its episode.
 - `pilot.py`: one session, its command line, its environment and its process.
+- `chat.py`: the session's own program where the LLM is not Claude: the loop between a Chat
+  Completions API and the robot's server.
 - `stream.py`: what a session says. Its record, what it came to, whether it may fly, why it ended.
 - `engine.py`, `far.py`, `rows.py`: an engine's process, its far end's wire, and RoboLab's rows.
 - `kept.py`, `keeper.py`: how nothing that is started here outlives the runner.

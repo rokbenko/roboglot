@@ -123,7 +123,7 @@ def table(said: Mapping[str, Any]) -> list[str]:
         *(f"  {one}" for one in said["objections"]),
         f"opened after {said['seconds_to_open']} s and ended after {said['seconds']} s: "
         f"{said['ended']}, {said['why']}",
-        f"claude code  {init.get('claude_code_version')}",
+        f"claude code  {init.get('claude_code_version') or 'has no part in this'}",
         f"llm          {init.get('model')}, answered by {', '.join(totals['llms']) or 'nobody'}",
         f"signed in by {signed_in_by(init)}",
         f"servers      {', '.join(servers) or 'none'}",

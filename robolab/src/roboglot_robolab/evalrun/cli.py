@@ -41,6 +41,7 @@ import io
 import json
 import os
 import platform
+import re
 import shlex
 import shutil
 import signal
@@ -67,7 +68,9 @@ from .experiment import (
 )
 from .ledger import Ledger, LedgerError, read
 from .pilot import (
+    APIS,
     BILLINGS,
+    CHAT,
     EFFORTS,
     ROBOGLOT,
     SEND_ON,
@@ -315,6 +318,7 @@ def _recipe(args: argparse.Namespace, root: Path, there: Mapping[str, Any]) -> R
         own_sign_in=args.own_sign_in or bool(session.get("own_sign_in")),
         wait_s=args.max_wait_hours * 3600,
         send_on=args.send_on or bool(session.get("send_on")),
+        api=args.api or str(session.get("api") or ""),
     )
 
 
@@ -330,21 +334,22 @@ def _session_recipe(
     own_sign_in: bool,
     wait_s: float,
     send_on: bool,
+    api: str,
 ) -> Recipe:
+    such = "nvidia/Nemotron-3.5-Super-VL" if billing in CHAT else "claude-opus-5-6"
     if llm is None:
-        raise Refusal("--llm says which LLM flies: its full name, such as claude-opus-5-6")
-    if not full_name(llm):
+        raise Refusal(f"--llm says which LLM flies: its full name, such as {such}")
+    if not full_name(llm, billing):
+        other = next((way for way in BILLINGS if full_name(llm, way)), "")
         raise Refusal(
-            f"{llm!r} is no LLM's full name. An alias names another LLM once a new one is out, "
-            "and then two episodes were flown by two pilots. Give it as claude-opus-5-6 is given"
+            f"{llm!r} is no LLM of --billing {billing}, and --billing {other} has such names"
+            if other
+            else f"{llm!r} is no LLM's full name. An alias names another LLM once a new one is "
+            f"out, and then two episodes were flown by two pilots. Give it as {such} is given"
         )
     if effort is None:
         raise Refusal(f"--effort says how hard it thinks: {', '.join(EFFORTS)}")
-    claude = _claude(args.claude)
-    try:
-        version = claude_version(claude)
-    except ValueError as e:
-        raise Refusal(str(e)) from e
+    claude, version = _program(args.claude, billing, own_sign_in, api)
     return Recipe(
         claude=claude,
         claude_code=version,
@@ -360,7 +365,33 @@ def _session_recipe(
         own_sign_in=own_sign_in,
         wait_s=wait_s,
         send_on=send_on,
+        api=api,
     )
+
+
+def _program(
+    claude: str | None, billing: str, own_sign_in: bool, api: str
+) -> tuple[tuple[str, ...], str]:
+    """Claude Code's command and its version, and neither where it has no part."""
+    if billing not in CHAT:
+        if api:
+            raise Refusal(f"--api is for --billing {' or '.join(CHAT)}: Claude Code has its own")
+        words = _claude(claude)
+        try:
+            return words, claude_version(words)
+        except ValueError as e:
+            raise Refusal(str(e)) from e
+    if claude or own_sign_in:
+        flag = "--claude" if claude else "--own-sign-in"
+        raise Refusal(f"{flag} is Claude Code's, which has no part in --billing {billing}")
+    if api and not re.fullmatch(
+        r"https://[^\s/?#@]+(/[^\s?#@]*)?|http://(127\.0\.0\.1|localhost)(:\d+)?(/[^\s?#@]*)?", api
+    ):
+        raise Refusal(
+            f"--api takes an https address with no sign-in in it, or one of this computer's own, "
+            f"since the key goes there: {api!r} is neither"
+        )
+    return (), ""
 
 
 def _settings(args: argparse.Namespace, there: Mapping[str, Any], recipe: Recipe) -> dict[str, Any]:
@@ -545,8 +576,9 @@ def _shown(
     """One episode's session as it would be started. The environment is told by its names, and no
     value of this shell's own is looked at, so there is nothing secret in it."""
     air = Air(folder / "ID")
-    signs_in = SIGN_IN_NAMES[0 if recipe.billing == "subscription" else 1]
-    ours = {"CLAUDE_CONFIG_DIR": str(air.config), signs_in: "<this shell's>"}
+    signs_in = SIGN_IN_NAMES[list(BILLINGS).index(recipe.billing)]
+    folder_of = {} if recipe.by_chat else {"CLAUDE_CONFIG_DIR": str(air.config)}
+    ours = {**folder_of, signs_in: "<this shell's>"}
     given = {**({} if recipe.own_sign_in else ours), **recipe.settings()}
     kept = sorted(name for name in passed_on(os.environ) if name not in given)
     first = "<the task's instruction>"
@@ -659,6 +691,7 @@ def _probe(args: argparse.Namespace) -> int:
         own_sign_in=args.own_sign_in,
         wait_s=600.0,
         send_on=args.send_on,
+        api=args.api or "",
     )
     base = dict(os.environ)
     missing = recipe.sign_in_missing(base) or too_long(recipe)
@@ -808,7 +841,14 @@ def _session_flags(asked: argparse._ActionsContainer) -> None:
         "--billing",
         choices=tuple(BILLINGS),
         help="who pays: subscription signs in with CLAUDE_CODE_OAUTH_TOKEN (the default), "
-        "api with ANTHROPIC_API_KEY, each from this shell's environment",
+        "api with ANTHROPIC_API_KEY, and nebius with NEBIUS_API_KEY, each from this shell's "
+        "environment. With nebius an LLM of Nebius Token Factory flies, without Claude Code",
+    )
+    asked.add_argument(
+        "--api",
+        metavar="URL",
+        help=f"where that LLM answers, by OpenAI's Chat Completions API (default: "
+        f"{APIS['nebius']})",
     )
     asked.add_argument(
         "--own-sign-in",

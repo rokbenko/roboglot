@@ -1,0 +1,896 @@
+"""One episode's pilot whose LLM answers by a Chat Completions API: the loop that Claude Code is for
+Claude.
+
+    python -m roboglot_robolab.evalrun.chat --session-id ID --folder DIR --llm NAME --effort high
+        --system-prompt TEXT --mcp-config robot.json --api URL ... -- INSTRUCTION
+
+It is started as `claude -p` is (`pilot.Recipe`) and says what it does in the same events
+(`stream.py`), so the runner, the ledger and all that reads them know one kind of session.
+
+**The loop.** It starts the robot's server, gives the LLM the four tools of `pilot.OFFERED`, asks,
+plays the calls of the answer one after another in the LLM's order, hands back what each said, and
+asks again. An answer without a call is the pilot's last word. Nothing else is decided here: no call
+is changed, left out or made up, and what is wrong with one is told to the LLM and not mended.
+
+**What the LLM is given to read.** The words that the robot's server has for every pilot, then our
+prompt, so that ours are the later ones where the two differ. Then the task's instruction, and after
+that its own answers and what the tools said. An API of this kind takes no picture in a tool's
+answer, so the pictures of one answer's calls follow in a message of their own, each under the
+caption that the server gave it. Once a request would hold more than `--pictures`, the oldest go,
+down to half of that at once: a service reads from its cache up to the first thing that changed. One
+that takes fewer says so in its refusal, and is asked again with as many as it takes.
+
+**What is asked for again.** A service that is busy or gone, after a while, and the runner is told
+that this waits (`system/api_retry`). An answer that was cut off at `--longest-answer`, or has no
+word and no call in it, up to three times in a row: neither is anybody's last word.
+
+**Going on after a break.** Every line of the conversation is in `DIR/conversation.jsonl` before the
+next thing happens, so `--resume ID` goes on from all of it in a new process. A call that nobody
+heard the answer of is told as that.
+
+The key comes in the environment, under the name that `pilot.BILLINGS` has for it. It goes to the
+address of `--api` and nowhere else: a redirect is not followed, the robot's server is not given it,
+and it is in no event, no file and on no command line.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import email.utils
+import http.client
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.request
+from collections import Counter
+from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import anyio
+import anyio.to_thread
+
+from .pilot import BILLINGS, EFFORTS, OFFERED, SERVER, SERVER_START_MS, TOOL_CALL_MS
+
+KEY = BILLINGS["nebius"]
+"""The variable that holds the key, and the name by which the opening event says where it was."""
+
+ANSWER_S = 600.0
+"""How long the service may take for one answer. The runner takes a session that has said nothing
+for 900 seconds for one that lost its connection."""
+RETRIES_S = (1.0, 2.0, 5.0, 10.0, 20.0, 40.0, 60.0)
+"""How long to wait before each new try where the service is busy or gone. After the last of them
+the session ends, and the runner starts it again once it has waited longer."""
+LONGEST_WAIT_S = 600.0
+"""The most that a service may ask for between two tries."""
+WAITED_OUT = ("rate_limit", "overloaded", "server_error", "unknown")
+"""The errors that are asked again after, in the words of Claude Code's `error` field. `unknown` is
+here a connection that brought no answer."""
+STATUS = {
+    401: "authentication_failed",
+    402: "billing_error",
+    403: "authentication_failed",
+    404: "model_not_found",
+    408: "server_error",
+    429: "rate_limit",
+    503: "overloaded",
+    529: "overloaded",
+}
+"""What an HTTP status is in those words. Any other from 500 on is `server_error`, and what is left
+is a request that the service will not have, however often it is sent."""
+
+POOR_IN_A_ROW = 3
+"""How many answers in a row may be cut off or empty before the session ends as a failed one."""
+
+PRICES = {"nvidia/Nemotron-3.5-Super-VL": (0.30, 0.06, 0.90)}
+"""US dollars for a million tokens read, read from the cache, and written, by the service's own list
+(tokenfactory.nebius.com, read on 28 December 2026). The cost of any other LLM is not known here,
+and nothing is said of it."""
+
+CUT_OFF = (
+    "Nobody heard what came of this call: the session broke off while it ran. It may have been "
+    "played in part, in full or not at all. Look before you go on."
+)
+"""What a call is answered with whose answer was lost with the process that made it."""
+
+GONE = "[{} of an earlier look, taken out to make room for later ones.]"
+
+
+class Trouble(Exception):
+    """The service gave no answer. `error` is Claude Code's word for the kind of it."""
+
+    def __init__(
+        self, error: str, words: str, status: int | None = None, after_s: float = 0.0
+    ) -> None:
+        super().__init__(words)
+        self.error, self.words, self.status, self.after_s = error, words[:500], status, after_s
+
+
+class ServerGone(Exception):
+    """The robot's server answers no more."""
+
+
+# ── the service ───────────────────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Call:
+    """One tool that the LLM asked for."""
+
+    id: str
+    name: str
+    asked: dict[str, Any]
+    wrong: str = ""
+    """Why nothing can be called by it, for the LLM to read."""
+    said: str = ""
+    """What stood in place of its arguments, where that was no JSON object."""
+
+
+@dataclass(frozen=True)
+class Answer:
+    id: str
+    llm: str
+    text: str
+    thought: str
+    calls: tuple[Call, ...]
+    ended: str
+    """The API's `finish_reason`."""
+    usage: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def poor(self) -> str:
+        """What keeps this from being an answer, or nothing."""
+        if self.ended == "length":
+            return "cut off"
+        return "" if self.text or self.calls or self.ended == "content_filter" else "empty"
+
+
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """Whoever follows a redirect hands the key to whatever it names."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+class Service:
+    """The LLM's side. Each request holds the whole conversation, and there is one at a time."""
+
+    def __init__(self, api: str, key: str, always: Mapping[str, Any]) -> None:
+        """`always` is what every request has besides its messages."""
+        self._url = f"{api.rstrip('/')}/chat/completions"
+        self._headers = {
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "evalrun",  # urllib's own name for itself is turned away by some
+        }
+        self._always = dict(always)
+        self._opener = urllib.request.build_opener(_NoRedirects)
+
+    def ask(self, messages: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+        """The body of the service's answer, or `Trouble`."""
+        body = json.dumps({**self._always, "messages": messages}).encode("ascii")
+        request = urllib.request.Request(self._url, data=body, headers=self._headers, method="POST")
+        try:
+            with self._opener.open(request, timeout=ANSWER_S) as response:
+                said = response.read()
+        except urllib.error.HTTPError as e:
+            raise _refused(e) from None
+        except (OSError, http.client.HTTPException) as e:
+            # an address that is wrong and a service that is gone look the same from here
+            raise Trouble("unknown", f"connection error: {_words_of(e)}") from None
+        try:
+            answer = json.loads(said)
+        except (ValueError, RecursionError):
+            raise Trouble(
+                "server_error", "the service answered something that is no JSON"
+            ) from None
+        if not isinstance(answer, dict) or not answer.get("choices"):
+            told = _told_in(answer) or "the service answered with no choice in it"
+            raise Trouble("server_error", told)
+        return answer
+
+
+def _words_of(e: BaseException) -> str:
+    return str(e) or type(e).__name__
+
+
+def _refused(e: urllib.error.HTTPError) -> Trouble:
+    with contextlib.suppress(OSError, http.client.HTTPException):
+        said = e.read(100_000).decode("utf-8", "replace")
+        with contextlib.suppress(ValueError, RecursionError):
+            said = _told_in(json.loads(said)) or said
+        words = f"HTTP {e.code}: {' '.join(said.split()) or e.reason}"
+        kind = STATUS.get(e.code) or ("server_error" if e.code >= 500 else "invalid_request")
+        return Trouble(kind, words, e.code, _asked_to_wait(e.headers.get("Retry-After")))
+    return Trouble("server_error", f"HTTP {e.code}, and its words were lost", e.code)
+
+
+def _told_in(body: Any) -> str:
+    """The words of an error, wherever a service of this kind puts them."""
+    while isinstance(body, dict):
+        named = (body[name] for name in ("error", "message", "detail", "msg") if body.get(name))
+        body = next(named, "")
+    if isinstance(body, list):
+        return "; ".join(filter(None, map(_told_in, body)))
+    return str(body or "")
+
+
+def _asked_to_wait(said: str | None) -> float:
+    """`Retry-After`, which is a number of seconds or a date."""
+    if not said:
+        return 0.0
+    with contextlib.suppress(ValueError):
+        return min(max(0.0, float(said)), LONGEST_WAIT_S)
+    with contextlib.suppress(ValueError, TypeError):
+        until = email.utils.parsedate_to_datetime(said).timestamp()
+        return min(max(0.0, until - time.time()), LONGEST_WAIT_S)
+    return 0.0
+
+
+def answer_of(body: Mapping[str, Any], number: int, taken: set[str]) -> Answer:
+    """The first choice of a service's answer. `number` names what the service left without a name,
+    and `taken` are the calls' names that the conversation has already."""
+    choice = body["choices"][0]
+    choice = choice if isinstance(choice, dict) else {}
+    message = choice.get("message")
+    message = message if isinstance(message, dict) else {}
+    calls = []
+    for asked in message.get("tool_calls") or []:
+        said = asked.get("function") if isinstance(asked, dict) else None
+        said = said if isinstance(said, dict) else {}
+        name = str((asked.get("id") if isinstance(asked, dict) else None) or "")
+        while not name or name in taken:
+            name = f"call-{number}-{len(taken)}"
+        taken.add(name)
+        calls.append(_call_of(name, str(said.get("name") or ""), said.get("arguments")))
+    return Answer(
+        id=str(body.get("id") or f"answer-{number}"),
+        llm=str(body.get("model") or ""),
+        text=_text_in(message.get("content")).strip(),
+        thought=_text_in(message.get("reasoning_content") or message.get("reasoning")).strip(),
+        calls=tuple(calls),
+        ended=str(choice.get("finish_reason") or ""),
+        usage=_usage_of(body.get("usage")),
+    )
+
+
+def _call_of(id: str, name: str, said: Any) -> Call:
+    if isinstance(said, dict):
+        return Call(id, name, said)
+    try:
+        asked = json.loads(said) if said else {}
+    except (ValueError, TypeError, RecursionError) as e:
+        why = f"Nothing was called: the arguments are no JSON ({_words_of(e)})."
+        return Call(id, name, {}, why, str(said))
+    if not isinstance(asked, dict):
+        why = "Nothing was called: the arguments have to be one JSON object."
+        return Call(id, name, {}, why, str(said))
+    return Call(id, name, asked)
+
+
+def _text_in(said: Any) -> str:
+    """What a field holds that is a string, or a list of parts with a text each."""
+    if isinstance(said, list):
+        return "".join(str(part.get("text") or "") for part in said if isinstance(part, dict))
+    return said if isinstance(said, str) else ""
+
+
+def _usage_of(said: Any) -> dict[str, int]:
+    """The API's counts as the Messages API tells them, where what came from the cache is not in
+    what was read besides. The thinking is a part of what was written."""
+
+    def count(of: Any, name: str) -> int:
+        value = of.get(name) if isinstance(of, dict) else None
+        return int(value) if isinstance(value, int | float) else 0
+
+    read = count(said, "prompt_tokens")
+    details = said.get("prompt_tokens_details") if isinstance(said, dict) else None
+    cached = min(count(details, "cached_tokens"), read)
+    return {
+        "input_tokens": read - cached,
+        "output_tokens": count(said, "completion_tokens"),
+        "cache_read_input_tokens": cached,
+        "cache_creation_input_tokens": 0,
+    }
+
+
+# ── the conversation ──────────────────────────────────────────────────────────────────────────
+
+
+class Conversation:
+    """All that was said, in its order, and in a file from which a later process goes on.
+
+    A line is what somebody was told (`said`), an `answer` of the LLM's, the `result` of one of its
+    calls, or that the service takes `fewer` pictures than we meant to send."""
+
+    def __init__(self, path: Path, *, resume: bool) -> None:
+        self.lines: list[dict[str, Any]] = list(_kept(path)) if resume else []
+        self.gone = 0
+        """How many of the oldest pictures are not sent any more."""
+        # written anew, since a process that was killed may have left half a line
+        self._file = open(path, "w", encoding="ascii", newline="\n")  # noqa: SIM115
+        for line in self.lines:
+            self._write(line)
+
+    def _write(self, line: Mapping[str, Any]) -> None:
+        self._file.write(json.dumps(line) + "\n")
+        self._file.flush()
+
+    def add(self, kind: str, **said: Any) -> None:
+        line = {"kind": kind, **said}
+        self.lines.append(line)
+        self._write(line)
+
+    def close(self) -> None:
+        self._file.close()
+
+    def of(self, kind: str) -> Iterator[dict[str, Any]]:
+        return (line for line in self.lines if line["kind"] == kind)
+
+    @property
+    def answers(self) -> int:
+        """How many the service gave, those among them that were asked for again."""
+        return sum(line["kind"] in ("answer", "poor") for line in self.lines)
+
+    @property
+    def calls(self) -> set[str]:
+        """The names that calls have had."""
+        return {call["id"] for line in self.of("answer") for call in line["calls"]}
+
+    def unanswered(self) -> list[str]:
+        """The calls nobody heard the answer of, which are among the last answer's."""
+        heard = {line["call"] for line in self.of("result")}
+        asked = [call["id"] for line in self.of("answer") for call in line["calls"]]
+        return [call for call in asked if call not in heard]
+
+    def account(self) -> dict[str, dict[str, int]]:
+        """What every answer read and wrote, one that was asked for again too, by its LLM."""
+        found: dict[str, Counter[str]] = {}
+        for line in self.lines:
+            if line["kind"] in ("answer", "poor"):
+                found.setdefault(line["llm"], Counter()).update(line["usage"])
+        return {llm: dict(counts) for llm, counts in found.items()}
+
+    # ── what is sent ─────────────────────────────────────────────────────────────────────────
+
+    def make_room(self, most: int) -> int:
+        """Lets the oldest pictures go where there are more than `most`, and answers how many are
+        left. Those of the last answer's calls, which the LLM has not seen yet, stay as long as they
+        are no more than that themselves."""
+        looks: list[int] = []
+        for line in self.lines:
+            if line["kind"] == "answer":
+                looks.append(0)
+            elif line["kind"] == "result" and looks:
+                looks[-1] += len(line["pictures"])
+        total = sum(looks)
+        if total - self.gone > most:
+            left = 0
+            for look in reversed(looks):
+                if left and look and left + look > most // 2:
+                    break
+                left += look
+            self.gone = total - min(left, most)
+        return total - self.gone
+
+    def messages(self, system: str) -> list[dict[str, Any]]:
+        """The conversation as the API takes it. What follows on an answer is first what each of its
+        calls said, and then their pictures, with whatever else the LLM is told."""
+        told: list[dict[str, Any]] = [{"role": "system", "content": system}]
+        shown: list[dict[str, Any]] = []
+        """The pictures of the calls whose answers are being told."""
+        gone = self.gone
+        for line in self.lines:
+            if line["kind"] == "answer":
+                _tell(told, shown)
+                shown = []
+                told.append(line["message"])
+            elif line["kind"] == "result":
+                told.append({"role": "tool", "tool_call_id": line["call"], "content": line["text"]})
+                pictures = line["pictures"]
+                left_out = min(gone, len(pictures))
+                gone -= left_out
+                if left_out:
+                    count = "1 picture" if left_out == 1 else f"{left_out} pictures"
+                    shown.append({"type": "text", "text": GONE.format(count)})
+                if left_out < len(pictures):
+                    shown.append({"type": "text", "text": f"The pictures of {line['tool']}:"})
+                for picture in pictures[left_out:]:
+                    url = f"data:{picture['mime']};base64,{picture['data']}"
+                    shown += [{"type": "text", "text": picture["caption"]}] * bool(
+                        picture["caption"]
+                    )
+                    shown.append({"type": "image_url", "image_url": {"url": url}})
+            elif line["kind"] == "said":
+                _tell(told, [*shown, {"type": "text", "text": line["words"]}])
+                shown = []
+        _tell(told, shown)
+        return told
+
+
+def _kept(path: Path) -> Iterator[dict[str, Any]]:
+    """The lines of a conversation that broke off, without what is left of a last one."""
+    with open(path, encoding="ascii") as kept:
+        for line in kept:
+            with contextlib.suppress(ValueError):
+                yield json.loads(line)
+
+
+def _tell(told: list[dict[str, Any]], parts: list[dict[str, Any]]) -> None:
+    """Adds a user's message of these parts, or adds them to the one that is last. One that is a
+    text and nothing else goes as a string, which every template knows."""
+    if not parts:
+        return
+    if told[-1]["role"] == "user":
+        before = told.pop()["content"]
+        before = [{"type": "text", "text": before}] if isinstance(before, str) else before
+        parts = [*before, *parts]
+    alone = len(parts) == 1 and parts[0]["type"] == "text"
+    told.append({"role": "user", "content": parts[0]["text"] if alone else parts})
+
+
+# ── the robot ─────────────────────────────────────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class Robot:
+    """The robot's server, connected."""
+
+    client: Any
+    instructions: str
+    tools: tuple[Any, ...]
+    """Those of its tools that the pilot is given."""
+
+    async def call(self, call: Call) -> tuple[list[dict[str, Any]], bool]:
+        """What a call was answered with, as blocks of the Messages API, and whether it failed."""
+        names = [tool.name for tool in self.tools]
+        if call.wrong or call.name not in names:
+            listed = ", ".join(names)
+            why = call.wrong or f"There is no tool {call.name!r}. Your tools are {listed}."
+            return [{"type": "text", "text": why}], True
+        try:
+            said = await self.client.call_tool(
+                call.name, call.asked, read_timeout_seconds=TOOL_CALL_MS / 1000
+            )
+        except Exception as e:  # the client raises whatever the wire or an answer makes it raise
+            if not await self._answers():
+                raise ServerGone(f"{type(e).__name__} at {call.name}") from e
+            return [{"type": "text", "text": f"{call.name} failed: {_words_of(e)}"}], True
+        return [_block(one) for one in said.content], bool(said.is_error)
+
+    async def _answers(self) -> bool:
+        with anyio.move_on_after(30.0), contextlib.suppress(Exception):
+            await self.client.send_ping()
+            return True
+        return False
+
+
+def _block(one: Any) -> dict[str, Any]:
+    if one.type == "text":
+        return {"type": "text", "text": one.text}
+    if one.type == "image":
+        source = {"type": "base64", "media_type": one.mime_type, "data": one.data}
+        return {"type": "image", "source": source}
+    return {"type": "text", "text": one.model_dump_json(by_alias=True, exclude_none=True)}
+
+
+def _parted(blocks: Sequence[Mapping[str, Any]]) -> tuple[str, list[dict[str, str]]]:
+    """A tool's answer as its words, and its pictures with the caption that stood before each."""
+    words: list[str] = []
+    pictures: list[dict[str, str]] = []
+    for number, block in enumerate(blocks):
+        if block["type"] == "text":
+            words.append(str(block["text"]))
+            continue
+        # the first words are the answer itself, even where a picture follows them at once
+        captioned = number > 1 and blocks[number - 1]["type"] == "text"
+        source = block["source"]
+        pictures.append(
+            {
+                "mime": str(source["media_type"]),
+                "data": str(source["data"]),
+                "caption": words.pop() if captioned else "",
+            }
+        )
+    return "\n".join(words), pictures
+
+
+@contextlib.asynccontextmanager
+async def connected(server: Mapping[str, Any]) -> AsyncIterator[Robot]:
+    """The robot's server, started as `robot.json` says and gone at the end. It has this process's
+    environment, which holds no key any more, and what `robot.json` adds to that."""
+    from mcp.client.session import ClientSession
+    from mcp.client.stdio import StdioServerParameters, stdio_client
+
+    asked = StdioServerParameters(
+        command=server["command"],
+        args=list(server["args"]),
+        env={**os.environ, **(server.get("env") or {})},
+    )
+    async with stdio_client(asked) as (read, write), ClientSession(read, write) as client:
+        with anyio.fail_after(SERVER_START_MS / 1000):
+            about = await client.initialize()
+            listed = {tool.name: tool for tool in (await client.list_tools()).tools}
+        tools = tuple(listed[name] for name in OFFERED if name in listed)
+        yield Robot(client, (about.instructions or "").strip(), tools)
+
+
+def as_function(tool: Any) -> dict[str, Any]:
+    """A tool as this kind of API is told of one."""
+    return {
+        "type": "function",
+        "function": {
+            "name": tool.name,
+            "description": tool.description or "",
+            "parameters": tool.input_schema,
+        },
+    }
+
+
+# ── the session ───────────────────────────────────────────────────────────────────────────────
+
+
+class Pilot:
+    """One process of a session: its turns, and what it says of them."""
+
+    def __init__(self, asked: argparse.Namespace, key: str) -> None:
+        self.asked = asked
+        self.session = str(asked.session_id or asked.resume)
+        self._key = key
+        self.most = int(asked.pictures)
+        """The most pictures in one request."""
+        self.kept = Conversation(
+            asked.folder / "conversation.jsonl", resume=asked.resume is not None
+        )
+        for line in self.kept.of("fewer"):
+            self.most = int(line["most"])
+        for call in self.kept.unanswered():
+            self.kept.add("result", call=call, tool="", text=CUT_OFF, pictures=[])
+
+    def _say(self, kind: str, **said: Any) -> None:
+        """One event, at once. All of them name the session."""
+        line = json.dumps({"type": kind, **said, "session_id": self.session})
+        sys.stdout.buffer.write(line.encode("ascii") + b"\n")
+        sys.stdout.buffer.flush()
+
+    # ── its process ──────────────────────────────────────────────────────────────────────────
+
+    async def fly(self) -> int:
+        """From the server's start to the pilot's last word, or for as long as it is told more."""
+        words = self.asked.words if self.asked.input_format is None else await _next_message()
+        if words is None:
+            return 0
+        self.kept.add("said", words=words)
+        server = json.loads(self.asked.mcp_config.read_text("utf-8"))["mcpServers"][SERVER]
+        opened, code = False, -1
+        try:
+            async with connected(server) as robot:
+                opened = True
+                self._open("connected", [tool.name for tool in robot.tools])
+                service, system = self._service(robot), self._system(robot)
+                while True:
+                    code = 0 if await self._turn(robot, service, system) else 1
+                    words = await _next_message() if self.asked.input_format else None
+                    if words is None:
+                        return code
+                    self.kept.add("said", words=words)
+                    code = -1
+        except Exception as e:  # what was raised in there comes in groups, by the way it is run
+            why = _first_of(e)
+            if code >= 0:  # its last word was said, and only the server's end went wrong
+                return code
+            if not opened:
+                self._open("failed", [])
+                self._end(f"the robot's server did not come up: {why}", failed=True)
+            else:
+                self._end(f"the robot's server is gone: {why}", failed=True, broken=True)
+            return 1
+
+    def _service(self, robot: Robot) -> Service:
+        asked = self.asked
+        return Service(
+            asked.api,
+            self._key,
+            {
+                "model": asked.llm,
+                "reasoning_effort": asked.effort,
+                "max_tokens": asked.longest_answer,
+                "temperature": asked.temperature,
+                "top_p": asked.top_p,
+                "tools": [as_function(tool) for tool in robot.tools],
+                "tool_choice": "auto",
+            },
+        )
+
+    def _system(self, robot: Robot) -> str:
+        ours = self.asked.system_prompt
+        return f"{robot.instructions}\n\n{ours}" if robot.instructions else str(ours)
+
+    def _open(self, status: str, tools: Sequence[str]) -> None:
+        self._say(
+            "system",
+            subtype="init",
+            cwd=os.getcwd(),
+            tools=[f"mcp__{SERVER}__{name}" for name in tools],
+            mcp_servers=[{"name": SERVER, "status": status}],
+            model=self.asked.llm,
+            permissionMode="dontAsk",
+            apiKeySource=KEY,
+            api=self.asked.api,
+        )
+
+    # ── a turn ───────────────────────────────────────────────────────────────────────────────
+
+    async def _turn(self, robot: Robot, service: Service, system: str) -> bool:
+        """From what the LLM was told last to an answer of its that calls nothing. Whether it came
+        to one."""
+        try:
+            return await self._turn_to_its_end(robot, service, system)
+        except Trouble as e:
+            self._fail(e)
+            return False
+        except anyio.get_cancelled_exc_class():
+            self._end("it was interrupted", failed=True, broken=True)
+            raise
+
+    async def _turn_to_its_end(self, robot: Robot, service: Service, system: str) -> bool:
+        poor = 0
+        while True:
+            answer = await self._answer(service, system)
+            if answer.poor:
+                poor += 1
+                if poor >= POOR_IN_A_ROW:
+                    self._end(f"{poor} answers in a row were {answer.poor}", failed=True)
+                    return False
+                continue
+            poor = 0
+            for call in answer.calls:
+                await self._play(robot, call)
+            if not answer.calls:
+                declined = answer.ended == "content_filter"
+                self._end(answer.text, stopped="refusal" if declined else "end_turn")
+                return True
+
+    async def _answer(self, service: Service, system: str) -> Answer:
+        """The LLM's next answer, once the service has one, kept and said."""
+        tries = 0
+        while True:
+            sent = self.kept.make_room(self.most)
+            messages = self.kept.messages(system)
+            try:
+                body = await anyio.to_thread.run_sync(service.ask, messages, abandon_on_cancel=True)
+                break
+            except Trouble as e:
+                if self._takes_fewer(e, sent):
+                    continue
+                if e.error not in WAITED_OUT or tries >= len(RETRIES_S):
+                    raise
+                wait_s = max(RETRIES_S[tries], e.after_s)
+                tries += 1
+                self._say(
+                    "system",
+                    subtype="api_retry",
+                    attempt=tries,
+                    max_retries=len(RETRIES_S),
+                    retry_delay_ms=round(wait_s * 1000),
+                    error_status=e.status,
+                    error=e.error,
+                    words=e.words,
+                )
+                await anyio.sleep(wait_s)
+        answer = answer_of(body, 1 + self.kept.answers, self.kept.calls)
+        calls = () if answer.poor else answer.calls
+        if answer.poor:
+            # it counts, since it was paid for, and it is no part of what was said
+            self.kept.add("poor", why=answer.poor, usage=answer.usage, llm=answer.llm)
+        else:
+            self.kept.add(
+                "answer",
+                llm=answer.llm,
+                usage=answer.usage,
+                calls=[{"id": call.id, "tool": call.name} for call in calls],
+                message=_as_said(answer),
+            )
+        self._say_answer(answer, calls)
+        return answer
+
+    def _takes_fewer(self, e: Trouble, sent: int) -> bool:
+        """Whether a request was turned down for its pictures or its length, and goes again with
+        fewer of them. The number is the service's own where it names one."""
+        if e.error != "invalid_request":
+            return False
+        named = re.search(r"at most (\d+) image", e.words, re.IGNORECASE)
+        long = re.search(r"\bimages?\b|context length|too (?:large|long)", e.words, re.IGNORECASE)
+        if named:
+            most = int(named[1])
+        elif long or e.status == 413:
+            most = sent // 2
+        else:
+            return False
+        if not 0 < most < sent:
+            return False
+        self.most = most
+        self.kept.add("fewer", most=most)
+        self._say("system", subtype="fewer_pictures", most=most, words=e.words)
+        return True
+
+    async def _play(self, robot: Robot, call: Call) -> None:
+        """One call of an answer's, and what came of it."""
+        blocks, failed = await robot.call(call)
+        text, pictures = _parted(blocks)
+        self.kept.add("result", call=call.id, tool=call.name, text=text, pictures=pictures)
+        result = {
+            "type": "tool_result",
+            "tool_use_id": call.id,
+            "content": blocks,
+            "is_error": failed,
+        }
+        self._say("user", message={"role": "user", "content": [result]}, parent_tool_use_id=None)
+
+    # ── what it says ─────────────────────────────────────────────────────────────────────────
+
+    def _say_answer(self, answer: Answer, calls: Sequence[Call]) -> None:
+        blocks: list[dict[str, Any]] = []
+        if answer.thought:
+            blocks.append({"type": "thinking", "thinking": answer.thought})
+        if answer.text:
+            blocks.append({"type": "text", "text": answer.text})
+        blocks += [
+            {
+                "type": "tool_use",
+                "id": call.id,
+                "name": f"mcp__{SERVER}__{call.name}",
+                "input": {"no_json": call.said} if call.wrong else call.asked,
+            }
+            for call in calls
+        ]
+        self._say(
+            "assistant",
+            message={
+                "id": answer.id,
+                "role": "assistant",
+                "model": answer.llm,
+                "content": blocks,
+                "stop_reason": answer.ended,
+                "usage": answer.usage,
+            },
+            parent_tool_use_id=None,
+            **({"asked_again": answer.poor} if answer.poor else {}),
+        )
+
+    def _fail(self, e: Trouble) -> None:
+        """The service will not have the request, or was gone for longer than is waited here."""
+        content = [{"type": "text", "text": e.words}]
+        message = {"role": "assistant", "model": "<synthetic>", "content": content}
+        self._say("assistant", message=message, parent_tool_use_id=None, error=e.error)
+        self._end(e.words, failed=True, status=e.status)
+
+    def _end(
+        self,
+        words: str,
+        *,
+        failed: bool = False,
+        broken: bool = False,
+        stopped: str = "",
+        status: int | None = None,
+    ) -> None:
+        """The account of the session until here, over every process of it. `broken` is an end that
+        is not the LLM's doing and may not come again."""
+        by_llm, cost = {}, 0.0
+        for llm, counts in self.kept.account().items():
+            usd = cost_of(llm, counts)
+            cost = cost + usd if usd is not None and cost is not None else None
+            by_llm[llm] = {
+                "inputTokens": counts["input_tokens"],
+                "outputTokens": counts["output_tokens"],
+                "cacheReadInputTokens": counts["cache_read_input_tokens"],
+                "cacheCreationInputTokens": counts["cache_creation_input_tokens"],
+                **({} if usd is None else {"costUSD": usd}),
+            }
+        self._say(
+            "result",
+            subtype="error_during_execution" if broken else "error" if failed else "success",
+            is_error=failed,
+            result=words,
+            num_turns=self.kept.answers,
+            stop_reason=stopped or None,
+            terminal_reason="" if failed else "completed",
+            modelUsage=by_llm,
+            **({} if cost is None else {"total_cost_usd": cost}),
+            **({} if status is None else {"api_error_status": status}),
+        )
+
+
+def _as_said(answer: Answer) -> dict[str, Any]:
+    """An answer as it goes back to the API. A service of this kind reads the arguments of earlier
+    calls as JSON, and turns the whole request down where they are none."""
+    message: dict[str, Any] = {"role": "assistant", "content": answer.text}
+    if answer.thought:
+        message["reasoning_content"] = answer.thought
+    if answer.calls:
+        message["tool_calls"] = [
+            {
+                "id": call.id,
+                "type": "function",
+                "function": {"name": call.name, "arguments": json.dumps(call.asked)},
+            }
+            for call in answer.calls
+        ]
+    return message
+
+
+def cost_of(llm: str, counts: Mapping[str, int]) -> float | None:
+    """What so many tokens cost by the service's list, or None where that has no price here."""
+    if llm not in PRICES:
+        return None
+    read, cached, wrote = PRICES[llm]
+    return (
+        counts["input_tokens"] * read
+        + counts["cache_read_input_tokens"] * cached
+        + counts["output_tokens"] * wrote
+    ) / 1e6
+
+
+def _first_of(e: BaseException) -> str:
+    """The first error in a group of them, which is how a task group hands on even a single one."""
+    while isinstance(e, BaseExceptionGroup):
+        e = e.exceptions[0]
+    return f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+
+
+async def _next_message() -> str | None:
+    """The next message on standard input, or None once there will be none: a line of JSON, as
+    `pilot.message` writes it."""
+    line = await anyio.to_thread.run_sync(sys.stdin.buffer.readline, abandon_on_cancel=True)
+    return str(json.loads(line)["message"]["content"]) if line.strip() else None
+
+
+def parser() -> argparse.ArgumentParser:
+    asked = argparse.ArgumentParser(prog="python -m roboglot_robolab.evalrun.chat")
+    which = asked.add_mutually_exclusive_group(required=True)
+    which.add_argument("--session-id", metavar="ID", help="begin a session of this name")
+    which.add_argument("--resume", metavar="ID", help="go on with the one in --folder")
+    asked.add_argument("--folder", type=Path, required=True, help="where the conversation is kept")
+    asked.add_argument("--llm", required=True, metavar="NAME")
+    asked.add_argument("--effort", required=True, choices=EFFORTS)
+    asked.add_argument("--system-prompt", required=True, metavar="TEXT")
+    asked.add_argument("--mcp-config", type=Path, required=True, metavar="FILE")
+    asked.add_argument("--api", required=True, metavar="URL")
+    asked.add_argument("--longest-answer", type=int, required=True, metavar="TOKENS")
+    asked.add_argument("--temperature", type=float, required=True)
+    asked.add_argument("--top-p", type=float, required=True)
+    asked.add_argument("--pictures", type=int, required=True, metavar="N")
+    asked.add_argument("--input-format", choices=("stream-json",), help="read messages from stdin")
+    asked.add_argument("words", nargs="?", help="the first message, where stdin has none")
+    return asked
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    asked = parser().parse_args(argv)
+    key = os.environ.pop(KEY, "")  # and so it is in no environment that is handed on from here
+    if not key:
+        sys.stderr.write(f"{KEY} is not set\n")
+        return 1
+    pilot = Pilot(asked, key)
+    try:
+        return anyio.run(pilot.fly)
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        pilot.kept.close()
+
+
+if __name__ == "__main__":
+    code = main()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(code)  # a request that is still out, or a read of standard input, would hold the exit
+
+
+__all__ = ["KEY", "PRICES", "Answer", "Call", "Conversation", "Service", "answer_of", "cost_of"]

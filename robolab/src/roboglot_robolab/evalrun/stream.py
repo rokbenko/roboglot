@@ -17,6 +17,8 @@ Three questions are answered here from those lines:
   connection or a crash is not the pilot's doing, and the same session goes on after it. Everything
   else is how the episode ended, or how a turn did that the runner sends on (`pilot.SEND_ON`).
 
+`chat.py`, which flies in Claude Code's place where the LLM is not Claude, prints the same events.
+
 The shapes are those of a real session of Claude Code 2.1.353 and of the pages at
 code.claude.com/docs (headless, agent-sdk/typescript, errors), read on 21 December 2026.
 """
@@ -517,7 +519,10 @@ class Record:
             "llms": self.llms,
             "tokens": dict(tokens),
             "by_llm": by_llm,
-            "cost_usd": _number(result.get("total_cost_usd")) if whole else None,
+            # `chat.py` leaves it out where it knows no price
+            "cost_usd": _number(result["total_cost_usd"])
+            if whole and "total_cost_usd" in result
+            else None,
             "pictures": self._pictures_seen,
             "picture_bytes": self._picture_bytes,
             # how full its context got, how often it was summed up to make room, and how often it
