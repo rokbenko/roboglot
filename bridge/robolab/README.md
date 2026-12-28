@@ -9,6 +9,8 @@ What Roboglot needs on the machine that runs it is in this folder.
 > machines on 25 December 2026, is `check`, `claude`, `roboglot`, `version`, `docker` up to where a
 > card is needed, and `python` with a small image in the place of RoboLab's. The rest of
 > `setup_box.sh` has run on a Windows PC alone, against stand-ins for the commands it calls.
+>
+> `token` and `key` ran on 28 December 2026 in the Ubuntu 24.04 of that PC, with made-up ones.
 
 ## Why it exists
 
@@ -108,6 +110,35 @@ This asks Claude for one word on that subscription, to see that the sign-in work
 # not run yet on a machine with a card
 (set -a; . ~/.config/robolab-run/claude.env; ~/.local/bin/claude -p "Answer with one word: ready")
 ```
+
+### A key of Nebius, to fly with Nemotron
+
+Nemotron 3.5 Super VL, NVIDIA's open LLM, can fly in Claude's place. Nebius Token Factory hosts it.
+No practice flight has been made with it yet, and all there were had Claude as their pilot.
+
+It takes a key and no Claude subscription. The owner of the account makes one on the page for API
+keys of [Nebius's console](https://tokenfactory.nebius.com) and saves it as the token is saved. One
+of the two is enough, and `check` and `version` say which is there:
+
+```bash
+# not run yet on a machine with a card
+ssh -t robolab@<address> bash setup_box.sh key
+```
+
+This tries the key with one session that calls nothing:
+
+```bash
+# not run yet on a machine with a card
+(set -a; . ~/.config/robolab-run/nebius.env; ~/robolab-run/roboglot/.venv/bin/roboglot-robolab \
+  probe --billing nebius --llm nvidia/Nemotron-3.5-Super-VL --effort high)
+```
+
+* **`roboglot-robolab run` takes the same three flags.** Claude Code is on the machine all the same
+  and has no part in the flight.
+* **It is paid by the token, and no subscription's limit stops it.** For a million of them Nebius's
+  list, read on 28 December 2026, says $0.30 read, $0.06 read from the cache and $0.90 written.
+* **What else is different,** such as Nebius's own limits by the minute, is in
+  [the guide](../../docs/guides/robolab/README.md#nemotron-as-the-pilot).
 
 ## Where things are
 

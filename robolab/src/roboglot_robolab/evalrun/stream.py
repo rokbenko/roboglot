@@ -484,7 +484,7 @@ class Record:
         A turn is one answer of the LLM's, by our own count. The result's `num_turns` is something
         else: it was 16 after 8 answers that called 15 tools (22 December 2026)."""
         result = self._results
-        by_llm = {
+        by_llm: dict[str, dict[str, Any]] = {
             str(name): {
                 "input": int(_number(said.get("inputTokens"))),
                 "output": int(_number(said.get("outputTokens"))),
