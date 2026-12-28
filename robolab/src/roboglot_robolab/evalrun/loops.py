@@ -3,7 +3,7 @@ own (`chat.py`), which flies an LLM behind a Chat Completions API.
 
 The robot, its tools and the runner are the same for both, and so is most of what `pack`, `status`,
 `timing` and `compare` say. Whatever is not the same stands here, side by side, and their sentences
-take it from here. `pack.HOSTED` has the same for the LLM and whoever hosts it.
+take it from here. `pack.hosted` has the same for the LLM and whoever hosts it.
 """
 
 from __future__ import annotations
@@ -12,11 +12,38 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from .ledger import HOW
+from .ledger import HOW, Flight
 from .pilot import CHAT
 
 WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 """The setting that says how full a session's context may get before Claude Code sums it up."""
+CAPPED = "max_answers"
+"""Why a pilot has stopped, by the ledger, where its session had had as many answers as
+`--most-answers` gives it."""
+
+
+@dataclass(frozen=True)
+class Service:
+    """Whoever hosts LLMs behind a Chat Completions API, in words."""
+
+    host: str
+    name: str
+    """What that host calls the service."""
+    effort: str
+    """What its own description says of an effort."""
+
+
+SERVICES = {
+    "nebius": Service(
+        host="Nebius",
+        name="Nebius Token Factory",
+        effort="Nebius's API takes that value, and the API's own description, as it was read on "
+        "28 December 2026, does not say what comes of it",
+    )
+}
+"""By `--billing`, and at the address that `APIS` has for it. The description is Nebius's
+openapi.json, version 20261222-08d2c6485: `reasoning_effort` may be none, minimal, low, medium,
+high, xhigh or max."""
 
 
 @dataclass(frozen=True)
@@ -29,6 +56,8 @@ class Loop:
     """What it is called among the parts of the system."""
     version: str
     """And where it is told which one it was."""
+    prompt: str
+    """What the hash beside it is of."""
     does: str
     """What it is there for in an episode."""
     harness: str
@@ -39,6 +68,8 @@ class Loop:
     """How the pictures reach the LLM."""
     names: str
     """What is told of a picture's file."""
+    begins: str
+    """What there is of RoboLab in the part of its system prompt that is not our prompt."""
     memory: str
     anew: str
     """What each session has of its own."""
@@ -58,12 +89,14 @@ class Loop:
     """What neither the pilot's time nor a decision's holds."""
     waited: str
     """How often it waited by itself, with room for that number."""
+    fell: str
+    """Why a decision is left out of the two times."""
     held: str
-    """What the two times hold of such waits."""
+    """Which waits are in them all the same."""
     accounts: str
     """Who says what a session came to."""
     ends: Mapping[str, str]
-    """`ledger.HOW` as it holds here."""
+    """`ledger.HOW` as it holds here, by what `end_of` answers."""
     # in the lines of `status` and `timing`
     summed_up: str
     cut: str
@@ -90,6 +123,13 @@ def kept_of(frozen: Mapping[str, Any]) -> dict[str, Any]:
     return {"session": {"billing": frozen["session"]["billing"]}} if by_chat(frozen) else {}
 
 
+def end_of(flight: Flight) -> str:
+    """How a flight ended, as `ledger.HOW` has it, but for a session that was given no more answers.
+    To the ledger its pilot has stopped, and whoever reads of it has to know the two apart."""
+    capped = flight.how == "pilot_done" and flight.why.startswith(CAPPED)
+    return CAPPED if capped else flight.how
+
+
 def flag(frozen: Mapping[str, Any], name: str) -> str:
     """What followed this flag as the sessions were started, or nothing where it was not given."""
     flags = [str(word) for word in frozen["session"].get("flags") or []]
@@ -112,10 +152,12 @@ def _claude_code(frozen: Mapping[str, Any]) -> Loop:
         else "an empty working folder and a new configuration folder"
     )
     version = f"Claude Code {frozen.get('claude_code', '')}"
+    breaks = "a usage limit, an outage, a lost connection or a crash of Claude Code"
     return Loop(
         ours=False,
         name="Claude Code",
         version=version,
+        prompt="one system prompt",
         does="Claude Code, which calls it and keeps its session",
         harness=f"{version}, headless, one session an episode. Its system prompt is replaced by "
         "ours and its built-in tools are removed.",
@@ -123,6 +165,7 @@ def _claude_code(frozen: Mapping[str, Any]) -> Loop:
         shows="",
         names=", and the path of the file that Claude Code keeps it in, which says nothing of the "
         "task",
+        begins="",
         memory="Roboglot's own memory and Claude Code's are both off.",
         anew=" and an empty working folder"
         if own
@@ -136,11 +179,12 @@ def _claude_code(frozen: Mapping[str, Any]) -> Loop:
         "takes the oldest pictures out, without a word, once all of them together are too much for "
         "one request.{cut}{left}",
         shown_by="That shows in an answer that had less to read than the one before it, and did in",
-        breaks="a usage limit, an outage, a lost connection or a crash of Claude Code",
+        breaks=breaks,
         lost="",
         waits="a wait for a limit or an outage",
         waited="Claude Code waited for a usage limit by itself in {limits} of {sessions}, and "
         "nothing is said to the LLM then.",
+        fell=f"{breaks} fell in them",
         held="",
         accounts="Claude Code's accounts of the sessions",
         ends=HOW,
@@ -159,10 +203,18 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
     from .chat import CUT_OFF, POOR_IN_A_ROW
 
     longest, most = flag(frozen, "--longest-answer"), flag(frozen, "--pictures")
+    answers, host = flag(frozen, "--most-answers"), SERVICES[frozen["session"]["billing"]].host
     cut_off = f"cut off at {int(longest):,} tokens" if longest.isdigit() else "cut off"
+    capped = (
+        f" A session has {int(answers):,} answers at most. After the last of them no request goes "
+        "out, and it ends, also where the episode still runs."
+        if answers.isdigit()
+        else ""
+    )
     pictures = (
-        f"One request holds at most {most} pictures. Where there would be more the oldest are "
-        f"taken out, down to {int(most) // 2} at once, and a line in their place says so."
+        f"One request holds at most {most} pictures. Where there would be more, the oldest are "
+        f"taken out until {int(most) // 2} or fewer are left, or only those of the last look, "
+        "and a line in their place says so."
         if most.isdigit()
         else "The oldest pictures are taken out, and a line in their place says so."
     )
@@ -170,6 +222,7 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         ours=True,
         name="our own loop",
         version="our own loop that calls it (`evalrun/chat.py`)",
+        prompt="one prompt of ours",
         does="our own loop, which calls it, hands what it asks for to Roboglot's server and keeps "
         "its session",
         harness="Custom: an agent loop of our own, `evalrun/chat.py`, open source with the rest of "
@@ -178,10 +231,13 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         plays=" The calls of one answer are played one after another in the LLM's order, and "
         "nothing is changed in what it asked for: arguments that are no JSON come back to it as an "
         f"error. An answer without a call ends its turn. One that was {cut_off}, or was empty, is "
-        f"asked for again, and after {POOR_IN_A_ROW} such in a row the session ends. A service "
-        "that is busy or gone is waited out.",
-        shows=", in a message right after the tools' answers, each under its camera's caption",
+        f"dropped and asked for again, and {POOR_IN_A_ROW} such in a row end the session. A "
+        "request that meets a rate limit, or a service that is busy or gone, is sent again after "
+        f"a wait.{capped}",
+        shows=", in a message right after the tools' answers, each under the caption that "
+        "Roboglot's server gave it",
         names=". No path of a file comes with them",
+        begins=" Nor has what the server says of itself, with which the system prompt begins.",
         memory="Roboglot's own memory is off, and our loop has none.",
         anew=", an empty working folder and a new file for its conversation",
         alone="Each episode has a session of its own, with an empty working folder and a new file "
@@ -196,24 +252,41 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         "on.{fewer} What it turns down even so ends the session.{cut}{left}",
         shown_by="An answer that had less to read than the one before it tells of pictures that "
         "went, or of thinking that the LLM's chat template dropped, and there was one in",
-        breaks="a service that was busy or gone, a lost connection or a crash of our loop",
+        breaks="a rate limit, an overload or an outage of the service, a lost connection or a "
+        "crash of our loop",
         lost=f' A call whose answer was lost with it is answered with: "{CUT_OFF}"',
-        waits="a wait for a service that is busy or gone",
-        waited="Our loop asks a service that is busy or gone again by itself, and says nothing of "
-        "it to the LLM.{retried}",
-        held=" What our loop waited by itself, before it asked a busy service again, is in the "
-        "times.",
+        waits="a wait for a rate limit, an overload or an outage of the service",
+        waited="Where a request meets a rate limit, or a service that is busy or gone, our loop "
+        "waits and sends it again by itself, and says nothing of it to the LLM.{retried}",
+        fell="their session broke off in them",
+        held=" What our loop waited by itself, before it sent a request again that had met a rate "
+        "limit or a service that was busy or gone, is in the times.",
         accounts="our loop's accounts of the sessions",
-        ends={**HOW, "outage": "a service that was busy or gone outlasted the wait allowed"},
-        summed_up="summed up, which our loop never does",
+        ends={
+            **HOW,
+            "outage": "a rate limit or an outage of the service outlasted the wait allowed",
+            CAPPED: "the session had had all the answers it may have, with the episode still "
+            "running",
+        },
+        summed_up="summed up (our loop never does that)",
         cut="went on with less to read, as where our loop takes the oldest pictures out",
-        waiting="waiting out a service that was busy or gone",
-        stands_still="any wait for the service among it",
-        left_out="a service that was busy or gone, or a crash,",
-        unless="if the service stays up",
-        price="at the service's list price",
+        waiting="between a break of the session and its going on",
+        stands_still="any wait for a rate limit or an outage among it",
+        left_out="a break of the session",
+        unless="if no rate limit and no outage holds it up",
+        price=f"at {host}'s list price",
         no_price="what it cost is not known here, since the LLM has no price in `chat.PRICES`",
     )
 
 
-__all__ = ["WINDOW", "Loop", "by_chat", "flag", "kept_of", "loop_of"]
+__all__ = [
+    "SERVICES",
+    "WINDOW",
+    "Loop",
+    "Service",
+    "by_chat",
+    "end_of",
+    "flag",
+    "kept_of",
+    "loop_of",
+]

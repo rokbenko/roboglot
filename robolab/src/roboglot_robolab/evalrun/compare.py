@@ -21,7 +21,7 @@ from .experiment import Experiment, Refusal, allowed_by, apart
 from .far import read_log
 from .figures import cut_short, many, mean, named, percentile, sign_test
 from .ledger import CLOSED, Flight, Key, fold, read
-from .loops import by_chat
+from .loops import by_chat, end_of
 from .timing import waits_of
 
 ODDS = 0.05
@@ -40,7 +40,7 @@ TOOK = {
 """What an episode took: each figure's name in the tables, and the places after its point. The
 tokens in are all that the LLM read, from the cache or not. The dollars are at list price, as the
 session's own account has them, and an LLM whose price nobody knows here has none. The minutes are
-the session's, without those it waited for a usage limit or an outage."""
+the session's, without those it waited for a usage limit, or between a break and going on."""
 
 SETTINGS = {
     "roboglot": "code",
@@ -123,6 +123,8 @@ def survey(a: Experiment, b: Experiment) -> dict[str, Any]:
             for (task, run), (one, other) in pairs.items()
         ],
     }
+    if unknown := _no_price((a, b), pairs.values()):
+        said["no_price"] = unknown
     return {"in_short": _in_short(said), **said}
 
 
@@ -162,7 +164,7 @@ def _came_to(flight: Flight, sim_s: float, limit_s: float | None) -> dict[str, A
     waited = sum(until - since for since, until in waits_of(flight))
     return {
         "won": float(bool(flight.success)),
-        "how": flight.how,
+        "how": end_of(flight),
         "fault": flight.fault,
         "sim_s": sim_s,
         "of_limit": sim_s / limit_s if limit_s else None,
@@ -180,6 +182,18 @@ def _came_to(flight: Flight, sim_s: float, limit_s: float | None) -> dict[str, A
         "usd": told.get("cost_usd"),
         "minutes": (flight.ended - flight.began - waited) / 60,
     }
+
+
+def _no_price(rounds: tuple[Experiment, Experiment], pairs: Iterable[Pair]) -> list[str]:
+    """Which of the two flew an LLM whose price `chat.py` does not know: its sessions gave an
+    account, and none of them says what it cost."""
+    both = list(pairs)
+    found = []
+    for i, (who, one) in enumerate(zip("AB", rounds, strict=True)):
+        told = [pair[i]["usd"] for pair in both if pair[i]["tokens_in"] is not None]
+        if by_chat(one.frozen) and told and all(usd is None for usd in told):
+            found.append(who)
+    return found
 
 
 def _verbs(pairs: Iterable[Pair]) -> dict[str, list[int]]:
@@ -208,13 +222,14 @@ def _settings(one: Experiment, events: list[dict[str, Any]]) -> dict[str, Any]:
 
 def _loops_apart(one: dict[str, Any], other: Mapping[str, Any]) -> dict[str, Any]:
     """The settings of a round, as they are held against the other's. Where only one of the two was
-    flown in Claude Code, its two dozen settings of its own are one line and not two dozen."""
+    flown in Claude Code, its two dozen settings of its own are one line and not two dozen, and
+    what is nothing in both is no difference."""
     if by_chat(one) == by_chat(other):
         return one
-    session = one["session"]
-    count = len(session.get("environment") or {})
+    count = len(one["session"].get("environment") or {})
     said = many(count, "setting") + " of Claude Code's" if count else ""
-    return {**one, "session": {**session, "environment": said}}
+    session = {**one["session"], "environment": said}
+    return {**one, "session": {name: value for name, value in session.items() if value}}
 
 
 def _versions(events: list[dict[str, Any]]) -> dict[str, Any]:
@@ -383,6 +398,11 @@ def table(said: Mapping[str, Any]) -> list[str]:
         *lines,
         "",
         *_took(said["took"]),
+        *(
+            f"The line on dollars says nothing: what {who} cost is not known here, since its LLM "
+            "has no price in `chat.PRICES`."
+            for who in said.get("no_price", [])
+        ),
         "Chance alone makes any of these lines `real` in no more than one of twenty such "
         "comparisons (Holm's rule). `not shown` does not mean that the two are alike.",
         "What is real comes from all that was not the same, together: two rounds cannot say which "

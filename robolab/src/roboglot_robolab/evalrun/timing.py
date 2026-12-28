@@ -44,7 +44,8 @@ policy (`policy_inference_avg_ms`). P50 and P90 are then taken over the episodes
 **What is left out, and said.** A decision during which the account's usage limit was reached, the
 service or the network was down or the session's own loop crashed, so that it had to be resumed,
 holds that wait and no inference. The ledger knows when each was. Their number is told beside the
-times.
+times. What `chat.py` waits by itself before it sends a request again stays in them, and that is
+said too.
 """
 
 from __future__ import annotations
@@ -210,7 +211,7 @@ def notes(said: Mapping[str, Any]) -> str:
         "first. An episode's value is the mean over "
         f"its decisions. {many(said['decisions'], 'decision')} in "
         f"{many(said['latency']['episodes'], 'episode')}. {said['left_out']} more are left out "
-        f"because {loop.breaks} fell in them, and "
+        f"because {loop.fell}, and "
         f"{many(said['episodes_without'], 'episode')} had none to measure.{loop.held}"
     )
 

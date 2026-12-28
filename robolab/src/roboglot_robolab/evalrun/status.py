@@ -15,7 +15,7 @@ from typing import Any
 from .experiment import Experiment, groups_of, whole_of
 from .figures import cut_short, in_words, many, mean, named, percentile, wilson
 from .ledger import CLOSED, ENDED, FLYING, Flight, fold, read, stamp
-from .loops import by_chat, kept_of, loop_of
+from .loops import by_chat, end_of, kept_of, loop_of
 from .pack import not_for_the_form
 from .runner import WRONG
 
@@ -104,7 +104,7 @@ def survey(experiment: Experiment, groups: str | None = None) -> dict[str, Any]:
         if by_chat(experiment.frozen) and told and all(t["cost_usd"] is None for t in told)
         else sum(float(t["cost_usd"] or 0) for t in told),
         "limits": limits(flown),
-        "ended": dict(Counter(f.how for f in flown).most_common()),
+        "ended": dict(Counter(end_of(f) for f in flown).most_common()),
         "lost": dict(Counter(f.fault for f in flown if f.fault).most_common()),
         "no_verdict": [f"{f.task} run {f.run}" for f in closed if f.no_verdict],
         "grounded": sum(len(f.grounded) for f in flights.values()),

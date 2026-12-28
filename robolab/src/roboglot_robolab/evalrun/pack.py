@@ -45,7 +45,7 @@ from .experiment import CHANGES, Code, Experiment, Refusal, groups_of, same_comm
 from .far import NOT_THE_PILOT, not_asked_for, read_log
 from .figures import many, percentile, wilson
 from .ledger import CLOSED, ROW_LOST, Flight, LedgerError, fold, read
-from .loops import by_chat, flag, loop_of
+from .loops import SERVICES, by_chat, end_of, flag, loop_of
 from .pilot import APIS, BILLINGS, CHAIN_MAX, OFFERED, RESUME_PROMPT, ROBOT_TOOLS, SENT_IN_A_ROW
 from .rows import NAME, Row, RowError, rows
 from .stream import clean, is_ours
@@ -857,7 +857,7 @@ def form(
             },
             "ended": {
                 how: count
-                for how, count in Counter(flight.how for flight, _row in whole).most_common()
+                for how, count in Counter(end_of(flight) for flight, _row in whole).most_common()
             },
             "lost": dict(Counter(flight.fault for flight, _row in whole if flight.fault)),
             "rows_without_a_verdict": _undecided(whole),
@@ -939,8 +939,8 @@ def _resolution(ready: Mapping[str, Any]) -> str:
 
 @dataclass(frozen=True)
 class Known:
-    """What an LLM's maker says of it, and the service that hosts it. No program can find that out,
-    so each was read by a person, on the day that `read` names."""
+    """What an LLM's maker says of it, and the service that hosts it. No program can find that
+    out."""
 
     maker: str
     name: str
@@ -954,10 +954,11 @@ class Known:
     drops: str
     """What its chat template does not keep of the thinking that it is sent back."""
     service: str
-    """Where it was hosted when this was read, by the names in `SERVICES`."""
+    """Whose word the next two are, by the names in `SERVICES`."""
+    serves: str
+    """What that one says of the checkpoint."""
     precision: str
-    """What that service says of it."""
-    read: str
+    """At which precision it serves the LLM, and where."""
 
 
 KNOWN = {
@@ -973,14 +974,15 @@ KNOWN = {
         drops="the thinking before the last message of a user's kind, which a message with "
         "pictures is",
         service="nebius",
-        precision="at 4-bit precision (`fp4`), in its region us-north1",
-        read="28 December 2026",
+        serves="Nebius's page on this LLM links it",
+        precision="Nebius's own pages do not agree on the precision and the region it serves this "
+        "LLM in. Its public list of LLMs says `fp4` and us-north1. Its page on this one, "
+        "https://nebius.com/models/nvidia/Nemotron-3.5-Super-VL, says BF16 and Global, and links "
+        "NVIDIA's NVFP4 checkpoint. Both were read on 28 December 2026.",
     )
 }
-"""The LLMs behind a Chat Completions API that something is known of. Any other is told by its id,
-and what a person has to know of it is marked."""
-SERVICES = {"nebius": ("Nebius", "Nebius Token Factory")}
-"""By `--billing`: whose service it is, and its name. It is that one at the address in `APIS`."""
+"""The LLMs behind a Chat Completions API that something is known of, as a person read it on 28
+December 2026. Any other is told by its id, and what a person has to know of it is marked."""
 
 
 @dataclass(frozen=True)
@@ -1001,6 +1003,8 @@ class Hosted:
     """And the note on that."""
     computed: dict[str, Answer]
     """The answers on the GPU."""
+    way: str
+    """How the simulator's computer reached it."""
     precision: str
     thinking: str
     """What becomes of its earlier thinking."""
@@ -1054,6 +1058,7 @@ def _by_anthropic(frozen: Mapping[str, Any]) -> Hosted:
         ),
         weights="The LLM is Anthropic's, and is not.",
         computed=_by_an_api("Anthropic"),
+        way="over the internet",
         precision="",
         thinking="",
         checkpoint=f"{EMPTY}: the LLM is Anthropic's, and whoever runs this again signs in with "
@@ -1074,8 +1079,8 @@ def _by_a_chat_api(frozen: Mapping[str, Any]) -> Hosted:
     billing, api = str(session["billing"]), str(session["api"])
     known = KNOWN.get(llm)
     # whoever gives another address by --api has the LLM from somebody else
-    host, service = SERVICES[billing] if api == APIS[billing] else (f"whoever answers at {api}", "")
-    there = known is not None and known.service == billing and bool(service)
+    service = SERVICES[billing] if api.rstrip("/") == APIS[billing] else None
+    host = service.host if service else f"whoever answers at {api}"
 
     def ask(who: str, what: str) -> str:
         return f"[{_fill(who, what)}]"
@@ -1091,18 +1096,15 @@ def _by_a_chat_api(frozen: Mapping[str, Any]) -> Hosted:
     )
     reached = (
         f"at effort {effort}, hosted by {host} and reached by its Chat Completions API"
-        + (f" ({service}, {api}) with a key, paid by the token" if service else " with a key")
+        + (f" ({service.name}, {api}) with a key, paid by the token" if service else " with a key")
         + ". The effort goes with every request as `reasoning_effort`. "
-        + (
-            f"{host} does not document what it makes of that"
-            if service
-            else "What becomes of it there is not known here"
-        )
-        + (f", and {known.maker}'s card knows {known.effort} alone" if known else "")
+        + (service.effort if service else "What becomes of it there is not known here")
+        + (f". {known.maker}'s card knows {known.effort} alone" if known else "")
         + f". Its answers are drawn {drawn}{at_most}."
     )
-    computed = (
-        _by_an_api(service)
+    its_word = known if known and service and known.service == billing else None
+    computed: dict[str, Answer] = (
+        _by_an_api(service.name)
         if service
         else {
             "hardware": _fill(
@@ -1116,13 +1118,13 @@ def _by_a_chat_api(frozen: Mapping[str, Any]) -> Hosted:
         }
     )
     precision = (
-        f" {host} serves this LLM {known.precision}, by its public list as it was read on "
-        f"{known.read}."
-        if known and there
+        f" {its_word.precision}"
+        if its_word
         else f" {ask(OPERATOR, f'at which precision {host} serves {llm}')}"
         if service
         else ""
     )
+    way = "over the internet" if service else f"at {api}"
     varies = f"{VARIES}: they are drawn {drawn}, and no seed goes with a request."
     thinks = (
         " Its thinking goes back to it with its answers, as far as the LLM's own chat template "
@@ -1143,6 +1145,7 @@ def _by_a_chat_api(frozen: Mapping[str, Any]) -> Hosted:
             ),
             weights=ask(SUBMITTER, f"whether the weights of {llm} are open, and by which licence"),
             computed=computed,
+            way=way,
             precision=precision,
             thinking=f"{thinks} {ask(SUBMITTER, 'what the template of this one keeps of it')}.",
             checkpoint=_fill(SUBMITTER, f"a link to the checkpoint of {llm}, or nothing"),
@@ -1155,23 +1158,32 @@ def _by_a_chat_api(frozen: Mapping[str, Any]) -> Hosted:
             varies=varies,
         )
     name = f"{known.maker}'s {known.name}"
+    # what answers to its name at an address of somebody else's may have been changed there
+    released = ", used as released," if service else ","
     return Hosted(
-        pilot=f"{name}, used as released, hosted by {host} and run in an agent loop of our own",
-        used="The LLM is used as released.",
+        pilot=f"{name}{released} hosted by {host} and run in an agent loop of our own",
+        used="The LLM is used as released." if service else f"The LLM is used as {host} hosts it.",
         host=host,
-        reached=f"{name} ({llm}), used as released, {reached}",
+        reached=f"{name} ({llm}){released} {reached}"
+        + (
+            ""
+            if service
+            else f" {ask(SUBMITTER, f'whether it is used there as {known.maker} released it')}"
+        ),
         size=known.size,
         status="Open",
         weights=f"The loop that calls the LLM is a part of it. The LLM's weights are open too: "
         f"{known.maker} gives them out under {known.licence}, at {known.checkpoint}.",
         computed=computed,
+        way=way,
         precision=precision,
         thinking=f"{thinks}: that drops {known.drops}.",
-        checkpoint=f"{known.checkpoint}\n\nThis is {known.maker}'s own checkpoint, and it was used "
-        f"as released. {known.too_large}. "
+        checkpoint=f"{known.checkpoint}\n\nThis is {known.maker}'s own checkpoint"
+        + (f", and {its_word.serves}" if its_word else "")
+        + f". {known.too_large}. "
         + (
-            f"So whoever runs this again reaches the LLM at {service}, by the name {llm} and with "
-            "a key of their own."
+            f"So whoever runs this again reaches the LLM at {service.name}, by the name {llm} and "
+            "with a key of their own."
             if service
             else "So whoever runs this again needs a service that hosts it."
         ),
@@ -1948,7 +1960,7 @@ def _timing(
         "replanning": timing.answer(times["replanning"]),
         "timing_notes": f"{timing.notes(times)}\n\n"
         f"{ran} at a time{many_}. {harness} and used no GPU, and the LLM was reached from there "
-        f"over the internet.{llm.precision} [{_fill(OPERATOR, where)}]\n\n"
+        f"{llm.way}.{llm.precision} [{_fill(OPERATOR, where)}]\n\n"
         "RoboLab's own rows time the policy at each control step (`policy_inference`). Here that "
         f"holds all the time the simulator stood still, {loop_of(frozen).stands_still}, so "
         "their averages are neither of the two times above.",
@@ -2058,6 +2070,7 @@ def _told_of_robolab(experiment: Experiment, events: Iterable[Mapping[str, Any]]
         if word
         else " Neither has an answer of the tools that it is given."
     )
+    listed += loop_of(experiment.frozen).begins
     listed += (
         " The server's `robot_list` would name the arm's adapter, `robolab`, and the pilot does "
         "not have it."
@@ -2302,7 +2315,7 @@ def _one_system(experiment: Experiment) -> list[str]:
     return [
         f"One system for every task: {frozen['llm']} at effort {frozen['effort']}, {loop.version}, "
         f"Roboglot {frozen['roboglot']['version']} at "
-        f"{frozen['roboglot']['commit'] or 'a commit nobody knows'}, one system prompt (sha256 "
+        f"{frozen['roboglot']['commit'] or 'a commit nobody knows'}, {loop.prompt} (sha256 "
         f"{frozen['prompt_sha256']}) and one task contract (sha256 {frozen['glotfile_sha256']}). "
         f"All of it was frozen before the first episode.{here}",
         loop.alone,
@@ -2350,7 +2363,7 @@ def _its_tools(frozen: Mapping[str, Any]) -> list[str]:
 def _how_it_went(frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]]) -> list[str]:
     """How the episodes ended, and what became of those where that was nobody's doing."""
     flights, loop = [flight for flight, _row in whole], loop_of(frozen)
-    hows = Counter(flight.how for flight in flights)
+    hows = Counter(end_of(flight) for flight in flights)
     first, total = hows.pop("episode_over", 0), many(len(flights), "episode")
     again = [flight for flight in flights if flight.row_lost]
     before = sum(flight.fault == ROW_LOST for flight in again)
