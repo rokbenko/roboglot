@@ -1521,9 +1521,14 @@ def test_no_credential_is_in_what_is_published(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """None of these is real. One is this shell's, with a line's end on it, one the engine's, and
-    two only look like one."""
+    the others only look like one."""
     signed, given = "signed-in-with-this", 'a "word" with\\marks'
     shaped, borne = "sk-ant-" + "looks-like-one", "abcdefgh.ijkl"
+    # as clouds give them out
+    static, token = (
+        "v1." + "Cm" * 30 + ".AAAA",
+        ".".join(["eyJ" + "hbGci" * 4, "e30" * 5, "s" * 20]),
+    )
     monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", f"{signed}\r\n")
     engine = {
         "command": ["C:/Users/that-user/venv/python.exe", "/home/that-user/run.py", "--headless"],
@@ -1532,7 +1537,8 @@ def test_no_credential_is_in_what_is_published(
     }
     [task] = TASKS[:1]
     flown = Flown(tmp_path / "run", tasks=[task], episodes=3, engine=engine)
-    flown.fly(task, 0, how="session_failed", why=f"{signed}, {given}, bearer {borne}")
+    words = f"{signed}, {given}, bearer {borne}, {static}, {token}"
+    flown.fly(task, 0, how="session_failed", why=words)
     flown.fly(task, 1, grounded=[f"exit code 1: {shaped}"])
     flown.fly(task, 2, why="cut short in the middle of one \ud83d")
     out = tmp_path / "out"
@@ -1541,12 +1547,13 @@ def test_no_credential_is_in_what_is_published(
     assert len(written) > 5
     for path in written:
         data = path.read_bytes()
-        for secret in (signed, given, json.dumps(given)[1:-1], shaped, borne, "that-user"):
+        told = (signed, given, json.dumps(given)[1:-1], shaped, borne, static, token, "that-user")
+        for secret in told:
             assert secret.encode() not in data, path
     first, second, third = (
         json.loads(line) for line in (out / "episodes.jsonl").read_text("utf-8").splitlines()
     )
-    assert first["why"] == "<removed>, <removed>, bearer <removed>"
+    assert first["why"] == "<removed>, <removed>, bearer <removed>, <removed>, <removed>"
     assert second["sessions_that_could_not_act"] == ["exit code 1: <removed>"]
     # half a character, which words that were cut short can end in, stops nothing
     assert third["why"] == "cut short in the middle of one \ud83d"

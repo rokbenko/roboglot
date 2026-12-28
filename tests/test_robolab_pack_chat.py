@@ -191,7 +191,8 @@ def test_no_word_of_claude_is_told_of_a_run_it_had_no_part_in(nemotron: SimpleNa
                 "itself to every pilot, and then ours.",
                 "Its only tools are four of the ten of Roboglot 0.37.0, over MCP. The calls of one "
                 "answer are played one after another in the LLM's order, and nothing is changed in "
-                "what it asked for: arguments that are no JSON come back to it as an error.",
+                "what it asked for: arguments that are no JSON come back to it as an error, and "
+                "are left out of its own call in what it is sent from then on.",
                 "An answer without a call ends its turn.",
                 "cut off at 16,384 tokens, or was empty, is dropped and asked for again, and 3 "
                 "such in a row end the session.",

@@ -564,9 +564,11 @@ def _account(flight: Flight, row: Row) -> dict[str, Any]:
 SHAPES = re.compile(
     rb"sk-ant-[\w-]{8,}|(?i:(?<=bearer ))[\w.~+/=-]{8,}"
     rb"|\b(?:hf_|nvapi-|gh[pousr]_|github_pat_)[\w-]{8,}"
+    rb"|\bv1\.[\w-]{40,}(?:\.[\w-]+)*|\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}"
 )
-"""What a credential looks like, whoever's it is: Anthropic's, what follows `Bearer`, and those of
-the places that a simulator and its scenes are downloaded from."""
+"""What a credential looks like, whoever's it is: Anthropic's, what follows `Bearer`, those of the
+places that a simulator and its scenes are downloaded from, and what the keys of a cloud often are,
+a JSON Web Token or a long word behind `v1.`. No page of Nebius's that was read shows one of its."""
 GUARDED = re.compile(r"TOKEN|KEY|SECRET|PASS|CREDENTIAL|AUTH", re.IGNORECASE)
 SHORTEST = 8
 """A variable with such a name, and a value at least so long, holds what may stand nowhere."""
