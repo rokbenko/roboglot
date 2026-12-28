@@ -228,6 +228,8 @@ class Record:
         """When the last line came."""
         self.waits_until = 0.0
         """Until when, on `time.monotonic`'s clock, Claude Code said it waits before a retry."""
+        self.failed_s = 0.0
+        """How long the requests took, all together, that our own loop said brought no answer."""
         self.retrying = ""
         """The error Claude Code said last that it tries again after, until something else comes."""
         self.waiting_for_limit = False
@@ -367,6 +369,7 @@ class Record:
         self.unheard = False
         kind, subtype = event.get("type"), event.get("subtype")
         received = float(event.get("received") or time.time())
+        self.failed_s += _number(event.get("failed_after_ms")) / 1000
         if kind in ("assistant", "user", "result"):
             self.retrying = ""
             if self.waiting_for_limit:

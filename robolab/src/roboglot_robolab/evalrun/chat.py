@@ -131,6 +131,8 @@ class Trouble(Exception):
     ) -> None:
         super().__init__(words)
         self.error, self.words, self.status, self.after_s = error, words, status, after_s
+        self.took_s = 0.0
+        """How long the request took that came to this. It is no time of the LLM's."""
 
 
 class ServerGone(Exception):
@@ -747,12 +749,14 @@ class Pilot:
         while True:
             sent = self.kept.make_room(self.most)
             messages = self.kept.messages(system)
+            asked = time.monotonic()
             try:
                 body = await anyio.to_thread.run_sync(service.ask, messages, abandon_on_cancel=True)
                 break
             except Trouble as e:
                 # the key goes before the words are cut: nobody knows a part of it again
                 e.words = e.words.replace(self._key, "<removed>")[:500]
+                e.took_s = time.monotonic() - asked
                 if self._takes_fewer(e, sent):
                     continue
                 if e.error not in WAITED_OUT or tries >= len(RETRIES_S):
@@ -765,6 +769,7 @@ class Pilot:
                     attempt=tries,
                     max_retries=len(RETRIES_S),
                     retry_delay_ms=round(wait_s * 1000),
+                    failed_after_ms=round(e.took_s * 1000),
                     error_status=e.status,
                     error=e.error,
                     words=e.words,
@@ -854,7 +859,13 @@ class Pilot:
         """The service will not have the request, or was gone for longer than is waited here."""
         content = [{"type": "text", "text": e.words}]
         message = {"role": "assistant", "model": "<synthetic>", "content": content}
-        self._say("assistant", message=message, parent_tool_use_id=None, error=e.error)
+        self._say(
+            "assistant",
+            message=message,
+            parent_tool_use_id=None,
+            error=e.error,
+            failed_after_ms=round(e.took_s * 1000),
+        )
         self._end(e.words, failed=True, status=e.status)
 
     def _end(

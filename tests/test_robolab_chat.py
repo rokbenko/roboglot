@@ -449,6 +449,10 @@ def test_what_the_service_says_is_judged(
         waited += [error] * 2 * (error in chat.WAITED_OUT)
     waits = seat.events("system", "api_retry")
     assert [wait["error"] for wait in waits] == [*waited, "overloaded", "unknown"]
+    # and how long each request took that came to nothing, the last ones too
+    failed = [event for event in seat.events("assistant") if "error" in event]
+    assert len(failed) == len(cases)
+    assert all(0 <= event["failed_after_ms"] < 60_000 for event in (*waits, *failed))
     # as long as the service asks for, where it does: 30 s, which this test has no time for
     assert {wait["retry_delay_ms"] for wait in waits if "rate limits" in wait["words"]} == {30}
     assert {wait["retry_delay_ms"] for wait in waits if wait["error"] == "overloaded"} == {10, 20}

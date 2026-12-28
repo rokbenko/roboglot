@@ -1737,8 +1737,9 @@ class SimSession:
     which ends its turn with the episode running, `refuse`, which ends it so that it may not go on,
     `limit`, `outage`, `error`, `odd error`, which names no cause, `crash`, `slow N`, which is an
     `act` that takes N looks, `mute N`, which is one that nothing is said in, `cut N`, which is an
-    outage with a move in the air for N more looks that ends the episode, and a stop by itself after
-    the last.
+    outage with a move in the air for N more looks that ends the episode, `hang N`, which is a
+    request of our own loop's that brings nothing for N looks and is then sent again, and a stop by
+    itself after the last.
 
     Where it is sent on, its process waits once a turn has ended. After `leave` it does not, and
     before `deaf` it goes as it is told more. `down` has the turn that begins there open without the
@@ -1777,6 +1778,7 @@ class SimSession:
         self.opening: dict[str, Any] | None = None
         """An opening event that is still to come, while its server sits at the robot already."""
         self.mute = False
+        self.hung = 0
         self.running = False
         self.code: int | None = None
         self.starts: list[bool] = []
@@ -1885,6 +1887,13 @@ class SimSession:
             engine.moves, self.mute = int(looks), how == "mute"
         elif what.startswith("llm "):
             self.events.llm = what.removeprefix("llm ")
+        elif what.startswith("hang "):
+            self.hung += 1
+            if self.hung < int(what.removeprefix("hang ")):
+                self.plan.insert(0, what)
+            else:
+                self.feed({**self.events.retry(0.0), "failed_after_ms": 1000 * self.hung})
+                self.hung = 0
         elif what.startswith("cut "):
             engine.in_the_air = int(what.removeprefix("cut "))
             self.end("outage")
@@ -2205,6 +2214,9 @@ def test_a_runner_that_dies_again_and_again(sims: Callable[..., Sim]) -> None:
         ([None, "act", "outage", "outage", "win"], "episode_over", True, False),
         ([None, "act", "talk"], "out_of_time", False, True),
         ([None, *["slow 60"] * 5, "win"], "episode_over", True, False),
+        # what a request took that nobody answered is the service's time, and is waited out as such
+        ([None, "act", *["hang 8"] * 5, "win"], "episode_over", True, False),
+        ([None, "act", *["hang 8"] * 15, "win"], "outage", False, True),
         ([None, "act", "silent"], "outage", False, True),
     ],
 )
