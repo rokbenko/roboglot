@@ -400,6 +400,39 @@ def test_an_answer_that_is_none_is_asked_for_again(seats: Callable[..., Seat]) -
     assert ending.why.endswith("3 answers in a row were cut off")
 
 
+@pytest.mark.parametrize(
+    "words",
+    [
+        '<tool_call>\n{"name": "robot_observe", "arguments": {}}\n</tool_call>',
+        "I look once more.\n\n<function=robot_observe>\n</function>",
+    ],
+)
+def test_a_call_that_the_service_left_in_the_text_is_no_last_word(
+    seats: Callable[..., Seat], words: str
+) -> None:
+    """Nemotron writes its calls as text, and the service makes calls of them. What it cannot read
+    as one comes back as the answer's words, and the pilot has not stopped."""
+    with Chat(says(words), calls(look()), says("Done.")) as service:
+        seat = seats(service)
+        [ending] = seat.here()
+    assert (ending.kind, ending.why) == ("done", "completed")
+    assert service.asked[0].body == service.asked[1].body, "and it is told nothing of that"
+    assert seat.played() == ["robot_observe"]
+    again = [event.get("asked_again") for event in seat.events("assistant")]
+    assert again == ["garbled", None, None]
+
+
+def test_a_service_may_write_the_llms_name_otherwise(seats: Callable[..., Seat]) -> None:
+    """Its answers keep the name that was on them, and cost what the LLM costs."""
+    otherwise = LLM.partition("/")[2].lower()
+    with Chat(says("Done.", llm=otherwise)) as service:
+        seat = seats(service)
+        seat.here()
+    totals = seat.record.totals()
+    assert (totals["llms"], list(totals["by_llm"])) == ([otherwise], [otherwise])
+    assert totals["cost_usd"] == pytest.approx((400 * 0.30 + 600 * 0.06 + 50 * 0.90) / 1e6)
+
+
 TWICE = 1 + 2
 """How often the hurried program asks before it gives up."""
 

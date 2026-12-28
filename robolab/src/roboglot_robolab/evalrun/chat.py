@@ -22,8 +22,9 @@ down to half of that at once: a service reads from its cache up to the first thi
 that takes fewer says so in its refusal, and is asked again with as many as it takes.
 
 **What is asked for again.** A service that is busy or gone, after a while, and the runner is told
-that this waits (`system/api_retry`). An answer that was cut off at `--longest-answer`, or has no
-word and no call in it: neither is anybody's last word. The third such in a row ends the session.
+that this waits (`system/api_retry`). An answer that was cut off at `--longest-answer`, that has no
+word and no call in it, or whose words have a call among them that the service did not read as one:
+none of these is anybody's last word. The third such in a row ends the session.
 
 **Going on after a break.** Every line of the conversation is in `DIR/conversation.jsonl` before the
 next thing happens, so `--resume ID` goes on from all of it in a new process. A call that nobody
@@ -69,6 +70,7 @@ from .pilot import (
     SIGN_IN_NAMES,
     TOOL_CALL_MS,
 )
+from .stream import is_ours
 
 KEY = SIGN_IN_NAMES[list(BILLINGS).index("nebius")]
 """The variable that holds the key, and the name by which the opening event says where it was."""
@@ -106,6 +108,9 @@ CUT_SHORT = ("length", "repetition")
 there may be, or said the same over and over (vLLM's word)."""
 BROKEN_OFF = ("abort", "error")
 """And one that the service itself broke off (vLLM's words)."""
+WRITTEN_OUT = re.compile(r"<tool_call>|<function=", re.IGNORECASE)
+"""How a call begins as Nemotron writes it, by its chat template. The service makes the answer's
+calls of these, and leaves in its text what it cannot read as one."""
 POOR_IN_A_ROW = 3
 """The answer that ends the session, where none before it in a row was whole either."""
 
@@ -171,7 +176,11 @@ class Answer:
         """What keeps this from being an answer, or nothing."""
         if self.ended in (*CUT_SHORT, *BROKEN_OFF):
             return "cut off"
-        return "" if self.text or self.calls or self.ended == "content_filter" else "empty"
+        if self.calls or self.ended == "content_filter":
+            return ""
+        if WRITTEN_OUT.search(self.text):
+            return "garbled"
+        return "" if self.text else "empty"
 
 
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -885,7 +894,8 @@ class Pilot:
         by_llm: dict[str, Any] = {}
         cost: float | None = 0.0
         for llm, counts in self.kept.account().items():
-            usd = cost_of(llm, counts)
+            # its price goes by the name it was asked for by, however the service writes that
+            usd = cost_of(self.asked.llm if is_ours(llm, self.asked.llm) else llm, counts)
             cost = cost + usd if usd is not None and cost is not None else None
             by_llm[llm] = {
                 "inputTokens": counts["input_tokens"],

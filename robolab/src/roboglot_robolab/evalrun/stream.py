@@ -32,6 +32,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import threading
 import time
 from collections import Counter
@@ -667,9 +668,17 @@ def signed_in_by(init: Mapping[str, Any]) -> str:
 
 def is_ours(name: str, asked: str) -> bool:
     """Whether an answer came from the LLM that was asked for: it names itself so, or so and with
-    its date."""
+    its date.
+
+    A name with its maker in it is that of a hosted LLM, and the servers there may leave the maker
+    out, write it in other capitals, or have its size and precision behind it: NVIDIA's own examples
+    serve `nvidia/Nemotron-3.5-Super-VL` as `nemotron-3.5-super-vl`."""
     ours = asked.removesuffix("[1m]")
-    return name == ours or name.startswith(f"{ours}-20")
+    if "/" not in ours:
+        return name == ours or name.startswith(f"{ours}-20")
+    maker, _, bare = map(re.escape, ours.partition("/"))
+    known = rf"({maker}/)?({maker}-)?{bare}(-\d+B\b.*)?"
+    return re.fullmatch(known, name, re.IGNORECASE) is not None
 
 
 def server_failed(init: Mapping[str, Any], expected: Expected) -> bool:

@@ -2454,16 +2454,22 @@ def _retried(whole: Sequence[tuple[Flight, Row]]) -> str:
     return f" It did so in {again} of {many(len(counted), 'session')}.{left}"
 
 
-def _other_llms(frozen: Mapping[str, Any], whole: Iterable[tuple[Flight, Row]]) -> str:
-    """Claude Code can turn to another LLM for work of its own, and its account then names it."""
-    asked, accounts = str(frozen["llm"]), loop_of(frozen).accounts
+def _other_llms(frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]]) -> str:
+    """Claude Code can turn to another LLM for work of its own, and its account then names it. A
+    service that hosts one may write its name otherwise than it was asked for."""
+    asked, loop = str(frozen["llm"]), loop_of(frozen)
+    accounts = loop.accounts
     beside = Counter(
         str(name)
         for flight, _row in whole
         for name in flight.told.get("by_llm") or {}
         if not is_ours(str(name), asked)
     )
-    said = f"Other LLMs. Every answer in every session's record is {asked}'s, by the name on it"
+    named = {str(name) for flight, _row in whole for name in flight.told.get("llms") or []}
+    written = _some(sorted(named - {asked})) if loop.ours else ""
+    said = f"Other LLMs. Every answer in every session's record is {asked}'s, by the name on it" + (
+        f", which the service writes as {written}" if written else ""
+    )
     if not beside:
         return f"{said}, and {accounts} name no other."
     others = _some([f"{name} in {many(n, 'session')}" for name, n in beside.most_common()])

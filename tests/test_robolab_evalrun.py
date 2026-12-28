@@ -270,6 +270,30 @@ def test_a_name_among_many_makers_has_its_makers(name: str, full: bool) -> None:
         assert not (full and pilot.full_name(name)), "and Claude Code knows none of these"
 
 
+@pytest.mark.parametrize(
+    ("asked", "name", "ours"),
+    [
+        (OPEN_LLM, OPEN_LLM, True),
+        (OPEN_LLM, "nemotron-3.5-super-vl", True),  # as NVIDIA's own examples serve it
+        (OPEN_LLM, "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4", True),
+        (OPEN_LLM, "nvidia/Nemotron-3.5-Super-VL-fast", False),
+        (OPEN_LLM, "nvidia/Nemotron-3.5-Super", False),
+        (OPEN_LLM, "nvidia/Nemotron-3.5-Nano-VL", False),
+        (OPEN_LLM, "nvidia/Nemotron-3x5-Super-VL", False),
+        (OPEN_LLM, "somebody/Nemotron-3.5-Super-VL", False),
+        (OPEN_LLM, LLM, False),
+        (LLM, LLM, True),
+        (f"{LLM}[1m]", LLM, True),
+        (LLM, f"{LLM}-20261101", True),
+        (LLM, LLM.title(), False),
+        (LLM, "claude-haiku-4-5", False),
+    ],
+)
+def test_an_llm_is_known_by_the_name_on_its_answers(asked: str, name: str, ours: bool) -> None:
+    """The servers of one that is hosted may write its name otherwise, and nobody flies another."""
+    assert stream.is_ours(name, asked) is ours
+
+
 def test_a_command_is_words_or_a_list(monkeypatch: pytest.MonkeyPatch) -> None:
     assert cli.command_of('["a b", "c"]', "--engine") == ["a b", "c"]
     assert cli.command_of('python "my run.py" --fast', "--engine") == [
