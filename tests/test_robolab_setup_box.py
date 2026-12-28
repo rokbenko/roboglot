@@ -1,18 +1,23 @@
-"""Which Roboglot a rented machine flies, by `bridge/robolab/setup_box.sh` (`roboglot`, `version`).
+"""Which Roboglot a rented machine flies, by `bridge/robolab/setup_box.sh` (`roboglot`, `version`),
+and how its pilot's sign-in gets there (`token`, `key`).
 
 The script itself runs here, against a small repository in the place of GitHub's. What it downloads,
-unpacks and installs besides is left to stand-ins, so all that is held here is the rule: what flies
-is named by its whole commit and by the number of its movements, the machine says both, and it
-refuses any other. The rest of the script needs a machine with a card.
+unpacks and installs besides is left to stand-ins, so all that is held here are two rules. What
+flies is named by its whole commit and by the number of its movements, the machine says both, and it
+refuses any other. And a sign-in is typed unseen by its owner, and stands in one file that nobody
+else can read. The rest of the script needs a machine with a card.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import select
 import shutil
+import stat
 import subprocess
 import sys
+import time
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -26,6 +31,14 @@ GITHUB = "https://github.com/rokbenko/roboglot.git"
 MAIN, SIDE, TAGGED = 19, 20, 21
 """How many movements the commit on main has, the one that is on a branch alone, and the one that a
 tag names."""
+
+SIGN_INS = {
+    "token": ("CLAUDE_CODE_OAUTH_TOKEN", "claude.env", "Claude Code's token"),
+    "key": ("NEBIUS_API_KEY", "nebius.env", "the Nebius key"),
+}
+"""The two, by the subcommand that saves each: its variable, its file, and what the machine calls
+it. Claude flies by the first and Nemotron by the second."""
+one_of_the_two = pytest.mark.parametrize("command", SIGN_INS)
 
 STAND_INS = {
     # Every sum is right. It reads what it is given, as the real one does: an `echo` into a pipe
@@ -137,6 +150,42 @@ class Machine:
         )
         return done.returncode, done.stdout.decode("utf-8", "replace")
 
+    def typed(self, command: str, keys: str) -> tuple[int, str]:
+        """The script in a terminal, with every step of it traced, and somebody who types these
+        keys once nothing shows any more: its exit code, and all that the terminal showed."""
+        import pty
+        import termios
+
+        assert BASH is not None
+        ours, its = pty.openpty()
+        shown, until, waits = b"", time.monotonic() + HANG_S, True
+        with subprocess.Popen(
+            [BASH, "-x", str(SCRIPT), command],
+            env=self.environment,
+            stdin=its,
+            stdout=its,
+            stderr=its,
+        ) as process:
+            try:
+                over = False
+                while not over:
+                    over = process.poll() is not None
+                    while select.select([ours], [], [], 0.01)[0]:
+                        shown += os.read(ours, 65_536)
+                    if waits and not termios.tcgetattr(its)[3] & termios.ECHO:
+                        os.write(ours, keys.encode())
+                        waits = False
+                    assert time.monotonic() < until, shown.decode("utf-8", "replace")
+            finally:
+                process.kill()
+                os.close(ours)
+                os.close(its)
+        return process.returncode, shown.decode("utf-8", "replace")
+
+    def sign_in(self, command: str) -> Path:
+        """The file that the subcommand saves."""
+        return self.home / ".config" / "robolab-run" / SIGN_INS[command][1]
+
 
 @pytest.fixture
 def machine(tmp_path: Path) -> Machine:
@@ -230,3 +279,55 @@ def test_nothing_is_fetched_before_a_version_is_named_in_full(machine: Machine) 
     assert not machine.checkout.exists()
     code, said = machine.run("roboglot", *named("0" * 40, MAIN))
     assert code == 1 and f"GitHub has no commit {'0' * 40}" in said, said
+
+
+def test_the_machine_says_which_sign_in_it_has_and_one_is_enough(machine: Machine) -> None:
+    code, said = machine.run("roboglot", *named(machine.main, MAIN))
+    assert code == 0, said
+    here = "  ok    {} is in its place\n"
+    missing = "  note  {} is not here yet. To fly with {} its owner runs: bash setup_box.sh {}\n"
+    claude, nebius = (what for _name, _file, what in SIGN_INS.values())
+    lines = [missing.format(claude, "Claude", "token"), missing.format(nebius, "Nemotron", "key")]
+    code, said = machine.run("version")
+    assert code == 0 and "".join(lines) in said, said
+    for number, (command, what) in enumerate((("key", nebius), ("token", claude)), 1):
+        machine.sign_in(command).parent.mkdir(parents=True, exist_ok=True)
+        machine.sign_in(command).write_text("SAVED=made-up\n", encoding="utf-8")
+        lines[-number] = here.format(what)
+        code, said = machine.run("version")
+        assert code == 0 and "".join(lines) in said and "made-up" not in said, said
+    # and so does the first look at a machine, whatever else it finds wrong with it
+    machine.sign_in("token").unlink()
+    _code, said = machine.run("check")
+    assert missing.format(claude, "Claude", "token") + here.format(nebius) in said, said
+
+
+@one_of_the_two
+def test_a_sign_in_is_asked_of_somebody_at_a_terminal(machine: Machine, command: str) -> None:
+    """Whatever is piped in stood on a command line or in a file before."""
+    code, said = machine.run(command)
+    assert code == 1 and "types this into a terminal" in said, said
+    assert not machine.sign_in(command).exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no pty on Windows")
+@one_of_the_two
+def test_a_sign_in_is_typed_unseen_and_only_its_owner_can_read_it(
+    machine: Machine, command: str
+) -> None:
+    name, _file, _what = SIGN_INS[command]
+    kept = machine.sign_in(command)
+    secret = "made-up." + "Ab1_-" * 30
+    # copied out of a window in which it wrapped, and with a space at its end
+    code, shown = machine.typed(command, f"{secret[:80]}\n{secret[80:]} \n\n")
+    assert code == 0 and f"Saved in {kept}, which only you can read." in shown, shown
+    assert "made-up" not in shown and "Ab1_-" not in shown, shown
+    assert kept.read_text("utf-8") == f"{name}={secret}\n"
+    assert stat.S_IMODE(kept.stat().st_mode) == 0o600
+    assert stat.S_IMODE(kept.parent.stat().st_mode) == 0o700
+    everything = [path for path in machine.home.rglob("*") if path.is_file()]
+    assert [path for path in everything if secret.encode() in path.read_bytes()] == [kept]
+    # a part of one takes the place of nothing
+    code, shown = machine.typed(command, f"{secret[:30]}\n\n")
+    assert code == 1 and f"that is not a whole {command}. Nothing was saved." in shown, shown
+    assert kept.read_text("utf-8") == f"{name}={secret}\n"

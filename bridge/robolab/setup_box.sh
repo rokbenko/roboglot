@@ -14,6 +14,8 @@
 #                                  and where it is published. Refuses any but the one that was
 #                                  named. With --scored it has to be on main or at a tag as well.
 #   bash setup_box.sh token        the owner of the Claude subscription saves its token, unseen
+#   bash setup_box.sh key          and the owner of an account at Nebius Token Factory its API key,
+#                                  for a flight with Nemotron. One of the two is enough.
 #   bash setup_box.sh measure N    N simulator processes at once: card memory, RAM and speed.
 #                                  Also --steps M, --views wrist,left,right, --colour-only and
 #                                  --stock-rate-limit.
@@ -30,8 +32,9 @@
 # What has been run, on 25 December 2026. On GitHub's Ubuntu 22.04 and 24.04: check, which refused
 # them, claude, roboglot and version with the commit that main was at, docker up to where a card is
 # needed, and python with a small image in the place of RoboLab's. The whole order has run on a
-# Windows PC alone, against stand-ins for the commands it calls. Nothing here has met a card, a
-# driver, NVIDIA's image or an episode yet.
+# Windows PC alone, against stand-ins for the commands it calls. On 28 December 2026 token and key
+# ran in the Ubuntu 24.04 of that PC, with made-up ones, and check, which says whether they are
+# there. Nothing here has met a card, a driver, NVIDIA's image or an episode yet.
 #
 # Why RoboLab's own Docker image, and not Isaac Sim installed with pip: it is what RoboLab ships for
 # the stack both top entries on its board ran (Isaac Lab 2.2.0 with Isaac Sim 5.0), and one image id
@@ -69,6 +72,7 @@ ROBOGLOT=$BOX/roboglot
 LOGS=$BOX/logs
 NAMED=$BOX/roboglot-named.txt
 CLAUDE_ENV=$HOME/.config/robolab-run/claude.env
+NEBIUS_ENV=$HOME/.config/robolab-run/nebius.env
 PROGRAMS=$HOME/.local/bin
 OS_RELEASE=${OS_RELEASE:-/etc/os-release}
 STAMP=$(date +%Y%m%d-%H%M%S)
@@ -139,6 +143,18 @@ fetch() {
   fi
 }
 
+# Whether a pilot can sign in from here. Claude flies by the token and Nemotron by the key, so one
+# of them is enough. Nor is it an error to have none: the machine is set up before they come.
+# sign_in FILE WHAT WHO SUBCOMMAND
+sign_in() {
+  if [ -s "$1" ]; then ok "$2 is in its place"
+  else warn "$2 is not here yet. To fly with $3 its owner runs: bash setup_box.sh $4"; fi
+}
+say_sign_ins() {
+  sign_in "$CLAUDE_ENV" "Claude Code's token" Claude token
+  sign_in "$NEBIUS_ENV" "the Nebius key" Nemotron key
+}
+
 do_check() {
   local cards name memory driver disk ram system
   system="$(release ID) $(release VERSION_ID) $(uname -m)"
@@ -168,6 +184,7 @@ do_check() {
   ram=$(awk '/^MemTotal:/ { print int($2 / 1048576) }' /proc/meminfo)
   if [ "$ram" -ge 30 ]; then ok "$ram GB of RAM, $(nproc) processors"
   else refuse "$ram GB of RAM, and Isaac Sim 5.0 wants 32 GB"; fi
+  say_sign_ins
   [ "$REFUSED" = 0 ] || die "this machine cannot do it, for the lines marked NO."
 }
 
@@ -375,6 +392,7 @@ do_version() {
     die "the scored run flies a commit that is on main or at a tag, and this one is at neither. The
   form links to it, and a branch can be moved or deleted under that link."
   fi
+  say_sign_ins
 }
 
 get_claude() {
@@ -392,21 +410,33 @@ get_claude() {
 
 # The one place a secret passes: typed by its owner, into a file only they can read. It is not
 # shown and not logged, and stands in no command line, so in no history either.
-do_token() {
+# save_unseen WHAT NAME FILE: asks for it, and writes NAME=... into the file.
+save_unseen() {
   { set +x; } 2> /dev/null
-  local token='' line
+  local secret='' line
+  printf 'Paste it here, where nothing will show, and press Enter twice: '
+  while IFS= read -rs line && [ -n "$line" ]; do secret+=${line//[[:space:]]/}; done
+  say ""
+  [[ $secret =~ ^[A-Za-z0-9._~+/=-]{40,}$ ]] || die "that is not a whole $1. Nothing was saved."
+  umask 077
+  mkdir -p "$(dirname "$3")"
+  rm -f "$3"
+  printf '%s=%s\n' "$2" "$secret" > "$3"
+  say "Saved in $3, which only you can read."
+}
+
+do_token() {
   [ -t 0 ] || die "the owner of the subscription types this into a terminal."
   say "On your own computer run: claude setup-token"
   say "It opens the browser and then prints a long token. Copy all of it, also where it wraps."
-  printf 'Paste it here, where nothing will show, and press Enter twice: '
-  while IFS= read -rs line && [ -n "$line" ]; do token+=${line//[[:space:]]/}; done
-  say ""
-  [[ $token =~ ^[A-Za-z0-9._~+/=-]{40,}$ ]] || die "that is not a whole token. Nothing was saved."
-  umask 077
-  mkdir -p "$(dirname "$CLAUDE_ENV")"
-  rm -f "$CLAUDE_ENV"
-  printf 'CLAUDE_CODE_OAUTH_TOKEN=%s\n' "$token" > "$CLAUDE_ENV"
-  say "Saved in $CLAUDE_ENV, which only you can read."
+  save_unseen token CLAUDE_CODE_OAUTH_TOKEN "$CLAUDE_ENV"
+}
+
+do_key() {
+  [ -t 0 ] || die "the owner of the account at Nebius types this into a terminal."
+  say "In your browser open https://tokenfactory.nebius.com and its page for API keys."
+  say "Make a key there and copy all of it."
+  save_unseen key NEBIUS_API_KEY "$NEBIUS_ENV"
 }
 
 # Fills CONTAINER with what every container of RoboLab's image starts with: RoboLab's own documented
@@ -452,8 +482,6 @@ do_smoke() {
   do_version
   [[ $("$PROGRAMS/claude" --version) == "$CLAUDE_VERSION "* ]] || die "claude is another version."
   ok "Claude Code $CLAUDE_VERSION"
-  if [ -s "$CLAUDE_ENV" ]; then ok "Claude Code's token is in its place"
-  else warn "Claude Code's token is not here yet. Its owner runs: bash setup_box.sh token"; fi
 }
 
 # What each process of `measure` runs in the container. It writes no video, which an episode does.
@@ -659,7 +687,7 @@ case "$COMMAND" in
     step "RoboLab's image, by RoboLab's own script" build_robolab
     step "smoke" do_smoke
     ;;
-  token) do_token ;;
+  token | key) "do_$COMMAND" ;;
   measure) step "measure" do_measure "${REST[@]}" ;;
   python) do_python "${REST[@]}" ;;
   help | -h | --help) sed -n '2,/^set -/ { /^#/ s/^# \{0,1\}//p }' "$SELF" ;;
