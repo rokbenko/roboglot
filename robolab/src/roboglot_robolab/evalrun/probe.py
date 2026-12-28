@@ -19,6 +19,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from .loops import SPEECHLESS
 from .pilot import Air, Recipe, Session
 from .stream import Record, ending_of, is_ours, objections, signed_in_by
 
@@ -90,6 +91,11 @@ def probe(
         # the runner ends a run over this, and here it costs nothing yet
         others = [name for name in record.llms if not is_ours(name, recipe.llm)]
         found += [f"{name} answered in place of {recipe.llm}" for name in others]
+        words = str((record.result or {}).get("result") or "")
+        if ending.why == SPEECHLESS:
+            # in an episode that is the LLM's own failure, and here it may be the service's: one
+            # that hands over nothing but its thinking, say
+            found.append(f"the LLM came to no answer: {words}")
         ended = f"it was stopped after {longest_s:g} s" if late else ending.why
         kind = "stopped" if late or found else ending.kind
     finally:
@@ -106,7 +112,7 @@ def probe(
         "seconds_to_open": None if opened_s is None else round(opened_s, 1),
         "seconds": round(time.monotonic() - began, 1),
         "init": {name: init[name] for name in OPENING if name in init},
-        "said": str((record.result or {}).get("result") or "")[:200],
+        "said": words[:200],
         "turns": turns,
         "opening_events": record.openings,
         "totals": totals,

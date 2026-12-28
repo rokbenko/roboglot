@@ -640,6 +640,47 @@ def test_the_real_server_is_flown_with(seats: Callable[..., Seat]) -> None:
 # ── the whole runner around it ────────────────────────────────────────────────────────────────
 
 
+@pytest.mark.parametrize(
+    ("answers", "code", "words"),
+    [
+        ((says("ready"),), 0, "this session may fly"),
+        # all that this one says comes as its thinking
+        (
+            (answer(None, thinks="ready"),) * 3,
+            4,
+            "came to no answer: 3 answers in a row were empty",
+        ),
+    ],
+    ids=["a service that answers", "one that hands over no answer"],
+)
+def test_the_probe_finds_a_service_that_hands_over_no_answer(
+    answers: tuple[Reply, ...],
+    code: int,
+    words: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    hurried: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An episode counts that as the LLM's own failure, so nothing after the probe would say it."""
+    monkeypatch.setenv(NAME, KEY)
+    prompt = tmp_path / "prompt.md"
+    prompt.write_text(PROMPT, "utf-8")
+    with Chat(*answers) as service:
+        ended = cli.main(
+            [
+                *("probe", "--billing", "nebius", "--llm", LLM, "--effort", "high"),
+                *("--api", service.url, "--folder", str(tmp_path / "record")),
+                *("--pilot-prompt", str(prompt)),
+                *("--roboglot", json.dumps([sys.executable, str(WORLD), "robot"])),
+            ]
+        )
+        assert service.at == len(service.asked) == len(answers)
+    said = capsys.readouterr().out
+    assert (ended, words in said, "MAY NOT FLY" in said) == (code, True, code != 0), said
+    holds_no_key(tmp_path)
+
+
 def experiment(under: Path, service: Chat, episodes: int) -> list[ledgers.Flight]:
     """What the ledger has of so many episodes of one task, once the runner has flown them."""
     prompt, contract = under / "prompt.md", under / "contract.glot"
