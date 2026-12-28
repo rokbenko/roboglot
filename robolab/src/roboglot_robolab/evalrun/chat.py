@@ -39,18 +39,22 @@ import argparse
 import contextlib
 import email.utils
 import http.client
+import itertools
 import json
 import os
 import re
+import ssl
 import sys
 import time
+import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import Counter
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
 import anyio
 import anyio.to_thread
@@ -72,6 +76,7 @@ WAITED_OUT = ("rate_limit", "overloaded", "server_error", "unknown")
 """The errors that are asked again after, in the words of Claude Code's `error` field. `unknown` is
 here a connection that brought no answer."""
 STATUS = {
+    **dict.fromkeys((301, 302, 303, 307, 308), "model_not_found"),
     401: "authentication_failed",
     402: "billing_error",
     403: "authentication_failed",
@@ -81,9 +86,15 @@ STATUS = {
     503: "overloaded",
     529: "overloaded",
 }
-"""What an HTTP status is in those words. Any other from 500 on is `server_error`, and what is left
-is a request that the service will not have, however often it is sent."""
+"""What an HTTP status is in those words, a redirect among them: the service is not at `--api`. Any
+other from 500 on is `server_error`, and what is left is a request that the service will not have,
+however often it is sent."""
+HERE = ("127.0.0.1", "::1", "localhost")
+"""This computer's own names. No proxy is asked the way to them, whatever the environment says."""
 
+CUT_SHORT = ("length", "abort", "error", "repetition")
+"""How `finish_reason` names an answer that is not at its end: at the most tokens there may be, or
+where the service itself broke it off (vLLM's words)."""
 POOR_IN_A_ROW = 3
 """How many answers in a row may be cut off or empty before the session ends as a failed one."""
 
@@ -145,7 +156,7 @@ class Answer:
     @property
     def poor(self) -> str:
         """What keeps this from being an answer, or nothing."""
-        if self.ended == "length":
+        if self.ended in CUT_SHORT:
             return "cut off"
         return "" if self.text or self.calls or self.ended == "content_filter" else "empty"
 
@@ -170,7 +181,10 @@ class Service:
             "User-Agent": "evalrun",  # urllib's own name for itself is turned away by some
         }
         self._always = dict(always)
-        self._opener = urllib.request.build_opener(_NoRedirects)
+        near = urllib.parse.urlsplit(api).hostname in HERE
+        self._opener = urllib.request.build_opener(
+            _NoRedirects, *([urllib.request.ProxyHandler({})] if near else [])
+        )
 
     def ask(self, messages: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         """The body of the service's answer, or `Trouble`."""
@@ -182,6 +196,9 @@ class Service:
         except urllib.error.HTTPError as e:
             raise _refused(e) from None
         except (OSError, http.client.HTTPException) as e:
+            if isinstance(getattr(e, "reason", e), ssl.SSLCertVerificationError):
+                # nothing that passes by itself, and no key goes to somebody who is not known
+                raise Trouble("authentication_failed", f"HTTPS: {_words_of(e)}") from None
             # an address that is wrong and a service that is gone look the same from here
             raise Trouble("unknown", f"connection error: {_words_of(e)}") from None
         try:
@@ -190,9 +207,10 @@ class Service:
             raise Trouble(
                 "server_error", "the service answered something that is no JSON"
             ) from None
-        if not isinstance(answer, dict) or not answer.get("choices"):
+        if not isinstance(answer, dict) or not _a_list(answer.get("choices")):
             told = _told_in(answer) or "the service answered with no choice in it"
-            raise Trouble("server_error", told)
+            status = _status_in(answer)
+            raise Trouble(_kind_of(status or 500), told, status)
         return answer
 
 
@@ -201,14 +219,33 @@ def _words_of(e: BaseException) -> str:
 
 
 def _refused(e: urllib.error.HTTPError) -> Trouble:
+    kind = _kind_of(e.code)
+    if e.code < 400:
+        where = f"it leads to {e.headers.get('Location')}, and no redirect is followed"
+        return Trouble(kind, f"HTTP {e.code}: {where}", e.code)
+    said = ""
     with contextlib.suppress(OSError, http.client.HTTPException):
         said = e.read(100_000).decode("utf-8", "replace")
-        with contextlib.suppress(ValueError, RecursionError):
-            said = _told_in(json.loads(said)) or said
-        words = f"HTTP {e.code}: {' '.join(said.split()) or e.reason}"
-        kind = STATUS.get(e.code) or ("server_error" if e.code >= 500 else "invalid_request")
-        return Trouble(kind, words, e.code, _asked_to_wait(e.headers.get("Retry-After")))
-    return Trouble("server_error", f"HTTP {e.code}, and its words were lost", e.code)
+    with contextlib.suppress(ValueError, RecursionError):
+        said = _told_in(json.loads(said)) or said
+    words = f"HTTP {e.code}: {' '.join(said.split()) or e.reason}"
+    return Trouble(kind, words, e.code, _asked_to_wait(e.headers.get("Retry-After")))
+
+
+def _kind_of(status: int) -> str:
+    return STATUS.get(status) or ("server_error" if status >= 500 else "invalid_request")
+
+
+def _status_in(body: Any) -> int | None:
+    """The status that an error has in its own words, where it came with a 200. The service writes
+    it as a string of digits, or has a word there."""
+    said = body.get("error") if isinstance(body, dict) else None
+    code = str(said.get("code") if isinstance(said, dict) else "")
+    return int(code) if re.fullmatch(r"[45]\d\d", code, re.ASCII) else None
+
+
+def _a_list(said: Any) -> list[Any]:
+    return said if isinstance(said, list) else []
 
 
 def _told_in(body: Any) -> str:
@@ -241,12 +278,14 @@ def answer_of(body: Mapping[str, Any], number: int, taken: set[str]) -> Answer:
     message = choice.get("message")
     message = message if isinstance(message, dict) else {}
     calls = []
-    for asked in message.get("tool_calls") or []:
-        said = asked.get("function") if isinstance(asked, dict) else None
+    free = (f"call-{number}-{n}" for n in itertools.count(1))
+    for asked in _a_list(message.get("tool_calls")):
+        asked = asked if isinstance(asked, dict) else {}
+        said = asked.get("function")
         said = said if isinstance(said, dict) else {}
-        name = str((asked.get("id") if isinstance(asked, dict) else None) or "")
+        name = str(asked.get("id") or "")
         while not name or name in taken:
-            name = f"call-{number}-{len(taken)}"
+            name = next(free)
         taken.add(name)
         calls.append(_call_of(name, str(said.get("name") or ""), said.get("arguments")))
     return Answer(
@@ -264,7 +303,7 @@ def _call_of(id: str, name: str, said: Any) -> Call:
     if isinstance(said, dict):
         return Call(id, name, said)
     try:
-        asked = json.loads(said) if said else {}
+        asked = json.loads(said, parse_constant=_no_number) if said else {}
     except (ValueError, TypeError, RecursionError) as e:
         why = f"Nothing was called: the arguments are no JSON ({_words_of(e)})."
         return Call(id, name, {}, why, str(said))
@@ -272,6 +311,10 @@ def _call_of(id: str, name: str, said: Any) -> Call:
         why = "Nothing was called: the arguments have to be one JSON object."
         return Call(id, name, {}, why, str(said))
     return Call(id, name, asked)
+
+
+def _no_number(said: str) -> NoReturn:
+    raise ValueError(f"{said} is no number of JSON's")
 
 
 def _text_in(said: Any) -> str:
@@ -307,25 +350,21 @@ class Conversation:
     """All that was said, in its order, and in a file from which a later process goes on.
 
     A line is what somebody was told (`said`), an `answer` of the LLM's, the `result` of one of its
-    calls, or that the service takes `fewer` pictures than we meant to send."""
+    calls, that the service takes `fewer` pictures than we meant to send, or how many of the oldest
+    are `gone`."""
 
     def __init__(self, path: Path, *, resume: bool) -> None:
-        self.lines: list[dict[str, Any]] = list(_kept(path)) if resume else []
-        self.gone = 0
+        self.lines: list[dict[str, Any]] = _whole_lines(path) if resume else []
+        self.gone = max((int(line["pictures"]) for line in self.of("gone")), default=0)
         """How many of the oldest pictures are not sent any more."""
-        # written anew, since a process that was killed may have left half a line
-        self._file = open(path, "w", encoding="ascii", newline="\n")  # noqa: SIM115
-        for line in self.lines:
-            self._write(line)
-
-    def _write(self, line: Mapping[str, Any]) -> None:
-        self._file.write(json.dumps(line) + "\n")
-        self._file.flush()
+        mode = "a" if resume else "w"
+        self._file = open(path, mode, encoding="ascii", newline="\n")  # noqa: SIM115
 
     def add(self, kind: str, **said: Any) -> None:
         line = {"kind": kind, **said}
         self.lines.append(line)
-        self._write(line)
+        self._file.write(json.dumps(line) + "\n")
+        self._file.flush()
 
     def close(self) -> None:
         self._file.close()
@@ -377,6 +416,7 @@ class Conversation:
                     break
                 left += look
             self.gone = total - min(left, most)
+            self.add("gone", pictures=self.gone)
         return total - self.gone
 
     def messages(self, system: str) -> list[dict[str, Any]]:
@@ -414,12 +454,18 @@ class Conversation:
         return told
 
 
-def _kept(path: Path) -> Iterator[dict[str, Any]]:
-    """The lines of a conversation that broke off, without what is left of a last one."""
-    with open(path, encoding="ascii") as kept:
+def _whole_lines(path: Path) -> list[dict[str, Any]]:
+    """The lines of a conversation that broke off. What a process that was killed left of a last one
+    is cut from the file, and nothing else in it is touched."""
+    found, length = [], 0
+    with open(path, "rb+") as kept:
         for line in kept:
-            with contextlib.suppress(ValueError):
-                yield json.loads(line)
+            if not line.endswith(b"\n"):
+                break
+            found.append(json.loads(line))
+            length += len(line)
+        kept.truncate(length)
+    return found
 
 
 def _tell(told: list[dict[str, Any]], parts: list[dict[str, Any]]) -> None:
@@ -543,6 +589,8 @@ class Pilot:
         self.asked = asked
         self.session = str(asked.session_id or asked.resume)
         self._key = key
+        self._hidden = json.dumps(key)[1:-1]
+        """The same as it would stand in an event."""
         self.most = int(asked.pictures)
         """The most pictures in one request."""
         self.kept = Conversation(
@@ -554,8 +602,10 @@ class Pilot:
             self.kept.add("result", call=call, tool="", text=CUT_OFF, pictures=[])
 
     def _say(self, kind: str, **said: Any) -> None:
-        """One event, at once. All of them name the session."""
+        """One event, at once. All of them name the session, and none the key, which a service may
+        repeat as it turns it down."""
         line = json.dumps({"type": kind, **said, "session_id": self.session})
+        line = line.replace(self._hidden, "<removed>")
         sys.stdout.buffer.write(line.encode("ascii") + b"\n")
         sys.stdout.buffer.flush()
 
@@ -582,14 +632,18 @@ class Pilot:
                     self.kept.add("said", words=words)
                     code = -1
         except Exception as e:  # what was raised in there comes in groups, by the way it is run
-            why = _first_of(e)
+            first = _first_of(e)
+            why = f"{type(first).__name__}: {first}"
             if code >= 0:  # its last word was said, and only the server's end went wrong
                 return code
             if not opened:
                 self._open("failed", [])
                 self._end(f"the robot's server did not come up: {why}", failed=True)
+            elif isinstance(first, ServerGone):
+                self._end(f"the robot's server is gone: {first}", failed=True, broken=True)
             else:
-                self._end(f"the robot's server is gone: {why}", failed=True, broken=True)
+                traceback.print_exception(first)
+                self._end(f"this program broke off: {why}", failed=True, broken=True)
             return 1
 
     def _service(self, robot: Robot) -> Service:
@@ -837,11 +891,12 @@ def cost_of(llm: str, counts: Mapping[str, int]) -> float | None:
     ) / 1e6
 
 
-def _first_of(e: BaseException) -> str:
-    """The first error in a group of them, which is how a task group hands on even a single one."""
+def _first_of(e: BaseException) -> BaseException:
+    """The first error in a group of them, which is how a task group hands on even a single one. A
+    robot's server that is gone goes before whatever else that made fail."""
     while isinstance(e, BaseExceptionGroup):
-        e = e.exceptions[0]
-    return f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+        e = (e.subgroup(ServerGone) or e).exceptions[0]
+    return e
 
 
 async def _next_message() -> str | None:
@@ -873,9 +928,12 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     asked = parser().parse_args(argv)
-    key = os.environ.pop(KEY, "")  # and so it is in no environment that is handed on from here
-    if not key:
-        sys.stderr.write(f"{KEY} is not set\n")
+    # popped, and so it is in no environment that is handed on from here. A file or a shell may have
+    # left a line's end on it, which a header does not take, and the error would have the key in it
+    key = os.environ.pop(KEY, "").strip()
+    if not re.fullmatch(r"[!-~]+", key):
+        wrong = "holds something that is no key: a space, or a letter of no ASCII" if key else ""
+        sys.stderr.write(f"{KEY} {wrong or 'is not set'}\n")
         return 1
     pilot = Pilot(asked, key)
     try:
