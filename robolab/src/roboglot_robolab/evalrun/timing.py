@@ -42,8 +42,9 @@ An episode's value is the mean over its decisions, as RoboLab's own row averages
 policy (`policy_inference_avg_ms`). P50 and P90 are then taken over the episodes.
 
 **What is left out, and said.** A decision during which the account's usage limit was reached, the
-service or the network was down or Claude Code crashed, so that the session had to be resumed, holds
-that wait and no inference. The ledger knows when each was. Their number is told beside the times.
+service or the network was down or the session's own loop crashed, so that it had to be resumed,
+holds that wait and no inference. The ledger knows when each was. Their number is told beside the
+times.
 """
 
 from __future__ import annotations
@@ -57,6 +58,7 @@ from .experiment import Experiment
 from .far import NOT_THE_PILOT, not_asked_for, read_log
 from .figures import many, mean, percentile
 from .ledger import CLOSED, ENDED, Flight, fold, read
+from .loops import kept_of, loop_of
 
 SAME_MOVE_S = 0.5
 """Two `act`s closer than this are parts of one move. Between two parts Roboglot does arithmetic,
@@ -173,6 +175,7 @@ def measure(experiment: Experiment) -> dict[str, Any]:
         "decisions": count,
         "left_out": left_out,
         "episodes_without": without,
+        **kept_of(experiment.frozen),
     }
 
 
@@ -195,6 +198,7 @@ def answer(said: Mapping[str, Any]) -> str:
 
 def notes(said: Mapping[str, Any]) -> str:
     """The form's `timing_notes`: how both were measured."""
+    loop = loop_of(said)
     return (
         "Execution is blocking: the simulator stands still while the LLM decides. Both times are "
         "taken in the simulator's process, from the end of one move to the arrival of the next, "
@@ -206,9 +210,8 @@ def notes(said: Mapping[str, Any]) -> str:
         "first. An episode's value is the mean over "
         f"its decisions. {many(said['decisions'], 'decision')} in "
         f"{many(said['latency']['episodes'], 'episode')}. {said['left_out']} more are left out "
-        "because a usage limit, an outage, a lost connection or a crash of Claude Code fell in "
-        "them, and "
-        f"{many(said['episodes_without'], 'episode')} had none to measure."
+        f"because {loop.breaks} fell in them, and "
+        f"{many(said['episodes_without'], 'episode')} had none to measure.{loop.held}"
     )
 
 
@@ -217,8 +220,8 @@ def table(said: Mapping[str, Any]) -> list[str]:
     return [
         f"inference time  {answer(first)}  ({many(first['episodes'], 'episode')})",
         f"replan delay    {answer(later)}  ({many(later['episodes'], 'episode')})",
-        f"decisions       {said['decisions']}, and {said['left_out']} left out for a limit, an "
-        "outage or a crash in them",
+        f"decisions       {said['decisions']}, and {said['left_out']} left out for "
+        f"{loop_of(said).left_out} in them",
         f"without any     {many(said['episodes_without'], 'episode')}",
         "",
         "timing_notes    " + notes(said),

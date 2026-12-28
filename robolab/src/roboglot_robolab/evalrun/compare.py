@@ -21,6 +21,7 @@ from .experiment import Experiment, Refusal, allowed_by, apart
 from .far import read_log
 from .figures import cut_short, many, mean, named, percentile, sign_test
 from .ledger import CLOSED, Flight, Key, fold, read
+from .loops import by_chat
 from .timing import waits_of
 
 ODDS = 0.05
@@ -37,9 +38,9 @@ TOOK = {
     "minutes": ("minutes", 1),
 }
 """What an episode took: each figure's name in the tables, and the places after its point. The
-tokens in are all that the LLM read, from the cache or not. The dollars are at list price, as Claude
-Code reckons them. The minutes are the session's, without those it waited for a usage limit or an
-outage."""
+tokens in are all that the LLM read, from the cache or not. The dollars are at list price, as the
+session's own account has them, and an LLM whose price nobody knows here has none. The minutes are
+the session's, without those it waited for a usage limit or an outage."""
 
 SETTINGS = {
     "roboglot": "code",
@@ -105,7 +106,7 @@ def survey(a: Experiment, b: Experiment) -> dict[str, Any]:
     said = {
         "a": str(a.root),
         "b": str(b.root),
-        "not_the_same": _not_the_same(*settings),
+        "not_the_same": _not_the_same(*map(_loops_apart, settings, reversed(settings))),
         "the_same": _the_same(*settings),
         "shared": len(shared),
         "not_done": [_name(key) for key in shared if key not in done],
@@ -205,6 +206,17 @@ def _settings(one: Experiment, events: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def _loops_apart(one: dict[str, Any], other: Mapping[str, Any]) -> dict[str, Any]:
+    """The settings of a round, as they are held against the other's. Where only one of the two was
+    flown in Claude Code, its two dozen settings of its own are one line and not two dozen."""
+    if by_chat(one) == by_chat(other):
+        return one
+    session = one["session"]
+    count = len(session.get("environment") or {})
+    said = many(count, "setting") + " of Claude Code's" if count else ""
+    return {**one, "session": {**session, "environment": said}}
+
+
 def _versions(events: list[dict[str, Any]]) -> dict[str, Any]:
     """What the engine said of itself last."""
     told = [e["versions"] for e in events if e["event"] == "engine_ready" and e.get("versions")]
@@ -245,6 +257,8 @@ def _lists(one: list[Any], other: list[Any], *, count: bool) -> str:
 
 def _the_same(a: Mapping[str, Any], b: Mapping[str, Any]) -> list[str]:
     heads = {name.partition(".")[0] for name, _one, _other in apart(a, b)}
+    if by_chat(a) and by_chat(b):
+        heads.add("claude_code")  # it has no part in either
     return [words for head, words in SETTINGS.items() if head not in heads]
 
 
