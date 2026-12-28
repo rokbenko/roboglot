@@ -1069,8 +1069,10 @@ def test_a_session_has_one_credential_and_none_of_anybodys_settings(
     by_token = dataclasses.replace(recipe, billing="nebius")
     env = by_token.environment(air, base)
     assert env == {"PATH": "/bin", "HOME": "/home/x", "NEBIUS_API_KEY": "neb-key"}
+    as_a_shell_may_have_them = {name: f"{value}\r\n" for name, value in base.items()}
     for one in (recipe, by_key, by_token):
         assert one.secrets(base) == [TOKEN, "sk-key", "neb-key"]
+        assert one.secrets(as_a_shell_may_have_them) == [TOKEN, "sk-key", "neb-key"]
         assert one.sign_in_missing(base) is None
         assert f"{pilot.BILLINGS[one.billing]}" in (one.sign_in_missing({}) or "")
     own = dataclasses.replace(recipe, own_sign_in=True).environment(air, base)

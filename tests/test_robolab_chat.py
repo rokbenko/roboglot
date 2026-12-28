@@ -215,9 +215,10 @@ def hurried(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def holds_no_key(folder: Path) -> None:
+    """Nor the greater part of it."""
     for path in folder.rglob("*"):
         if path.is_file():
-            assert KEY.encode() not in path.read_bytes(), path
+            assert KEY[:16].encode() not in path.read_bytes(), path
 
 
 def is_begun_by(later: Asked, earlier: Asked) -> bool:
@@ -449,6 +450,19 @@ def test_what_the_service_says_is_judged(
     assert {wait["retry_delay_ms"] for wait in waits if wait["error"] == "overloaded"} == {10, 20}
     totals = seat.record.totals()
     assert totals["whole"] and totals["turns"] == 3
+    holds_no_key(seat.folder)
+
+
+def test_the_key_is_taken_out_before_an_error_is_cut(seats: Callable[..., Seat]) -> None:
+    """Of what a service says as it turns a request down, 500 characters are kept."""
+    said = f"HTTP 401: {'x' * 470}{KEY}"
+    assert said[:500].endswith(KEY[:20])
+    with Chat(Reply(401, {"error": {"message": said.removeprefix("HTTP 401: ")}})) as service:
+        seat = seats(service)
+        [ending] = seat.here()
+    assert ending.kind == "operator" and KEY[:16] not in ending.why
+    [end] = seat.events("result")
+    assert end["result"] == said.replace(KEY, "<removed>")
     holds_no_key(seat.folder)
 
 

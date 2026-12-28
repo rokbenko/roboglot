@@ -340,8 +340,10 @@ class Recipe:
         return given
 
     def secrets(self, base: Mapping[str, str]) -> list[str]:
-        """The values that may be written nowhere: this run's credential, and any other there is."""
-        return [base[name] for name in BILLINGS.values() if base.get(name)]
+        """The values that may be written nowhere: this run's credential, and any other there is. A
+        shell may have left a line's end on one, with which nobody would say it again."""
+        given = (base.get(name, "").strip() for name in BILLINGS.values())
+        return [value for value in given if value]
 
     def sign_in_missing(self, base: Mapping[str, str]) -> str | None:
         """Why a session could not sign in, in words, or None where it could."""

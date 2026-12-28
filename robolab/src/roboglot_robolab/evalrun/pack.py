@@ -597,7 +597,7 @@ def _secrets(frozen: Mapping[str, Any], base: Mapping[str, str]) -> list[bytes]:
     """What must stand in nothing that is published: what this shell signs in with, and what the
     engine was given under a name that says so. Each as it is, and as JSON writes it. A word of
     fewer than `SHORTEST` characters would take numbers and other words with it."""
-    given = [base[name] for name in BILLINGS.values() if base.get(name)]
+    given = [base.get(name, "").strip() for name in BILLINGS.values()]
     given += [value for name, value in frozen["engine"]["env"].items() if GUARDED.search(name)]
     return [
         form.encode()

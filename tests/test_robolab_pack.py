@@ -1520,10 +1520,11 @@ def test_other_groups_go_by_their_numbers_alone() -> None:
 def test_no_credential_is_in_what_is_published(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """None of these is real. One is this shell's, one the engine's, and two only look like one."""
+    """None of these is real. One is this shell's, with a line's end on it, one the engine's, and
+    two only look like one."""
     signed, given = "signed-in-with-this", 'a "word" with\\marks'
     shaped, borne = "sk-ant-" + "looks-like-one", "abcdefgh.ijkl"
-    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", signed)
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", f"{signed}\r\n")
     engine = {
         "command": ["C:/Users/that-user/venv/python.exe", "/home/that-user/run.py", "--headless"],
         "env": {"DOWNLOAD_TOKEN": given, "KEYS": "1", "ACCEPT_EULA": "Y"},

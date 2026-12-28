@@ -60,9 +60,17 @@ from typing import Any, NoReturn
 import anyio
 import anyio.to_thread
 
-from .pilot import BILLINGS, EFFORTS, OFFERED, SERVER, SERVER_START_MS, TOOL_CALL_MS
+from .pilot import (
+    BILLINGS,
+    EFFORTS,
+    OFFERED,
+    SERVER,
+    SERVER_START_MS,
+    SIGN_IN_NAMES,
+    TOOL_CALL_MS,
+)
 
-KEY = BILLINGS["nebius"]
+KEY = SIGN_IN_NAMES[list(BILLINGS).index("nebius")]
 """The variable that holds the key, and the name by which the opening event says where it was."""
 
 ANSWER_S = 600.0
@@ -120,7 +128,7 @@ class Trouble(Exception):
         self, error: str, words: str, status: int | None = None, after_s: float = 0.0
     ) -> None:
         super().__init__(words)
-        self.error, self.words, self.status, self.after_s = error, words[:500], status, after_s
+        self.error, self.words, self.status, self.after_s = error, words, status, after_s
 
 
 class ServerGone(Exception):
@@ -730,6 +738,8 @@ class Pilot:
                 body = await anyio.to_thread.run_sync(service.ask, messages, abandon_on_cancel=True)
                 break
             except Trouble as e:
+                # the key goes before the words are cut: nobody knows a part of it again
+                e.words = e.words.replace(self._key, "<removed>")[:500]
                 if self._takes_fewer(e, sent):
                     continue
                 if e.error not in WAITED_OUT or tries >= len(RETRIES_S):
