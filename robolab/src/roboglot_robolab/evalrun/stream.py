@@ -252,6 +252,8 @@ class Record:
         self._pictures_seen = self._picture_bytes = 0
         self._summed_up: list[int] = []
         """How many answers there were each time its context was summed up."""
+        self._fewer = 0
+        """The most pictures the service took in one request, where it turned more of them down."""
         self.sent_on = 0
         """How often it was sent on after a turn that ended while its episode ran."""
         self.unheard = False
@@ -306,7 +308,7 @@ class Record:
         """What a session that never could act added up to is not the episode's."""
         self._results, self._answers, self._calls, self._chains = {}, {}, {}, {}
         self._spans, self._asked_in = {}, {}
-        self._pictures_seen = self._picture_bytes = self.sent_on = 0
+        self._pictures_seen = self._picture_bytes = self.sent_on = self._fewer = 0
         self._summed_up = []
         self._retries, self._denied = Counter(), Counter()
         self.limit_waits = []
@@ -386,6 +388,8 @@ class Record:
                 self.limit_waits[-1][1] = received + wait_s
         elif kind == "system" and subtype == "compact_boundary":
             self._summed_up.append(len(self._answers))
+        elif kind == "system" and subtype == "fewer_pictures":
+            self._fewer = int(_number(event.get("most")))
         elif kind == "system" and subtype == "permission_denied":
             self._denied[str(event.get("tool_name") or "")] += 1
         elif kind == "rate_limit_event":
@@ -486,7 +490,7 @@ class Record:
                 "output": int(_number(said.get("outputTokens"))),
                 "cache_read": int(_number(said.get("cacheReadInputTokens"))),
                 "cache_write": int(_number(said.get("cacheCreationInputTokens"))),
-                "cost_usd": _number(said.get("costUSD")),
+                "cost_usd": _number(said["costUSD"]) if "costUSD" in said else None,
             }
             for name, said in (result.get("modelUsage") or {}).items()
             if isinstance(said, dict)
@@ -519,7 +523,7 @@ class Record:
             "llms": self.llms,
             "tokens": dict(tokens),
             "by_llm": by_llm,
-            # `chat.py` leaves it out where it knows no price
+            # `chat.py` leaves both out where it knows no price
             "cost_usd": _number(result["total_cost_usd"])
             if whole and "total_cost_usd" in result
             else None,
@@ -530,6 +534,8 @@ class Record:
             "largest_context": max((_read(t) for t in each), default=0),
             "compactions": len(self._summed_up),
             "context_cuts": self._cuts([_read(t) for t in each]),
+            # to how many pictures in one request `chat.py` went down, where the service wanted that
+            **({"fewer_pictures": self._fewer} if self._fewer else {}),
             "retries": dict(sorted(self._retries.items())),
             "denied": dict(sorted(self._denied.items())),
             "limit_waits": self.limit_waits,
