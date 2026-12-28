@@ -1061,8 +1061,10 @@ def test_an_engine_is_given_no_credential_of_the_llms() -> None:
         "PATH": "/bin",
         "CLAUDE_CODE_OAUTH_TOKEN": TOKEN,
         "ANTHROPIC_API_KEY": "k",
+        "NEBIUS_API_KEY": "k",
         "DISPLAY": ":0",
     }
+    assert set(pilot.BILLINGS.values()) < set(base), "a new one belongs in here"
     assert engine.engine_environment(base, {"OMNI_KIT": "1"}) == {
         "PATH": "/bin",
         "DISPLAY": ":0",
