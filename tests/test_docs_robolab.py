@@ -285,6 +285,7 @@ def test_both_pages_say_what_nemotron_costs_and_the_guide_what_it_sees() -> None
     bridge = (REPO / "bridge" / "robolab" / "README.md").read_text(encoding="utf-8")
     assert costs in " ".join(_guide().split()) and costs in " ".join(bridge.split())
     assert f"**One request holds {pilot.PICTURES} pictures at most,**" in _guide()
+    assert f"no session gets more than {pilot.MOST_ANSWERS} answers." in " ".join(_guide().split())
 
 
 def test_the_guide_quotes_what_a_pilot_that_stops_too_early_is_told() -> None:

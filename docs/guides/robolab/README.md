@@ -465,7 +465,8 @@ uv run --no-sync roboglot-robolab run nemotron --billing nebius \
 - **It is paid by the token, and no subscription's limit stops it.** For a million of them Nebius's
   list, read on 28 December 2026, says $0.30 read, $0.06 read from the cache and $0.90 written. The
   account needs a bank card, which is charged automatically once the credits are used up. No flag
-  stops a run at a sum of money: `--max-sessions` is what bounds it.
+  stops a run at a sum of money. What bounds it is `--max-sessions`, and that no session gets more
+  than 300 answers. The longest of 91 that Opus 5.6 flew in our practice had 83.
 - **Nebius has limits of its own, by the minute.** The account's stand in the console, and the
   example on Nebius's page begins at 60 requests and 400,000 tokens. A session that meets one waits
   and goes on, so more than one or two `--slots` may bring nothing.

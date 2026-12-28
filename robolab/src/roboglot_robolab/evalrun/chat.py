@@ -23,7 +23,7 @@ that takes fewer says so in its refusal, and is asked again with as many as it t
 
 **What is asked for again.** A service that is busy or gone, after a while, and the runner is told
 that this waits (`system/api_retry`). An answer that was cut off at `--longest-answer`, or has no
-word and no call in it, up to three times in a row: neither is anybody's last word.
+word and no call in it: neither is anybody's last word. The third such in a row ends the session.
 
 **Going on after a break.** Every line of the conversation is in `DIR/conversation.jsonl` before the
 next thing happens, so `--resume ID` goes on from all of it in a new process. A call that nobody
@@ -236,7 +236,10 @@ def _refused(e: urllib.error.HTTPError) -> Trouble:
     with contextlib.suppress(OSError, http.client.HTTPException):
         said = e.read(100_000).decode("utf-8", "replace")
     with contextlib.suppress(ValueError, RecursionError):
-        said = _told_in(json.loads(said)) or said
+        body = json.loads(said)
+        said = _told_in(body) or said
+        if e.code == 429 and _code_in(body) == "slow_down":
+            kind = "overloaded"  # by the service's own word it is full, and no limit was met
     words = f"HTTP {e.code}: {' '.join(said.split()) or e.reason}"
     return Trouble(kind, words, e.code, _asked_to_wait(e.headers.get("Retry-After")))
 
@@ -245,11 +248,15 @@ def _kind_of(status: int) -> str:
     return STATUS.get(status) or ("server_error" if status >= 500 else "invalid_request")
 
 
+def _code_in(body: Any) -> str:
+    said = body.get("error") if isinstance(body, dict) else None
+    return str(said.get("code") if isinstance(said, dict) else "")
+
+
 def _status_in(body: Any) -> int | None:
     """The status that an error has in its own words, where it came with a 200. The service writes
     it as a string of digits, or has a word there."""
-    said = body.get("error") if isinstance(body, dict) else None
-    code = str(said.get("code") if isinstance(said, dict) else "")
+    code = _code_in(body)
     return int(code) if re.fullmatch(r"[45]\d\d", code, re.ASCII) else None
 
 

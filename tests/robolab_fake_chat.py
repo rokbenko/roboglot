@@ -235,8 +235,8 @@ DOCUMENTED: tuple[tuple[Reply, str], ...] = (
         ),
         "rate_limit",
     ),
-    (refuses(429, "System is overloaded", "rate_limit_error", "slow_down"), "rate_limit"),
-    (refuses(429, "Time to first token exceeded 30 s", "timeout", "slow_down"), "rate_limit"),
+    (refuses(429, "System is overloaded", "rate_limit_error", "slow_down"), "overloaded"),
+    (refuses(429, "Time to first token exceeded 30 s", "timeout", "slow_down"), "overloaded"),
     (refuses(500, LATER, "server_error", ""), "server_error"),
     (
         refuses(500, "The model failed to process the request.", "InternalServerError"),
