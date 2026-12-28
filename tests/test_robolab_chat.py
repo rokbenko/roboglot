@@ -576,14 +576,19 @@ def interrupted(seat: Seat, ending: stream.Ending) -> None:
 
 
 def test_an_interrupted_session_says_its_last_account(seats: Callable[..., Seat]) -> None:
-    """The signal comes while the service thinks."""
+    """The signal comes while the service thinks, and finds the program's loop asleep."""
+    here = threading.get_ident()
     before = signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
         with Chat(calls(look()), says("Too late.", held=threading.Event())) as service:
 
             def ctrl_c() -> None:
                 service.soon(2)
-                _thread.interrupt_main()
+                time.sleep(0.2)
+                if sys.platform == "win32":
+                    _thread.interrupt_main()
+                else:  # a real one, since that imitation wakes no loop which sleeps here
+                    signal.pthread_kill(here, signal.SIGINT)
 
             presses = threading.Thread(target=ctrl_c, daemon=True)
             presses.start()
