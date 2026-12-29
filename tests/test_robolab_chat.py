@@ -946,6 +946,7 @@ def test_a_refusal_for_its_pictures_or_its_length_is_met_with_fewer(
     command = recipe.command(pilot.Air(tmp_path), INSTRUCTION, SESSION, resume=False)
     asked = chat.parser().parse_args(command[len(pilot.CHAT_PROGRAM) :])
     asked.folder.mkdir()
+    asked.pictures = 24
     flown = chat.Pilot(asked, KEY)
     with Chat(refuses(status, words)) as service, pytest.raises(chat.Trouble) as refused:
         chat.Service(service.url, KEY, {}).ask([{"role": "user", "content": "Go."}])
