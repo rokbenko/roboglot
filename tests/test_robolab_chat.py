@@ -1203,7 +1203,7 @@ def conversation(path: Path, looks: Sequence[int]) -> chat.Conversation:
 def add_look(kept: chat.Conversation, number: int, pictures: int) -> None:
     said = chat.answer_of(body_of(calls(call("robot_observe", id=f"look-{number}"))), number, set())
     asked = [{"id": one.id, "tool": one.name} for one in said.calls]
-    kept.add("answer", llm=LLM, usage=said.usage, calls=asked, message=chat._as_said(said))
+    kept.add("answer", llm=LLM, usage=said.usage, calls=asked, message=chat.as_said(said))
     data = [f"{number}.{view}" for view in range(pictures)]
     shown = [{"mime": "image/png", "data": one, "caption": f"camera {one}:"} for one in data]
     text = f"look {number}"
