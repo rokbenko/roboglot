@@ -621,7 +621,12 @@ def test_a_service_that_takes_fewer_pictures_is_asked_with_as_many(
 
 @pytest.mark.parametrize(
     ("status", "times", "left"),
-    [(529, chat.FULL_TRIES, 2), (529, chat.FULL_TRIES - 1, 6), (429, chat.FULL_TRIES, 6)],
+    [
+        (529, chat.FULL_TRIES, 2),
+        (529, chat.FULL_TRIES - 1, 6),
+        (503, chat.FULL_TRIES, 6),
+        (429, chat.FULL_TRIES, 6),
+    ],
 )
 def test_a_service_that_stays_full_gets_the_last_look_alone(
     status: int,
@@ -631,7 +636,8 @@ def test_a_service_that_stays_full_gets_the_last_look_alone(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """It may turn a request down for nothing but its many pictures. The older ones stay out then,
-    in a later process too, and new ones come in as ever. A limit by the minute is no such thing."""
+    in a later process too, and new ones come in as ever. The record counts it. A limit by the
+    minute is no such thing, and neither is a service that is gone."""
     monkeypatch.setattr(chat, "RETRIES_S", (0.01,) * 7)
     looks, busy = [calls(look()) for _ in range(3)], refuses(status, "System is overloaded")
     with Chat(*looks, *[busy] * times, calls(look()), says("Done.")) as service:
@@ -644,6 +650,9 @@ def test_a_service_that_stays_full_gets_the_last_look_alone(
     assert service.asked[-1].pictures[-4:] == ["3.1", "3.2", "4.1", "4.2"]
     told = json.dumps(service.asked[-1].messages)
     assert told.count("[2 pictures of an earlier look, taken out") == (6 - left) // 2
+    went = [event["pictures"] for event in seat.events("system", "last_look_alone")]
+    assert went == ([4] if left == 2 else [])
+    assert seat.record.totals().get("busy_cuts", 0) == len(went)
 
 
 def test_a_session_has_only_so_many_answers(
@@ -712,13 +721,16 @@ def test_a_process_that_is_interrupted_does_so_too(
 
 def test_the_real_server_is_flown_with(seats: Callable[..., Seat]) -> None:
     """Roboglot's own, with the small world it can bring: what it answers is what the stand-in has
-    been made after, and its tools' schemas reach the LLM."""
+    been made after, and its tools' schemas reach the LLM. A close-up comes alone where nothing has
+    moved, under the caption that our loop knows it by."""
+    closer = {"camera": "over_shoulder_left_camera", "u": 640, "v": 360, "factor": 2}
     script = (
         calls(
             call("robot_assess_task", {"verdict": "feasible", "reason": "it is within reach"}),
             call("robot_run_verb", {"verb": "move_tool", "params": {"z": 0.3}}),
             look(),
         ),
+        calls(call("robot_run_verb", {"verb": "zoom", "params": closer}), look()),
         says("Done."),
     )
     with Chat(*script) as service:
@@ -726,18 +738,20 @@ def test_the_real_server_is_flown_with(seats: Callable[..., Seat]) -> None:
         assert [ending.kind for ending in seat.here()] == ["done"], seat.events("result")
     [opening] = seat.events("system", "init")
     assert stream.objections(opening, seat.recipe.expected(SESSION)) == []
-    first, second = service.asked
+    first, second, _ = service.asked
     [system] = first.told("system")
     assert system.endswith(f"\n\n{PROMPT}\n\n{WORDS}") and len(system) > 700
     for tool in first.body["tools"]:
         about = tool["function"]
         assert about["description"] and about["parameters"]["type"] == "object", about
     results = [event["message"]["content"][0] for event in seat.events("user")]
-    assert [result["is_error"] for result in results] == [False] * 3, second.told("tool")
+    assert [result["is_error"] for result in results] == [False] * 5, results
     _, *shown = [part for part in second.told("tool")[-1] if part["type"] == "text"]
     captions = [part["text"] for part in shown]
-    assert len(captions) == seat.record.totals()["pictures"] >= 1, shown
+    assert len(captions) == seat.record.totals()["pictures"] - 1 >= 1, shown
     assert all("camera" in caption for caption in captions), captions
+    *_, last = seat.kept("result")
+    assert [picture["caption"] for picture in last["pictures"]] == [chat.CLOSE_UP] != captions
 
 
 def test_the_real_server_finds_the_same_thing_under_a_spot_in_thousandths(
@@ -1155,7 +1169,10 @@ def test_each_llm_is_asked_in_its_own_way(seats: Callable[..., Seat]) -> None:
 def photo(mode: str = "RGB", kind: str = "PNG") -> str:
     """A picture with much in it, in base64."""
     kept = io.BytesIO()
-    Image.effect_noise((320, 180), 60).convert(mode).save(kept, kind)
+    made = Image.effect_noise((320, 180), 60).convert(mode)
+    if mode == "RGBA":
+        made.putalpha(Image.linear_gradient("L").resize(made.size))
+    made.save(kept, kind)
     return base64.b64encode(kept.getvalue()).decode()
 
 
@@ -1282,12 +1299,17 @@ def conversation(path: Path, looks: Sequence[int]) -> chat.Conversation:
     return kept
 
 
-def add_look(kept: chat.Conversation, number: int, pictures: int) -> None:
+def add_look(kept: chat.Conversation, number: int, pictures: int, closer: int = 0) -> None:
+    """With so many pictures, of which the last `closer` are close-ups."""
     said = chat.answer_of(body_of(calls(call("robot_observe", id=f"look-{number}"))), number, set())
     asked = [{"id": one.id, "tool": one.name} for one in said.calls]
     kept.add("answer", llm=LLM, usage=said.usage, calls=asked, message=chat.as_said(said))
     data = [f"{number}.{view}" for view in range(pictures)]
-    shown = [{"mime": "image/png", "data": one, "caption": f"camera {one}:"} for one in data]
+    names = [*data[: pictures - closer], *["close_up"] * closer]
+    shown = [
+        {"mime": "image/png", "data": one, "caption": f"camera {name}:"}
+        for one, name in zip(data, names, strict=True)
+    ]
     text = f"look {number}"
     kept.add("result", call=asked[0]["id"], tool="robot_observe", text=text, pictures=shown)
 
@@ -1353,17 +1375,34 @@ def test_what_the_llm_has_not_seen_yet_goes_last(
 
 
 @pytest.mark.parametrize(
-    ("looks", "left"),
-    [([2, 2, 2], 2), ([2, 3, 0, 0], 3), ([4], 4), ([2, 6], 4), ([0, 0], 0), ([], 0)],
+    ("looks", "most", "left"),
+    [
+        (["ww", "ww"], 24, 2),
+        (["ww", "ww", "www", "", ""], 24, 3),
+        (["ww", "c", "ww"], 24, 2),
+        (["ww", "ww", "c"], 24, 3),
+        (["ww", "ww", "", "c", "", "c", ""], 24, 4),
+        (["ww", "wwc"], 24, 3),
+        (["ww", "wwwwww"], 4, 4),
+        (["wwww"], 24, 4),
+        (["", ""], 24, 0),
+        ([], 24, 0),
+    ],
 )
-def test_the_last_look_is_the_last_one_with_pictures(
-    tmp_path: Path, looks: list[int], left: int
+def test_the_last_look_is_the_last_one_at_the_whole(
+    tmp_path: Path, looks: list[str], most: int, left: int
 ) -> None:
-    """And what has gone before that, since a request may hold 4 here, does not come back."""
-    kept = conversation(tmp_path / "conversation.jsonl", looks)
-    kept.make_room(4)
-    kept.keep_last_look()
-    assert len(shown_in(kept.messages(""))) == kept.make_room(24) == left
+    """`w` is a picture of the whole and `c` a close-up. After one the robot does not bring the
+    whole again before something has moved, so that stays too. What went before, since a request may
+    hold no more than `most`, does not come back."""
+    kept = conversation(tmp_path / "conversation.jsonl", [])
+    for number, look_ in enumerate(looks):
+        add_look(kept, number, len(look_), look_.count("c"))
+    there = kept.make_room(most)
+    assert kept.keep_last_look() == there - left
+    every = [f"{number}.{view}" for number, look_ in enumerate(looks) for view in range(len(look_))]
+    assert shown_in(kept.messages("")) == every[len(every) - left :]
+    assert (kept.keep_last_look(), kept.make_room(24)) == (0, left)
     kept.close()
 
 

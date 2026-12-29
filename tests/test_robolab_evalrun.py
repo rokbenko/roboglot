@@ -564,23 +564,25 @@ def test_what_a_session_came_to(tmp_path: Path) -> None:
 
 def test_what_only_our_own_loop_says_of_a_session(tmp_path: Path) -> None:
     """It names no cost of an LLM whose price it does not know, which is not a cost of nothing. And
-    it says to how many pictures it went down where the service would not have more."""
+    it says to how many pictures it went down where the service would not have more, and when it
+    went on with the last look's alone."""
     record = Record(tmp_path / "stream.jsonl")
     events = Events("s", LLM)
     record.feed(event_line(events.calls("robot_observe", {})))
     fewer = {"type": "system", "subtype": "fewer_pictures", "session_id": "s"}
     for most in (8, 4):
         record.feed(event_line({**fewer, "most": most}))
+        record.feed(event_line({**fewer, "subtype": "last_look_alone", "pictures": most}))
     last = events.result("Done.")
     del last["total_cost_usd"], last["modelUsage"][LLM]["costUSD"]
     record.feed(event_line(last))
     record.close()
     said = record.totals()
-    assert (said["whole"], said["fewer_pictures"]) == (True, 4)
+    assert (said["whole"], said["fewer_pictures"], said["busy_cuts"]) == (True, 4, 2)
     assert (said["cost_usd"], said["by_llm"][LLM]["cost_usd"]) == (None, None)
     assert Record.reread(record.path, "s").totals() == said
     record.forget()
-    assert "fewer_pictures" not in record.totals()
+    assert not {"fewer_pictures", "busy_cuts"} & record.totals().keys()
 
 
 def test_a_step_of_a_chain_that_ran_is_a_call_of_its_verb(tmp_path: Path) -> None:

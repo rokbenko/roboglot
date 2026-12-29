@@ -133,7 +133,7 @@ def nemotron(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
     flown.fly(one, 0, success=True, **spent())
     flown.fly(one, 1, retries={"rate_limit": 2, "overloaded": 1})
     flown.fly(one, 2, context_cuts=3, fewer_pictures=8, largest_context=61_000, **spent(0.5))
-    flown.fly(one, 3, how="pilot_done", why="completed")
+    flown.fly(one, 3, how="pilot_done", why="completed", busy_cuts=1)
     flown.fly(one, 4, how="pilot_done", why="max_answers")
     flown.fly(one, 5, how="outage", why="overloaded: HTTP 503")
     flown.fly(one, 6, waits=[("rate_limit: HTTP 429", 60.0), ("connection: lost", 30.0)])
@@ -237,7 +237,9 @@ def test_no_word_of_claude_is_told_of_a_run_it_had_no_part_in(nemotron: SimpleNa
                 "One request holds at most 8 pictures. Where there would be more, the oldest are "
                 "taken out until 4 or fewer are left, or only those of the last look, and a line "
                 "in their place says so. All but those of the last look go in the same way once "
-                "the service has turned a request down 5 times because it was busy.",
+                "the service has turned a request down 5 times because it was busy, and where that "
+                "look was a close-up alone, the last one at the whole stays too. That happened in "
+                "1 of 15 sessions.",
                 "tells of pictures that went, or of thinking that its template dropped, and there "
                 "was one in 1 of 15 sessions.",
                 f'the words "{RESUME_PROMPT}", while the simulator stood still.',
@@ -422,7 +424,8 @@ def test_what_became_of_the_sessions_is_counted(nemotron: SimpleNamespace) -> No
     ):
         assert words in said
     for words in (
-        "says nothing of it to the LLM. It did so in 1 of 15 sessions. 1 session had no count",
+        "says nothing of it to the LLM but the line in the place of pictures that it takes out. "
+        "It did so in 1 of 15 sessions. 1 session had no count",
         "The reasons: once rate_limit; once connection.",
         "Once the pilot ended its session with the episode still running.",
         "Once a rate limit or an outage of the service outlasted the wait allowed.",

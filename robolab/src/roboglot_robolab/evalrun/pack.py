@@ -1770,11 +1770,12 @@ def _context(
 
 def _summed_up(frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]]) -> str:
     """What happens when the context fills, by the loop that keeps it, and how often it did: a
-    summary by Claude Code's own word, and what was taken out by how much the next answer had to
-    read, since no loop says that of itself (`stream.Record`)."""
+    summary by Claude Code's own word, what our loop took out for a busy service by its own, and
+    what else was taken out by how much the next answer had to read, since no loop says that of
+    itself (`stream.Record`)."""
     loop = loop_of(frozen)
     counted, left = _figures(whole, "compactions", "context_cuts", "largest_context")
-    said = dict.fromkeys(("summed", "held", "fewer", "cut"), "")
+    said = dict.fromkeys(("summed", "held", "busy", "fewer", "cut"), "")
     if counted:
         of = many(len(counted), "session")
         fullest = (
@@ -1785,6 +1786,9 @@ def _summed_up(frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]]) -
             f"{fullest}"
         )
         said["held"] = f" Of {of} {fullest}"
+        said["busy"] = (
+            f" That happened in {sum(bool(told.get('busy_cuts')) for told in counted)} of {of}."
+        )
         said["cut"] = (
             f" {loop.shown_by} {sum(bool(told['context_cuts']) for told in counted)} of {of}."
         )

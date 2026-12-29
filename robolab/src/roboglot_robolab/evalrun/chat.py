@@ -29,7 +29,8 @@ that it has, since a service that is busy may turn a request down for its bytes.
 
 It may do so above all where it has to read them all anew: after the oldest went, or once its cache
 has let them go. So after `FULL_TRIES` such refusals of one request all pictures go but those of the
-last look, and the LLM goes on without the older ones.
+last look, and the LLM goes on without the older ones. Where that look was a close-up alone, the
+last one at the whole stays too: the robot does not show that again before something has moved.
 
 **What is asked for again.** A service that is busy or gone, after a while, and the runner is told
 that this waits (`system/api_retry`). An answer that was cut off at `--longest-answer`, after a
@@ -99,10 +100,16 @@ for 900 seconds for one that lost its connection."""
 RETRIES_S = (1.0, 2.0, 5.0, 10.0, 20.0, 40.0, 60.0)
 """How long to wait before each new try where the service is busy or gone. After the last of them
 the session ends, and the runner starts it again once it has waited longer."""
+FULL = 529
+"""The status by which a service says that it is full. At 503 it may be gone, and then no request is
+too large for it."""
 FULL_TRIES = 5
 """After so many refusals of one request by a service that is full, only the last look's pictures
-are sent any more. On 29 December 2026 Nebius turned Kimi's request with 48 pictures down for as
-long as it was asked, and took the same one with the last two at once."""
+are sent any more. On 29 December 2026 Nebius turned Kimi's request with 48 pictures down 15 times
+in ten minutes, and when it was asked beside that, it took the same one with the last two at once.
+"""
+CLOSE_UP = "camera close_up:"
+"""The caption of a picture that shows a part of another one, as the robot's server writes it."""
 LONGEST_WAIT_S = 600.0
 """The most that a service may ask for between two tries."""
 WAITED_OUT = ("rate_limit", "overloaded", "server_error", "unknown")
@@ -117,7 +124,7 @@ STATUS = {
     408: "server_error",
     429: "rate_limit",
     503: "overloaded",
-    529: "overloaded",
+    FULL: "overloaded",
 }
 """What an HTTP status is in those words, a redirect among them: the service is not at `--api`. Any
 other from 500 on is `server_error`, and what is left is a request that the service will not have,
@@ -461,26 +468,29 @@ class Conversation:
 
     # ── what is sent ─────────────────────────────────────────────────────────────────────────
 
-    def _looks(self) -> list[int]:
-        """How many pictures came after each answer."""
-        looks: list[int] = []
+    def _looks(self) -> list[list[str]]:
+        """The captions of the pictures that came after each answer."""
+        looks: list[list[str]] = []
         for line in self.lines:
             if line["kind"] == "answer":
-                looks.append(0)
+                looks.append([])
             elif line["kind"] == "result" and looks:
-                looks[-1] += len(line["pictures"])
+                looks[-1] += [picture["caption"] for picture in line["pictures"]]
         return looks
 
-    def _let_go(self, gone: int) -> None:
-        if gone > self.gone:
+    def _let_go(self, gone: int) -> int:
+        """Lets the oldest pictures go until so many have, and answers how many went just now."""
+        now = max(gone - self.gone, 0)
+        if now:
             self.gone = gone
             self.add("gone", pictures=gone)
+        return now
 
     def make_room(self, most: int) -> int:
         """Lets the oldest pictures go where there are more than `most`, and answers how many are
         left. Those of the last answer's calls, which the LLM has not seen yet, stay as long as they
         are no more than that themselves."""
-        looks = self._looks()
+        looks = [len(look) for look in self._looks()]
         total = sum(looks)
         if total - self.gone > most:
             left = 0
@@ -491,10 +501,13 @@ class Conversation:
             self._let_go(total - min(left, most))
         return total - self.gone
 
-    def keep_last_look(self) -> None:
-        """Lets all pictures go but those of the last look that there was."""
+    def keep_last_look(self) -> int:
+        """Lets the pictures go that are older than the last look at the whole, and answers how many
+        those were. After that look there can only be close-ups."""
         looks = self._looks()
-        self._let_go(sum(looks) - next((look for look in reversed(looks) if look), 0))
+        while looks and all(caption == CLOSE_UP for caption in looks[-1]):
+            looks.pop()
+        return self._let_go(sum(len(look) for look in looks[:-1]))
 
     def messages(self, system: str, *, in_answers: bool = False) -> list[dict[str, Any]]:
         """The conversation as the API takes it. What follows on an answer is first what each of its
@@ -872,9 +885,9 @@ class Pilot:
                     words=e.words,
                 )
                 await anyio.sleep(wait_s)
-                full += e.error == "overloaded"
-                if full == FULL_TRIES:
-                    self.kept.keep_last_look()
+                full += e.status == FULL
+                if full == FULL_TRIES and (went := self.kept.keep_last_look()):
+                    self._say("system", subtype="last_look_alone", pictures=went)
         answer = answer_of(body, 1 + self.kept.answers, self.kept.calls)
         calls = () if answer.poor else answer.calls
         if answer.poor:

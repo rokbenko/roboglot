@@ -224,7 +224,8 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
     )
     pictures += (
         " All but those of the last look go in the same way once the service has turned a request "
-        f"down {FULL_TRIES} times because it was busy."
+        f"down {FULL_TRIES} times because it was busy, and where that look was a close-up alone, "
+        "the last one at the whole stays too.{busy}"
     )
     where = "a message right after the tools' answers"
     if flag(frozen, "--pictures-in") == "answers":
@@ -286,7 +287,8 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         lost=f' A call whose answer was lost with it is answered with: "{CUT_OFF}"',
         waits="a wait for a rate limit, an overload or an outage of the service",
         waited="Where a request meets a rate limit, or a service that is busy or gone, our loop "
-        "waits and sends it again by itself, and says nothing of it to the LLM.{retried}",
+        "waits and sends it again by itself, and says nothing of it to the LLM but the line in the "
+        "place of pictures that it takes out.{retried}",
         fell="their session broke off in them",
         held=" What our loop waited by itself, before it sent a request again that had met a rate "
         "limit or a service that was busy or gone, is in the times.",

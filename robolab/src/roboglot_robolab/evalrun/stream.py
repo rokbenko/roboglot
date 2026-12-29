@@ -258,6 +258,8 @@ class Record:
         """How many answers there were each time its context was summed up."""
         self._fewer = 0
         """The most pictures the service took in one request, where it turned more of them down."""
+        self._busy_cuts = 0
+        """How often all pictures but the last look's went, since the service was full."""
         self.sent_on = 0
         """How often it was sent on after a turn that ended while its episode ran."""
         self.unheard = False
@@ -312,7 +314,8 @@ class Record:
         """What a session that never could act added up to is not the episode's."""
         self._results, self._answers, self._calls, self._chains = {}, {}, {}, {}
         self._spans, self._asked_in = {}, {}
-        self._pictures_seen = self._picture_bytes = self.sent_on = self._fewer = 0
+        self._pictures_seen = self._picture_bytes = self.sent_on = 0
+        self._fewer = self._busy_cuts = 0
         self._summed_up = []
         self._retries, self._denied = Counter(), Counter()
         self.limit_waits = []
@@ -395,6 +398,8 @@ class Record:
             self._summed_up.append(len(self._answers))
         elif kind == "system" and subtype == "fewer_pictures":
             self._fewer = int(_number(event.get("most")))
+        elif kind == "system" and subtype == "last_look_alone":
+            self._busy_cuts += 1
         elif kind == "system" and subtype == "permission_denied":
             self._denied[str(event.get("tool_name") or "")] += 1
         elif kind == "rate_limit_event":
@@ -541,6 +546,8 @@ class Record:
             "context_cuts": self._cuts([_read(t) for t in each]),
             # to how many pictures in one request `chat.py` went down, where the service wanted that
             **({"fewer_pictures": self._fewer} if self._fewer else {}),
+            # and how often it went on with the last look's alone, where the service was full
+            **({"busy_cuts": self._busy_cuts} if self._busy_cuts else {}),
             "retries": dict(sorted(self._retries.items())),
             "denied": dict(sorted(self._denied.items())),
             "limit_waits": self.limit_waits,
