@@ -377,9 +377,14 @@ def test_what_an_llm_does_wrong_is_told_to_it(seats: Callable[..., Seat]) -> Non
     assert totals["tool_calls"] == {"robot_list": 1, "robot_observe": 3, "robot_run_verb": 5}
 
 
+def _words(said: str) -> dict[str, str]:
+    return {"type": "text", "text": said}
+
+
 def test_an_answer_that_is_none_is_asked_for_again(seats: Callable[..., Seat]) -> None:
-    """It was paid for, and nobody is told of it. The second turn of the same process ends with
-    three in a row, as the LLM's own doing. Where the service broke off all three, it is not."""
+    """It was paid for, and the LLM is told of it only where it was cut off. The second turn of the
+    same process ends with three in a row, as the LLM's own doing. Where the service broke off all
+    three, it is not."""
     half = call("robot_run_verb", '{"verb": "mo')
     script = (
         answer(None, thinks="I think, and say nothing."),
@@ -397,8 +402,16 @@ def test_an_answer_that_is_none_is_asked_for_again(seats: Callable[..., Seat]) -
     assert (second.kind, second.why) == ("done", "no_answer")
     assert len(service.asked) == 7
     same = [json.dumps(one.body) for one in service.asked]
-    assert same[0] == same[1] == same[2] and same[4] == same[5] == same[6]
+    assert same[0] == same[1] and same[4] == same[5]
+    # one that was cut off is asked for with a word more, and the word stays where it was said
+    less = _words("\n" + chat.THINK_LESS)
+    first, after = service.asked[1].body["messages"], service.asked[2].body["messages"]
+    assert after == [*first[:-1], {"role": "user", "content": [_words(INSTRUCTION), less]}]
+    assert service.asked[3].body["messages"][: len(after)] == after
     assert service.asked[4].told("user")[-1] == "Go on."
+    assert service.asked[6].told("user")[-1] == [_words("Go on."), less]
+    told = [event["words"] for event in seat.events("system") if event["subtype"] == "told"]
+    assert told == [chat.THINK_LESS] * 2
     assert "I mo" not in same[-1] and "say nothing" not in same[-1]
     again = [event.get("asked_again") for event in seat.events("assistant")]
     assert again == ["empty", "cut off", None, None, "cut off", "cut off", "empty"]

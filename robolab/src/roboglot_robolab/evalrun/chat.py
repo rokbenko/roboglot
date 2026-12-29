@@ -27,7 +27,8 @@ first thing that changed. One that takes fewer says so in its refusal, and is as
 many as it takes.
 
 **What is asked for again.** A service that is busy or gone, after a while, and the runner is told
-that this waits (`system/api_retry`). An answer that was cut off at `--longest-answer`, that has no
+that this waits (`system/api_retry`). An answer that was cut off at `--longest-answer`, after a
+word to the LLM that it was (`THINK_LESS`), and without one an answer that has no
 word and no call in it, or whose words have a call among them that the service did not read as one:
 none of these is anybody's last word. The third such in a row ends the session.
 
@@ -135,6 +136,17 @@ CUT_OFF = (
 """What a call is answered with whose answer was lost with the process that made it."""
 
 GONE = "[{} of an earlier look, taken out to make room for later ones.]"
+
+THINK_LESS = (
+    "Your last answer was cut off: it thought for too long without coming to a call, so none of it "
+    "counts and the robot has not moved. Think in a few sentences at most now, choose one thing "
+    "that you have not tried yet, and send its call."
+)
+"""What the LLM is told after an answer that was cut off. Asked the same once more it thinks in the
+same circle. On 29 December 2026 Nemotron 3.5 Super VL lost four practice flights with three such
+answers in a row, and with a good part of the time left. Asked again there, as it was before, 14 of
+26 answers were cut off once more, and none of 34 with these words after it. Without "choose one
+thing that you have not tried yet" it was 5 of 23."""
 
 
 class Trouble(Exception):
@@ -777,6 +789,9 @@ class Pilot:
                     broken = all(one.ended in BROKEN_OFF for one in poor)
                     self._end(words, failed=broken, broken=broken, reason="no_answer")
                     return not broken
+                if answer.ended in CUT_SHORT:
+                    self.kept.add("said", words=THINK_LESS)
+                    self._say("system", subtype="told", words=THINK_LESS)
                 continue
             poor.clear()
             for call in answer.calls:
