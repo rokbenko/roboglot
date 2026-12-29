@@ -221,6 +221,9 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         if most.isdigit()
         else "The oldest pictures are taken out, and a line in their place says so."
     )
+    where = "a message right after the tools' answers"
+    if flag(frozen, "--pictures-in") == "answers":
+        where = "the answer of the tool that took it"
     return Loop(
         ours=True,
         name="our own loop",
@@ -239,8 +242,7 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         f"again, and {POOR_IN_A_ROW} such in a row end the session. A "
         "request that meets a rate limit, or a service that is busy or gone, is sent again after "
         f"a wait.{capped}",
-        shows=", in a message right after the tools' answers, each under the caption that "
-        "Roboglot's server gave it",
+        shows=f", in {where}, each under the caption that Roboglot's server gave it",
         names=". No path of a file comes with them",
         begins=" Nor has what the server says of itself, with which the system prompt begins.",
         memory="Roboglot's own memory is off, and our loop has none.",

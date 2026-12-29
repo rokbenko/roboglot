@@ -232,9 +232,13 @@ def is_begun_by(later: Asked, earlier: Asked) -> bool:
 # ── whole sessions ────────────────────────────────────────────────────────────────────────────
 
 
-def test_a_session_from_its_opening_to_its_last_word(seats: Callable[..., Seat]) -> None:
+@pytest.mark.parametrize("place", pilot.PLACES)
+def test_a_session_from_its_opening_to_its_last_word(
+    place: str, seats: Callable[..., Seat], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The process itself, as the runner starts it, and a second turn in the same one. The proxy of
     the environment is not asked the way to this computer, and so hears no key."""
+    monkeypatch.setattr(pilot, "PICTURES_IN", place)
     steps = [{"step": n, "verb": "move", "ok": True, "summary": "took 1.0 s"} for n in (1, 2)]
     report = json.dumps({"ok": True, "summary": "2 of 2 done", "steps": steps})
     plan = {
@@ -303,17 +307,23 @@ def test_a_session_from_its_opening_to_its_last_word(seats: Callable[..., Seat])
             for id, n, given in zip(ids, list(each)[:2], (asked, {}), strict=True)
         ],
     }
-    # the pictures come after what every call of that answer said
-    assert after[:2] == [
-        {"role": "tool", "tool_call_id": ids[0], "content": "call 1 is done"},
-        {"role": "tool", "tool_call_id": ids[1], "content": "call 2 is done"},
+    answers = [
+        {"role": "tool", "tool_call_id": id, "content": f"call {n} is done"}
+        for n, id in enumerate(ids, 1)
     ]
-    [shown] = after[2:]
+    if place == "answers":
+        done, shown = after
+        assert (done, shown["role"], shown["tool_call_id"]) == (answers[0], "tool", ids[1])
+        first_words = "call 2 is done"
+    else:  # they come after what every call of that answer said
+        *told_back, shown = after
+        assert (told_back, shown["role"]) == (answers, "user")
+        first_words = "The pictures of robot_observe:"
     # each caption on a line of its own, for a template that puts nothing between the parts
     assert [part.get("text", "a picture") for part in shown["content"]] == [
-        *("The pictures of robot_observe:", "\ncamera 1:", "a picture", "\ncamera 2:", "a picture"),
+        *(first_words, "\ncamera 1:", "a picture", "\ncamera 2:", "a picture"),
     ]
-    assert (shown["role"], second.pictures) == ("user", ["2.1", "2.2"])
+    assert second.pictures == ["2.1", "2.2"]
     assert is_begun_by(second, first) and is_begun_by(third, second)
     assert is_begun_by(last, third) and last.told("user")[-1] == "Go on."
     totals = seat.record.totals()
@@ -554,7 +564,7 @@ def test_a_session_goes_on_after_whatever_ended_its_process(
     assert is_begun_by(third, second) and is_begun_by(fourth, third) and is_begun_by(last, fourth)
     assert last.messages[1]["content"] == INSTRUCTION
     heard = ["call 1 is done", chat.CUT_OFF, chat.CUT_OFF, "call 3 is done", chat.CUT_OFF]
-    assert last.told("tool") == heard
+    assert [one if isinstance(one, str) else one[0]["text"] for one in last.told("tool")] == heard
     said = [content for content in last.told("user") if isinstance(content, str)]
     assert said == [INSTRUCTION, *[pilot.RESUME_PROMPT] * 2]
     assert last.pictures == ["1.1"]
@@ -676,8 +686,8 @@ def test_the_real_server_is_flown_with(seats: Callable[..., Seat]) -> None:
         assert about["description"] and about["parameters"]["type"] == "object", about
     results = [event["message"]["content"][0] for event in seat.events("user")]
     assert [result["is_error"] for result in results] == [False] * 3, second.told("tool")
-    shown = [part for part in second.told("user")[-1] if part["type"] == "text"]
-    captions = [part["text"] for part in shown if not part["text"].startswith("The pictures of")]
+    _, *shown = [part for part in second.told("tool")[-1] if part["type"] == "text"]
+    captions = [part["text"] for part in shown]
     assert len(captions) == seat.record.totals()["pictures"] >= 1, shown
     assert all("camera" in caption for caption in captions), captions
 
@@ -933,7 +943,8 @@ def shown_in(messages: Sequence[Mapping[str, Any]]) -> list[str]:
     return [p["image_url"]["url"].split(",")[1] for p in parts if p["type"] == "image_url"]
 
 
-def test_the_oldest_pictures_go_in_batches(tmp_path: Path) -> None:
+@pytest.mark.parametrize("in_answers", [True, False])
+def test_the_oldest_pictures_go_in_batches(in_answers: bool, tmp_path: Path) -> None:
     """So a request begins as the one before it did, but for the few where a batch goes, and what
     stands before that batch is the same even there."""
     kept = conversation(tmp_path / "conversation.jsonl", [])
@@ -942,7 +953,7 @@ def test_the_oldest_pictures_go_in_batches(tmp_path: Path) -> None:
     for number in range(60):
         add_look(kept, number, 2)
         sent = kept.make_room(24)
-        messages = kept.messages("the system's")
+        messages = kept.messages("the system's", in_answers=in_answers)
         pictures = shown_in(messages)
         assert len(pictures) == sent <= 24
         assert pictures == [f"{n}.{view}" for n in range(number + 1) for view in (0, 1)][-sent:]
@@ -958,7 +969,7 @@ def test_the_oldest_pictures_go_in_batches(tmp_path: Path) -> None:
     # and a later process sends the very same
     again = chat.Conversation(tmp_path / "conversation.jsonl", resume=True)
     again.make_room(24)
-    assert json.dumps(again.messages("the system's")) == json.dumps(before)
+    assert json.dumps(again.messages("the system's", in_answers=in_answers)) == json.dumps(before)
     again.close()
 
 

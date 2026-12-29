@@ -180,6 +180,11 @@ PICTURES = 24
 """The most pictures in one request (`chat.Conversation.make_room`): some ten looks of the arm's two
 cameras, and after a cut the last six. Nebius names no limit of its own, and one that a refusal
 names is kept to."""
+PLACES = ("answers", "message")
+PICTURES_IN = "answers"
+"""Where the pictures of a look stand: in the answer of the tool that took them, or in a `message`
+of a user's after it. NVIDIA's chat template for Nemotron takes both, and with the second it drops
+all that the LLM thought before."""
 MOST_ANSWERS = 300
 """The most answers of one session, those that were asked for again among them. A pilot that goes
 round in a loop without a move would go on for as long as the runner lets it, and each answer is
@@ -274,6 +279,8 @@ class Recipe:
                 *(word for pair in SAMPLING for word in pair),
                 "--pictures",
                 str(PICTURES),
+                "--pictures-in",
+                PICTURES_IN,
                 "--most-answers",
                 str(MOST_ANSWERS),
                 *(["--input-format", "stream-json"] if self.send_on else []),
@@ -667,6 +674,8 @@ __all__ = [
     "MOST_ANSWERS",
     "OFFERED",
     "PICTURES",
+    "PICTURES_IN",
+    "PLACES",
     "RESUME_PROMPT",
     "ROBOGLOT",
     "ROBOT_TOOLS",

@@ -15,11 +15,14 @@ answer is paid for, so a session gets no more than `--most-answers` of them, ove
 
 **What the LLM is given to read.** The words that the robot's server has for every pilot, then our
 prompt, so that ours are the later ones where the two differ. Then the task's instruction, and after
-that its own answers and what the tools said. An API of this kind takes no picture in a tool's
-answer, so the pictures of one answer's calls follow in a message of their own, each under the
-caption that the server gave it. Once a request would hold more than `--pictures`, the oldest go,
-down to half of that at once: a service reads from its cache up to the first thing that changed. One
-that takes fewer says so in its refusal, and is asked again with as many as it takes.
+that its own answers and what the tools said. Each picture stands under the caption that the server
+gave it, and `--pictures-in` says where: in the `answers` of the tools, or in a `message` of a
+user's after them, for a service that takes none in a tool's answer. Nemotron's template drops what
+the LLM thought before the last message of a user, so with that one it loses its thinking at every
+look, and with the pictures in the answers it keeps all of it. Once a request would hold more than
+`--pictures`, the oldest go, down to half of that at once: a service reads from its cache up to the
+first thing that changed. One that takes fewer says so in its refusal, and is asked again with as
+many as it takes.
 
 **What is asked for again.** A service that is busy or gone, after a while, and the runner is told
 that this waits (`system/api_retry`). An answer that was cut off at `--longest-answer`, that has no
@@ -65,6 +68,7 @@ from .pilot import (
     BILLINGS,
     EFFORTS,
     OFFERED,
+    PLACES,
     SERVER,
     SERVER_START_MS,
     SIGN_IN_NAMES,
@@ -451,9 +455,10 @@ class Conversation:
             self.add("gone", pictures=self.gone)
         return total - self.gone
 
-    def messages(self, system: str) -> list[dict[str, Any]]:
+    def messages(self, system: str, *, in_answers: bool = False) -> list[dict[str, Any]]:
         """The conversation as the API takes it. What follows on an answer is first what each of its
-        calls said, and then their pictures, with whatever else the LLM is told."""
+        calls said, and then their pictures, with whatever else the LLM is told. With `in_answers`
+        the pictures are in what the call said that took them."""
         told: list[dict[str, Any]] = [{"role": "system", "content": system}]
         shown: list[dict[str, Any]] = []
         """The pictures of the calls whose answers are being told."""
@@ -464,21 +469,28 @@ class Conversation:
                 shown = []
                 told.append(line["message"])
             elif line["kind"] == "result":
-                told.append({"role": "tool", "tool_call_id": line["call"], "content": line["text"]})
                 pictures = line["pictures"]
                 left_out = min(gone, len(pictures))
                 gone -= left_out
+                seen: list[dict[str, Any]] = []
                 if left_out:
                     count = "1 picture" if left_out == 1 else f"{left_out} pictures"
-                    shown.append({"type": "text", "text": GONE.format(count)})
-                if left_out < len(pictures):
-                    shown.append({"type": "text", "text": f"The pictures of {line['tool']}:"})
+                    seen.append({"type": "text", "text": GONE.format(count)})
+                if left_out < len(pictures) and not in_answers:
+                    seen.append({"type": "text", "text": f"The pictures of {line['tool']}:"})
                 for picture in pictures[left_out:]:
                     url = f"data:{picture['mime']};base64,{picture['data']}"
-                    shown += [{"type": "text", "text": picture["caption"]}] * bool(
+                    seen += [{"type": "text", "text": picture["caption"]}] * bool(
                         picture["caption"]
                     )
-                    shown.append({"type": "image_url", "image_url": {"url": url}})
+                    seen.append({"type": "image_url", "image_url": {"url": url}})
+                content: str | list[dict[str, Any]] = line["text"]
+                if in_answers and seen:
+                    words = [{"type": "text", "text": line["text"]}] * bool(line["text"])
+                    content = _joined(words, seen)
+                else:
+                    shown += seen
+                told.append({"role": "tool", "tool_call_id": line["call"], "content": content})
             elif line["kind"] == "said":
                 _tell(told, [*shown, {"type": "text", "text": line["words"]}])
                 shown = []
@@ -500,22 +512,28 @@ def _whole_lines(path: Path) -> list[dict[str, Any]]:
     return found
 
 
-def _tell(told: list[dict[str, Any]], parts: list[dict[str, Any]]) -> None:
-    """Adds a user's message of these parts, or adds them to the one that is last. One that is a
-    text and nothing else goes as a string, which every template knows. A later text begins a line
-    of its own: Nemotron's template puts nothing between the parts, and a caption would stand on the
-    line of the picture before it."""
-    if not parts:
-        return
-    whole: list[dict[str, Any]] = []
-    if told[-1]["role"] == "user":
-        before = told.pop()["content"]
-        whole = [{"type": "text", "text": before}] if isinstance(before, str) else [*before]
-    for part in parts:
+def _joined(first: list[dict[str, Any]], more: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The parts of one message. A later text begins a line of its own: Nemotron's template puts
+    nothing between the parts, and a caption would stand on the line of the picture before it."""
+    whole = [*first]
+    for part in more:
         if whole and part["type"] == "text":
             whole.append({**part, "text": "\n" + part["text"]})
         else:
             whole.append(part)
+    return whole
+
+
+def _tell(told: list[dict[str, Any]], parts: list[dict[str, Any]]) -> None:
+    """Adds a user's message of these parts, or adds them to the one that is last. One that is a
+    text and nothing else goes as a string, which every template knows."""
+    if not parts:
+        return
+    first: list[dict[str, Any]] = []
+    if told[-1]["role"] == "user":
+        before = told.pop()["content"]
+        first = [{"type": "text", "text": before}] if isinstance(before, str) else before
+    whole = _joined(first, parts)
     alone = len(whole) == 1 and whole[0]["type"] == "text"
     told.append({"role": "user", "content": whole[0]["text"] if alone else whole})
 
@@ -765,7 +783,8 @@ class Pilot:
         tries = 0
         while True:
             sent = self.kept.make_room(self.most)
-            messages = self.kept.messages(system)
+            in_answers = self.asked.pictures_in == "answers"
+            messages = self.kept.messages(system, in_answers=in_answers)
             asked = time.monotonic()
             try:
                 body = await anyio.to_thread.run_sync(service.ask, messages, abandon_on_cancel=True)
@@ -985,6 +1004,7 @@ def parser() -> argparse.ArgumentParser:
     asked.add_argument("--temperature", type=float, required=True)
     asked.add_argument("--top-p", type=float, required=True)
     asked.add_argument("--pictures", type=int, required=True, metavar="N")
+    asked.add_argument("--pictures-in", choices=PLACES, required=True)
     asked.add_argument("--most-answers", type=int, required=True, metavar="N")
     asked.add_argument("--input-format", choices=("stream-json",), help="read messages from stdin")
     asked.add_argument("words", nargs="?", help="the first message, where stdin has none")

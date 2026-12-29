@@ -18,7 +18,7 @@ import pytest
 
 pytest.importorskip("roboglot_robolab")
 
-from roboglot_robolab.evalrun import compare, loops, pack, status, timing
+from roboglot_robolab.evalrun import compare, loops, pack, pilot, status, timing
 from roboglot_robolab.evalrun.chat import CUT_OFF
 from roboglot_robolab.evalrun.experiment import Experiment, text_hash
 from roboglot_robolab.evalrun.pilot import EFFORTS, RESUME_PROMPT, SEND_ON, Recipe
@@ -211,12 +211,13 @@ def test_no_word_of_claude_is_told_of_a_run_it_had_no_part_in(nemotron: SimpleNa
         (
             "lm_context",
             [
-                "are sent as JPEG, in a message right after the tools' answers, each under the "
-                "caption that Roboglot's server gave it.",
+                "are sent as JPEG, in the answer of the tool that took it, each under the caption "
+                "that Roboglot's server gave it.",
                 "by the camera's calibration. No path of a file comes with them.",
                 "Its thinking goes back to it with its answers, as far as the LLM's own chat "
                 "template keeps it: that drops the thinking before the last message of a user's "
-                "kind, which a message with pictures is.",
+                "kind. Here that is the task's instruction, or what a session was told as it went "
+                "on, and so all that it thought after that stays.",
                 "Roboglot's own memory is off, and our loop has none.",
                 "Nothing is ever summed up, and our loop takes no text out.",
                 "One request holds at most 24 pictures. Where there would be more, the oldest are "
@@ -400,6 +401,16 @@ def test_a_session_that_may_have_no_more_answers_is_told_apart_from_a_pilot_that
     # and nothing is said of a cap that nobody set
     said = told_of(tmp_path / "none")
     assert "answers at most" not in said.form
+
+
+def test_the_form_says_so_where_the_pictures_came_in_a_message_of_their_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pilot, "PICTURES_IN", "message")
+    said = " ".join(told_of(tmp_path).answers["lm_context"].split())
+    assert "sent as JPEG, in a message right after the tools' answers, each under the" in said
+    assert "before the last message of a user's kind, which a message with pictures is." in said
+    assert "so all that it thought after that stays" not in said
 
 
 def test_the_flags_and_both_parts_of_the_prompt_are_disclosed(nemotron: SimpleNamespace) -> None:
