@@ -15,6 +15,7 @@ from __future__ import annotations
 import _thread
 import json
 import os
+import re
 import signal
 import ssl
 import sys
@@ -32,6 +33,7 @@ import pytest
 
 from roboglot_robolab.evalrun import chat, cli, pilot, stream
 from roboglot_robolab.evalrun import ledger as ledgers
+from roboglot_robolab.evalrun.pointing import WORDS
 from tests.robolab_fake_chat import (
     DOCUMENTED,
     KEY,
@@ -280,7 +282,7 @@ def test_a_session_from_its_opening_to_its_last_word(
     first, second, third, last = service.asked
     assert all(one.signed_in for one in service.asked)
     assert first.messages == [
-        {"role": "system", "content": f"What the server tells every pilot.\n\n{PROMPT}"},
+        {"role": "system", "content": f"What the server tells every pilot.\n\n{PROMPT}\n\n{WORDS}"},
         {"role": "user", "content": INSTRUCTION},
     ]
     always = {n: said for n, said in first.body.items() if n not in ("messages", "tools")}
@@ -680,7 +682,7 @@ def test_the_real_server_is_flown_with(seats: Callable[..., Seat]) -> None:
     assert stream.objections(opening, seat.recipe.expected(SESSION)) == []
     first, second = service.asked
     [system] = first.told("system")
-    assert system.endswith(f"\n\n{PROMPT}") and len(system) > 200
+    assert system.endswith(f"\n\n{PROMPT}\n\n{WORDS}") and len(system) > 700
     for tool in first.body["tools"]:
         about = tool["function"]
         assert about["description"] and about["parameters"]["type"] == "object", about
@@ -690,6 +692,43 @@ def test_the_real_server_is_flown_with(seats: Callable[..., Seat]) -> None:
     captions = [part["text"] for part in shown]
     assert len(captions) == seat.record.totals()["pictures"] >= 1, shown
     assert all("camera" in caption for caption in captions), captions
+
+
+def test_the_real_server_finds_the_same_thing_under_a_spot_in_thousandths(
+    seats: Callable[..., Seat], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two sessions in the same small world point at the same two spots, each in its own way. What
+    the robot says is the same but for the spots, and each hears its own numbers again, also in a
+    second process."""
+    camera = "over_shoulder_left_camera"
+    heard = {}
+    for unit, spots in (
+        ("thousandths", [[500, 700], [600, 550]]),
+        ("pixels", [[640, 504], [768, 396]]),
+    ):
+        monkeypatch.setattr(pilot, "POINTS_IN", unit)
+        locate = {"verb": "locate", "params": {"camera": camera, "points": spots}}
+        u, v = spots[1]
+        measure = {"verb": "measure", "params": {"camera": camera, "u": u, "v": v}}
+        script = (
+            calls(look(), call("robot_run_verb", locate)),
+            says("Done."),
+            calls(look(), call("robot_run_verbs", {"steps": [measure]})),
+            says("Done."),
+        )
+        with Chat(*script) as service:
+            seat = seats(service, server=pilot.ROBOGLOT)
+            assert [ending.kind for ending in seat.here()] == ["done"], seat.events("result")
+            assert [ending.kind for ending in seat.here(resume=True)] == ["done"]
+        looked, located, _, measured = service.asked[-1].told("tool")
+        words = [looked[0]["text"], located, measured]
+        for spot in spots:
+            assert f"[{spot[0]}, {spot[1]}]: " in located, located
+        assert f"[{u}, {v}]: " in measured, measured
+        assert re.search(rf"{camera}: tool point at \[\d+, \d+\]", words[0])
+        heard[unit] = [re.sub(r"\[[\d.]+, [\d.]+\]", "[]", one) for one in words]
+    assert heard["thousandths"] == heard["pixels"]
+    assert "outside the picture" not in str(heard)
 
 
 # ── the whole runner around it ────────────────────────────────────────────────────────────────

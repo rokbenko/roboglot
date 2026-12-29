@@ -134,8 +134,8 @@ def _pixel(said: Any, side: int) -> Any:
         return said
     if not math.isfinite(share):
         return said
-    # the far edge is the last pixel, and what lies beyond it stays outside the picture
-    return round(min(share * side, side - 1) if share <= 1 else share * side, 1)
+    # the far edge is still in the picture, and what lies beyond it stays outside
+    return round(min(share * side, side - 0.1) if share <= 1 else share * side, 1)
 
 
 __all__ = ["UNITS", "WHOLE", "WORDS", "Pointing"]
