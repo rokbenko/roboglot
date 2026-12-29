@@ -185,7 +185,7 @@ The hop was not among them yet, and a script goes by little of what an answer sa
 |---|---|---|
 | RoboLab, with `bridge/robolab/` and `farend/` in its process | an environment of RoboLab's own: Python 3.11, Isaac Sim 5.0 and Isaac Lab 2.2.0 | Linux and an NVIDIA RTX card. RoboLab recommends 48 GB of its memory or more |
 | `roboglot serve-mcp` and the runner | Roboglot's environment, on the same computer | Python 3.12 or newer and `roboglot[robolab]` |
-| The pilot | Claude Code, on the same computer. For [Nemotron](#nemotron-as-the-pilot) a loop of the runner's own | signed in. For Nemotron a key of Nebius Token Factory |
+| The pilot | Claude Code, on the same computer. For [an open LLM](#an-open-llm-as-the-pilot) a loop of the runner's own | signed in. For an open LLM a key of Nebius Token Factory |
 | `robolab:mock` | Roboglot's environment alone, on Linux, macOS or Windows | no card and no simulator |
 
 ## Try it with no simulator
@@ -429,15 +429,23 @@ uv run --no-sync roboglot-robolab status scored --groups 20261222:40,24,56
 - **Who pays is said too.** A session signs in with the token in `CLAUDE_CODE_OAUTH_TOKEN`, or with
   the key in `ANTHROPIC_API_KEY` under `--billing api`. `--own-sign-in` takes the sign-in that
   Claude Code has on this computer, for trying things out. With `--billing nebius` the key is in
-  `NEBIUS_API_KEY`, and [Nemotron flies](#nemotron-as-the-pilot).
+  `NEBIUS_API_KEY`, and [an open LLM flies](#an-open-llm-as-the-pilot).
 - **RoboLab judges each episode,** in its own process, and the runner reads the verdict from the row
   RoboLab writes. None is sent to the pilot, which sees only [that an episode is over](#the-chain).
 
-### Nemotron as the pilot
+### An open LLM as the pilot
 
-Nemotron 3.5 Super VL, NVIDIA's open LLM, can fly in Claude's place. Nebius Token Factory hosts it.
-Its first practice flights were made on 29 December 2026, over small engines of our own and none in
-RoboLab. All before them had Claude as their pilot.
+An open LLM can fly in Claude's place, hosted by Nebius Token Factory. `--llm` picks it, and the
+prompt, the verbs, the robot and the runner are the same for each. All that differs from one to the
+next is written down in one place, `evalrun/llms.py`, for two of them so far:
+
+| `--llm` | What it is | It points in | Pictures in one request | A million tokens |
+|---|---|---|---|---|
+| `nvidia/Nemotron-3.5-Super-VL` | Nemotron 3.5 Super VL, by NVIDIA | thousandths | 8 at most | $0.30 read, $0.06 read from the cache and $0.90 written |
+| `moonshotai/Kimi-K3.1-Pro` | Kimi K3.1 Pro, by Moonshot AI | pixels | 24 at most | $2.00 read, $0.20 read from the cache and $10.00 written |
+
+The first practice flights of both were made on 29 December 2026, over small engines of our own and
+none in RoboLab. All before them had Claude as their pilot.
 
 It signs in with a key, which is made on the page for API keys of
 [Nebius's console](https://tokenfactory.nebius.com). It goes into this shell's environment as
@@ -446,33 +454,38 @@ tries it, with one session that calls nothing:
 
 ```bash
 read -rs NEBIUS_API_KEY && export NEBIUS_API_KEY
-uv run --no-sync roboglot-robolab probe --billing nebius --llm nvidia/Nemotron-3.5-Super-VL \
+uv run --no-sync roboglot-robolab probe --billing nebius --llm moonshotai/Kimi-K3.1-Pro \
   --effort high
 ```
 
-`run` takes the same three flags. This is the rehearsal from above, and Nemotron flies it once
+`run` takes the same three flags. This is the rehearsal from above, and Kimi flies it once
 `--dry-run` is left out:
 
 ```bash
-uv run --no-sync roboglot-robolab run nemotron --billing nebius \
-  --llm nvidia/Nemotron-3.5-Super-VL --effort high --engine world --tasks one-in-the-tray \
+uv run --no-sync roboglot-robolab run kimi --billing nebius \
+  --llm moonshotai/Kimi-K3.1-Pro --effort high --engine world --tasks one-in-the-tray \
   --episodes 1 --init-pose-noise 0.1 --practice --max-sessions 1 --dry-run
 ```
 
 - **Claude Code has no part in it.** A loop of the runner's own asks the LLM, by OpenAI's Chat
   Completions API. The pilot has the same prompt and the same four tools, and what it says is kept
   in the same way. `--claude` and `--own-sign-in` are refused, and `--api` names another address.
-- **It points in thousandths of a picture.** Asked for the pixels of 64 things in 24 pictures of
-  ours, it was 201 pixels off in the middle, since it counts from 0 to 1000 along both sides. To be
-  told a picture's size changed that in some answers only. So its prompt says that every pixel is in
-  thousandths. The loop makes those into pixels for the robot, and the pixels in the robot's answers
-  into thousandths. Asked so for the same pictures, it was 10 pixels off.
-- **One request holds 8 pictures at most,** and the oldest go first. Nebius takes no more.
-- **It is paid by the token, and no subscription's limit stops it.** For a million of them Nebius's
-  list, read on 28 December 2026, says $0.30 read, $0.06 read from the cache and $0.90 written. The
-  account needs a bank card, which is charged automatically once the credits are used up. No flag
-  stops a run at a sum of money. What bounds it is `--max-sessions`, and that no session gets more
-  than 300 answers. The longest of 91 that Opus 5.6 flew in our practice had 83.
+- **Each LLM counts a pixel in its own way,** and one that is asked in another's goes beside
+  everything without a single error. Kimi points in pixels, 7 off in the middle. Nemotron, asked for
+  pixels, was 201 off, since it means thousandths of the picture's width and height. So its prompt
+  says that every pixel is in thousandths, and the loop turns them into pixels for the robot, and
+  back in what the robot says. Asked so, it was 10 off.
+- **Any other LLM of the service that sees pictures can fly.** `run` refuses it until `--points-in`
+  says `pixels` or `thousandths`, and `probe` finds out which: it shows the LLM a picture with four
+  marks in it, and says how many pixels it was off. `--temperature` and `--top-p` take what its
+  maker recommends, and `--pictures` how many one request may hold.
+- **It is paid by the token, and no subscription's limit stops it.** The prices are those of
+  Nebius's list, read on 28 and 29 December 2026. The account needs a bank card, which is charged
+  automatically once the credits are used up. No flag stops a run at a sum of money.
+- **A pilot that goes round in circles costs the most,** since each answer is asked for with the
+  whole conversation before it. What bounds that is `--max-sessions`, and that no session gets more
+  than 300 answers. One practice flight of Nemotron's had them all and cost $8.45, where its others
+  cost $0.03 to $1.24. The longest of 91 that Opus 5.6 flew in our practice had 83.
 - **Nebius has limits of its own, by the minute.** The account's stand in the console, and the
   example on Nebius's page begins at 60 requests and 400,000 tokens. A session that meets one waits
   and goes on, so more than one or two `--slots` may bring nothing.
@@ -483,7 +496,7 @@ uv run --no-sync roboglot-robolab run nemotron --billing nebius \
 |---|---|
 | The wire, the far end and the arm's verbs | built, and tested against the package's own tabletop |
 | The runner, `roboglot-robolab` | built, and tested with a scripted stand-in for Claude Code, over the same tabletop too. Real sessions have flown through it there, the first on 22 December 2026, and none in RoboLab |
-| [Nemotron as the pilot](#nemotron-as-the-pilot), through the runner's own loop | built. Its first practice flights were made on 29 December 2026, and none in RoboLab |
+| [An open LLM as the pilot](#an-open-llm-as-the-pilot), through the runner's own loop | built, for Nemotron 3.5 Super VL and Kimi K3.1 Pro by name. Their first practice flights were made on 29 December 2026, and none in RoboLab |
 | The far end on the simulator's Python | its tests run on Python 3.11 with numpy alone, in CI |
 | RoboLab's side, `bridge/robolab/run.py` and its client | written against RoboLab's source, tested against stand-ins for it, and never run inside RoboLab |
 | `bridge/robolab/setup_box.sh`, which sets a rented machine up for it | written. The parts that need no card have run on GitHub's Ubuntu 22.04 and 24.04, and none of it on a machine with an NVIDIA card |

@@ -13,7 +13,9 @@ to, and what its own words for a limit are.
 from __future__ import annotations
 
 import _thread
+import base64
 import dataclasses
+import io
 import json
 import os
 import re
@@ -31,8 +33,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from PIL import Image, ImageColor
 
-from roboglot_robolab.evalrun import chat, cli, llms, pilot, stream
+from roboglot_robolab.evalrun import chat, cli, llms, pilot, probe, stream
 from roboglot_robolab.evalrun import ledger as ledgers
 from roboglot_robolab.evalrun.pointing import UNITS, WORDS
 from tests.robolab_fake_chat import (
@@ -749,7 +752,30 @@ def test_the_real_server_finds_the_same_thing_under_a_spot_in_thousandths(
     assert "outside the picture" not in str(heard)
 
 
-# ── the whole runner around it ────────────────────────────────────────────────────────────────
+# ── the probe ─────────────────────────────────────────────────────────────────────────────────
+
+
+def points(unit: str, off: float = 0.0) -> Reply:
+    """Where the marks of the probe's picture are, counted in this unit, and all as far off."""
+    wide, high = (1000 / side if unit == "thousandths" else 1 for side in (1280, 720))
+    spots = [
+        {"colour": colour, "u": (u + off) * wide, "v": v * high}
+        for colour, (u, v) in probe.MARKS.items()
+    ]
+    return calls(call("point", {"spots": spots}))
+
+
+def probed(service: Chat, folder: Path, llm: str, *more: str) -> int:
+    prompt = folder / "prompt.md"
+    prompt.write_text(PROMPT, "utf-8")
+    return cli.main(
+        [
+            *("probe", "--billing", "nebius", "--llm", llm, "--effort", "high"),
+            *("--api", service.url, "--folder", str(folder / "record")),
+            *("--pilot-prompt", str(prompt), *more),
+            *("--roboglot", json.dumps([sys.executable, str(WORLD), "robot"])),
+        ]
+    )
 
 
 @pytest.mark.parametrize(
@@ -776,21 +802,80 @@ def test_the_probe_finds_a_service_that_hands_over_no_answer(
 ) -> None:
     """An episode counts that as the LLM's own failure, so nothing after the probe would say it."""
     monkeypatch.setenv(NAME, KEY)
-    prompt = tmp_path / "prompt.md"
-    prompt.write_text(PROMPT, "utf-8")
-    with Chat(*answers) as service:
-        ended = cli.main(
-            [
-                *("probe", "--billing", "nebius", "--llm", LLM, "--effort", "high"),
-                *("--api", service.url, "--folder", str(tmp_path / "record")),
-                *("--pilot-prompt", str(prompt)),
-                *("--roboglot", json.dumps([sys.executable, str(WORLD), "robot"])),
-            ]
-        )
-        assert service.at == len(service.asked) == len(answers)
+    with Chat(points("thousandths"), *answers) as service:
+        ended = probed(service, tmp_path, LLM)
+        assert service.at == len(service.asked) == 1 + len(answers)
     said = capsys.readouterr().out
     assert (ended, words in said, "MAY NOT FLY" in said) == (code, True, code != 0), said
     holds_no_key(tmp_path)
+
+
+def test_the_probe_finds_out_how_an_llm_counts_a_pixel(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    hurried: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """One that nobody wrote down is asked in both ways, and its session is flown in the one that
+    fits. The picture it is shown has the marks where they are said to be."""
+    monkeypatch.setenv(NAME, KEY)
+    llm = "acme/Wonder-2"
+    ready = says("ready", llm=llm)
+    with Chat(points("thousandths"), points("thousandths", 9.0), ready) as service:
+        assert probed(service, tmp_path, llm) == 0
+        by_pixels, by_thousandths, session = service.asked
+    said = capsys.readouterr().out
+    assert (
+        "points in    thousandths (--points-in): asked for pixels it is 239 px off and asked for "
+        "thousandths it is 9 px off\n"
+    ) in said
+    assert by_pixels.told("system") == [] and by_thousandths.told("system") == [WORDS]
+    assert session.told("system")[0].endswith(WORDS)
+    [asked] = by_pixels.told("user")
+    shown = base64.b64decode(asked[1]["image_url"]["url"].partition(",")[2])
+    with Image.open(io.BytesIO(shown)) as drawn:
+        found = {colour: drawn.getpixel(spot) for colour, spot in probe.MARKS.items()}
+    assert found == {colour: ImageColor.getrgb(colour) for colour in probe.MARKS}
+
+
+def test_the_probe_holds_an_llm_to_the_unit_it_is_flown_with(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(probe, "RETRIES_S", (0.01,))
+
+    def asked(unit: str, *script: Reply) -> dict[str, Any]:
+        ways = dataclasses.replace(llms.ways_of(KIMI), points_in=unit)
+        with Chat(*script) as service:
+            recipe = pilot.Recipe(
+                (), "", KIMI, "high", PROMPT, None, billing="nebius", api=service.url, ways=ways
+            )
+            said = probe.points_of(recipe, {NAME: KEY})
+            assert service.at == len(service.asked) == len(script)
+        assert KEY[:16] not in json.dumps(said)
+        return said
+
+    busy, refused = refuses(503, "the service is full"), refuses(401, f"no such key: {KEY}")
+    right = asked("pixels", busy, points("pixels", 5.0))
+    assert (right["unit"], right["off_px"], "objections" in right) == (
+        "pixels",
+        {"pixels": 5},
+        False,
+    )
+    [wrong] = asked("thousandths", points("pixels"), points("pixels"))["objections"]
+    assert wrong.startswith("--points-in thousandths is wrong for it: asked for thousandths it is ")
+    assert wrong.endswith(" px off and asked for pixels it is 0 px off")
+    [beside] = asked("", points("pixels", 90.0), says("They are all over the place."))["objections"]
+    assert beside == (
+        "it points beside the marks in a picture: asked for pixels it is 90 px off and asked for "
+        "thousandths it named none"
+    )
+    # what is wrong with the service the session finds too, and says it
+    left = asked("pixels", refused)
+    assert left == {"unit": "pixels", "why": "it was not asked: authentication_failed"}
+    assert asked("", busy, busy)["why"] == "it was not asked: overloaded"
+
+
+# ── the whole runner around it ────────────────────────────────────────────────────────────────
 
 
 def experiment(under: Path, service: Chat, episodes: int) -> list[ledgers.Flight]:

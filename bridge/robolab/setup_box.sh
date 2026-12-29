@@ -15,7 +15,7 @@
 #                                  named. With --scored it has to be on main or at a tag as well.
 #   bash setup_box.sh token        the owner of the Claude subscription saves its token, unseen
 #   bash setup_box.sh key          and the owner of an account at Nebius Token Factory its API key,
-#                                  for a flight with Nemotron. One of the two is enough.
+#                                  for a flight with an open LLM. One of the two is enough.
 #   bash setup_box.sh measure N    N simulator processes at once: card memory, RAM and speed.
 #                                  Also --steps M, --views wrist,left,right, --colour-only and
 #                                  --stock-rate-limit.
@@ -144,8 +144,8 @@ fetch() {
   fi
 }
 
-# Whether a pilot can sign in from here. Claude flies by the token and Nemotron by the key, so one
-# of them is enough. Nor is it an error to have none: the machine is set up before they come.
+# Whether a pilot can sign in from here. Claude flies by the token and an open LLM by the key, so
+# one of them is enough. Nor is it an error to have none: the machine is set up before they come.
 # sign_in FILE WHAT WHO SUBCOMMAND
 sign_in() {
   if [ -s "$1" ]; then ok "$2 is in its place"
@@ -153,7 +153,7 @@ sign_in() {
 }
 say_sign_ins() {
   sign_in "$CLAUDE_ENV" "Claude Code's token" Claude token
-  sign_in "$NEBIUS_ENV" "the Nebius key" Nemotron key
+  sign_in "$NEBIUS_ENV" "the Nebius key" "an open LLM" key
 }
 
 do_check() {

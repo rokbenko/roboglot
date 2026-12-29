@@ -38,7 +38,7 @@ SIGN_INS = {
     "key": ("NEBIUS_API_KEY", "nebius.env", "the Nebius key"),
 }
 """The two, by the subcommand that saves each: its variable, its file, and what the machine calls
-it. Claude flies by the first and Nemotron by the second."""
+it. Claude flies by the first and an open LLM by the second."""
 one_of_the_two = pytest.mark.parametrize("command", SIGN_INS)
 
 STAND_INS = {
@@ -316,7 +316,10 @@ def test_the_machine_says_which_sign_in_it_has_and_one_is_enough(machine: Machin
     here = "  ok    {} is in its place\n"
     missing = "  note  {} is not here yet. To fly with {} its owner runs: bash setup_box.sh {}\n"
     claude, nebius = (what for _name, _file, what in SIGN_INS.values())
-    lines = [missing.format(claude, "Claude", "token"), missing.format(nebius, "Nemotron", "key")]
+    lines = [
+        missing.format(claude, "Claude", "token"),
+        missing.format(nebius, "an open LLM", "key"),
+    ]
     code, said = machine.run("version")
     assert code == 0 and "".join(lines) in said, said
     for number, (command, what) in enumerate((("key", nebius), ("token", claude)), 1):
