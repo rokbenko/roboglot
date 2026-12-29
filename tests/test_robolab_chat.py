@@ -619,6 +619,33 @@ def test_a_service_that_takes_fewer_pictures_is_asked_with_as_many(
     assert json.dumps(service.asked[-1].messages).count(left_out) == 4
 
 
+@pytest.mark.parametrize(
+    ("status", "times", "left"),
+    [(529, chat.FULL_TRIES, 2), (529, chat.FULL_TRIES - 1, 6), (429, chat.FULL_TRIES, 6)],
+)
+def test_a_service_that_stays_full_gets_the_last_look_alone(
+    status: int,
+    times: int,
+    left: int,
+    seats: Callable[..., Seat],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It may turn a request down for nothing but its many pictures. The older ones stay out then,
+    in a later process too, and new ones come in as ever. A limit by the minute is no such thing."""
+    monkeypatch.setattr(chat, "RETRIES_S", (0.01,) * 7)
+    looks, busy = [calls(look()) for _ in range(3)], refuses(status, "System is overloaded")
+    with Chat(*looks, *[busy] * times, calls(look()), says("Done.")) as service:
+        seat = seats(service, plan={"calls": [{"pictures": 2}] * 4})
+        assert [ending.kind for ending in seat.here()] == ["done"], seat.events("result")
+        service.more(says("Done."))
+        assert [ending.kind for ending in seat.here(resume=True)] == ["done"]
+        sent = [len(asked.pictures) for asked in service.asked]
+    assert sent == [0, 2, 4, *[6] * times, left, left + 2, left + 2]
+    assert service.asked[-1].pictures[-4:] == ["3.1", "3.2", "4.1", "4.2"]
+    told = json.dumps(service.asked[-1].messages)
+    assert told.count("[2 pictures of an earlier look, taken out") == (6 - left) // 2
+
+
 def test_a_session_has_only_so_many_answers(
     seats: Callable[..., Seat], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1322,6 +1349,21 @@ def test_what_the_llm_has_not_seen_yet_goes_last(
     every = [f"{number}.{view}" for number, look in enumerate(looks) for view in range(look)]
     assert shown_in(kept.messages("")) == every[len(every) - left :]
     assert kept.make_room(most) == left, "and nothing more goes until more has come"
+    kept.close()
+
+
+@pytest.mark.parametrize(
+    ("looks", "left"),
+    [([2, 2, 2], 2), ([2, 3, 0, 0], 3), ([4], 4), ([2, 6], 4), ([0, 0], 0), ([], 0)],
+)
+def test_the_last_look_is_the_last_one_with_pictures(
+    tmp_path: Path, looks: list[int], left: int
+) -> None:
+    """And what has gone before that, since a request may hold 4 here, does not come back."""
+    kept = conversation(tmp_path / "conversation.jsonl", looks)
+    kept.make_room(4)
+    kept.keep_last_look()
+    assert len(shown_in(kept.messages(""))) == kept.make_room(24) == left
     kept.close()
 
 

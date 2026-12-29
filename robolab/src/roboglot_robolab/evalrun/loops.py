@@ -204,7 +204,7 @@ def _claude_code(frozen: Mapping[str, Any]) -> Loop:
 
 
 def _ours(frozen: Mapping[str, Any]) -> Loop:
-    from .chat import CUT_OFF, POOR_IN_A_ROW, WRITTEN
+    from .chat import CUT_OFF, FULL_TRIES, POOR_IN_A_ROW, WRITTEN
 
     longest, most = flag(frozen, "--longest-answer"), flag(frozen, "--pictures")
     answers, host = flag(frozen, "--most-answers"), SERVICES[frozen["session"]["billing"]].host
@@ -221,6 +221,10 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         "and a line in their place says so."
         if most.isdigit()
         else "The oldest pictures are taken out, and a line in their place says so."
+    )
+    pictures += (
+        " All but those of the last look go in the same way once the service has turned a request "
+        f"down {FULL_TRIES} times because it was busy."
     )
     where = "a message right after the tools' answers"
     if flag(frozen, "--pictures-in") == "answers":

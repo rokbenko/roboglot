@@ -236,7 +236,8 @@ def test_no_word_of_claude_is_told_of_a_run_it_had_no_part_in(nemotron: SimpleNa
                 "Nothing is ever summed up, and our loop takes no text out.",
                 "One request holds at most 8 pictures. Where there would be more, the oldest are "
                 "taken out until 4 or fewer are left, or only those of the last look, and a line "
-                "in their place says so.",
+                "in their place says so. All but those of the last look go in the same way once "
+                "the service has turned a request down 5 times because it was busy.",
                 "tells of pictures that went, or of thinking that its template dropped, and there "
                 "was one in 1 of 15 sessions.",
                 f'the words "{RESUME_PROMPT}", while the simulator stood still.',

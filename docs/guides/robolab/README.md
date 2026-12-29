@@ -499,9 +499,10 @@ uv run --no-sync roboglot-robolab run kimi --billing nebius \
 - **So Kimi's pictures are saved again** at JPEG quality 60, which is a quarter of their bytes, and
   as wide and as high as they were. In 6 rounds of tries the two of a look came through every time
   so, and never as they had been.
-- **What is turned down even so is asked again,** first by the session, and after two minutes by the
-  runner, with the same conversation and for as long as `--max-wait-hours` allows. The simulator
-  stands still meanwhile.
+- **What is turned down even so is asked again,** and after five refusals with the pictures of the
+  last look alone, since a long flight may have too many that are not in the cache. The pilot goes
+  on without the older ones. After about two minutes the session gives up, and the runner asks on
+  from there for as long as `--max-wait-hours` allows. The simulator stands still meanwhile.
 
 ## What is built, and what has not been run
 
