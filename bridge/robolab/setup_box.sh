@@ -31,10 +31,11 @@
 #
 # What has been run, on 25 December 2026. On GitHub's Ubuntu 22.04 and 24.04: check, which refused
 # them, claude, roboglot and version with the commit that main was at, docker up to where a card is
-# needed, and python with a small image in the place of RoboLab's. The whole order has run on a
-# Windows PC alone, against stand-ins for the commands it calls. On 28 December 2026 token and key
-# ran in the Ubuntu 24.04 of that PC, with made-up ones, and check, which says whether they are
-# there. Nothing here has met a card, a driver, NVIDIA's image or an episode yet.
+# needed, and python with a small image in the place of RoboLab's. On 28 December 2026 token and key
+# ran in the Ubuntu 24.04 of a Windows PC, with made-up ones, and check, which says whether they are
+# there. On 29 December 2026 the whole order ran in the image that Vast.ai boots its virtual
+# machines from, Ubuntu 22.04, with stand-ins for the card, for RoboLab's code and for NVIDIA's
+# image. Nothing here has met a card, a driver, NVIDIA's image or an episode yet.
 #
 # Why RoboLab's own Docker image, and not Isaac Sim installed with pip: it is what RoboLab ships for
 # the stack both top entries on its board ran (Isaac Lab 2.2.0 with Isaac Sim 5.0), and one image id

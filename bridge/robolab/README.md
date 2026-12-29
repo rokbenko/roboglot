@@ -7,10 +7,12 @@ What Roboglot needs on the machine that runs it is in this folder.
 > Nothing here has met an NVIDIA card, its driver, NVIDIA's image or an episode yet, and each block
 > says so until somebody has run it there. What has met a real Ubuntu, 22.04 and 24.04 on GitHub's
 > machines on 25 December 2026, is `check`, `claude`, `roboglot`, `version`, `docker` up to where a
-> card is needed, and `python` with a small image in the place of RoboLab's. The rest of
-> `setup_box.sh` has run on a Windows PC alone, against stand-ins for the commands it calls.
+> card is needed, and `python` with a small image in the place of RoboLab's.
 >
-> `token` and `key` ran on 28 December 2026 in the Ubuntu 24.04 of that PC, with made-up ones.
+> On 29 December 2026 `setup_box.sh` went through its whole order on a machine of the kind that one
+> rents: Ubuntu 22.04 from the image that Vast.ai boots its virtual machines from, on GitHub's
+> machines. The card, RoboLab's code and NVIDIA's image had stand-ins there. `token` and `key` ran
+> on 28 December in the Ubuntu 24.04 of a Windows PC, with made-up ones.
 
 ## Why it exists
 
