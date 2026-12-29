@@ -1787,7 +1787,8 @@ def _summed_up(frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]]) -
         )
         said["held"] = f" Of {of} {fullest}"
         said["busy"] = (
-            f" That happened in {sum(bool(told.get('busy_cuts')) for told in counted)} of {of}."
+            " A busy service made pictures go in "
+            f"{sum(bool(told.get('busy_cuts')) for told in counted)} of {of}."
         )
         said["cut"] = (
             f" {loop.shown_by} {sum(bool(told['context_cuts']) for told in counted)} of {of}."

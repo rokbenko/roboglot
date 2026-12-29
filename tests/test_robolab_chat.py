@@ -620,16 +620,18 @@ def test_a_service_that_takes_fewer_pictures_is_asked_with_as_many(
 
 
 @pytest.mark.parametrize(
-    ("status", "times", "left"),
+    ("status", "code", "times", "left"),
     [
-        (529, chat.FULL_TRIES, 2),
-        (529, chat.FULL_TRIES - 1, 6),
-        (503, chat.FULL_TRIES, 6),
-        (429, chat.FULL_TRIES, 6),
+        (529, None, chat.FULL_TRIES, 2),
+        (529, None, chat.FULL_TRIES - 1, 6),
+        (429, "slow_down", chat.FULL_TRIES, 2),
+        (429, None, chat.FULL_TRIES, 6),
+        (503, None, chat.FULL_TRIES, 6),
     ],
 )
 def test_a_service_that_stays_full_gets_the_last_look_alone(
     status: int,
+    code: str | None,
     times: int,
     left: int,
     seats: Callable[..., Seat],
@@ -639,7 +641,8 @@ def test_a_service_that_stays_full_gets_the_last_look_alone(
     in a later process too, and new ones come in as ever. The record counts it. A limit by the
     minute is no such thing, and neither is a service that is gone."""
     monkeypatch.setattr(chat, "RETRIES_S", (0.01,) * 7)
-    looks, busy = [calls(look()) for _ in range(3)], refuses(status, "System is overloaded")
+    busy = refuses(status, "System is overloaded", code=code)
+    looks = [calls(look()) for _ in range(3)]
     with Chat(*looks, *[busy] * times, calls(look()), says("Done.")) as service:
         seat = seats(service, plan={"calls": [{"pictures": 2}] * 4})
         assert [ending.kind for ending in seat.here()] == ["done"], seat.events("result")

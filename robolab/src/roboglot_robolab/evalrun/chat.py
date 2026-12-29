@@ -100,14 +100,11 @@ for 900 seconds for one that lost its connection."""
 RETRIES_S = (1.0, 2.0, 5.0, 10.0, 20.0, 40.0, 60.0)
 """How long to wait before each new try where the service is busy or gone. After the last of them
 the session ends, and the runner starts it again once it has waited longer."""
-FULL = 529
-"""The status by which a service says that it is full. At 503 it may be gone, and then no request is
-too large for it."""
 FULL_TRIES = 5
-"""After so many refusals of one request by a service that is full, only the last look's pictures
-are sent any more. On 29 December 2026 Nebius turned Kimi's request with 48 pictures down 15 times
-in ten minutes, and when it was asked beside that, it took the same one with the last two at once.
-"""
+"""After so many refusals of one request by a service that is full, the pictures from before the
+last look at the whole are not sent any more. On 29 December 2026 Nebius turned Kimi's request with
+48 pictures down 15 times in ten minutes, and when it was asked beside that, it took the same one
+with the last two at once."""
 CLOSE_UP = "camera close_up:"
 """The caption of a picture that shows a part of another one, as the robot's server writes it."""
 LONGEST_WAIT_S = 600.0
@@ -124,7 +121,7 @@ STATUS = {
     408: "server_error",
     429: "rate_limit",
     503: "overloaded",
-    FULL: "overloaded",
+    529: "overloaded",
 }
 """What an HTTP status is in those words, a redirect among them: the service is not at `--api`. Any
 other from 500 on is `server_error`, and what is left is a request that the service will not have,
@@ -885,7 +882,8 @@ class Pilot:
                     words=e.words,
                 )
                 await anyio.sleep(wait_s)
-                full += e.status == FULL
+                # at 503 it may be gone instead, and then no request is too large for it
+                full += e.error == "overloaded" and e.status != 503
                 if full == FULL_TRIES and (went := self.kept.keep_last_look()):
                     self._say("system", subtype="last_look_alone", pictures=went)
         answer = answer_of(body, 1 + self.kept.answers, self.kept.calls)
