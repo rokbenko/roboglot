@@ -110,7 +110,7 @@ def without_pictures(value: Any, keep: Path | None = None) -> Any:
         head = value[:64]
         bare = value.split("base64,", 1)[1] if "base64," in head else value
         if bare.startswith(PICTURE_HEADS):
-            picture = _picture(bare, keep)
+            picture = picture_facts(bare, keep)
             if picture is not None:
                 return picture
         if len(value) > LONGEST_TEXT:
@@ -119,7 +119,8 @@ def without_pictures(value: Any, keep: Path | None = None) -> Any:
     return value
 
 
-def _picture(text: str, keep: Path | None) -> dict[str, Any] | None:
+def picture_facts(text: str, keep: Path | None = None) -> dict[str, Any] | None:
+    """What a record says of a picture in place of it, or nothing where this is none."""
     try:
         data = base64.b64decode(text, validate=True)
     except (binascii.Error, ValueError):

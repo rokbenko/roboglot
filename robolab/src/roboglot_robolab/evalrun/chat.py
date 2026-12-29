@@ -10,11 +10,13 @@ It is started as `claude -p` is (`pilot.Recipe`) and says what it does in the sa
 **The loop.** It starts the robot's server, gives the LLM the four tools of `pilot.OFFERED`, asks,
 plays the calls of the answer one after another in the LLM's order, hands back what each said, and
 asks again. An answer without a call is the pilot's last word. Nothing else is decided here: no call
-is changed, left out or made up, and what is wrong with one is told to the LLM and not mended. Each
+is left out or made up, what is wrong with one is told to the LLM and not mended, and nothing in it
+is changed but the unit of its pixels, where the LLM points in thousandths (`pointing.py`). Each
 answer is paid for, so a session gets no more than `--most-answers` of them, over all its processes.
 
 **What the LLM is given to read.** The words that the robot's server has for every pilot, then our
-prompt, so that ours are the later ones where the two differ. Then the task's instruction, and after
+prompt, so that ours are the later ones where the two differ, and last what `--points-in` has it
+count a pixel in. Then the task's instruction, and after
 that its own answers and what the tools said. Each picture stands under the caption that the server
 gave it, and `--pictures-in` says where: in the `answers` of the tools, or in a `message` of a
 user's after them, for a service that takes none in a tool's answer. Nemotron's template drops what
@@ -57,7 +59,7 @@ import urllib.parse
 import urllib.request
 from collections import Counter
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -74,6 +76,7 @@ from .pilot import (
     SIGN_IN_NAMES,
     TOOL_CALL_MS,
 )
+from .pointing import UNITS, Pointing
 from .stream import is_ours
 
 KEY = SIGN_IN_NAMES[list(BILLINGS).index("nebius")]
@@ -659,6 +662,9 @@ class Pilot:
             self.most = int(line["most"])
         for call in self.kept.unanswered():
             self.kept.add("result", call=call, tool="", text=CUT_OFF, pictures=[])
+        self.pointing = Pointing(asked.points_in)
+        for line in self.kept.of("result"):
+            self.pointing.shown(line["pictures"])
 
     def _say(self, kind: str, **said: Any) -> None:
         """One event, at once. All of them name the session, and none the key, which a service may
@@ -722,8 +728,8 @@ class Pilot:
         )
 
     def _system(self, robot: Robot) -> str:
-        ours = self.asked.system_prompt
-        return f"{robot.instructions}\n\n{ours}" if robot.instructions else str(ours)
+        parts = robot.instructions, str(self.asked.system_prompt).strip(), self.pointing.words
+        return "\n\n".join(part for part in parts if part)
 
     def _open(self, status: str, tools: Sequence[str]) -> None:
         self._say(
@@ -848,8 +854,13 @@ class Pilot:
         return True
 
     async def _play(self, robot: Robot, call: Call) -> None:
-        """One call of an answer's, and what came of it."""
-        blocks, failed = await robot.call(call)
+        """One call of an answer's, and what came of it, in the LLM's own way to point."""
+        blocks, failed = await robot.call(replace(call, asked=self.pointing.to_robot(call.asked)))
+        self.pointing.shown(_parted(blocks)[1])
+        blocks = [
+            {**one, "text": self.pointing.to_llm(one["text"])} if one["type"] == "text" else one
+            for one in blocks
+        ]
         text, pictures = _parted(blocks)
         self.kept.add("result", call=call.id, tool=call.name, text=text, pictures=pictures)
         result = {
@@ -1005,6 +1016,7 @@ def parser() -> argparse.ArgumentParser:
     asked.add_argument("--top-p", type=float, required=True)
     asked.add_argument("--pictures", type=int, required=True, metavar="N")
     asked.add_argument("--pictures-in", choices=PLACES, required=True)
+    asked.add_argument("--points-in", choices=UNITS, required=True)
     asked.add_argument("--most-answers", type=int, required=True, metavar="N")
     asked.add_argument("--input-format", choices=("stream-json",), help="read messages from stdin")
     asked.add_argument("words", nargs="?", help="the first message, where stdin has none")

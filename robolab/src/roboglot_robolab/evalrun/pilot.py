@@ -176,15 +176,19 @@ LONGEST_ANSWER = 16_384
 Nemotron 3.5 Super VL ask for (its card on Hugging Face, read on 28 December 2026)."""
 SAMPLING = (("--temperature", "0.6"), ("--top-p", "0.95"))
 """What the same card recommends for Nemotron where pictures are in the request."""
-PICTURES = 24
-"""The most pictures in one request (`chat.Conversation.make_room`): some ten looks of the arm's two
-cameras, and after a cut the last six. Nebius names no limit of its own, and one that a refusal
-names is kept to."""
+PICTURES = 8
+"""The most pictures in one request (`chat.Conversation.make_room`): four looks of the arm's two
+cameras, and after a cut the last two. Nebius takes no more of them for Nemotron 3.5 Super VL. None
+of its pages says so, but its refusal does: "At most 8 image(s) may be provided in one prompt" (29
+December 2026). Where a refusal names fewer, that is kept to."""
 PLACES = ("answers", "message")
 PICTURES_IN = "answers"
 """Where the pictures of a look stand: in the answer of the tool that took them, or in a `message`
 of a user's after it. NVIDIA's chat template for Nemotron takes both, and with the second it drops
-all that the LLM thought before."""
+all that the LLM thought before. Asked at Nebius on 29 December 2026 it saw the pictures in both,
+and knew what it had thought in the first alone."""
+POINTS_IN = "thousandths"
+"""What the LLM counts a pixel in, one of `pointing.UNITS`. That module says why."""
 MOST_ANSWERS = 300
 """The most answers of one session, those that were asked for again among them. A pilot that goes
 round in a loop without a move would go on for as long as the runner lets it, and each answer is
@@ -281,6 +285,8 @@ class Recipe:
                 str(PICTURES),
                 "--pictures-in",
                 PICTURES_IN,
+                "--points-in",
+                POINTS_IN,
                 "--most-answers",
                 str(MOST_ANSWERS),
                 *(["--input-format", "stream-json"] if self.send_on else []),
@@ -676,6 +682,7 @@ __all__ = [
     "PICTURES",
     "PICTURES_IN",
     "PLACES",
+    "POINTS_IN",
     "RESUME_PROMPT",
     "ROBOGLOT",
     "ROBOT_TOOLS",
