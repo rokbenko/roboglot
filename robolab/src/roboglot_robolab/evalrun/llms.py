@@ -146,8 +146,8 @@ KNOWN = {
         # pointed 7 pixels off in the middle when it was told nothing of the pictures' size, which
         # nothing else made better. It took 48 pictures in one request, and so many are sent. Where
         # the oldest of them go, the rest has to be read anew. That costs ten times as much, and
-        # while Nebius was busy that day it turned two such requests down for 7 and 11 minutes,
-        # and let through what it had most of in its cache.
+        # while Nebius was busy that day it turned 6 of 10 such requests down for minutes, and 13 of
+        # 301 others.
         ways=Ways(
             longest_answer=16_384,
             temperature="1.0",

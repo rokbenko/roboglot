@@ -496,7 +496,7 @@ uv run --no-sync roboglot-robolab run kimi --billing nebius \
   above all those that have much to read which is not in its cache. The session asks again, and
   after two minutes the runner does, with the same conversation and for as long as
   `--max-wait-hours` allows. The simulator stands still meanwhile. On the afternoon of 29 December
-  2026 two practice flights waited 7 and 11 minutes in this way.
+  2026, by day in America, Kimi's practice flights waited up to 22 minutes at a time.
 
 ## What is built, and what has not been run
 
