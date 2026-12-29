@@ -116,7 +116,8 @@ This asks Claude for one word on that subscription, to see that the sign-in work
 ### A key of Nebius, to fly with Nemotron
 
 Nemotron 3.5 Super VL, NVIDIA's open LLM, can fly in Claude's place. Nebius Token Factory hosts it.
-No practice flight has been made with it yet, and all there were had Claude as their pilot.
+Its first practice flights were made on 29 December 2026, none of them in RoboLab, and all before
+them had Claude as their pilot.
 
 It takes a key and no Claude subscription. The owner of the account makes one on the page for API
 keys of [Nebius's console](https://tokenfactory.nebius.com) and saves it as the token is saved. One

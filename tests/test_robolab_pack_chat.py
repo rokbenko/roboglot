@@ -18,7 +18,7 @@ import pytest
 
 pytest.importorskip("roboglot_robolab")
 
-from roboglot_robolab.evalrun import compare, loops, pack, status, timing
+from roboglot_robolab.evalrun import compare, loops, pack, pilot, status, timing
 from roboglot_robolab.evalrun.chat import CUT_OFF
 from roboglot_robolab.evalrun.experiment import Experiment, text_hash
 from roboglot_robolab.evalrun.pilot import EFFORTS, RESUME_PROMPT, SEND_ON, Recipe
@@ -188,11 +188,15 @@ def test_no_word_of_claude_is_told_of_a_run_it_had_no_part_in(nemotron: SimpleNa
             [
                 "an agent loop of our own, `evalrun/chat.py`, open source with the rest of ",
                 "one session an episode. Its system prompt is what Roboglot's server says of "
-                "itself to every pilot, and then ours.",
-                "Its only tools are four of the ten of Roboglot 0.37.0, over MCP. The calls of one "
-                "answer are played one after another in the LLM's order, and nothing is changed in "
-                "what it asked for: arguments that are no JSON come back to it as an error, and "
-                "are left out of its own call in what it is sent from then on.",
+                "itself to every pilot, and then ours, and last what a pixel is counted in "
+                "(`WORDS` in `evalrun/pointing.py`).",
+                "Its only tools are four of the ten of Roboglot 0.37.0, over MCP. The calls of "
+                "one answer are played one after another in the LLM's order, and nothing is "
+                "changed in what it asked for but the unit of its pixels: arguments that are no "
+                "JSON come back to it as an error, and are left out of its own call in what it is "
+                "sent from then on. It is told that a pixel is counted in thousandths of its "
+                "picture's width and height. Our loop makes those into pixels for Roboglot's "
+                "server, and the pixels in what that says into thousandths.",
                 "An answer without a call ends its turn.",
                 "cut off at 16,384 tokens, was empty, or had a call written into its text that the "
                 "service did not read as one, is dropped and asked for again, and 3 such in a row "
@@ -211,16 +215,17 @@ def test_no_word_of_claude_is_told_of_a_run_it_had_no_part_in(nemotron: SimpleNa
         (
             "lm_context",
             [
-                "are sent as JPEG, in a message right after the tools' answers, each under the "
-                "caption that Roboglot's server gave it.",
+                "are sent as JPEG, in the answer of the tool that took it, each under the caption "
+                "that Roboglot's server gave it.",
                 "by the camera's calibration. No path of a file comes with them.",
                 "Its thinking goes back to it with its answers, as far as the LLM's own chat "
                 "template keeps it: that drops the thinking before the last message of a user's "
-                "kind, which a message with pictures is.",
+                "kind. Here that is the task's instruction, or what a session was told as it went "
+                "on, and so all that it thought after that stays.",
                 "Roboglot's own memory is off, and our loop has none.",
                 "Nothing is ever summed up, and our loop takes no text out.",
-                "One request holds at most 24 pictures. Where there would be more, the oldest are "
-                "taken out until 12 or fewer are left, or only those of the last look, and a line "
+                "One request holds at most 8 pictures. Where there would be more, the oldest are "
+                "taken out until 4 or fewer are left, or only those of the last look, and a line "
                 "in their place says so.",
                 f'the words "{RESUME_PROMPT}", while the simulator stood still.',
                 f'A call whose answer was lost with it is answered with: "{CUT_OFF}"',
@@ -400,6 +405,32 @@ def test_a_session_that_may_have_no_more_answers_is_told_apart_from_a_pilot_that
     # and nothing is said of a cap that nobody set
     said = told_of(tmp_path / "none")
     assert "answers at most" not in said.form
+
+
+def test_the_form_says_so_where_the_pictures_came_in_a_message_of_their_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(pilot, "PICTURES_IN", "message")
+    said = " ".join(told_of(tmp_path).answers["lm_context"].split())
+    assert "sent as JPEG, in a message right after the tools' answers, each under the" in said
+    assert "before the last message of a user's kind, which a message with pictures is." in said
+    assert "so all that it thought after that stays" not in said
+
+
+def test_the_form_says_what_a_pixel_is_counted_in(
+    nemotron: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    counted = "It is told that a pixel is counted in thousandths of its picture's width and height."
+    last = (
+        ", and then ours, and last what a pixel is counted in (`WORDS` in `evalrun/pointing.py`)."
+    )
+    said = " ".join(nemotron.answers["lm_harness_name"].split())
+    assert counted in said and last in said and "asked for but the unit of its pixels: " in said
+    assert last.removesuffix(".") in " ".join(nemotron.disclosed.split())
+    monkeypatch.setattr(pilot, "POINTS_IN", "pixels")
+    said = " ".join(str(told_of(tmp_path).answers).split())
+    assert "nothing is changed in what it asked for: arguments that are no JSON" in said
+    assert "thousandths" not in said
 
 
 def test_the_flags_and_both_parts_of_the_prompt_are_disclosed(nemotron: SimpleNamespace) -> None:

@@ -973,8 +973,7 @@ KNOWN = {
         too_large="With 120 billion parameters of 4 bits it takes 60 GB and more of VRAM, and the "
         "form takes a download for 36 GB at the most",
         effort="reasoning on, medium and off",
-        drops="the thinking before the last message of a user's kind, which a message with "
-        "pictures is",
+        drops="the thinking before the last message of a user's kind",
         service="nebius",
         serves="Nebius's page on this LLM links it",
         precision="Nebius's own pages do not agree on the precision and the region it serves this "
@@ -1179,7 +1178,13 @@ def _by_a_chat_api(frozen: Mapping[str, Any]) -> Hosted:
         computed=computed,
         way=way,
         precision=precision,
-        thinking=f"{thinks}: that drops {known.drops}.",
+        thinking=f"{thinks}: that drops {known.drops}"
+        + (
+            ". Here that is the task's instruction, or what a session was told as it went on, and "
+            "so all that it thought after that stays."
+            if flag(frozen, "--pictures-in") == "answers"
+            else ", which a message with pictures is."
+        ),
         checkpoint=f"{known.checkpoint}\n\nThis is {known.maker}'s own checkpoint"
         + (f", and {its_word.serves}" if its_word else "")
         + f". {known.too_large}. "

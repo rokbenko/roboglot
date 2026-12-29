@@ -221,6 +221,18 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         if most.isdigit()
         else "The oldest pictures are taken out, and a line in their place says so."
     )
+    where = "a message right after the tools' answers"
+    if flag(frozen, "--pictures-in") == "answers":
+        where = "the answer of the tool that took it"
+    unit = counted = last = ""
+    if flag(frozen, "--points-in") == "thousandths":
+        unit = " but the unit of its pixels"
+        counted = (
+            " It is told that a pixel is counted in thousandths of its picture's width and "
+            "height. Our loop makes those into pixels for Roboglot's server, and the pixels in "
+            "what that says into thousandths."
+        )
+        last = ", and last what a pixel is counted in (`WORDS` in `evalrun/pointing.py`)"
     return Loop(
         ours=True,
         name="our own loop",
@@ -230,17 +242,17 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         "its session",
         harness="Custom: an agent loop of our own, `evalrun/chat.py`, open source with the rest of "
         "Roboglot, one session an episode. Its system prompt is what Roboglot's server says of "
-        "itself to every pilot, and then ours.",
+        f"itself to every pilot, and then ours{last}.",
         plays=" The calls of one answer are played one after another in the LLM's order, and "
-        "nothing is changed in what it asked for: arguments that are no JSON come back to it as an "
-        "error, and are left out of its own call in what it is sent from then on. An answer "
+        f"nothing is changed in what it asked for{unit}: arguments that are no JSON come back to "
+        "it as an error, and are left out of its own call in what it is sent from then on."
+        f"{counted} An answer "
         f"without a call ends its turn. One that was {cut_off}, was empty, or had a call "
         "written into its text that the service did not read as one, is dropped and asked for "
         f"again, and {POOR_IN_A_ROW} such in a row end the session. A "
         "request that meets a rate limit, or a service that is busy or gone, is sent again after "
         f"a wait.{capped}",
-        shows=", in a message right after the tools' answers, each under the caption that "
-        "Roboglot's server gave it",
+        shows=f", in {where}, each under the caption that Roboglot's server gave it",
         names=". No path of a file comes with them",
         begins=" Nor has what the server says of itself, with which the system prompt begins.",
         memory="Roboglot's own memory is off, and our loop has none.",
@@ -249,8 +261,8 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         "for its conversation. Our loop reads and keeps nothing else, so nothing carries over from "
         "one episode to the next.",
         set_up="The system prompt is what Roboglot's server says of itself to every pilot "
-        "(`INSTRUCTIONS` in `roboglot/mcp_server.py`), and then ours. The flags of our loop: "
-        "{flags}. It has no other settings.",
+        f"(`INSTRUCTIONS` in `roboglot/mcp_server.py`), and then ours{last}. The flags of our "
+        "loop: {flags}. It has no other settings.",
         full=f"Nothing is ever summed up, and our loop takes no text out.{{held}} {pictures} A "
         "request that the service turns down for its pictures or its length goes again with as "
         "many of them as it names, or with half as many, and there are never more from then "

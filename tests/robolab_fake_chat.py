@@ -404,8 +404,10 @@ def objection(body: Mapping[str, Any]) -> str:
         if role == "tool":
             if message.get("tool_call_id") not in owed:
                 return f"messages[{number}] answers no call of the message before it"
-            if not isinstance(content, str):
-                return f"messages[{number}]: a tool's answer is a string"
+            if isinstance(content, list) and (wrong := _no_content(content)):
+                return f"messages[{number}]: {wrong}"
+            if not isinstance(content, str | list):
+                return f"messages[{number}]: a tool's answer is neither a string nor a list"
             owed.remove(message["tool_call_id"])
             continue
         if owed:
