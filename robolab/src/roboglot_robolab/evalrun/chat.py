@@ -71,11 +71,13 @@ from .llms import KNOWN, PLACES
 from .pilot import (
     BILLINGS,
     EFFORTS,
+    NO_KEY,
     OFFERED,
     SERVER,
     SERVER_START_MS,
     SIGN_IN_NAMES,
     TOOL_CALL_MS,
+    is_key,
 )
 from .pointing import UNITS, Pointing
 from .stream import is_ours
@@ -116,9 +118,10 @@ CUT_SHORT = ("length", "repetition")
 there may be, or said the same over and over (vLLM's word)."""
 BROKEN_OFF = ("abort", "error")
 """And one that the service itself broke off (vLLM's words)."""
-WRITTEN_OUT = re.compile(r"<tool_call>|<function=|<\|open\|>", re.IGNORECASE)
+WRITTEN = ("<tool_call>", "<function=", "<|open|>")
 """How a call begins as Nemotron writes it, by its chat template, and as Kimi does. The service
 makes the answer's calls of these, and leaves in its text what it cannot read as one."""
+WRITTEN_OUT = re.compile("|".join(map(re.escape, WRITTEN)), re.IGNORECASE)
 ASSESS = "robot_assess_task"
 """The tool that repeats what the LLM wrote, its spots among it, and tells none of its own."""
 POOR_IN_A_ROW = 3
@@ -840,7 +843,7 @@ class Pilot:
                 llm=answer.llm,
                 usage=answer.usage,
                 calls=[{"id": call.id, "tool": call.name} for call in calls],
-                message=_as_said(answer),
+                message=as_said(answer),
             )
         self._say_answer(answer, calls)
         return answer
@@ -970,7 +973,7 @@ class Pilot:
         )
 
 
-def _as_said(answer: Answer) -> dict[str, Any]:
+def as_said(answer: Answer) -> dict[str, Any]:
     """An answer as it goes back to the API. A service of this kind reads the arguments of earlier
     calls as JSON, and turns the whole request down where they are none."""
     message: dict[str, Any] = {"role": "assistant", "content": answer.text}
@@ -1040,12 +1043,10 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     asked = parser().parse_args(argv)
-    # popped, and so it is in no environment that is handed on from here. A file or a shell may have
-    # left a line's end on it, which a header does not take, and the error would have the key in it
+    # popped, and so it is in no environment that is handed on from here
     key = os.environ.pop(KEY, "").strip()
-    if not re.fullmatch(r"[!-~]+", key):
-        wrong = "holds something that is no key: a space, or a letter of no ASCII" if key else ""
-        sys.stderr.write(f"{KEY} {wrong or 'is not set'}\n")
+    if not is_key(key):
+        sys.stderr.write(f"{KEY} {NO_KEY if key else 'is not set'}\n")
         return 1
     pilot = Pilot(asked, key)
     try:
@@ -1063,4 +1064,4 @@ if __name__ == "__main__":
     os._exit(code)  # a request that is still out, or a read of standard input, would hold the exit
 
 
-__all__ = ["KEY", "Answer", "Call", "Conversation", "Service", "answer_of", "cost_of"]
+__all__ = ["KEY", "Answer", "Call", "Conversation", "Service", "answer_of", "as_said", "cost_of"]

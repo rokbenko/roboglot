@@ -2,8 +2,9 @@
 
 Nothing fails where one is asked in another's way. An LLM that points in pixels is taken to mean
 thousandths, say, and the arm goes beside everything without a single error. So all that differs
-from one LLM to the next is in one entry here (`KNOWN`), and `--llm` picks it. The prompt, the
-verbs, the robot and the runner are the same for every one of them.
+from one LLM to the next is in one entry here (`KNOWN`), and `--llm` picks it. The verbs, the
+robot and the runner are the same for every one of them, and so is the prompt, but for what a pixel
+is counted in: whoever counts it in thousandths is told so (`pointing.WORDS`).
 
 **Another LLM needs no entry to fly.** It is asked as `Ways` has it by itself, and each of these can
 be said on the command line, by the flag of the same name. One of them has to be: what it counts a
@@ -141,14 +142,17 @@ KNOWN = {
         precision="Nebius's public list of LLMs says `fp4` and us-north1 of it, and its maker's "
         "card MXFP4 of the weights. Both were read on 29 December 2026.",
         price=(2.00, 0.20, 10.00),
-        # The sampling is that of its card. Asked on 29 December 2026 it took 48 pictures in one
-        # request, and pointed 7 pixels off in the middle when it was told nothing of their size,
-        # which nothing else made better.
+        # The sampling is what its card's own results were made with. Asked on 29 December 2026 it
+        # pointed 7 pixels off in the middle when it was told nothing of the pictures' size, which
+        # nothing else made better. It took 48 pictures in one request, and so many are sent. Where
+        # the oldest of them go, the rest has to be read anew. That costs ten times as much, and
+        # while Nebius was busy that day it turned two such requests down for 7 and 11 minutes,
+        # and let through what it had most of in its cache.
         ways=Ways(
             longest_answer=16_384,
             temperature="1.0",
             top_p="0.95",
-            pictures=24,
+            pictures=48,
             pictures_in="answers",
             points_in="pixels",
         ),

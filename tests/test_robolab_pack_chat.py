@@ -208,9 +208,9 @@ def test_no_word_of_claude_is_told_of_a_run_it_had_no_part_in(nemotron: SimpleNa
                 "server, and the pixels in what that says into thousandths.",
                 "An answer without a call ends its turn.",
                 "cut off at 16,384 tokens, was empty, or had a call written into its text that the "
-                "service did not read as one, is dropped and asked for again, after a cut with a "
-                "message that says so and has the LLM think less, and 3 such in a row end the "
-                "session.",
+                "service did not read as one (it begins with `<tool_call>`, `<function=` or "
+                "`<|open|>`), is dropped and asked for again, after a cut with a message that says "
+                "so and has the LLM think less, and 3 such in a row end the session.",
                 "meets a rate limit, or a service that is busy or gone, is sent again after a wait",
             ],
         ),
@@ -237,6 +237,8 @@ def test_no_word_of_claude_is_told_of_a_run_it_had_no_part_in(nemotron: SimpleNa
                 "One request holds at most 8 pictures. Where there would be more, the oldest are "
                 "taken out until 4 or fewer are left, or only those of the last look, and a line "
                 "in their place says so.",
+                "tells of pictures that went, or of thinking that its template dropped, and there "
+                "was one in 1 of 15 sessions.",
                 f'the words "{RESUME_PROMPT}", while the simulator stood still.',
                 f'A call whose answer was lost with it is answered with: "{CUT_OFF}"',
             ],
@@ -340,7 +342,8 @@ def test_of_another_llm_that_is_known_its_own_maker_is_told(tmp_path: Path) -> N
     assert answers["lm_size"].startswith("2.8T, a mixture of experts with 104B of them active")
     context = " ".join(answers["lm_context"].split())
     assert "as far as the LLM's own chat template keeps it, and that keeps all of it." in context
-    assert "One request holds at most 24 pictures." in context
+    assert "One request holds at most 48 pictures." in context
+    assert "tells of pictures that went, and there was one in 0 of 1 session." in context
     assert answers["model_link"].startswith("https://huggingface.co/moonshotai/Kimi-K3.1-Pro\n")
     assert (answers["open_source"], answers["hardware_api"]) == ("Open", "Nebius Token Factory")
     assert "under the Kimi K3.1 Pro License, at https://" in answers["notes"]

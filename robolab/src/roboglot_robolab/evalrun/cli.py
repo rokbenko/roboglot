@@ -58,6 +58,7 @@ from .experiment import (
     Refusal,
     allowed_by,
     commit_of,
+    differences,
     draw,
     installed,
     part_of,
@@ -146,7 +147,8 @@ def _run(args: argparse.Namespace) -> int:
     practice = [] if there else not_for_the_form(whole_of(asked))
     if args.dry_run:
         air = _air(args.air, read(Experiment(root).ledger))
-        for line in _shown(recipe, Experiment(root).air(air), asked, practice):
+        changed = differences(there, asked) if there else []
+        for line in _shown(recipe, Experiment(root).air(air), asked, practice, changed):
             _say(line)
         return DONE
     base = dict(os.environ)
@@ -304,6 +306,9 @@ def _signals(runner: Runner) -> Iterator[None]:
 def _recipe(args: argparse.Namespace, root: Path, there: Mapping[str, Any]) -> Recipe:
     """How this start would fly: what is given, or what the folder has, or the default."""
     session = there.get("session", {})
+    llm = args.llm or there.get("llm")
+    # another LLM than the folder's is asked in its own way, and the start is refused by its name
+    same = llm == there.get("llm") and session.get("billing") in CHAT
     kept = Experiment(root)
     # A runner killed in its first second may have frozen the settings and not kept these two yet.
     # What stands in for them then has to have the frozen hash, like any other.
@@ -311,7 +316,7 @@ def _recipe(args: argparse.Namespace, root: Path, there: Mapping[str, Any]) -> R
     contract = kept.contract if there and kept.contract.exists() else CONTRACT
     recipe = _session_recipe(
         args,
-        llm=args.llm or there.get("llm"),
+        llm=llm,
         effort=args.effort or there.get("effort"),
         prompt=args.pilot_prompt or prompt,
         glotfile=(args.glotfile or contract).resolve(),
@@ -321,7 +326,7 @@ def _recipe(args: argparse.Namespace, root: Path, there: Mapping[str, Any]) -> R
         wait_s=args.max_wait_hours * 3600,
         send_on=args.send_on or bool(session.get("send_on")),
         api=args.api or str(session.get("api") or ""),
-        flown=session.get("flags") or [],
+        flown=(session.get("flags") or []) if same else [],
     )
     if recipe.ways and not recipe.ways.points_in:
         raise Refusal(
@@ -398,7 +403,10 @@ def _ways(
     known = KNOWN.get(llm)
     if known and effort not in known.efforts:
         raise Refusal(f"{llm} takes --effort {', '.join(known.efforts)}, and not {effort}")
-    return dataclasses.replace(Ways.of(flown) if flown else ways_of(llm), **said)
+    ways = Ways.of(flown) if flown else ways_of(llm)
+    if not ways.points_in:  # an older version began that folder, and did not write it down
+        ways = dataclasses.replace(ways, points_in=ways_of(llm).points_in)
+    return dataclasses.replace(ways, **said)
 
 
 def _program(
@@ -603,7 +611,11 @@ def _text(path: Path | None, what: str, flag: str) -> str:
 
 
 def _shown(
-    recipe: Recipe, folder: Path, asked: Mapping[str, Any], practice: Sequence[str]
+    recipe: Recipe,
+    folder: Path,
+    asked: Mapping[str, Any],
+    practice: Sequence[str],
+    changed: Sequence[str],
 ) -> list[str]:
     """One episode's session as it would be started. The environment is told by its names, and no
     value of this shell's own is looked at, so there is nothing secret in it."""
@@ -625,6 +637,9 @@ def _shown(
     missing = recipe.sign_in_missing(os.environ)
     if practice and not asked["practice"]:
         missing = missing or "it can be no entry for the leaderboard's form, and --practice says so"
+    if changed:
+        words = "this experiment was frozen with other settings:\n  " + "\n  ".join(changed)
+        missing = missing or words
     return [
         "settings",
         json.dumps(asked, indent=2, ensure_ascii=False),
@@ -775,12 +790,12 @@ def _share(text: str) -> float:
 
 
 def _from_to(least: float, most: float) -> Callable[[str], str]:
-    """A number, kept as it was typed."""
+    """A number, in the one way in which it is written down: 1 is no other setting than 1.0."""
 
     def number(text: str) -> str:
         if not least <= float(text) <= most:
             raise argparse.ArgumentTypeError(f"{text} is not from {least:g} to {most:g}")
-        return text
+        return str(float(text))
 
     return number
 

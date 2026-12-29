@@ -206,6 +206,15 @@ def passed_on(base: Mapping[str, str]) -> dict[str, str]:
     return {name: value for name, value in base.items() if name.upper() in PASSED_ON}
 
 
+NO_KEY = "holds something that is no key: a space, or a letter of no ASCII"
+
+
+def is_key(given: str) -> bool:
+    """Whether a header takes it, but for a line's end behind it, which a file or a shell may have
+    left. What it does not take ends in an error of Python's own that has the whole key in it."""
+    return re.fullmatch(r"[!-~]+", given.strip()) is not None
+
+
 def full_name(llm: str, billing: str = "subscription") -> bool:
     """Whether this names one LLM for good. `opus` and the like are aliases, which move. Where many
     makers' LLMs are to be had, the maker is a part of the name."""
@@ -339,7 +348,10 @@ class Recipe:
 
     def sign_in_missing(self, base: Mapping[str, str]) -> str | None:
         """Why a session could not sign in, in words, or None where it could."""
-        if self.own_sign_in or base.get(BILLINGS[self.billing]):
+        given = base.get(BILLINGS[self.billing])
+        if self.by_chat and given and not is_key(given):
+            return f"{BILLINGS[self.billing]} {NO_KEY}"
+        if self.own_sign_in or given:
             return None
         by_subscription, *by_key = SIGN_IN_NAMES
         for billing, name in zip(("api", "nebius"), by_key, strict=True):

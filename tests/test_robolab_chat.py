@@ -802,9 +802,9 @@ def test_the_probe_finds_a_service_that_hands_over_no_answer(
 ) -> None:
     """An episode counts that as the LLM's own failure, so nothing after the probe would say it."""
     monkeypatch.setenv(NAME, KEY)
-    with Chat(points("thousandths"), *answers) as service:
+    with Chat(*[points("thousandths")] * probe.TIMES, *answers) as service:
         ended = probed(service, tmp_path, LLM)
-        assert service.at == len(service.asked) == 1 + len(answers)
+        assert service.at == len(service.asked) == probe.TIMES + len(answers)
     said = capsys.readouterr().out
     assert (ended, words in said, "MAY NOT FLY" in said) == (code, True, code != 0), said
     holds_no_key(tmp_path)
@@ -817,62 +817,151 @@ def test_the_probe_finds_out_how_an_llm_counts_a_pixel(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """One that nobody wrote down is asked in both ways, and its session is flown in the one that
-    fits. The picture it is shown has the marks where they are said to be."""
+    fits. The picture it is shown has the marks where they are said to be, and it stands where a
+    flight has it."""
     monkeypatch.setenv(NAME, KEY)
     llm = "acme/Wonder-2"
-    ready = says("ready", llm=llm)
-    with Chat(points("thousandths"), points("thousandths", 9.0), ready) as service:
-        assert probed(service, tmp_path, llm) == 0
-        by_pixels, by_thousandths, session = service.asked
-    said = capsys.readouterr().out
-    assert (
-        "points in    thousandths (--points-in): asked for pixels it is 239 px off and asked for "
-        "thousandths it is 9 px off\n"
-    ) in said
-    assert by_pixels.told("system") == [] and by_thousandths.told("system") == [WORDS]
-    assert session.told("system")[0].endswith(WORDS)
-    [asked] = by_pixels.told("user")
-    shown = base64.b64decode(asked[1]["image_url"]["url"].partition(",")[2])
-    with Image.open(io.BytesIO(shown)) as drawn:
-        found = {colour: drawn.getpixel(spot) for colour, spot in probe.MARKS.items()}
-    assert found == {colour: ImageColor.getrgb(colour) for colour in probe.MARKS}
+    right = [points("thousandths", off) for off in (2.0, 9.0, 5.0)]
+    for place in ("answers", "message"):
+        folder = tmp_path / place
+        folder.mkdir()
+        with Chat(points("thousandths"), *right, says("ready", llm=llm)) as service:
+            assert probed(service, folder, llm, "--pictures-in", place) == 0
+            by_pixels, by_thousandths, _, _, session = service.asked
+        said = capsys.readouterr().out
+        assert (
+            "points in    thousandths (--points-in): asked for pixels it is 343 px off and asked "
+            "for thousandths it is 9 px off at most\n"
+        ) in said
+        assert by_pixels.told("system") == [probe.TOLD]
+        assert by_thousandths.told("system") == [f"{probe.TOLD}\n\n{WORDS}"]
+        assert session.told("system")[0].endswith(WORDS)
+        shows = by_pixels.told("tool" if place == "answers" else "user")[-1]
+        [url] = [part["image_url"]["url"] for part in shows if part["type"] == "image_url"]
+        with Image.open(io.BytesIO(base64.b64decode(url.partition(",")[2]))) as drawn:
+            found = {colour: drawn.getpixel(spot) for colour, spot in probe.MARKS.items()}
+        assert found == {colour: ImageColor.getrgb(colour) for colour in probe.MARKS}
+
+
+def marks_asked(unit: str, folder: Path, *script: Reply, key: str = KEY) -> dict[str, Any]:
+    """What the question for the marks came to, with Kimi told of a pixel in this unit, or in none.
+    Every reply of the script is needed for it, and no more."""
+    ways = dataclasses.replace(llms.ways_of(KIMI), points_in=unit)
+    with Chat(*script) as service:
+        recipe = pilot.Recipe(
+            (), "", KIMI, "high", PROMPT, None, billing="nebius", api=service.url, ways=ways
+        )
+        said = probe.points_of(recipe, {NAME: key}, folder)
+        assert service.at == len(service.asked) == len(script)
+    assert KEY[:16] not in json.dumps(said)
+    holds_no_key(folder)
+    return said
 
 
 def test_the_probe_holds_an_llm_to_the_unit_it_is_flown_with(
-    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(probe, "RETRIES_S", (0.01,))
-
-    def asked(unit: str, *script: Reply) -> dict[str, Any]:
-        ways = dataclasses.replace(llms.ways_of(KIMI), points_in=unit)
-        with Chat(*script) as service:
-            recipe = pilot.Recipe(
-                (), "", KIMI, "high", PROMPT, None, billing="nebius", api=service.url, ways=ways
-            )
-            said = probe.points_of(recipe, {NAME: KEY})
-            assert service.at == len(service.asked) == len(script)
-        assert KEY[:16] not in json.dumps(said)
-        return said
-
-    busy, refused = refuses(503, "the service is full"), refuses(401, f"no such key: {KEY}")
-    right = asked("pixels", busy, points("pixels", 5.0))
-    assert (right["unit"], right["off_px"], "objections" in right) == (
-        "pixels",
-        {"pixels": 5},
-        False,
-    )
-    [wrong] = asked("thousandths", points("pixels"), points("pixels"))["objections"]
+    busy, cut = refuses(503, "the service is full"), answer(None, thinks="Hm.", finish="length")
+    good = [points("pixels", off) for off in (5.0, 0.0, 1.0)]
+    # an answer that was cut off is no answer, in a session either, and so it is asked again
+    right = marks_asked("pixels", tmp_path, busy, good[0], cut, cut, *good[1:])
+    assert (right["unit"], right["asked"]["pixels"]["off_px"]) == ("pixels", 5)
+    assert "objections" not in right
+    [wrong] = marks_asked("thousandths", tmp_path, points("pixels"), *good)["objections"]
     assert wrong.startswith("--points-in thousandths is wrong for it: asked for thousandths it is ")
-    assert wrong.endswith(" px off and asked for pixels it is 0 px off")
-    [beside] = asked("", points("pixels", 90.0), says("They are all over the place."))["objections"]
-    assert beside == (
-        "it points beside the marks in a picture: asked for pixels it is 90 px off and asked for "
-        "thousandths it named none"
+    assert wrong.endswith(" px off and asked for pixels it is 5 px off at most")
+    # one that counts it now so and now so is found out too, by its worst answer
+    now_so, now_so_again = (*good[:2], points("thousandths")), (points("thousandths"), good[0])
+    [torn] = marks_asked("pixels", tmp_path, *now_so, *now_so_again)["objections"]
+    assert torn.startswith("it did not find the marks in a picture: asked for pixels it is 343 px")
+    # where it says nothing that can be read, nobody knows whether that unit is wrong
+    [mute] = marks_asked("pixels", tmp_path, *[cut] * 3, *[points("thousandths")] * 3)["objections"]
+    assert mute == (
+        "whether --points-in pixels is right did not come out: asked for pixels its answer was cut "
+        "off and asked for thousandths it is 0 px off at most"
     )
-    # what is wrong with the service the session finds too, and says it
-    left = asked("pixels", refused)
-    assert left == {"unit": "pixels", "why": "it was not asked: authentication_failed"}
-    assert asked("", busy, busy)["why"] == "it was not asked: overloaded"
+
+
+@pytest.mark.parametrize(
+    ("spots", "what"),
+    [
+        ([], "it named none of the 4 marks"),
+        ([{"colour": "red", "u": 1130, "v": 610}], "it named 1 of the 4 marks"),
+        ("[[1130, 610]]", "it named none of the 4 marks"),
+        ([{"colour": ["red"], "u": 1130, "v": 610}], "it named none of the 4 marks"),
+        ([{"colour": "red", "u": 10**400, "v": 610}], "it named none of the 4 marks"),
+        ([{"colour": "red", "u": None, "v": 610}, "red", None], "it named none of the 4 marks"),
+    ],
+    ids=["none", "one of them", "a text", "a list as its colour", "a huge number", "nothing"],
+)
+def test_the_probe_wants_every_mark_named(
+    spots: Any, what: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    odd = calls(call("point", {"spots": spots}))
+    said = marks_asked("", tmp_path, *[odd] * 6)
+    assert said["unit"] == ""
+    assert said["objections"] == [
+        f"it did not find the marks in a picture: asked for pixels {what} and asked for "
+        f"thousandths {what}"
+    ]
+
+
+def test_a_question_that_got_no_answer_is_no_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A session that calls nothing may go well all the same, and nothing after it would say that
+    the arm goes beside everything."""
+    monkeypatch.setattr(probe, "RETRIES_S", (0.01,))
+    busy, blind = refuses(529, "System is overloaded"), refuses(400, "no image input, please")
+    # found in one unit it is known, whatever became of the other question
+    known = marks_asked("", tmp_path, *[points("pixels")] * 3, busy, busy)
+    assert (known["unit"], "objections" in known) == ("pixels", False)
+    assert "no answer yet (overloaded): asked again in 0.01 s\n" in capsys.readouterr().err
+    # and asked otherwise a service that says nothing would say nothing either
+    for unit, *script in (
+        ("", busy, busy),
+        ("pixels", busy, busy),
+        ("", blind),
+        ("pixels", blind),
+        ("", refuses(401, f"no such key: {KEY}")),
+        ("", points("thousandths"), busy, busy),
+        ("pixels", points("pixels"), busy, busy),
+    ):
+        said = marks_asked(unit, tmp_path, *script)
+        [objection] = said["objections"]
+        assert said["unit"] == unit
+        assert objection.startswith("whether it finds the marks in a picture did not come out: ")
+        assert " no answer came: HTTP " in objection
+
+
+def test_the_probe_flies_no_session_blind(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    hurried: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The LLM says its word, and its pictures are turned down."""
+    monkeypatch.setenv(NAME, KEY)
+    with Chat(refuses(400, "no image input, please"), says("ready", llm=KIMI)) as service:
+        assert probed(service, tmp_path, KIMI) == 4
+    said = capsys.readouterr().out
+    assert "THIS SESSION MAY NOT FLY\n  whether it finds the marks in a picture did not " in said
+    assert "it said      'ready'" in said
+
+
+@pytest.mark.parametrize("given", ["neb-key\nof-two-lines", "\u201cneb-key\u201d", "neb key"])
+def test_a_key_that_is_none_is_refused_and_never_shown(
+    given: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No header takes it, and Python's own error on that has the whole key in it."""
+    monkeypatch.setenv(NAME, given)
+    with Chat() as service:
+        assert probed(service, tmp_path, KIMI) == 2
+        assert not service.asked
+    said = "".join(capsys.readouterr())
+    assert f"{NAME} holds something that is no key: a space, or a letter of no ASCII" in said
+    assert "neb" not in said
 
 
 # ── the whole runner around it ────────────────────────────────────────────────────────────────

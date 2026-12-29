@@ -211,13 +211,32 @@ def _write_whole(path: Path, text: str) -> None:
 def apart(
     one: Mapping[str, Any], other: Mapping[str, Any], under: str = ""
 ) -> Iterator[tuple[str, Any, Any]]:
-    """What is not the same in two sets of settings: its name, and what it is in each."""
+    """What is not the same in two sets of settings: its name, and what it is in each. A command's
+    flags are told one by one, since nobody finds the one that differs in a line of them all."""
     for name in sorted({*one, *other}):
         old, new = one.get(name), other.get(name)
         if isinstance(old, dict) and isinstance(new, dict):
             yield from apart(old, new, f"{under}{name}.")
         elif old != new:
-            yield f"{under}{name}", old, new
+            # the same flags in another order are another command, and are told as a whole
+            if (was := _flags(old)) != (now := _flags(new)) and was and now:
+                yield from apart(was, now, f"{under}{name} ")
+            else:
+                yield f"{under}{name}", old, new
+
+
+def _flags(said: Any) -> dict[str, str]:
+    """The flags of a command, each with what is behind it, or nothing where this is no such
+    list."""
+    found: dict[str, list[str]] = {}
+    for word in said if isinstance(said, list) else []:
+        if isinstance(word, str) and word.startswith("--"):
+            behind = found.setdefault(word, [])
+        elif not found:
+            return {}
+        else:
+            behind.append(str(word))
+    return {name: " ".join(words) for name, words in found.items()}
 
 
 def differences(there: Mapping[str, Any], asked: Mapping[str, Any]) -> list[str]:
@@ -363,9 +382,9 @@ def commit_of(folder: Path) -> str:
 FLIES = ("roboglot", "roboglot_robolab")
 """The packages whose code is between the pilot and the simulator."""
 RUNNER = "roboglot_robolab/evalrun/"
-STARTS = (RUNNER + "pilot.py", RUNNER + "chat.py")
+STARTS = tuple(RUNNER + name for name in ("pilot.py", "chat.py", "llms.py", "pointing.py"))
 """This runner decides nothing in an episode, but for how its session is started, and for the
-session itself where that is our own."""
+session itself where that is our own, with how its LLM is asked and how it names a pixel."""
 BRIDGE = "bridge/robolab"
 """RoboLab's end of the wire. It is in no package, so what was installed without a checkout has
 none, and the commit its engine says it is at is then all that is known of it."""

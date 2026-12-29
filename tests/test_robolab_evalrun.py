@@ -187,6 +187,8 @@ def test_the_hash_of_what_flies_leaves_out_what_does_not(tmp_path: Path) -> None
         package / "tasks" / "tabletop.glot": True,
         package / "evalrun" / "pilot.py": True,
         package / "evalrun" / "chat.py": True,
+        package / "evalrun" / "llms.py": True,
+        package / "evalrun" / "pointing.py": True,
         package / "evalrun" / "runner.py": False,
         package / "__pycache__" / "verbs.py": False,
         package / "notes.txt": False,
@@ -4112,8 +4114,9 @@ def test_how_an_llm_is_asked_is_known_or_has_to_be_said(
     assert flown("--llm", OPEN_LLM) != flown("--llm", kimi)
     more = ["--pictures", "4", "--temperature", "0.30", "--longest-answer", "900"]
     assert flown("--llm", kimi, *more) == dataclasses.replace(
-        llms.KNOWN[kimi].ways, pictures=4, temperature="0.30", longest_answer=900
+        llms.KNOWN[kimi].ways, pictures=4, temperature="0.3", longest_answer=900
     )
+    assert flown("--llm", kimi, "--temperature", "1") == llms.KNOWN[kimi].ways
     assert flown("--llm", other, "--points-in", "pixels") == llms.Ways(points_in="pixels")
     for asked, why in (
         (["--llm", other], "--points-in says thousandths or pixels, and `roboglot-robolab probe`"),
@@ -4140,10 +4143,52 @@ def test_a_later_start_asks_the_llm_as_the_first_did(
     changed = dataclasses.replace(known, ways=dataclasses.replace(known.ways, temperature="0.1"))
     monkeypatch.setitem(llms.KNOWN, OPEN_LLM, changed)
     assert cli.main(again) == DONE
-    assert asked == [dataclasses.replace(known.ways, pictures=6)] * 2
+    assert cli.main([*again, "--top-p", ".950"]) == DONE, "it is the same number"
+    assert asked == [dataclasses.replace(known.ways, pictures=6)] * 3
     capsys.readouterr()
+    # nobody finds one number in a line of them all
+    other = 'session.flags --pictures: it has "6", and this start has "8"'
     assert cli.main([*again, "--pictures", "8"]) == REFUSED
-    assert "session.flags" in capsys.readouterr().err
+    said = capsys.readouterr().err
+    assert other in said
+    assert "--temperature" not in said
+    # and a dry run says beforehand that such a start would be refused
+    assert cli.main([*again, "--dry-run"]) == DONE
+    assert "it would not start" not in capsys.readouterr().out
+    assert cli.main([*again, "--pictures", "8", "--dry-run"]) == DONE
+    said = capsys.readouterr().out
+    assert "\nit would not start: this experiment was frozen with other settings:\n" in said
+    assert said.endswith(f"  {other}\n")
+    # another LLM is refused by its name, whatever else is its own
+    assert cli.main([*again, "--llm", "moonshotai/Kimi-K3.1-Pro", "--effort", "max"]) == REFUSED
+    said = capsys.readouterr().err
+    assert f'llm: it has "{OPEN_LLM}", and this start has "moonshotai/Kimi-K3.1-Pro"' in said
+    assert 'session.flags --points-in: it has "thousandths", and this start has "pixels"' in said
+
+
+def test_a_folder_from_before_the_unit_was_written_down_goes_on(
+    field: Field, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Every flight of its day was Nemotron's. The start is refused for what has changed since, and
+    not for a unit that nobody could have said."""
+    monkeypatch.setenv("NEBIUS_API_KEY", "neb-key-of-somebody")
+    monkeypatch.setattr(cli, "_fly", lambda *_: DONE)
+    first, again = field.first("--tasks", "A"), field.again()
+    for flags in (first, again):
+        del flags[flags.index("--claude") : flags.index("--claude") + 2]
+    assert cli.main([*first, "--billing", "nebius", "--llm", OPEN_LLM]) == DONE
+    older = Experiment.load(field.experiment)
+    said = older.frozen["session"]["flags"]
+    at = said.index("--points-in")
+    del said[at : at + 2]
+    older.path.unlink()
+    older.ledger.unlink()
+    Experiment.freeze(field.experiment, older.frozen)
+    capsys.readouterr()
+    assert cli.main([*again, "--dry-run"]) == DONE
+    assert capsys.readouterr().out.endswith(
+        '  session.flags --points-in: it has null, and this start has "thousandths"\n'
+    )
 
 
 def test_an_address_is_for_an_llm_that_has_one(

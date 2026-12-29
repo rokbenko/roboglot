@@ -20,17 +20,28 @@ from __future__ import annotations
 import base64
 import io
 import math
-import statistics
+import sys
 import time
 import uuid
-from collections.abc import Mapping
-from dataclasses import replace
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from PIL import Image, ImageDraw
 
-from .chat import RETRIES_S, WAITED_OUT, Answer, Service, Trouble, answer_of
+from .chat import (
+    POOR_IN_A_ROW,
+    RETRIES_S,
+    WAITED_OUT,
+    Answer,
+    Call,
+    Conversation,
+    Service,
+    Trouble,
+    answer_of,
+    as_said,
+)
 from .llms import Ways, ways_of
 from .loops import SPEECHLESS
 from .pilot import APIS, BILLINGS, Air, Recipe, Session
@@ -60,35 +71,43 @@ MARKS = {"red": (1130, 610), "green": (860, 420), "blue": (1010, 140), "black": 
 place in thousandths is more than 200 pixels away from each of them."""
 MARK_PX = 26
 NEAR_PX = 40
-"""How far off the middle one of them may be. What stands on the table is about as large."""
+"""How far off each of them may be. What stands on the table is about as large."""
+TIMES = 3
+"""How often it is asked in each unit, and the worst answer counts. On 29 December 2026 Qwen3.8 27B,
+asked for pixels, was 250, 16 and 10 off: it counts them otherwise from one answer to the next. Kimi
+K3.1 Pro was 1 off at most in 20 answers, and Nemotron 3.5 Super VL, by thousandths, 16."""
+TOLD = "One of your tools takes a picture, and with the other you point at spots in it."
 WHERE = (
-    "Where in the picture is the middle of each of the four discs? Say it with one call of point."
+    "Take one picture. Then say where in it the middle of each of the four discs is, all four with "
+    "one call of point."
 )
-POINT = {
-    "type": "function",
-    "function": {
-        "name": "point",
-        "description": "Points at spots in the picture.",
-        "parameters": {
+
+
+def _tool(name: str, does: str, **takes: Any) -> dict[str, Any]:
+    asked = {"type": "object", "properties": takes, "required": [*takes]}
+    return {
+        "type": "function",
+        "function": {"name": name, "description": does, "parameters": asked},
+    }
+
+
+LOOK = _tool("look", "Takes a picture.")
+POINT = _tool(
+    "point",
+    "Points at spots in the picture.",
+    spots={
+        "type": "array",
+        "items": {
             "type": "object",
             "properties": {
-                "spots": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "colour": {"type": "string", "enum": [*MARKS]},
-                            "u": {"type": "number", "description": "the pixel's column"},
-                            "v": {"type": "number", "description": "the pixel's row"},
-                        },
-                        "required": ["colour", "u", "v"],
-                    },
-                }
+                "colour": {"type": "string", "enum": [*MARKS]},
+                "u": {"type": "number", "description": "the pixel's column"},
+                "v": {"type": "number", "description": "the pixel's row"},
             },
-            "required": ["spots"],
+            "required": ["colour", "u", "v"],
         },
     },
-}
+)
 
 
 def probe(
@@ -98,9 +117,9 @@ def probe(
     One that opened with anything but what was asked for is ended there and then."""
     points: dict[str, Any] = {}
     if recipe.by_chat:
-        points = points_of(recipe, base)
+        points = points_of(recipe, base, folder, longest_s=longest_s)
         ways = recipe.ways or ways_of(recipe.llm)
-        recipe = replace(recipe, ways=replace(ways, points_in=points["unit"]))
+        recipe = replace(recipe, ways=replace(ways, points_in=points["unit"] or UNITS[0]))
     session_id = str(uuid.uuid4())
     air = Air.make(folder / "air", session_id)
     record = Record(folder / "stream.jsonl", secrets=recipe.secrets(base))
@@ -175,74 +194,148 @@ def probe(
     }
 
 
-def points_of(recipe: Recipe, base: Mapping[str, str]) -> dict[str, Any]:
+@dataclass(frozen=True)
+class Found:
+    """What came of asking in one unit: its worst answer."""
+
+    why: str = ""
+    """What kept it from an answer that names all four marks."""
+    off_px: int | None = None
+    """How far off the worst of the four is, if this is their unit."""
+    spots: dict[str, tuple[float, float]] = field(default_factory=dict)
+    silent: bool = False
+    """Whether the service gave no answer at all."""
+
+    @property
+    def far(self) -> float:
+        return math.inf if self.off_px is None else self.off_px
+
+    @property
+    def near(self) -> bool:
+        return self.far <= NEAR_PX
+
+    @property
+    def words(self) -> str:
+        return self.why or f"it is {self.off_px} px off" + " at most" * self.near
+
+
+def points_of(
+    recipe: Recipe, base: Mapping[str, str], folder: Path, *, longest_s: float = LONGEST_S
+) -> dict[str, Any]:
     """Asks the LLM where `MARKS` are, told of a pixel what a pilot is told, and answers how many
     pixels off it is. Where nobody has said what it counts one in, it is asked by each of `UNITS`
-    and flown with the one that fits best. What it does by itself would not tell: Nemotron counts
-    along the picture's width in thousandths then, and along its height in neither."""
+    and flown with the one that fits best. A question that got no answer is no pass: a session that
+    calls nothing may go well all the same, and the flights would go beside everything. It is the
+    last question too, since the next one would get none either."""
     ways = recipe.ways or ways_of(recipe.llm)
-    named = ways.points_in
-    off: dict[str, int | None] = {}
-    spots: dict[str, dict[str, tuple[float, float]]] = {}
-    try:
-        for unit in sorted(("pixels", "thousandths"), key=lambda one: one != named):
-            spots[unit] = _spots(_asked(recipe, ways, unit, base))
-            off[unit] = _off(spots[unit], unit)
-            if unit == named and _near(off[unit]):
-                break
-    except Trouble as e:
-        # the session meets the same trouble, and says it as an episode's would
-        return {"unit": named or UNITS[0], "why": f"it was not asked: {e.error}"}
-    best = min(off, key=lambda unit: _far(off[unit]))
-    found: dict[str, Any] = {"unit": named or best, "spots": spots, "off_px": off}
-    if not _near(off[best]):
-        found["objections"] = [f"it points beside the marks in a picture: {_by(off)}"]
+    named, until = ways.points_in, time.monotonic() + longest_s
+    folder.mkdir(parents=True, exist_ok=True)
+    asked: dict[str, Found] = {}
+    for unit in sorted(("pixels", "thousandths"), key=lambda one: one != named):
+        one = _asked(recipe, ways, unit, base, folder / f"points-{unit}.jsonl", until)
+        asked[unit] = one
+        if one.silent or (unit == named and one.near):
+            break
+    best = min(asked, key=lambda unit: asked[unit].far)
+    found: dict[str, Any] = {
+        "unit": named or (best if asked[best].near else ""),
+        "asked": {unit: {"said": one.words, **vars(one)} for unit, one in asked.items()},
+    }
+    what = ""
+    if not asked[best].near:
+        silent = any(one.silent for one in asked.values())
+        what = "whether it finds the marks in a picture did not come out"
+        what = what if silent else "it did not find the marks in a picture"
     elif named and best != named:
-        found["objections"] = [f"--points-in {named} is wrong for it: {_by(off)}"]
+        unsure = f"whether --points-in {named} is right did not come out"
+        what = unsure if asked[named].off_px is None else f"--points-in {named} is wrong for it"
+    if what:
+        found["objections"] = [f"{what}: {_by(found)}"]
     return found
 
 
-def _asked(recipe: Recipe, ways: Ways, unit: str, base: Mapping[str, str]) -> Answer:
-    """The LLM's answer to one request, asked as a session asks (`chat.Pilot`)."""
-    told = Pointing(unit).words
+def _asked(
+    recipe: Recipe, ways: Ways, unit: str, base: Mapping[str, str], kept: Path, until: float
+) -> Found:
+    """What it answers, asked as a session asks: by the same conversation, with the picture where a
+    flight has it, and again after an answer that is none. No request goes out after `until`, nor
+    after an answer that is far off."""
+    key = base[BILLINGS[recipe.billing]].strip()
     drawn = {"temperature": ways.temperature, "top_p": ways.top_p}
     service = Service(
         recipe.api or APIS[recipe.billing],
-        base[BILLINGS[recipe.billing]].strip(),
+        key,
         {
             "model": recipe.llm,
             "reasoning_effort": recipe.effort,
             "max_tokens": ways.longest_answer,
             **{name: float(value) for name, value in drawn.items() if value},
-            "tools": [POINT],
+            "tools": [LOOK, POINT],
             "tool_choice": "auto",
         },
     )
-    look = {"type": "image_url", "image_url": {"url": _picture()}}
-    messages: list[dict[str, Any]] = [
-        *([{"role": "system", "content": told}] if told else []),
-        {"role": "user", "content": [{"type": "text", "text": WHERE}, look]},
-    ]
+    messages = _question(kept, ways, unit)
+    whole: list[Found] = []
+    poor = 0
+    while len(whole) < TIMES and (not whole or whole[-1].near):
+        try:
+            if time.monotonic() > until:
+                raise Trouble("unknown", "the time was up")
+            answer = _answer(service, messages, until)
+        except Trouble as e:
+            words = e.words.replace(key, "<removed>")[:200]
+            return Found(f"no answer came: {words}", silent=True)
+        spots = _spots(answer)
+        if len(spots) == len(MARKS):
+            whole.append(Found("", _off(spots, unit), spots))
+            poor = 0
+        elif (poor := poor + 1) == POOR_IN_A_ROW:
+            what = f"it named {len(spots) or 'none'} of the {len(MARKS)} marks"
+            return Found(f"its answer was {answer.poor}" if answer.poor else what, None, spots)
+    return max(whole, key=lambda one: one.far)
+
+
+def _question(kept: Path, ways: Ways, unit: str) -> list[dict[str, Any]]:
+    """A look that the LLM has taken, and its picture, as `chat.Conversation` tells them in a
+    flight."""
+    look = Call("call-0-1", "look", {})
+    asks = as_said(Answer("", "", "", "", (look,), ""))
+    picture = {"mime": "image/png", "data": _picture(), "caption": "camera marks:"}
+    talk = Conversation(kept, resume=False)
+    try:
+        talk.add("said", words=WHERE)
+        talk.add("answer", llm="", usage={}, calls=[{"id": look.id, "tool": "look"}], message=asks)
+        talk.add("result", call=look.id, tool="look", text="It is taken.", pictures=[picture])
+        told = [TOLD, *filter(None, [Pointing(unit).words])]
+        return talk.messages("\n\n".join(told), in_answers=ways.pictures_in == "answers")
+    finally:
+        talk.close()
+
+
+def _answer(service: Service, messages: Sequence[Mapping[str, Any]], until: float) -> Answer:
+    """The service's answer, which is waited for as in a session, and with a word on each wait."""
     waits = iter(RETRIES_S)
     while True:
         try:
             return answer_of(service.ask(messages), 1, set())
         except Trouble as e:
-            wait_s = next(waits, None)
-            if wait_s is None or e.error not in WAITED_OUT:
+            wait_s = max(next(waits, math.inf), e.after_s)
+            if e.error not in WAITED_OUT or time.monotonic() + wait_s > until:
                 raise
-            time.sleep(max(wait_s, e.after_s))
+            sys.stderr.write(f"no answer yet ({e.error}): asked again in {wait_s:g} s\n")
+            sys.stderr.flush()
+            time.sleep(wait_s)
 
 
 def _picture() -> str:
-    """The marks on a grey ground, as an address that has the picture in it."""
+    """The marks on a grey ground."""
     drawn = Image.new("RGB", USUAL, (200, 200, 200))
     pen = ImageDraw.Draw(drawn)
     for colour, (u, v) in MARKS.items():
         pen.ellipse((u - MARK_PX, v - MARK_PX, u + MARK_PX, v + MARK_PX), fill=colour)
     kept = io.BytesIO()
     drawn.save(kept, "PNG")
-    return "data:image/png;base64," + base64.b64encode(kept.getvalue()).decode("ascii")
+    return base64.b64encode(kept.getvalue()).decode("ascii")
 
 
 def _spots(answer: Answer) -> dict[str, tuple[float, float]]:
@@ -252,35 +345,23 @@ def _spots(answer: Answer) -> dict[str, tuple[float, float]]:
         spots = call.asked.get("spots")
         for spot in spots if isinstance(spots, list) else []:
             try:
-                u, v = float(spot["u"]), float(spot["v"])
-            except (KeyError, TypeError, ValueError):
+                colour, u, v = str(spot["colour"]).lower(), float(spot["u"]), float(spot["v"])
+            except (KeyError, TypeError, ValueError, OverflowError):
                 continue
-            if spot.get("colour") in MARKS and math.isfinite(u) and math.isfinite(v):
-                found[str(spot["colour"])] = (u, v)
+            if colour in MARKS and math.isfinite(u) and math.isfinite(v):
+                found[colour] = (u, v)
     return found
 
 
-def _off(said: Mapping[str, tuple[float, float]], unit: str) -> int | None:
-    """How far from its mark the middle one of these spots is, in pixels, if this is their unit."""
+def _off(said: Mapping[str, tuple[float, float]], unit: str) -> int:
+    """How far from its mark the worst of these spots is, in pixels, if this is their unit."""
     wide, high = (side / WHOLE if unit == "thousandths" else 1 for side in USUAL)
-    far = [math.dist(MARKS[colour], (u * wide, v * high)) for colour, (u, v) in said.items()]
-    return round(statistics.median(far)) if far else None
+    return round(max(math.dist(MARKS[one], (u * wide, v * high)) for one, (u, v) in said.items()))
 
 
-def _far(off: int | None) -> float:
-    return math.inf if off is None else off
-
-
-def _near(off: int | None) -> bool:
-    return _far(off) <= NEAR_PX
-
-
-def _by(off: Mapping[str, int | None]) -> str:
-    """How far off it is, by each unit that it was asked for."""
-    return " and ".join(
-        f"asked for {unit} it named none" if px is None else f"asked for {unit} it is {px} px off"
-        for unit, px in off.items()
-    )
+def _by(points: Mapping[str, Any]) -> str:
+    """What came of it by each unit that it was asked for."""
+    return " and ".join(f"asked for {unit} {one['said']}" for unit, one in points["asked"].items())
 
 
 def table(said: Mapping[str, Any]) -> list[str]:
@@ -315,12 +396,11 @@ def table(said: Mapping[str, Any]) -> list[str]:
     if said["points"]:
         points = said["points"]
         lines.append(
-            f"points in    {points['unit']} (--points-in): "
-            f"{points.get('why') or _by(points['off_px'])}"
+            f"points in    {points['unit'] or 'nobody knows what'} (--points-in): {_by(points)}"
         )
     for name, window in ((totals["limits"]["last"] or {}).get("windows") or {}).items():
         lines.append(f"limit        {name}: {window['used']:.1%} used")
     return lines
 
 
-__all__ = ["ASK", "MARKS", "points_of", "probe", "table"]
+__all__ = ["ASK", "MARKS", "Found", "points_of", "probe", "table"]

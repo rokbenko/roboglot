@@ -125,10 +125,10 @@ mean while Roboglot is 0.x, and which headings make which, is in [RELEASING.md](
   session of Claude Code an episode, on one computer or in parts on several at once. With
   `--billing nebius` an open LLM flies in Claude's place, hosted by Nebius Token Factory and through
   a loop of the command's own, with no Claude Code: Nemotron 3.5 Super VL or Kimi K3.1 Pro, or
-  another one, once `--points-in` says how it counts a pixel, which `probe` finds out. The package is found by its entry
-  point and is none of the eight robots Roboglot publishes: `roboglot[robots]` leaves it out, and
-  RoboLab and Isaac Sim are installed apart. Nothing has run on RoboLab's simulator yet, and there
-  is no score
+  another one, once `--points-in` says how it counts a pixel, which `probe` finds out. The package
+  is found by its entry point and is none of the eight robots Roboglot publishes: `roboglot[robots]`
+  leaves it out, and RoboLab and Isaac Sim are installed apart. Nothing has run on RoboLab's
+  simulator yet, and there is no score
   ([docs/guides/robolab/README.md](docs/guides/robolab/README.md),
   [ADR-0085](docs/adr/0085-a-benchmarks-simulated-arm-joins-outside-the-catalogue.md)).
 - **A robot's adapter can ask that its pictures go out as JPEG over MCP,** with

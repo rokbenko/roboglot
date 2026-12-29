@@ -435,14 +435,15 @@ uv run --no-sync roboglot-robolab status scored --groups 20261222:40,24,56
 
 ### An open LLM as the pilot
 
-An open LLM can fly in Claude's place, hosted by Nebius Token Factory. `--llm` picks it, and the
-prompt, the verbs, the robot and the runner are the same for each. All that differs from one to the
-next is written down in one place, `evalrun/llms.py`, for two of them so far:
+An open LLM can fly in Claude's place, hosted by Nebius Token Factory. `--llm` picks it. The verbs,
+the robot and the runner are the same for each, and so is the prompt, but for a paragraph on pixels
+that Nemotron is told. All that differs from one to the next is written down in one place,
+`evalrun/llms.py`, for two of them so far:
 
 | `--llm` | What it is | It points in | Pictures in one request | A million tokens |
 |---|---|---|---|---|
 | `nvidia/Nemotron-3.5-Super-VL` | Nemotron 3.5 Super VL, by NVIDIA | thousandths | 8 at most | $0.30 read, $0.06 read from the cache and $0.90 written |
-| `moonshotai/Kimi-K3.1-Pro` | Kimi K3.1 Pro, by Moonshot AI | pixels | 24 at most | $2.00 read, $0.20 read from the cache and $10.00 written |
+| `moonshotai/Kimi-K3.1-Pro` | Kimi K3.1 Pro, by Moonshot AI | pixels | 48 at most | $2.00 read, $0.20 read from the cache and $10.00 written |
 
 The first practice flights of both were made on 29 December 2026, over small engines of our own and
 none in RoboLab. All before them had Claude as their pilot.
@@ -476,9 +477,11 @@ uv run --no-sync roboglot-robolab run kimi --billing nebius \
   says that every pixel is in thousandths, and the loop turns them into pixels for the robot, and
   back in what the robot says. Asked so, it was 10 off.
 - **Any other LLM of the service that sees pictures can fly.** `run` refuses it until `--points-in`
-  says `pixels` or `thousandths`, and `probe` finds out which: it shows the LLM a picture with four
-  marks in it, and says how many pixels it was off. `--temperature` and `--top-p` take what its
-  maker recommends, and `--pictures` how many one request may hold.
+  says `pixels` or `thousandths`, and `probe` finds out which. It shows the LLM a picture with four
+  marks and asks three times where they are. Whoever gives no answer, or one that is more than 40
+  pixels off, does not pass. An LLM that sees no picture in a tool's answer may see it with
+  `--pictures-in message`. `--temperature` and `--top-p` take what its maker recommends, and
+  `--pictures` how many one request may hold.
 - **It is paid by the token, and no subscription's limit stops it.** The prices are those of
   Nebius's list, read on 28 and 29 December 2026. The account needs a bank card, which is charged
   automatically once the credits are used up. No flag stops a run at a sum of money.
@@ -489,6 +492,11 @@ uv run --no-sync roboglot-robolab run kimi --billing nebius \
 - **Nebius has limits of its own, by the minute.** The account's stand in the console, and the
   example on Nebius's page begins at 60 requests and 400,000 tokens. A session that meets one waits
   and goes on, so more than one or two `--slots` may bring nothing.
+- **Nebius may be busy too.** It then turns requests down with HTTP 529, "System is overloaded",
+  above all those that have much to read which is not in its cache. The session asks again, and
+  after two minutes the runner does, with the same conversation and for as long as
+  `--max-wait-hours` allows. The simulator stands still meanwhile. On the afternoon of 29 December
+  2026 two practice flights waited 7 and 11 minutes in this way.
 
 ## What is built, and what has not been run
 
