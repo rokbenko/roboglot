@@ -1125,10 +1125,10 @@ def test_each_llm_is_asked_in_its_own_way(seats: Callable[..., Seat]) -> None:
     }
 
 
-def photo(mode: str = "RGB") -> str:
-    """A picture with much in it, as a PNG in base64."""
+def photo(mode: str = "RGB", kind: str = "PNG") -> str:
+    """A picture with much in it, in base64."""
     kept = io.BytesIO()
-    Image.effect_noise((320, 180), 60).convert(mode).save(kept, "PNG")
+    Image.effect_noise((320, 180), 60).convert(mode).save(kept, kind)
     return base64.b64encode(kept.getvalue()).decode()
 
 
@@ -1159,7 +1159,8 @@ def test_the_pictures_go_at_the_quality_that_the_llm_is_flown_with(
 def test_a_lower_quality_makes_a_picture_smaller_and_one_that_cannot_be_read_goes_as_it_came() -> (
     None
 ):
-    """One with a palette or with some of it clear is a picture too."""
+    """One with a palette or with some of it clear is a picture too. Of the kinds of file only
+    those are read that a camera's picture comes in."""
     sizes = [len(chat.saved_at(at, "image/png", photo())[1]) for at in (None, 95, 60, 20)]
     assert sizes == sorted(sizes, reverse=True) and sizes[2] < sizes[0] / 2
     for mode in ("P", "RGBA", "L"):
@@ -1167,7 +1168,8 @@ def test_a_lower_quality_makes_a_picture_smaller_and_one_that_cannot_be_read_goe
         with Image.open(io.BytesIO(base64.b64decode(data))) as seen:
             assert (mime, seen.format, seen.mode) == ("image/jpeg", "JPEG", "RGB")
     cut = base64.b64encode(base64.b64decode(photo())[:900]).decode()
-    for data in (cut, base64.b64encode(picture("a cup")).decode(), "no base64", ""):
+    unread = (cut, base64.b64encode(picture("a cup")).decode(), "no base64", "", photo(kind="BMP"))
+    for data in unread:
         assert chat.saved_at(60, "image/png", data) == ("image/png", data)
 
 

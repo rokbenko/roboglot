@@ -84,7 +84,7 @@ from .pilot import (
     is_key,
 )
 from .pointing import UNITS, Pointing
-from .stream import is_ours
+from .stream import PICTURE_FORMATS, is_ours
 
 KEY = SIGN_IN_NAMES[list(BILLINGS).index("nebius")]
 """The variable that holds the key, and the name by which the opening event says where it was."""
@@ -609,9 +609,9 @@ def saved_at(quality: int | None, mime: str, data: str) -> tuple[str, str]:
         return mime, data
     kept = io.BytesIO()
     try:
-        with Image.open(io.BytesIO(base64.b64decode(data))) as picture:
+        with Image.open(io.BytesIO(base64.b64decode(data)), formats=PICTURE_FORMATS) as picture:
             picture.convert("RGB").save(kept, "JPEG", quality=quality, optimize=True)
-    except (OSError, ValueError):
+    except Exception:  # Pillow raises whatever a broken file makes its readers raise
         return mime, data
     return "image/jpeg", base64.b64encode(kept.getvalue()).decode("ascii")
 
