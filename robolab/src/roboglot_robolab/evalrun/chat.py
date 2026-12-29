@@ -118,6 +118,8 @@ BROKEN_OFF = ("abort", "error")
 WRITTEN_OUT = re.compile(r"<tool_call>|<function=", re.IGNORECASE)
 """How a call begins as Nemotron writes it, by its chat template. The service makes the answer's
 calls of these, and leaves in its text what it cannot read as one."""
+ASSESS = "robot_assess_task"
+"""The tool that repeats what the LLM wrote, its spots among it, and tells none of its own."""
 POOR_IN_A_ROW = 3
 """The answer that ends the session, where none before it in a row was whole either."""
 
@@ -857,10 +859,13 @@ class Pilot:
         """One call of an answer's, and what came of it, in the LLM's own way to point."""
         blocks, failed = await robot.call(replace(call, asked=self.pointing.to_robot(call.asked)))
         self.pointing.shown(_parted(blocks)[1])
-        blocks = [
-            {**one, "text": self.pointing.to_llm(one["text"])} if one["type"] == "text" else one
-            for one in blocks
-        ]
+        if call.name != ASSESS:  # it repeats the LLM's own words, with its spots as it named them
+            blocks = [
+                {**one, "text": self.pointing.to_llm(one["text"], call.asked)}
+                if one["type"] == "text"
+                else one
+                for one in blocks
+            ]
         text, pictures = _parted(blocks)
         self.kept.add("result", call=call.id, tool=call.name, text=text, pictures=pictures)
         result = {

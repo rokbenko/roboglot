@@ -463,10 +463,10 @@ uv run --no-sync roboglot-robolab run nemotron --billing nebius \
   Completions API. The pilot has the same prompt and the same four tools, and what it says is kept
   in the same way. `--claude` and `--own-sign-in` are refused, and `--api` names another address.
 - **It points in thousandths of a picture.** Asked for the pixels of 64 things in 24 pictures of
-  ours, it was 201 pixels off in the middle, since it counts from 0 to 1000 along both sides,
-  whatever it is told of a picture's size. So its prompt says that every pixel is in thousandths.
-  The loop makes those into pixels for the robot, and the pixels in the robot's answers into
-  thousandths. Asked so for the same pictures, it was 10 pixels off.
+  ours, it was 201 pixels off in the middle, since it counts from 0 to 1000 along both sides. To be
+  told a picture's size changed that in some answers only. So its prompt says that every pixel is in
+  thousandths. The loop makes those into pixels for the robot, and the pixels in the robot's answers
+  into thousandths. Asked so for the same pictures, it was 10 pixels off.
 - **One request holds 8 pictures at most,** and the oldest go first. Nebius takes no more.
 - **It is paid by the token, and no subscription's limit stops it.** For a million of them Nebius's
   list, read on 28 December 2026, says $0.30 read, $0.06 read from the cache and $0.90 written. The

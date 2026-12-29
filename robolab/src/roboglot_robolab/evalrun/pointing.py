@@ -2,10 +2,11 @@
 
 The verbs take a spot as a pixel, [u, v] from the top left corner, and name spots so in what they
 say. Claude points in pixels too. Nemotron 3.5 Super VL points in thousandths of a picture's width
-and height, whatever it is told of the picture's size. On 29 December 2026 it was asked as a pilot
-is, in 38 scenes of our practice, to measure things whose place was known. Asked for pixels it was
-200 pixels off in the middle, and none of 93 spots lay within 60 pixels of its thing. Asked for
-thousandths, which were made into pixels here, it was 10 off, and 85 of 100 lay within 30.
+and height, and to be told the picture's size changed that in some answers only. On 29 December 2026
+it was asked as a pilot is, in 38 scenes of our practice, to measure things whose place was known.
+Asked for pixels it was 200 pixels off in the middle, and none of 93 spots lay within 60 pixels of
+its thing. Asked for thousandths, which were made into pixels here, it was 10 off, and 85 of 100 lay
+within 30.
 
 So with `--points-in thousandths` the LLM is told that this is what a pixel is counted in (`WORDS`),
 the spots that it sends are made into pixels, and those in what the tools say into thousandths. In
@@ -39,6 +40,7 @@ USUAL = (1280, 720)
 _SPOT = re.compile(r"\[(-?\d+(?:\.\d+)?), (-?\d+(?:\.\d+)?)\](?= of (\w+))?")
 _CAPTION = re.compile(r"camera (\w+):")
 _OUTSIDE = re.compile(r"(outside the picture, which is) \d+ by \d+")
+_STEP = re.compile(r'"step":\s*(\d+)')
 _NESTED = ("params", "steps")
 """What may come as a string of JSON, and is taken so by the robot's server."""
 
@@ -72,7 +74,10 @@ class Pointing:
 
     def to_robot(self, asked: dict[str, Any]) -> dict[str, Any]:
         """The arguments of a call as the robot's server takes them."""
-        return self._sent(asked, None) if self.shares else asked
+        try:
+            return self._sent(asked, None) if self.shares else asked
+        except RecursionError:  # nothing that has a spot in it lies so deep, and the server says so
+            return asked
 
     def _sent(self, said: Any, camera: Any) -> Any:
         if isinstance(said, list):
@@ -107,20 +112,47 @@ class Pointing:
 
     # ── what it is told ──────────────────────────────────────────────────────────────────────
 
-    def to_llm(self, words: str) -> str:
-        """What a tool said, with its spots as the LLM names them. One that names no picture is
-        in the one that was named last before it in the same words."""
+    def to_llm(self, words: str, asked: Mapping[str, Any] | None = None) -> str:
+        """What a tool said to that call, with its spots as the LLM names them. One that names no
+        picture is in the one that was named last before it in the same words, or else in the one
+        that the call, or this step of it, had asked for."""
         if not self.shares:
             return words
+        cameras = _cameras(asked or {})
 
         def told(found: re.Match[str]) -> str:
-            before = words[: found.start()].rsplit('"', 1)[-1]
-            names = [name for name in re.findall(r"\w+", before) if name in self._sizes]
-            wide, high = self._size(found[3] or (names[-1] if names else None))
+            before = words[: found.start()]
+            said = before.rsplit('"', 1)[-1]
+            # a close-up's line names the picture that it is a part of, and then its own tool point
+            name = r"(\w+):" if said.endswith("tool point at ") else r"\w+"
+            names = [one for one in re.findall(name, said) if one in self._sizes]
+            steps = _STEP.findall(before)
+            asked_for = cameras.get(int(steps[-1]) if steps else 0)
+            wide, high = self._size(found[3] or (names[-1] if names else asked_for))
             u, v = float(found[1]) * WHOLE / wide, float(found[2]) * WHOLE / high
             return f"[{u:.0f}, {v:.0f}]"
 
         return _OUTSIDE.sub(rf"\1 {WHOLE} by {WHOLE}", _SPOT.sub(told, words))
+
+
+def _cameras(asked: Mapping[str, Any]) -> dict[int, str]:
+    """The camera that each step of a call names, by its number, or under 0 the call alone."""
+    steps = _opened(asked.get("steps"))
+    found = {}
+    for number, step in enumerate(steps, 1) if isinstance(steps, list) else [(0, asked)]:
+        params = _opened(step.get("params")) if isinstance(step, Mapping) else None
+        camera = params.get("camera") if isinstance(params, Mapping) else None
+        if isinstance(camera, str):
+            found[number] = camera
+    return found
+
+
+def _opened(said: Any) -> Any:
+    """What may come as a string of JSON, read."""
+    try:
+        return json.loads(said) if isinstance(said, str) else said
+    except (ValueError, RecursionError):
+        return None
 
 
 def _pixel(said: Any, side: int) -> Any:
@@ -130,7 +162,7 @@ def _pixel(said: Any, side: int) -> Any:
         return said
     try:
         share = float(said) / WHOLE  # it may come as a string, which the server takes
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return said
     if not math.isfinite(share):
         return said

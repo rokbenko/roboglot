@@ -710,8 +710,10 @@ def test_the_real_server_finds_the_same_thing_under_a_spot_in_thousandths(
         locate = {"verb": "locate", "params": {"camera": camera, "points": spots}}
         u, v = spots[1]
         measure = {"verb": "measure", "params": {"camera": camera, "u": u, "v": v}}
+        reason = f"what is at {spots[0]} is small and light"
+        verdict = {"verdict": "feasible", "reason": reason}
         script = (
-            calls(look(), call("robot_run_verb", locate)),
+            calls(look(), call("robot_run_verb", locate), call("robot_assess_task", verdict)),
             says("Done."),
             calls(look(), call("robot_run_verbs", {"steps": [measure]})),
             says("Done."),
@@ -720,7 +722,8 @@ def test_the_real_server_finds_the_same_thing_under_a_spot_in_thousandths(
             seat = seats(service, server=pilot.ROBOGLOT)
             assert [ending.kind for ending in seat.here()] == ["done"], seat.events("result")
             assert [ending.kind for ending in seat.here(resume=True)] == ["done"]
-        looked, located, _, measured = service.asked[-1].told("tool")
+        looked, located, assessed, _, measured = service.asked[-1].told("tool")
+        assert reason in assessed, "it repeats the LLM's words, with its spots as they were"
         words = [looked[0]["text"], located, measured]
         for spot in spots:
             assert f"[{spot[0]}, {spot[1]}]: " in located, located

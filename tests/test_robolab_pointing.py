@@ -89,6 +89,19 @@ def test_a_number_or_a_whole_part_may_come_as_a_string(shares: Pointing) -> None
         assert shares.to_robot(wrong) == wrong
 
 
+def test_what_no_pilot_would_send_stops_nothing(shares: Pointing) -> None:
+    """It goes on as it came, for the robot's server to turn down."""
+    huge = {"camera": "side_cam", "u": 10**400, "v": 500}
+    assert shares.to_robot(huge) == {**huge, "v": 360.0}
+    deep: dict[str, Any] = {"u": 500}
+    for _ in range(5000):
+        deep = {"params": deep}
+    assert shares.to_robot(deep) is deep
+    for said in ("[" * 100_000, "{" * 100_000):
+        assert shares.to_robot({"params": said, "steps": said}) == {"params": said, "steps": said}
+        assert shares.to_llm("[640, 360]", {"params": said, "steps": said}) == "[500, 500]"
+
+
 def test_the_far_edge_is_in_the_picture_and_what_is_beyond_it_is_not(shares: Pointing) -> None:
     def sent(u: float, v: float) -> tuple[float, float]:
         found = shares.to_robot({"camera": "side_cam", "u": u, "v": v})
@@ -147,6 +160,42 @@ def test_what_the_tools_say_names_spots_as_the_llm_does(
     shares: Pointing, said: str, told: str
 ) -> None:
     assert shares.to_llm(said) == told
+
+
+def test_a_spot_without_a_name_is_in_the_picture_that_was_asked_for(shares: Pointing) -> None:
+    """The one of the call, or in a chain the one of the step that says it."""
+    step = {"verb": "measure", "params": {"camera": "wrist_cam", "u": 500, "v": 500}}
+    other = {"verb": "measure", "params": {"camera": "side_cam", "u": 500, "v": 500}}
+    said, told = '{"ok": true, "summary": "[320, 240]: 42 mm"}', "[500, 500]: 42 mm"
+    assert told in shares.to_llm(said, step)
+    assert told in shares.to_llm(said, {**step, "params": json.dumps(step["params"])})
+    # by the first picture's size where nobody names one
+    assert "[250, 333]: 42 mm" in shares.to_llm(said, {"verb": "measure", "params": {"u": 500}})
+    said = (
+        '{"ok":false,"summary":"1 of 3 done","steps":[{"step":1,"summary":"[640, 360]: a"},'
+        '{"step": 2, "summary":"[320, 240]: b"},{"step":3,"summary":"[640, 360]: c"}]}'
+    )
+    steps = [other, step, {"verb": "observe"}]
+    for asked in (steps, json.dumps(steps)):
+        heard = shares.to_llm(said, {"steps": asked})
+        assert [f"[500, 500]: {one}" in heard for one in "abc"] == [True] * 3, heard
+
+
+def test_a_close_up_is_a_picture_of_its_own_size(shares: Pointing) -> None:
+    """One of 7 times is 1274 by 714. The LLM hears the spots that it sent there again, and the line
+    under the close-up names the picture that it is a part of before its own tool point."""
+    shares.shown([picture("close_up", 1274, 714)])
+    for share in range(1001):
+        asked = {"verb": "locate", "params": {"camera": "close_up", "points": [[share, share]]}}
+        [[u, v]] = shares.to_robot(asked)["params"]["points"]
+        assert shares.to_llm(f"[{u:g}, {v:g}]: ", asked) == f"[{share}, {share}]: "
+    assert shares.to_llm(
+        "side_cam: tool point at [640, 360], +x runs up. close_up: wrist_cam from [320, 240] to "
+        "[480, 360], 7 times larger, tool point at [637, 357]."
+    ) == (
+        "side_cam: tool point at [500, 500], +x runs up. close_up: wrist_cam from [500, 500] to "
+        "[750, 750], 7 times larger, tool point at [500, 500]."
+    )
 
 
 def test_before_the_first_picture_they_are_as_large_as_robolabs() -> None:
