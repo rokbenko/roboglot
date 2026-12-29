@@ -367,6 +367,13 @@ def test_an_llm_that_nobody_wrote_down_is_told_by_its_id_and_marked(tmp_path: Pa
         "notes": f"whether the weights of {ANOTHER} are open, and by which licence",
     }.items():
         assert any(words in one for one in left[name]), name
+    # what was set is told, and where nothing was, that it is the service's
+    drawn = "Its answers are drawn by chance, at the service's own settings, and none has more than"
+    assert drawn in answers["lm_model"]
+    some = told_of(
+        tmp_path / "some", ANOTHER, ways=llms.Ways(temperature="0.7", points_in="pixels")
+    )
+    assert "Its answers are drawn at temperature 0.7, and none has" in some.answers["lm_model"]
 
 
 def test_nothing_is_told_of_whoever_answers_at_another_address(tmp_path: Path) -> None:

@@ -1043,7 +1043,10 @@ def _by_a_chat_api(frozen: Mapping[str, Any]) -> Hosted:
     heat, top_p, longest = (
         flag(frozen, name) for name in ("--temperature", "--top-p", "--longest-answer")
     )
-    drawn = f"at temperature {heat} and top-p {top_p}" if heat and top_p else "by chance"
+    set_here = [f"{what} {to}" for what, to in (("temperature", heat), ("top-p", top_p)) if to]
+    drawn = (
+        f"at {' and '.join(set_here)}" if set_here else "by chance, at the service's own settings"
+    )
     at_most = (
         f", and none has more than {int(longest):,} tokens, its thinking among them"
         if longest.isdigit()
