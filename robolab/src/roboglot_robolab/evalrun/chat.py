@@ -67,11 +67,11 @@ from typing import Any, NoReturn
 import anyio
 import anyio.to_thread
 
+from .llms import KNOWN, PLACES
 from .pilot import (
     BILLINGS,
     EFFORTS,
     OFFERED,
-    PLACES,
     SERVER,
     SERVER_START_MS,
     SIGN_IN_NAMES,
@@ -116,18 +116,13 @@ CUT_SHORT = ("length", "repetition")
 there may be, or said the same over and over (vLLM's word)."""
 BROKEN_OFF = ("abort", "error")
 """And one that the service itself broke off (vLLM's words)."""
-WRITTEN_OUT = re.compile(r"<tool_call>|<function=", re.IGNORECASE)
-"""How a call begins as Nemotron writes it, by its chat template. The service makes the answer's
-calls of these, and leaves in its text what it cannot read as one."""
+WRITTEN_OUT = re.compile(r"<tool_call>|<function=|<\|open\|>", re.IGNORECASE)
+"""How a call begins as Nemotron writes it, by its chat template, and as Kimi does. The service
+makes the answer's calls of these, and leaves in its text what it cannot read as one."""
 ASSESS = "robot_assess_task"
 """The tool that repeats what the LLM wrote, its spots among it, and tells none of its own."""
 POOR_IN_A_ROW = 3
 """The answer that ends the session, where none before it in a row was whole either."""
-
-PRICES = {"nvidia/Nemotron-3.5-Super-VL": (0.30, 0.06, 0.90)}
-"""US dollars for a million tokens read, read from the cache, and written, by the service's own list
-(tokenfactory.nebius.com, read on 28 December 2026). The cost of any other LLM is not known here,
-and nothing is said of it."""
 
 CUT_OFF = (
     "Nobody heard what came of this call: the session broke off while it ran. It may have been "
@@ -734,8 +729,8 @@ class Pilot:
                 "model": asked.llm,
                 "reasoning_effort": asked.effort,
                 "max_tokens": asked.longest_answer,
-                "temperature": asked.temperature,
-                "top_p": asked.top_p,
+                **({} if asked.temperature is None else {"temperature": asked.temperature}),
+                **({} if asked.top_p is None else {"top_p": asked.top_p}),
                 "tools": [as_function(tool) for tool in robot.tools],
                 "tool_choice": "auto",
             },
@@ -994,10 +989,10 @@ def _as_said(answer: Answer) -> dict[str, Any]:
 
 
 def cost_of(llm: str, counts: Mapping[str, int]) -> float | None:
-    """What so many tokens cost by the service's list, or None where that has no price here."""
-    if llm not in PRICES:
+    """What so many tokens cost by the service's list, or None where `llms.KNOWN` has no price."""
+    if llm not in KNOWN:
         return None
-    read, cached, wrote = PRICES[llm]
+    read, cached, wrote = KNOWN[llm].price
     return (
         counts["input_tokens"] * read
         + counts["cache_read_input_tokens"] * cached
@@ -1032,8 +1027,8 @@ def parser() -> argparse.ArgumentParser:
     asked.add_argument("--mcp-config", type=Path, required=True, metavar="FILE")
     asked.add_argument("--api", required=True, metavar="URL")
     asked.add_argument("--longest-answer", type=int, required=True, metavar="TOKENS")
-    asked.add_argument("--temperature", type=float, required=True)
-    asked.add_argument("--top-p", type=float, required=True)
+    asked.add_argument("--temperature", type=float, help="left to the service without it")
+    asked.add_argument("--top-p", type=float, help="and this one")
     asked.add_argument("--pictures", type=int, required=True, metavar="N")
     asked.add_argument("--pictures-in", choices=PLACES, required=True)
     asked.add_argument("--points-in", choices=UNITS, required=True)
@@ -1068,4 +1063,4 @@ if __name__ == "__main__":
     os._exit(code)  # a request that is still out, or a read of standard input, would hold the exit
 
 
-__all__ = ["KEY", "PRICES", "Answer", "Call", "Conversation", "Service", "answer_of", "cost_of"]
+__all__ = ["KEY", "Answer", "Call", "Conversation", "Service", "answer_of", "cost_of"]

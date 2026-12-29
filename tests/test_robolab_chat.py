@@ -13,6 +13,7 @@ to, and what its own words for a limit are.
 from __future__ import annotations
 
 import _thread
+import dataclasses
 import json
 import os
 import re
@@ -31,9 +32,9 @@ from typing import Any
 
 import pytest
 
-from roboglot_robolab.evalrun import chat, cli, pilot, stream
+from roboglot_robolab.evalrun import chat, cli, llms, pilot, stream
 from roboglot_robolab.evalrun import ledger as ledgers
-from roboglot_robolab.evalrun.pointing import WORDS
+from roboglot_robolab.evalrun.pointing import UNITS, WORDS
 from tests.robolab_fake_chat import (
     DOCUMENTED,
     KEY,
@@ -59,6 +60,7 @@ FAKE = Path(__file__).with_name("robolab_fake_chat.py")
 WORLD = Path(__file__).with_name("robolab_fake_claude.py")
 """Its `engine` is a quick simulator, and its `robot` a server that is seated at one."""
 NAME = pilot.BILLINGS["nebius"]
+KIMI = "moonshotai/Kimi-K3.1-Pro"
 SESSION = "0e0c3a52-5ad1-4b5c-9f0e-2f1d8c6b7a90"
 INSTRUCTION = "Do what the test asks."
 PROMPT = "You drive an arm, and \u017eivjo is a word of its prompt."
@@ -234,13 +236,13 @@ def is_begun_by(later: Asked, earlier: Asked) -> bool:
 # ── whole sessions ────────────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("place", pilot.PLACES)
+@pytest.mark.parametrize("place", llms.PLACES)
 def test_a_session_from_its_opening_to_its_last_word(
-    place: str, seats: Callable[..., Seat], monkeypatch: pytest.MonkeyPatch
+    place: str, seats: Callable[..., Seat]
 ) -> None:
     """The process itself, as the runner starts it, and a second turn in the same one. The proxy of
     the environment is not asked the way to this computer, and so hears no key."""
-    monkeypatch.setattr(pilot, "PICTURES_IN", place)
+    ways = dataclasses.replace(llms.ways_of(LLM), pictures_in=place)
     steps = [{"step": n, "verb": "move", "ok": True, "summary": "took 1.0 s"} for n in (1, 2)]
     report = json.dumps({"ok": True, "summary": "2 of 2 done", "steps": steps})
     plan = {
@@ -257,7 +259,7 @@ def test_a_session_from_its_opening_to_its_last_word(
     )
     with Chat(*script) as service, Chat() as proxy:
         proxies = {"HTTP_PROXY": proxy.url, "NO_PROXY": ""}
-        seat = seats(service, plan=plan, base=proxies, send_on=True)
+        seat = seats(service, plan=plan, base=proxies, send_on=True, ways=ways)
         seat.session.start()
         ending = seat.turned()
         assert (ending.kind, ending.why) == ("done", "completed"), seat.events("result")
@@ -289,7 +291,7 @@ def test_a_session_from_its_opening_to_its_last_word(
     assert always == {
         "model": LLM,
         "reasoning_effort": "high",
-        "max_tokens": pilot.LONGEST_ANSWER,
+        "max_tokens": ways.longest_answer,
         "temperature": 0.6,
         "top_p": 0.95,
         "tool_choice": "auto",
@@ -708,7 +710,7 @@ def test_the_real_server_is_flown_with(seats: Callable[..., Seat]) -> None:
 
 
 def test_the_real_server_finds_the_same_thing_under_a_spot_in_thousandths(
-    seats: Callable[..., Seat], monkeypatch: pytest.MonkeyPatch
+    seats: Callable[..., Seat],
 ) -> None:
     """Two sessions in the same small world point at the same two spots, each in its own way. What
     the robot says is the same but for the spots, and each hears its own numbers again, also in a
@@ -719,7 +721,7 @@ def test_the_real_server_finds_the_same_thing_under_a_spot_in_thousandths(
         ("thousandths", [[500, 700], [600, 550]]),
         ("pixels", [[640, 504], [768, 396]]),
     ):
-        monkeypatch.setattr(pilot, "POINTS_IN", unit)
+        ways = dataclasses.replace(llms.ways_of(LLM), points_in=unit)
         locate = {"verb": "locate", "params": {"camera": camera, "points": spots}}
         u, v = spots[1]
         measure = {"verb": "measure", "params": {"camera": camera, "u": u, "v": v}}
@@ -732,7 +734,7 @@ def test_the_real_server_finds_the_same_thing_under_a_spot_in_thousandths(
             says("Done."),
         )
         with Chat(*script) as service:
-            seat = seats(service, server=pilot.ROBOGLOT)
+            seat = seats(service, server=pilot.ROBOGLOT, ways=ways)
             assert [ending.kind for ending in seat.here()] == ["done"], seat.events("result")
             assert [ending.kind for ending in seat.here(resume=True)] == ["done"]
         looked, located, assessed, _, measured = service.asked[-1].told("tool")
@@ -918,11 +920,53 @@ def test_every_call_has_a_name_that_no_other_has() -> None:
     assert (names[0], taken) == ("call-3-1", {*names, "call-3-3"})
 
 
+def test_each_llm_is_asked_in_its_own_way(seats: Callable[..., Seat]) -> None:
+    """Kimi points in pixels, as the robot's server does, and is told nothing of them. One that
+    nobody knows is asked as the service has it."""
+    asked = {}
+    for llm in (KIMI, "acme/Wonder-2"):
+        ways = dataclasses.replace(llms.ways_of(llm), points_in="pixels")
+        measure = {"verb": "measure", "params": {"camera": "a", "u": 700, "v": 500}}
+        told = {"text": "a: tool point at [640, 360]"}
+        script = (calls(call("robot_run_verb", measure), llm=llm), says("Done.", llm=llm))
+        with Chat(*script) as service:
+            seat = seats(service, llm=llm, ways=ways, plan={"calls": [told]})
+            assert [ending.kind for ending in seat.here()] == ["done"], seat.events("result")
+        first, second = service.asked
+        assert first.told("system") == [PROMPT]
+        assert second.told("tool") == ["a: tool point at [640, 360]"]
+        assert log_of(seat.plan)[1]["asked"] == measure
+        asked[llm] = {n: first.body.get(n) for n in ("model", "temperature", "top_p", "max_tokens")}
+    assert asked == {
+        KIMI: {"model": KIMI, "temperature": 1.0, "top_p": 0.95, "max_tokens": 16_384},
+        "acme/Wonder-2": dict(
+            model="acme/Wonder-2", temperature=None, top_p=None, max_tokens=16_384
+        ),
+    }
+
+
+def test_what_is_known_of_an_llm_can_be_flown() -> None:
+    """Every entry has a way to point, efforts that the command line takes and a full name, and its
+    flags say what they were made of."""
+    assert {LLM, KIMI} <= set(llms.KNOWN)
+    for llm, known in llms.KNOWN.items():
+        assert pilot.full_name(llm, known.service) and known.service in pilot.CHAT
+        assert known.ways.points_in in UNITS and known.ways.pictures_in in llms.PLACES
+        assert set(known.efforts) <= set(pilot.EFFORTS) and "high" in known.efforts
+        assert llms.Ways.of(["--llm", llm, *known.ways.flags, "--most-answers", "3"]) == known.ways
+        read, cached, wrote = known.price
+        assert 0 < cached < read < wrote
+    nobody = llms.ways_of("acme/Wonder-2")
+    assert nobody == llms.Ways() == llms.Ways.of(nobody.flags)
+    assert not {"--points-in", "--temperature", "--top-p"} & set(nobody.flags)
+
+
 def test_the_cost_is_by_the_list_and_no_other_llms_is_known() -> None:
     million = {"input_tokens": 10**6, "cache_read_input_tokens": 0, "output_tokens": 0}
     assert chat.cost_of(LLM, million) == pytest.approx(0.30)
     each = {"input_tokens": 0, "cache_read_input_tokens": 2 * 10**6, "output_tokens": 10**6}
     assert chat.cost_of(LLM, each) == pytest.approx(0.12 + 0.90)
+    assert chat.cost_of(KIMI, each) == pytest.approx(0.40 + 10.00)
     assert chat.cost_of("somebody/Another-1", million) is None
 
 

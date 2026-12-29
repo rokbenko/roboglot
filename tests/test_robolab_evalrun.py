@@ -41,6 +41,7 @@ from roboglot_robolab.evalrun import (
     far,
     figures,
     keeper,
+    llms,
     pack,
     pilot,
     probe,
@@ -1003,7 +1004,7 @@ def test_the_command_line_of_a_session_without_claude_code(
     assert on == [*program, "--session-id", "an-id", *where, *flags, *listens]
     for line in (first, resumed, on):
         asked = chat.parser().parse_args(line[len(program) :])  # and it takes every one of them
-        assert (asked.llm, asked.folder, asked.pictures) == (OPEN_LLM, air.config, pilot.PICTURES)
+        assert (asked.llm, asked.folder, asked.pictures) == (OPEN_LLM, air.config, 8)
         assert asked.words == (None if line is on else line[-1])
     elsewhere = dataclasses.replace(told, api="http://127.0.0.1:8000/v1")
     assert "http://127.0.0.1:8000/v1" in elsewhere.flags("robot.json")
@@ -4089,6 +4090,60 @@ def test_a_dry_run_without_claude_code(
     for url in ("https://one.example:8443/v1", "http://127.0.0.1:8000/v1", "http://localhost"):
         assert cli.main([*flags, *open_one, "--api", url]) == DONE, url
         assert f"--api {url} " in capsys.readouterr().out
+
+
+def test_how_an_llm_is_asked_is_known_or_has_to_be_said(
+    field: Field, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--llm` alone switches from one that is known to another, with all that is its own. Each of
+    these can be said otherwise, and of one that nobody knows the unit it points in has to be."""
+    monkeypatch.setenv("NEBIUS_API_KEY", "neb-key-of-somebody")
+    flags = [*field.first("--tasks", "A"), "--dry-run", "--billing", "nebius"]
+    del flags[flags.index("--claude") : flags.index("--claude") + 2]
+    kimi, other = "moonshotai/Kimi-K3.1-Pro", "acme/Wonder-2"
+
+    def flown(*more: str) -> llms.Ways:
+        assert cli.main([*flags, *more]) == DONE, capsys.readouterr().err
+        said = capsys.readouterr().out.partition("settings\n")[2].partition("\n\n")[0]
+        return llms.Ways.of(json.loads(said)["session"]["flags"])
+
+    for llm in (OPEN_LLM, kimi):
+        assert flown("--llm", llm) == llms.KNOWN[llm].ways
+    assert flown("--llm", OPEN_LLM) != flown("--llm", kimi)
+    more = ["--pictures", "4", "--temperature", "0.30", "--longest-answer", "900"]
+    assert flown("--llm", kimi, *more) == dataclasses.replace(
+        llms.KNOWN[kimi].ways, pictures=4, temperature="0.30", longest_answer=900
+    )
+    assert flown("--llm", other, "--points-in", "pixels") == llms.Ways(points_in="pixels")
+    for asked, why in (
+        (["--llm", other], "--points-in says thousandths or pixels, and `roboglot-robolab probe`"),
+        (["--llm", kimi, "--effort", "xhigh"], f"{kimi} takes --effort low, medium, high, max"),
+        (["--billing", "subscription", "--llm", LLM, "--top-p", "1"], "--top-p is for --billing"),
+    ):
+        assert cli.main([*flags, *asked]) == REFUSED, asked
+        assert why in capsys.readouterr().err, asked
+
+
+def test_a_later_start_asks_the_llm_as_the_first_did(
+    field: Field, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """What was said at the first start need not be said again, and another word is refused. What is
+    known of an LLM may have changed since, and the experiment goes on as it began."""
+    monkeypatch.setenv("NEBIUS_API_KEY", "neb-key-of-somebody")
+    asked: list[llms.Ways | None] = []
+    monkeypatch.setattr(cli, "_fly", lambda *given: asked.append(given[3].ways) or DONE)
+    first, again = field.first("--tasks", "A"), field.again()
+    for flags in (first, again):
+        del flags[flags.index("--claude") : flags.index("--claude") + 2]
+    assert cli.main([*first, "--billing", "nebius", "--llm", OPEN_LLM, "--pictures", "6"]) == DONE
+    known = llms.KNOWN[OPEN_LLM]
+    changed = dataclasses.replace(known, ways=dataclasses.replace(known.ways, temperature="0.1"))
+    monkeypatch.setitem(llms.KNOWN, OPEN_LLM, changed)
+    assert cli.main(again) == DONE
+    assert asked == [dataclasses.replace(known.ways, pictures=6)] * 2
+    capsys.readouterr()
+    assert cli.main([*again, "--pictures", "8"]) == REFUSED
+    assert "session.flags" in capsys.readouterr().err
 
 
 def test_an_address_is_for_an_llm_that_has_one(

@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import IO, Any
 
 from .kept import Kept
+from .llms import Ways, ways_of
 from .stream import Ending, Expected, Record, clean, ending_of
 
 SERVER = "robot"
@@ -171,24 +172,6 @@ Code has no part in it."""
 APIS = {"nebius": "https://api.tokenfactory.nebius.com/v1"}
 """Where each of them answers, unless `--api` says another place."""
 CHAT_PROGRAM = (sys.executable, "-m", "roboglot_robolab.evalrun.chat")
-LONGEST_ANSWER = 16_384
-"""The most tokens of one answer, its thinking among them: as many as NVIDIA's own examples for
-Nemotron 3.5 Super VL ask for (its card on Hugging Face, read on 28 December 2026)."""
-SAMPLING = (("--temperature", "0.6"), ("--top-p", "0.95"))
-"""What the same card recommends for Nemotron where pictures are in the request."""
-PICTURES = 8
-"""The most pictures in one request (`chat.Conversation.make_room`): four looks of the arm's two
-cameras, and after a cut the last two. Nebius takes no more of them for Nemotron 3.5 Super VL. None
-of its pages says so, but its refusal does: "At most 8 image(s) may be provided in one prompt" (29
-December 2026). Where a refusal names fewer, that is kept to."""
-PLACES = ("answers", "message")
-PICTURES_IN = "answers"
-"""Where the pictures of a look stand: in the answer of the tool that took them, or in a `message`
-of a user's after it. NVIDIA's chat template for Nemotron takes both, and with the second it drops
-all that the LLM thought before. Asked at Nebius on 29 December 2026 it saw the pictures in both,
-and knew what it had thought in the first alone."""
-POINTS_IN = "thousandths"
-"""What the LLM counts a pixel in, one of `pointing.UNITS`. That module says why."""
 MOST_ANSWERS = 300
 """The most answers of one session, those that were asked for again among them. A pilot that goes
 round in a loop without a move would go on for as long as the runner lets it, and each answer is
@@ -258,6 +241,8 @@ class Recipe:
     """Whether a pilot that stops while its episode runs on is told so (`SEND_ON`)."""
     api: str = ""
     """Where the LLM answers, for one of `CHAT`: another place than `APIS` has for it."""
+    ways: Ways | None = None
+    """How that LLM is asked, where it is not as `llms.KNOWN` has it."""
 
     @property
     def by_chat(self) -> bool:
@@ -278,15 +263,7 @@ class Recipe:
                 mcp_config,
                 "--api",
                 self.api or APIS[self.billing],
-                "--longest-answer",
-                str(LONGEST_ANSWER),
-                *(word for pair in SAMPLING for word in pair),
-                "--pictures",
-                str(PICTURES),
-                "--pictures-in",
-                PICTURES_IN,
-                "--points-in",
-                POINTS_IN,
+                *(self.ways or ways_of(self.llm)).flags,
                 "--most-answers",
                 str(MOST_ANSWERS),
                 *(["--input-format", "stream-json"] if self.send_on else []),
@@ -676,17 +653,11 @@ __all__ = [
     "COMPACT_WINDOW",
     "EFFORTS",
     "KEPT_BACK",
-    "LONGEST_ANSWER",
     "MOST_ANSWERS",
     "OFFERED",
-    "PICTURES",
-    "PICTURES_IN",
-    "PLACES",
-    "POINTS_IN",
     "RESUME_PROMPT",
     "ROBOGLOT",
     "ROBOT_TOOLS",
-    "SAMPLING",
     "SEND_ON",
     "SENT_IN_A_ROW",
     "SERVER",

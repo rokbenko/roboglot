@@ -32,6 +32,8 @@ still running, the runner connects as the pilot and says `end`. Nobody flies an 
 - `pilot.py`: one session, its command line, its environment and its process.
 - `chat.py`: the session's own program where the LLM is not Claude: the loop between a Chat
   Completions API and the robot's server.
+- `llms.py`: which LLMs those are, and how each of them is asked.
+- `pointing.py`: how an LLM names a spot in a picture, and how the robot's server does.
 - `stream.py`: what a session says. Its record, what it came to, whether it may fly, why it ended.
 - `engine.py`, `far.py`, `rows.py`: an engine's process, its far end's wire, and RoboLab's rows.
 - `kept.py`, `keeper.py`: how nothing that is started here outlives the runner.

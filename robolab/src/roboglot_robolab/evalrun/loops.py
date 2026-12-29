@@ -295,7 +295,7 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         left_out="a break of the session",
         unless="if no rate limit and no outage holds it up",
         price=f"at {host}'s list price",
-        no_price="what it cost is not known here, since the LLM has no price in `chat.PRICES`",
+        no_price="what it cost is not known here, since the LLM has no price in `llms.KNOWN`",
     )
 
 

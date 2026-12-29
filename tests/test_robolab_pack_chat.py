@@ -7,6 +7,7 @@ run by Claude Code. Their sessions are frozen as `Recipe` freezes them.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from collections.abc import Mapping, Sequence
@@ -18,13 +19,14 @@ import pytest
 
 pytest.importorskip("roboglot_robolab")
 
-from roboglot_robolab.evalrun import compare, loops, pack, pilot, status, timing
+from roboglot_robolab.evalrun import compare, llms, loops, pack, status, timing
 from roboglot_robolab.evalrun.chat import CUT_OFF
 from roboglot_robolab.evalrun.experiment import Experiment, text_hash
 from roboglot_robolab.evalrun.pilot import EFFORTS, RESUME_PROMPT, SEND_ON, Recipe
 from tests.test_robolab_pack import TASKS, Flown, settings, stand_in, write
 
 NEMOTRON, ANOTHER = "nvidia/Nemotron-3.5-Super-VL", "acme/Wonder-2"
+KIMI = "moonshotai/Kimi-K3.1-Pro"
 NEBIUS = "https://api.tokenfactory.nebius.com/v1"
 CHECKPOINT = "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4"
 HERE = "http://127.0.0.1:8000/v1"
@@ -36,7 +38,12 @@ TOKENS = {"input": 10, "cache_read": 1000, "cache_write": 0, "output": 400}
 
 
 def by_chat(
-    llm: str = NEMOTRON, *, api: str = "", send_on: bool = False, most_answers: str = ""
+    llm: str = NEMOTRON,
+    *,
+    api: str = "",
+    send_on: bool = False,
+    most_answers: str = "",
+    ways: llms.Ways | None = None,
 ) -> dict[str, Any]:
     """What `run` freezes of such a pilot and its sessions, for `settings`. How many answers a
     session may have is each test's own to say."""
@@ -50,6 +57,7 @@ def by_chat(
         billing="nebius",
         api=api,
         send_on=send_on,
+        ways=ways,
     )
     session = recipe.said()
     flags, cap = session["flags"], "--most-answers"
@@ -75,10 +83,11 @@ class ByChat(Flown):
         api: str = "",
         send_on: bool = False,
         most_answers: str = "",
+        ways: llms.Ways | None = None,
         **changes: Any,
     ) -> None:
         self.llm = llm
-        pilot = by_chat(llm, api=api, send_on=send_on, most_answers=most_answers)
+        pilot = by_chat(llm, api=api, send_on=send_on, most_answers=most_answers, ways=ways)
         super().__init__(root, **{"tasks": TASKS[:1], "episodes": 1, **pilot, **changes})
 
     def fly(self, task: str, run: int, **said: Any) -> None:
@@ -314,6 +323,30 @@ def test_what_is_left_to_a_person_is_no_more_than_nobody_else_can_know(
     assert box["what_there_is"].endswith("may the organizers expect similar results?")
 
 
+def test_of_another_llm_that_is_known_its_own_maker_is_told(tmp_path: Path) -> None:
+    """Nothing of Nemotron's is left in the form of a run that Kimi flew, and no more is left to a
+    person than there."""
+    said = told_of(tmp_path, KIMI)
+    assert not re.search(r"nvidia's|nemotron|openmdw|120B|thousandths", said.form, re.IGNORECASE)
+    assert OF_CLAUDE.findall(said.form) == []
+    answers, left = said.answers, said.told["left_to_fill_in"]
+    assert answers["description"].startswith(
+        "Moonshot AI's Kimi K3.1 Pro, used as released, hosted by Nebius and run in an agent loop "
+    )
+    model = answers["lm_model"]
+    assert f"Moonshot AI's Kimi K3.1 Pro ({KIMI}), used as released, at effort high," in model
+    assert "Moonshot AI's card knows low, high and max alone." in model
+    assert "drawn at temperature 1.0 and top-p 0.95" in model
+    assert answers["lm_size"].startswith("2.8T, a mixture of experts with 104B of them active")
+    context = " ".join(answers["lm_context"].split())
+    assert "as far as the LLM's own chat template keeps it, and that keeps all of it." in context
+    assert "One request holds at most 24 pictures." in context
+    assert answers["model_link"].startswith("https://huggingface.co/moonshotai/Kimi-K3.1-Pro\n")
+    assert (answers["open_source"], answers["hardware_api"]) == ("Open", "Nebius Token Factory")
+    assert "under the Kimi K3.1 Pro License, at https://" in answers["notes"]
+    assert not {"open_source", "lm_model", "lm_size", "lm_context", "model_link"} & set(left)
+
+
 def test_an_llm_that_nobody_wrote_down_is_told_by_its_id_and_marked(tmp_path: Path) -> None:
     said = told_of(tmp_path, ANOTHER)
     assert not re.search(r"nvidia|nemotron|openmdw|120B", said.form, re.IGNORECASE)
@@ -409,17 +442,17 @@ def test_a_session_that_may_have_no_more_answers_is_told_apart_from_a_pilot_that
 
 
 def test_the_form_says_so_where_the_pictures_came_in_a_message_of_their_own(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(pilot, "PICTURES_IN", "message")
-    said = " ".join(told_of(tmp_path).answers["lm_context"].split())
+    ways = dataclasses.replace(llms.ways_of(NEMOTRON), pictures_in="message")
+    said = " ".join(told_of(tmp_path, ways=ways).answers["lm_context"].split())
     assert "sent as JPEG, in a message right after the tools' answers, each under the" in said
     assert "before the last message of a user's kind, which a message with pictures is." in said
     assert "so all that it thought after that stays" not in said
 
 
 def test_the_form_says_what_a_pixel_is_counted_in(
-    nemotron: SimpleNamespace, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    nemotron: SimpleNamespace, tmp_path: Path
 ) -> None:
     counted = "It is told that a pixel is counted in thousandths of its picture's width and height."
     last = (
@@ -428,8 +461,8 @@ def test_the_form_says_what_a_pixel_is_counted_in(
     said = " ".join(nemotron.answers["lm_harness_name"].split())
     assert counted in said and last in said and "asked for but the unit of its pixels: " in said
     assert last.removesuffix(".") in " ".join(nemotron.disclosed.split())
-    monkeypatch.setattr(pilot, "POINTS_IN", "pixels")
-    said = " ".join(str(told_of(tmp_path).answers).split())
+    ways = dataclasses.replace(llms.ways_of(NEMOTRON), points_in="pixels")
+    said = " ".join(str(told_of(tmp_path, ways=ways).answers).split())
     assert "nothing is changed in what it asked for: arguments that are no JSON" in said
     assert "thousandths" not in said
 

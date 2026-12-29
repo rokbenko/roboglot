@@ -400,7 +400,7 @@ def table(said: Mapping[str, Any]) -> list[str]:
         *_took(said["took"]),
         *(
             f"The line on dollars says nothing: what {who} cost is not known here, since its LLM "
-            "has no price in `chat.PRICES`."
+            "has no price in `llms.KNOWN`."
             for who in said.get("no_price", [])
         ),
         "Chance alone makes any of these lines `real` in no more than one of twenty such "

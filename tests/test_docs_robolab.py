@@ -277,14 +277,15 @@ def test_the_guide_says_when_a_run_stops_by_itself() -> None:
 
 def test_both_pages_say_what_nemotron_costs_and_the_guide_what_it_sees() -> None:
     """The prices and the pictures of one request are those of the loop that asks it."""
-    from roboglot_robolab.evalrun import chat, pilot
+    from roboglot_robolab.evalrun import llms, pilot
 
     (typed,) = [words for words in _typed(f"{UV} roboglot-robolab") if words[0] == "probe"]
-    read, cached, written = chat.PRICES[typed[typed.index("--llm") + 1]]
+    known = llms.KNOWN[typed[typed.index("--llm") + 1]]
+    read, cached, written = known.price
     costs = f"${read:.2f} read, ${cached:.2f} read from the cache and ${written:.2f} written."
     bridge = (REPO / "bridge" / "robolab" / "README.md").read_text(encoding="utf-8")
     assert costs in " ".join(_guide().split()) and costs in " ".join(bridge.split())
-    assert f"**One request holds {pilot.PICTURES} pictures at most,**" in _guide()
+    assert f"**One request holds {known.ways.pictures} pictures at most,**" in _guide()
     assert f"no session gets more than {pilot.MOST_ANSWERS} answers." in " ".join(_guide().split())
 
 
