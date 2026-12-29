@@ -249,7 +249,8 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         f"{counted} An answer "
         f"without a call ends its turn. One that was {cut_off}, was empty, or had a call "
         "written into its text that the service did not read as one, is dropped and asked for "
-        f"again, and {POOR_IN_A_ROW} such in a row end the session. A "
+        "again, after a cut with a message that says so and has the LLM think less, and "
+        f"{POOR_IN_A_ROW} such in a row end the session. A "
         "request that meets a rate limit, or a service that is busy or gone, is sent again after "
         f"a wait.{capped}",
         shows=f", in {where}, each under the caption that Roboglot's server gave it",

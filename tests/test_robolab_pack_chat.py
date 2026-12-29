@@ -199,8 +199,9 @@ def test_no_word_of_claude_is_told_of_a_run_it_had_no_part_in(nemotron: SimpleNa
                 "server, and the pixels in what that says into thousandths.",
                 "An answer without a call ends its turn.",
                 "cut off at 16,384 tokens, was empty, or had a call written into its text that the "
-                "service did not read as one, is dropped and asked for again, and 3 such in a row "
-                "end the session.",
+                "service did not read as one, is dropped and asked for again, after a cut with a "
+                "message that says so and has the LLM think less, and 3 such in a row end the "
+                "session.",
                 "meets a rate limit, or a service that is busy or gone, is sent again after a wait",
             ],
         ),
