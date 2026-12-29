@@ -34,6 +34,9 @@ class Ways:
     pictures_in: str = "answers"
     """Where the pictures of a look stand: in the answer of the tool that took them, or in a
     `message` of a user's after it. One of `PLACES`."""
+    picture_quality: int | None = None
+    """The JPEG quality that the pictures are saved at again, as wide and as high as they were.
+    Without it they go as the robot's server made them."""
     points_in: str = ""
     """What it counts a pixel in, one of `pointing.UNITS`. That module says why."""
 
@@ -46,8 +49,8 @@ class Ways:
     @property
     def flags(self) -> list[str]:
         """As the session's own program takes them (`chat.parser`)."""
-        said = ((flag, str(getattr(self, name))) for name, flag in self.names())
-        return [word for pair in said if pair[1] for word in pair]
+        said = ((flag, getattr(self, name)) for name, flag in self.names())
+        return [word for flag, one in said if one not in ("", None) for word in (flag, str(one))]
 
     @classmethod
     def of(cls, flags: Sequence[str]) -> Ways:
@@ -59,7 +62,7 @@ class Ways:
         return cls(**{name: said for name, said in found.items() if said != ""})  # type: ignore[arg-type]
 
 
-NUMBERS = ("longest_answer", "pictures")
+NUMBERS = ("longest_answer", "pictures", "picture_quality")
 PLACES = ("answers", "message")
 
 
@@ -144,16 +147,18 @@ KNOWN = {
         price=(2.00, 0.20, 10.00),
         # The sampling is what its card's own results were made with. Asked on 29 December 2026 it
         # pointed 7 pixels off in the middle when it was told nothing of the pictures' size, which
-        # nothing else made better. It took 48 pictures in one request, and so many are sent. Where
-        # the oldest of them go, the rest has to be read anew. That costs ten times as much, and
-        # while Nebius was busy that day it turned 6 of 10 such requests down for minutes, and 13 of
-        # 301 others.
+        # nothing else made better. While Nebius was busy that day it turned requests down for the
+        # bytes of the pictures that were not in its cache. In 6 rounds it took the two of a look
+        # never as the robot's server makes them (530 kB), and always at quality 60 (140 kB). In
+        # such pictures Kimi pointed 6 pixels off. Where the oldest go, all that follows has to be
+        # read anew. It took 100 pictures in one request, so 96 are sent before that comes.
         ways=Ways(
             longest_answer=16_384,
             temperature="1.0",
             top_p="0.95",
-            pictures=48,
+            pictures=96,
             pictures_in="answers",
+            picture_quality=60,
             points_in="pixels",
         ),
     ),

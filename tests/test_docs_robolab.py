@@ -285,10 +285,11 @@ def test_the_guides_table_of_open_llms_is_what_is_known_of_them() -> None:
     for llm, known in llms.KNOWN.items():
         read, cached, written = known.price
         ways = known.ways
+        quality = f", at JPEG quality {ways.picture_quality}" if ways.picture_quality else ""
         assert (
             f"\n| `{llm}` | {known.name}, by {known.maker} | {ways.points_in} | {ways.pictures} at "
-            f"most | ${read:.2f} read, ${cached:.2f} read from the cache and ${written:.2f} "
-            "written |\n"
+            f"most{quality} | ${read:.2f} read, ${cached:.2f} read from the cache and "
+            f"${written:.2f} written |\n"
         ) in _guide()
         assert f"{known.name}, by {known.maker}, or" in bridge
     named = re.findall(r"^\| `[\w.-]+/[\w.-]+` \|", _guide(), re.MULTILINE)

@@ -443,7 +443,7 @@ that Nemotron is told. All that differs from one to the next is written down in 
 | `--llm` | What it is | It points in | Pictures in one request | A million tokens |
 |---|---|---|---|---|
 | `nvidia/Nemotron-3.5-Super-VL` | Nemotron 3.5 Super VL, by NVIDIA | thousandths | 8 at most | $0.30 read, $0.06 read from the cache and $0.90 written |
-| `moonshotai/Kimi-K3.1-Pro` | Kimi K3.1 Pro, by Moonshot AI | pixels | 48 at most | $2.00 read, $0.20 read from the cache and $10.00 written |
+| `moonshotai/Kimi-K3.1-Pro` | Kimi K3.1 Pro, by Moonshot AI | pixels | 96 at most, at JPEG quality 60 | $2.00 read, $0.20 read from the cache and $10.00 written |
 
 The first practice flights of both were made on 29 December 2026, over small engines of our own and
 none in RoboLab. All before them had Claude as their pilot.
@@ -480,8 +480,8 @@ uv run --no-sync roboglot-robolab run kimi --billing nebius \
   says `pixels` or `thousandths`, and `probe` finds out which. It shows the LLM a picture with four
   marks and asks three times where they are. Whoever gives no answer, or one that is more than 40
   pixels off, does not pass. An LLM that sees no picture in a tool's answer may see it with
-  `--pictures-in message`. `--temperature` and `--top-p` take what its maker recommends, and
-  `--pictures` how many one request may hold.
+  `--pictures-in message`. `--temperature` and `--top-p` take what its maker recommends,
+  `--pictures` how many one request may hold, and `--picture-quality` makes them smaller JPEGs.
 - **It is paid by the token, and no subscription's limit stops it.** The prices are those of
   Nebius's list, read on 28 and 29 December 2026. The account needs a bank card, which is charged
   automatically once the credits are used up. No flag stops a run at a sum of money.
@@ -493,10 +493,14 @@ uv run --no-sync roboglot-robolab run kimi --billing nebius \
   example on Nebius's page begins at 60 requests and 400,000 tokens. A session that meets one waits
   and goes on, so more than one or two `--slots` may bring nothing.
 - **Nebius may be busy too.** It then turns requests down with HTTP 529, "System is overloaded",
-  above all those that have much to read which is not in its cache. The session asks again, and
-  after two minutes the runner does, with the same conversation and for as long as
-  `--max-wait-hours` allows. The simulator stands still meanwhile. On the afternoon of 29 December
-  2026, by day in America, Kimi's practice flights waited up to 22 minutes at a time.
+  and the sooner, the more bytes of pictures they have that are not in its cache. On the afternoon
+  of 29 December 2026, by day in America, two of Kimi's practice flights had no answer to their
+  first look for 45 minutes. So its pictures are saved again now, at JPEG quality 60: a quarter of
+  the bytes, and as wide and high as before. In 6 rounds of tries the two of a look came through
+  every time so, and never as they had been.
+- **What is turned down even so is asked again,** first by the session, and after two minutes by the
+  runner, with the same conversation and for as long as `--max-wait-hours` allows. The simulator
+  stands still meanwhile.
 
 ## What is built, and what has not been run
 

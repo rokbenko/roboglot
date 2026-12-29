@@ -41,6 +41,7 @@ from .chat import (
     Trouble,
     answer_of,
     as_said,
+    saved_at,
 )
 from .llms import Ways, ways_of
 from .loops import SPEECHLESS
@@ -300,7 +301,8 @@ def _question(kept: Path, ways: Ways, unit: str) -> list[dict[str, Any]]:
     flight."""
     look = Call("call-0-1", "look", {})
     asks = as_said(Answer("", "", "", "", (look,), ""))
-    picture = {"mime": "image/png", "data": _picture(), "caption": "camera marks:"}
+    mime, data = saved_at(ways.picture_quality, "image/png", _picture())
+    picture = {"mime": mime, "data": data, "caption": "camera marks:"}
     talk = Conversation(kept, resume=False)
     try:
         talk.add("said", words=WHERE)

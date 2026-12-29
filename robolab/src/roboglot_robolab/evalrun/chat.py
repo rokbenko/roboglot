@@ -24,7 +24,8 @@ the LLM thought before the last message of a user, so with that one it loses its
 look, and with the pictures in the answers it keeps all of it. Once a request would hold more than
 `--pictures`, the oldest go, down to half of that at once: a service reads from its cache up to the
 first thing that changed. One that takes fewer says so in its refusal, and is asked again with as
-many as it takes.
+many as it takes. With `--picture-quality` each is saved again as JPEG of that quality, in the size
+that it has, since a service that is busy may turn a request down for its bytes.
 
 **What is asked for again.** A service that is busy or gone, after a while, and the runner is told
 that this waits (`system/api_retry`). An answer that was cut off at `--longest-answer`, after a
@@ -44,9 +45,11 @@ and it is in no event, no file and on no command line.
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import email.utils
 import http.client
+import io
 import itertools
 import json
 import os
@@ -66,6 +69,7 @@ from typing import Any, NoReturn
 
 import anyio
 import anyio.to_thread
+from PIL import Image
 
 from .llms import KNOWN, PLACES
 from .pilot import (
@@ -598,6 +602,20 @@ def _block(one: Any) -> dict[str, Any]:
     return {"type": "text", "text": one.model_dump_json(by_alias=True, exclude_none=True)}
 
 
+def saved_at(quality: int | None, mime: str, data: str) -> tuple[str, str]:
+    """A picture as JPEG of this quality, in the size that it has, or as it came where nobody asks
+    for one or where it cannot be read."""
+    if quality is None:
+        return mime, data
+    kept = io.BytesIO()
+    try:
+        with Image.open(io.BytesIO(base64.b64decode(data))) as picture:
+            picture.convert("RGB").save(kept, "JPEG", quality=quality, optimize=True)
+    except (OSError, ValueError):
+        return mime, data
+    return "image/jpeg", base64.b64encode(kept.getvalue()).decode("ascii")
+
+
 def _parted(blocks: Sequence[Mapping[str, Any]]) -> tuple[str, list[dict[str, str]]]:
     """A tool's answer as its words, and its pictures with the caption that stood before each."""
     words: list[str] = []
@@ -871,6 +889,10 @@ class Pilot:
     async def _play(self, robot: Robot, call: Call) -> None:
         """One call of an answer's, and what came of it, in the LLM's own way to point."""
         blocks, failed = await robot.call(replace(call, asked=self.pointing.to_robot(call.asked)))
+        for source in (one["source"] for one in blocks if one["type"] == "image"):
+            source["media_type"], source["data"] = saved_at(
+                self.asked.picture_quality, source["media_type"], source["data"]
+            )
         self.pointing.shown(_parted(blocks)[1])
         if call.name != ASSESS:  # it repeats the LLM's own words, with its spots as it named them
             blocks = [
@@ -1034,6 +1056,7 @@ def parser() -> argparse.ArgumentParser:
     asked.add_argument("--top-p", type=float, help="and this one")
     asked.add_argument("--pictures", type=int, required=True, metavar="N")
     asked.add_argument("--pictures-in", choices=PLACES, required=True)
+    asked.add_argument("--picture-quality", type=int, metavar="N", help="as they come without it")
     asked.add_argument("--points-in", choices=UNITS, required=True)
     asked.add_argument("--most-answers", type=int, required=True, metavar="N")
     asked.add_argument("--input-format", choices=("stream-json",), help="read messages from stdin")

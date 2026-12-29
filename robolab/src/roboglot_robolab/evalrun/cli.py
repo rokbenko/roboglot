@@ -758,11 +758,13 @@ def _probe(args: argparse.Namespace) -> int:
 # ── the flags ─────────────────────────────────────────────────────────────────────────────────
 
 
-def _whole(least: int) -> Callable[[str], int]:
+def _whole(least: int, most: int | None = None) -> Callable[[str], int]:
     def number(text: str) -> int:
         value = int(text)
         if value < least:
             raise argparse.ArgumentTypeError(f"{value} is below {least}")
+        if most is not None and value > most:
+            raise argparse.ArgumentTypeError(f"{value} is above {most}")
         return value
 
     return number
@@ -928,7 +930,7 @@ def _ways_flags(asked: argparse._ActionsContainer) -> None:
     asked.add_argument(
         "--points-in",
         choices=UNITS,
-        help="what that LLM counts a pixel in, which `probe` finds out. This and the five below "
+        help="what that LLM counts a pixel in, which `probe` finds out. This and the six below "
         "are known of some LLMs (`llms.KNOWN`), and need not be said of those",
     )
     asked.add_argument(
@@ -938,6 +940,12 @@ def _ways_flags(asked: argparse._ActionsContainer) -> None:
         "--pictures-in",
         choices=PLACES,
         help="where they stand: in the answers of the tools, or in a message after them",
+    )
+    asked.add_argument(
+        "--picture-quality",
+        type=_whole(1, 95),
+        metavar="N",
+        help="the JPEG quality to save them at again, for a service that turns large ones down",
     )
     asked.add_argument(
         "--temperature", type=_from_to(0, 2), metavar="X", help="how freely its answers are drawn"

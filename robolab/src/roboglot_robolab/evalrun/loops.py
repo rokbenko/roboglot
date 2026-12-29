@@ -227,6 +227,8 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         where = "the answer of the tool that took it"
     *more, last_mark = (f"`{one}`" for one in WRITTEN)
     marks = f"it begins with {', '.join(more)} or {last_mark}"
+    quality = flag(frozen, "--picture-quality")
+    again = f", which our loop saves again at quality {quality} in the same size" if quality else ""
     known = KNOWN.get(str(frozen.get("llm")))
     dropped = "" if known and not known.drops else ", or of thinking that its template dropped"
     unit = counted = last = ""
@@ -258,7 +260,7 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         f"{POOR_IN_A_ROW} such in a row end the session. A "
         "request that meets a rate limit, or a service that is busy or gone, is sent again after "
         f"a wait.{capped}",
-        shows=f", in {where}, each under the caption that Roboglot's server gave it",
+        shows=f"{again}, in {where}, each under the caption that Roboglot's server gave it",
         names=". No path of a file comes with them",
         begins=" Nor has what the server says of itself, with which the system prompt begins.",
         memory="Roboglot's own memory is off, and our loop has none.",

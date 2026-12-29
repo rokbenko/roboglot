@@ -342,7 +342,9 @@ def test_of_another_llm_that_is_known_its_own_maker_is_told(tmp_path: Path) -> N
     assert answers["lm_size"].startswith("2.8T, a mixture of experts with 104B of them active")
     context = " ".join(answers["lm_context"].split())
     assert "as far as the LLM's own chat template keeps it, and that keeps all of it." in context
-    assert "One request holds at most 48 pictures." in context
+    assert "One request holds at most 96 pictures." in context
+    again = "are sent as JPEG, which our loop saves again at quality 60 in the same size, in the "
+    assert f"{again}answer of the tool that took it, each under the caption that" in context
     assert "tells of pictures that went, and there was one in 0 of 1 session." in context
     assert answers["model_link"].startswith("https://huggingface.co/moonshotai/Kimi-K3.1-Pro\n")
     assert (answers["open_source"], answers["hardware_api"]) == ("Open", "Nebius Token Factory")

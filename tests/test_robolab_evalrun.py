@@ -4113,9 +4113,13 @@ def test_how_an_llm_is_asked_is_known_or_has_to_be_said(
         assert flown("--llm", llm) == llms.KNOWN[llm].ways
     assert flown("--llm", OPEN_LLM) != flown("--llm", kimi)
     more = ["--pictures", "4", "--temperature", "0.30", "--longest-answer", "900"]
-    assert flown("--llm", kimi, *more) == dataclasses.replace(
-        llms.KNOWN[kimi].ways, pictures=4, temperature="0.3", longest_answer=900
+    assert flown("--llm", kimi, *more, "--picture-quality", "85") == dataclasses.replace(
+        llms.KNOWN[kimi].ways, pictures=4, temperature="0.3", longest_answer=900, picture_quality=85
     )
+    for quality in ("0", "96", "high"):
+        with pytest.raises(SystemExit):
+            cli.main([*flags, "--llm", kimi, "--picture-quality", quality])
+        assert "argument --picture-quality: " in capsys.readouterr().err
     assert flown("--llm", kimi, "--temperature", "1") == llms.KNOWN[kimi].ways
     assert flown("--llm", other, "--points-in", "pixels") == llms.Ways(points_in="pixels")
     for asked, why in (

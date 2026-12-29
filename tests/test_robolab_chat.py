@@ -15,6 +15,7 @@ from __future__ import annotations
 import _thread
 import base64
 import dataclasses
+import hashlib
 import io
 import json
 import os
@@ -37,7 +38,7 @@ from PIL import Image, ImageColor
 
 from roboglot_robolab.evalrun import chat, cli, llms, pilot, probe, stream
 from roboglot_robolab.evalrun import ledger as ledgers
-from roboglot_robolab.evalrun.pointing import UNITS, WORDS
+from roboglot_robolab.evalrun.pointing import UNITS, USUAL, WORDS
 from tests.robolab_fake_chat import (
     DOCUMENTED,
     KEY,
@@ -818,15 +819,18 @@ def test_the_probe_finds_out_how_an_llm_counts_a_pixel(
 ) -> None:
     """One that nobody wrote down is asked in both ways, and its session is flown in the one that
     fits. The picture it is shown has the marks where they are said to be, and it stands where a
-    flight has it."""
+    flight has it, at the quality that a flight has it in."""
     monkeypatch.setenv(NAME, KEY)
     llm = "acme/Wonder-2"
     right = [points("thousandths", off) for off in (2.0, 9.0, 5.0)]
-    for place in ("answers", "message"):
+    for place, more, apart in (
+        ("answers", (), 0),
+        ("message", ("--picture-quality", "60"), 24),
+    ):
         folder = tmp_path / place
         folder.mkdir()
         with Chat(points("thousandths"), *right, says("ready", llm=llm)) as service:
-            assert probed(service, folder, llm, "--pictures-in", place) == 0
+            assert probed(service, folder, llm, "--pictures-in", place, *more) == 0
             by_pixels, by_thousandths, _, _, session = service.asked
         said = capsys.readouterr().out
         assert (
@@ -839,8 +843,10 @@ def test_the_probe_finds_out_how_an_llm_counts_a_pixel(
         shows = by_pixels.told("tool" if place == "answers" else "user")[-1]
         [url] = [part["image_url"]["url"] for part in shows if part["type"] == "image_url"]
         with Image.open(io.BytesIO(base64.b64decode(url.partition(",")[2]))) as drawn:
-            found = {colour: drawn.getpixel(spot) for colour, spot in probe.MARKS.items()}
-        assert found == {colour: ImageColor.getrgb(colour) for colour in probe.MARKS}
+            assert (drawn.format, drawn.size) == ("JPEG" if more else "PNG", USUAL)
+            for colour, spot in probe.MARKS.items():
+                pairs = zip(drawn.getpixel(spot), ImageColor.getrgb(colour), strict=True)
+                assert max(abs(there - meant) for there, meant in pairs) <= apart, colour
 
 
 def marks_asked(unit: str, folder: Path, *script: Reply, key: str = KEY) -> dict[str, Any]:
@@ -1119,6 +1125,52 @@ def test_each_llm_is_asked_in_its_own_way(seats: Callable[..., Seat]) -> None:
     }
 
 
+def photo(mode: str = "RGB") -> str:
+    """A picture with much in it, as a PNG in base64."""
+    kept = io.BytesIO()
+    Image.effect_noise((320, 180), 60).convert(mode).save(kept, "PNG")
+    return base64.b64encode(kept.getvalue()).decode()
+
+
+@pytest.mark.parametrize(("llm", "quality"), [(KIMI, 60), (LLM, None)])
+def test_the_pictures_go_at_the_quality_that_the_llm_is_flown_with(
+    llm: str, quality: int | None, seats: Callable[..., Seat]
+) -> None:
+    """In the size that they have. What the LLM was sent is also what the record keeps and what a
+    later process goes on from. Nemotron gets them as the robot's server made them."""
+    ways, came = llms.ways_of(llm), photo()
+    assert ways.picture_quality == quality
+    script = (calls(look(), llm=llm), says("Done.", llm=llm))
+    with Chat(*script) as service:
+        seat = seats(service, llm=llm, ways=ways, plan={"calls": [{"photo": came}]})
+        assert [ending.kind for ending in seat.here()] == ["done"], seat.events("result")
+    [sent] = shown_in(service.asked[1].messages)
+    [[kept]] = [line["pictures"] for line in seat.kept("result")]
+    [recorded] = stream._pictures_in(seat.events("user"))
+    raw = base64.b64decode(sent)
+    assert kept["data"] == sent and recorded["sha256"] == hashlib.sha256(raw).hexdigest()
+    assert (recorded["width"], recorded["height"]) == (320, 180)
+    with Image.open(io.BytesIO(raw)) as seen:
+        assert (seen.format, seen.size) == ("JPEG" if quality else "PNG", (320, 180))
+        assert kept["mime"] == Image.MIME[str(seen.format)]
+    assert (sent == came) == (quality is None)
+
+
+def test_a_lower_quality_makes_a_picture_smaller_and_one_that_cannot_be_read_goes_as_it_came() -> (
+    None
+):
+    """One with a palette or with some of it clear is a picture too."""
+    sizes = [len(chat.saved_at(at, "image/png", photo())[1]) for at in (None, 95, 60, 20)]
+    assert sizes == sorted(sizes, reverse=True) and sizes[2] < sizes[0] / 2
+    for mode in ("P", "RGBA", "L"):
+        mime, data = chat.saved_at(60, "image/png", photo(mode))
+        with Image.open(io.BytesIO(base64.b64decode(data))) as seen:
+            assert (mime, seen.format, seen.mode) == ("image/jpeg", "JPEG", "RGB")
+    cut = base64.b64encode(base64.b64decode(photo())[:900]).decode()
+    for data in (cut, base64.b64encode(picture("a cup")).decode(), "no base64", ""):
+        assert chat.saved_at(60, "image/png", data) == ("image/png", data)
+
+
 def test_what_is_known_of_an_llm_can_be_flown() -> None:
     """Every entry has a way to point, efforts that the command line takes and a full name, and its
     flags say what they were made of."""
@@ -1132,7 +1184,8 @@ def test_what_is_known_of_an_llm_can_be_flown() -> None:
         assert 0 < cached < read < wrote
     nobody = llms.ways_of("acme/Wonder-2")
     assert nobody == llms.Ways() == llms.Ways.of(nobody.flags)
-    assert not {"--points-in", "--temperature", "--top-p"} & set(nobody.flags)
+    unsaid = {"--points-in", "--temperature", "--top-p", "--picture-quality"}
+    assert not unsaid & set(nobody.flags)
 
 
 def test_the_cost_is_by_the_list_and_no_other_llms_is_known() -> None:
