@@ -191,10 +191,12 @@ def test_no_word_of_claude_is_told_of_a_run_it_had_no_part_in(nemotron: SimpleNa
                 "itself to every pilot, and then ours.",
                 "Its only tools are four of the ten of Roboglot 0.37.0, over MCP. The calls of one "
                 "answer are played one after another in the LLM's order, and nothing is changed in "
-                "what it asked for: arguments that are no JSON come back to it as an error.",
+                "what it asked for: arguments that are no JSON come back to it as an error, and "
+                "are left out of its own call in what it is sent from then on.",
                 "An answer without a call ends its turn.",
-                "cut off at 16,384 tokens, or was empty, is dropped and asked for again, and 3 "
-                "such in a row end the session.",
+                "cut off at 16,384 tokens, was empty, or had a call written into its text that the "
+                "service did not read as one, is dropped and asked for again, and 3 such in a row "
+                "end the session.",
                 "meets a rate limit, or a service that is busy or gone, is sent again after a wait",
             ],
         ),
@@ -264,6 +266,17 @@ def test_what_is_known_of_the_llm_stands_where_the_form_asks_for_it(
 ) -> None:
     for some in words:
         assert some in nemotron.answers[question]
+
+
+def test_the_name_that_the_service_writes_is_told(tmp_path: Path) -> None:
+    """It is the LLM that was asked for, and the record has it in other letters."""
+    flown, otherwise = ByChat(tmp_path / "run"), NEMOTRON.partition("/")[2].lower()
+    flown.fly(TASKS[0], 0, success=True, llms=[otherwise], by_llm={otherwise: {}}, **spent())
+    said = packed(flown.land(), tmp_path / "out")
+    assert (
+        f"is {NEMOTRON}'s, by the name on it, which the service writes as {otherwise}, and our "
+        "loop's accounts of the sessions name no other."
+    ) in said.disclosed
 
 
 def test_a_hosted_llm_is_told_by_the_forms_own_options(nemotron: SimpleNamespace) -> None:

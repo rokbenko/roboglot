@@ -1040,6 +1040,8 @@ class _Flying:
         """How many were played of what its pilot asked for. Whether it could act hangs on this, so
         what our own code has the arm do as the robot's server sits down is not in it."""
         self.active_s = self.waited_s = 0.0
+        self._failed_s = 0.0
+        """How much of `Record.failed_s` has been moved from the one to the other."""
         self._played = 0.0
         """When the robot was last seen at a move, on `time.monotonic`'s clock."""
         self.outages = self.failures = 0
@@ -1091,6 +1093,12 @@ class _Flying:
             self.waited_s += now - self._ticked
         elif self.heard and self.status.waiting:  # while the robot moves, its pilot waits too
             self.active_s += now - self._ticked
+        # a request that failed looked like a pilot that thinks, for as long as it took
+        failed_s = self.record.failed_s - self._failed_s
+        theirs = min(failed_s, self.active_s)
+        self.active_s -= theirs
+        self.waited_s += theirs
+        self._failed_s += failed_s
         if self.heard and not self.status.waiting:
             self._played = now
         self._ticked = now

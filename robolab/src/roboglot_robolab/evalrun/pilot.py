@@ -332,6 +332,8 @@ class Recipe:
     def environment(self, air: Air, base: Mapping[str, str]) -> dict[str, str]:
         """The session's whole environment, from the runner's."""
         given = {**passed_on(base), **self.settings()}
+        if self.by_chat:
+            given |= dict.fromkeys(ONE_THREAD, "1")
         if not self.own_sign_in:
             if not self.by_chat:
                 given["CLAUDE_CONFIG_DIR"] = str(air.config)

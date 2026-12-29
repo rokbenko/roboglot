@@ -31,10 +31,11 @@
 #
 # What has been run, on 25 December 2026. On GitHub's Ubuntu 22.04 and 24.04: check, which refused
 # them, claude, roboglot and version with the commit that main was at, docker up to where a card is
-# needed, and python with a small image in the place of RoboLab's. The whole order has run on a
-# Windows PC alone, against stand-ins for the commands it calls. On 28 December 2026 token and key
-# ran in the Ubuntu 24.04 of that PC, with made-up ones, and check, which says whether they are
-# there. Nothing here has met a card, a driver, NVIDIA's image or an episode yet.
+# needed, and python with a small image in the place of RoboLab's. On 28 December 2026 token and key
+# ran in the Ubuntu 24.04 of a Windows PC, with made-up ones, and check, which says whether they are
+# there. On 29 December 2026 the whole order ran in the image that Vast.ai boots its virtual
+# machines from, Ubuntu 22.04, with stand-ins for the card, for RoboLab's code and for NVIDIA's
+# image. Nothing here has met a card, a driver, NVIDIA's image or an episode yet.
 #
 # Why RoboLab's own Docker image, and not Isaac Sim installed with pip: it is what RoboLab ships for
 # the stack both top entries on its board ran (Isaac Lab 2.2.0 with Isaac Sim 5.0), and one image id
@@ -247,6 +248,13 @@ need_docker() {
   exec sg docker -c "$(printf '%q ' bash "$SELF" "${ORIGINAL[@]}")"
 }
 
+# What a container gets of the card, asked of a small image (30 MB) before the large one is
+# downloaded.
+in_container() {
+  docker run --rm --gpus all -e NVIDIA_DRIVER_CAPABILITIES=all ubuntu:24.04 \
+    sh -c 'nvidia-smi -L && ldconfig -p'
+}
+
 do_docker() {
   local seen key=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
   local toolkit=https://nvidia.github.io/libnvidia-container
@@ -271,9 +279,13 @@ do_docker() {
   sudo systemctl restart nvidia-cdi-refresh.service 2> /dev/null || true
   sudo usermod -aG docker "$(id -un)"
   need_docker
-  # Asked of a small image (30 MB) before the large one is downloaded.
-  seen=$(docker run --rm --gpus all -e NVIDIA_DRIVER_CAPABILITIES=all ubuntu:24.04 \
-    sh -c 'nvidia-smi -L && ldconfig -p')
+  # Docker looks for the toolkit when it starts, and never again. Vast.ai's image names it in the
+  # settings of Docker and comes without it, so nothing above has started Docker again there.
+  seen=$(in_container) || {
+    say "    no container gets the card, so Docker starts again, now that the toolkit is here"
+    sudo systemctl restart docker
+    seen=$(in_container)
+  }
   [[ $seen == *libGLX_nvidia.so.0* && $seen == *libnvidia-rtcore.so* ]] \
     || die "a container sees the card but not the driver's graphics libraries."
   ok "a container can draw on ${seen%%$'\n'*}"

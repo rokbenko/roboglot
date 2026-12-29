@@ -270,6 +270,30 @@ def test_a_name_among_many_makers_has_its_makers(name: str, full: bool) -> None:
         assert not (full and pilot.full_name(name)), "and Claude Code knows none of these"
 
 
+@pytest.mark.parametrize(
+    ("asked", "name", "ours"),
+    [
+        (OPEN_LLM, OPEN_LLM, True),
+        (OPEN_LLM, "nemotron-3.5-super-vl", True),  # as NVIDIA's own examples serve it
+        (OPEN_LLM, "nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4", True),
+        (OPEN_LLM, "nvidia/Nemotron-3.5-Super-VL-fast", False),
+        (OPEN_LLM, "nvidia/Nemotron-3.5-Super", False),
+        (OPEN_LLM, "nvidia/Nemotron-3.5-Nano-VL", False),
+        (OPEN_LLM, "nvidia/Nemotron-3x5-Super-VL", False),
+        (OPEN_LLM, "somebody/Nemotron-3.5-Super-VL", False),
+        (OPEN_LLM, LLM, False),
+        (LLM, LLM, True),
+        (f"{LLM}[1m]", LLM, True),
+        (LLM, f"{LLM}-20261101", True),
+        (LLM, LLM.title(), False),
+        (LLM, "claude-haiku-4-5", False),
+    ],
+)
+def test_an_llm_is_known_by_the_name_on_its_answers(asked: str, name: str, ours: bool) -> None:
+    """The servers of one that is hosted may write its name otherwise, and nobody flies another."""
+    assert stream.is_ours(name, asked) is ours
+
+
 def test_a_command_is_words_or_a_list(monkeypatch: pytest.MonkeyPatch) -> None:
     assert cli.command_of('["a b", "c"]', "--engine") == ["a b", "c"]
     assert cli.command_of('python "my run.py" --fast', "--engine") == [
@@ -1068,7 +1092,8 @@ def test_a_session_has_one_credential_and_none_of_anybodys_settings(
     assert recipe.expected("s").sign_in == ("none",)
     by_token = dataclasses.replace(recipe, billing="nebius")
     env = by_token.environment(air, base)
-    assert env == {"PATH": "/bin", "HOME": "/home/x", "NEBIUS_API_KEY": "neb-key"}
+    one_thread = dict.fromkeys(pilot.ONE_THREAD, "1")
+    assert env == {"PATH": "/bin", "HOME": "/home/x", "NEBIUS_API_KEY": "neb-key", **one_thread}
     as_a_shell_may_have_them = {name: f"{value}\r\n" for name, value in base.items()}
     for one in (recipe, by_key, by_token):
         assert one.secrets(base) == [TOKEN, "sk-key", "neb-key"]
@@ -1737,8 +1762,9 @@ class SimSession:
     which ends its turn with the episode running, `refuse`, which ends it so that it may not go on,
     `limit`, `outage`, `error`, `odd error`, which names no cause, `crash`, `slow N`, which is an
     `act` that takes N looks, `mute N`, which is one that nothing is said in, `cut N`, which is an
-    outage with a move in the air for N more looks that ends the episode, and a stop by itself after
-    the last.
+    outage with a move in the air for N more looks that ends the episode, `hang N`, which is a
+    request of our own loop's that brings nothing for N looks and is then sent again, and a stop by
+    itself after the last.
 
     Where it is sent on, its process waits once a turn has ended. After `leave` it does not, and
     before `deaf` it goes as it is told more. `down` has the turn that begins there open without the
@@ -1777,6 +1803,7 @@ class SimSession:
         self.opening: dict[str, Any] | None = None
         """An opening event that is still to come, while its server sits at the robot already."""
         self.mute = False
+        self.hung = 0
         self.running = False
         self.code: int | None = None
         self.starts: list[bool] = []
@@ -1885,6 +1912,13 @@ class SimSession:
             engine.moves, self.mute = int(looks), how == "mute"
         elif what.startswith("llm "):
             self.events.llm = what.removeprefix("llm ")
+        elif what.startswith("hang "):
+            self.hung += 1
+            if self.hung < int(what.removeprefix("hang ")):
+                self.plan.insert(0, what)
+            else:
+                self.feed({**self.events.retry(0.0), "failed_after_ms": 1000 * self.hung})
+                self.hung = 0
         elif what.startswith("cut "):
             engine.in_the_air = int(what.removeprefix("cut "))
             self.end("outage")
@@ -2205,6 +2239,9 @@ def test_a_runner_that_dies_again_and_again(sims: Callable[..., Sim]) -> None:
         ([None, "act", "outage", "outage", "win"], "episode_over", True, False),
         ([None, "act", "talk"], "out_of_time", False, True),
         ([None, *["slow 60"] * 5, "win"], "episode_over", True, False),
+        # what a request took that nobody answered is the service's time, and is waited out as such
+        ([None, "act", *["hang 8"] * 5, "win"], "episode_over", True, False),
+        ([None, "act", *["hang 8"] * 15, "win"], "outage", False, True),
         ([None, "act", "silent"], "outage", False, True),
     ],
 )

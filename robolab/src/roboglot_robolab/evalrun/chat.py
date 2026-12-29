@@ -22,8 +22,9 @@ down to half of that at once: a service reads from its cache up to the first thi
 that takes fewer says so in its refusal, and is asked again with as many as it takes.
 
 **What is asked for again.** A service that is busy or gone, after a while, and the runner is told
-that this waits (`system/api_retry`). An answer that was cut off at `--longest-answer`, or has no
-word and no call in it: neither is anybody's last word. The third such in a row ends the session.
+that this waits (`system/api_retry`). An answer that was cut off at `--longest-answer`, that has no
+word and no call in it, or whose words have a call among them that the service did not read as one:
+none of these is anybody's last word. The third such in a row ends the session.
 
 **Going on after a break.** Every line of the conversation is in `DIR/conversation.jsonl` before the
 next thing happens, so `--resume ID` goes on from all of it in a new process. A call that nobody
@@ -69,6 +70,7 @@ from .pilot import (
     SIGN_IN_NAMES,
     TOOL_CALL_MS,
 )
+from .stream import is_ours
 
 KEY = SIGN_IN_NAMES[list(BILLINGS).index("nebius")]
 """The variable that holds the key, and the name by which the opening event says where it was."""
@@ -106,6 +108,9 @@ CUT_SHORT = ("length", "repetition")
 there may be, or said the same over and over (vLLM's word)."""
 BROKEN_OFF = ("abort", "error")
 """And one that the service itself broke off (vLLM's words)."""
+WRITTEN_OUT = re.compile(r"<tool_call>|<function=", re.IGNORECASE)
+"""How a call begins as Nemotron writes it, by its chat template. The service makes the answer's
+calls of these, and leaves in its text what it cannot read as one."""
 POOR_IN_A_ROW = 3
 """The answer that ends the session, where none before it in a row was whole either."""
 
@@ -131,6 +136,8 @@ class Trouble(Exception):
     ) -> None:
         super().__init__(words)
         self.error, self.words, self.status, self.after_s = error, words, status, after_s
+        self.took_s = 0.0
+        """How long the request took that came to this. It is no time of the LLM's."""
 
 
 class ServerGone(Exception):
@@ -169,7 +176,11 @@ class Answer:
         """What keeps this from being an answer, or nothing."""
         if self.ended in (*CUT_SHORT, *BROKEN_OFF):
             return "cut off"
-        return "" if self.text or self.calls or self.ended == "content_filter" else "empty"
+        if self.calls or self.ended == "content_filter":
+            return ""
+        if WRITTEN_OUT.search(self.text):
+            return "garbled"
+        return "" if self.text else "empty"
 
 
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -324,6 +335,7 @@ def _call_of(id: str, name: str, said: Any) -> Call:
         return Call(id, name, said)
     try:
         asked = json.loads(said, parse_constant=_no_number) if said else {}
+        json.dumps(asked, allow_nan=False)  # it goes back as JSON, and 1e999 is read as infinity
     except (ValueError, TypeError, RecursionError) as e:
         why = f"Nothing was called: the arguments are no JSON ({_words_of(e)})."
         return Call(id, name, {}, why, str(said))
@@ -490,15 +502,22 @@ def _whole_lines(path: Path) -> list[dict[str, Any]]:
 
 def _tell(told: list[dict[str, Any]], parts: list[dict[str, Any]]) -> None:
     """Adds a user's message of these parts, or adds them to the one that is last. One that is a
-    text and nothing else goes as a string, which every template knows."""
+    text and nothing else goes as a string, which every template knows. A later text begins a line
+    of its own: Nemotron's template puts nothing between the parts, and a caption would stand on the
+    line of the picture before it."""
     if not parts:
         return
+    whole: list[dict[str, Any]] = []
     if told[-1]["role"] == "user":
         before = told.pop()["content"]
-        before = [{"type": "text", "text": before}] if isinstance(before, str) else before
-        parts = [*before, *parts]
-    alone = len(parts) == 1 and parts[0]["type"] == "text"
-    told.append({"role": "user", "content": parts[0]["text"] if alone else parts})
+        whole = [{"type": "text", "text": before}] if isinstance(before, str) else [*before]
+    for part in parts:
+        if whole and part["type"] == "text":
+            whole.append({**part, "text": "\n" + part["text"]})
+        else:
+            whole.append(part)
+    alone = len(whole) == 1 and whole[0]["type"] == "text"
+    told.append({"role": "user", "content": whole[0]["text"] if alone else whole})
 
 
 # ── the robot ─────────────────────────────────────────────────────────────────────────────────
@@ -747,12 +766,14 @@ class Pilot:
         while True:
             sent = self.kept.make_room(self.most)
             messages = self.kept.messages(system)
+            asked = time.monotonic()
             try:
                 body = await anyio.to_thread.run_sync(service.ask, messages, abandon_on_cancel=True)
                 break
             except Trouble as e:
                 # the key goes before the words are cut: nobody knows a part of it again
                 e.words = e.words.replace(self._key, "<removed>")[:500]
+                e.took_s = time.monotonic() - asked
                 if self._takes_fewer(e, sent):
                     continue
                 if e.error not in WAITED_OUT or tries >= len(RETRIES_S):
@@ -765,6 +786,7 @@ class Pilot:
                     attempt=tries,
                     max_retries=len(RETRIES_S),
                     retry_delay_ms=round(wait_s * 1000),
+                    failed_after_ms=round(e.took_s * 1000),
                     error_status=e.status,
                     error=e.error,
                     words=e.words,
@@ -854,7 +876,13 @@ class Pilot:
         """The service will not have the request, or was gone for longer than is waited here."""
         content = [{"type": "text", "text": e.words}]
         message = {"role": "assistant", "model": "<synthetic>", "content": content}
-        self._say("assistant", message=message, parent_tool_use_id=None, error=e.error)
+        self._say(
+            "assistant",
+            message=message,
+            parent_tool_use_id=None,
+            error=e.error,
+            failed_after_ms=round(e.took_s * 1000),
+        )
         self._end(e.words, failed=True, status=e.status)
 
     def _end(
@@ -873,7 +901,8 @@ class Pilot:
         by_llm: dict[str, Any] = {}
         cost: float | None = 0.0
         for llm, counts in self.kept.account().items():
-            usd = cost_of(llm, counts)
+            # its price goes by the name it was asked for by, however the service writes that
+            usd = cost_of(self.asked.llm if is_ours(llm, self.asked.llm) else llm, counts)
             cost = cost + usd if usd is not None and cost is not None else None
             by_llm[llm] = {
                 "inputTokens": counts["input_tokens"],

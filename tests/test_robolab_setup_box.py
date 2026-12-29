@@ -5,7 +5,8 @@ The script itself runs here, against a small repository in the place of GitHub's
 unpacks and installs besides is left to stand-ins, so all that is held here are two rules. What
 flies is named by its whole commit and by the number of its movements, the machine says both, and it
 refuses any other. And a sign-in is typed unseen by its owner, and stands in one file that nobody
-else can read. The rest of the script needs a machine with a card.
+else can read. The rest of the script needs a machine with a card, but for one turn of `docker` that
+an image of Vast.ai's asked for.
 """
 
 from __future__ import annotations
@@ -84,9 +85,7 @@ class Machine:
         for made in (self.home, self.github, self.programs):
             made.mkdir()
         for name, does in STAND_INS.items():
-            path = self.programs / name
-            path.write_text(f"#!/bin/sh\n{does}\n", encoding="utf-8", newline="\n")
-            path.chmod(0o755)
+            self.stand_in(name, does)
         self.git("init", "--quiet", "--initial-branch", "main")
         (self.github / ".gitignore").write_text(".venv/\n", encoding="utf-8", newline="\n")
         (self.github / "bridge" / "robolab").mkdir(parents=True)
@@ -98,6 +97,11 @@ class Machine:
         self.tagged = self.commit(TAGGED)
         self.git("tag", "flown-1")
         self.git("checkout", "--quiet", "main")
+
+    def stand_in(self, name: str, does: str) -> None:
+        path = self.programs / name
+        path.write_text(f"#!/bin/sh\n{does}\n", encoding="utf-8", newline="\n")
+        path.chmod(0o755)
 
     @property
     def checkout(self) -> Path:
@@ -279,6 +283,31 @@ def test_nothing_is_fetched_before_a_version_is_named_in_full(machine: Machine) 
     assert not machine.checkout.exists()
     code, said = machine.run("roboglot", *named("0" * 40, MAIN))
     assert code == 1 and f"GitHub has no commit {'0' * 40}" in said, said
+
+
+def test_a_docker_that_is_older_than_nvidias_toolkit_is_started_again(machine: Machine) -> None:
+    """It looks for the toolkit when it starts. Where an image has named the toolkit in Docker's
+    settings already, nothing else starts Docker again once the toolkit has come."""
+    machine.stand_in("sudo", 'exec "$@"')
+    machine.stand_in("systemctl", '[ "$*" != "restart docker" ] || echo again >> "$HOME/starts"')
+    for name in ("git-lfs", "gpg", "nvidia-ctk", "usermod"):
+        machine.stand_in(name, ":")
+    refused = 'could not select device driver "" with capabilities: [[gpu]]'
+    machine.stand_in(
+        "docker",
+        f"""case "$1" in
+info) echo '{{"nvidia":{{"path":"nvidia-container-runtime"}}}}' ;;
+run) [ -e "$HOME/starts" ] || {{ echo '{refused}' >&2; exit 125; }}
+  printf '%s\\n' 'GPU 0: a card' libGLX_nvidia.so.0 libnvidia-rtcore.so.580 ;;
+esac""",
+    )
+    code, said = machine.run("docker")
+    assert code == 0 and refused in said and "so Docker starts again" in said, said
+    assert "a container can draw on GPU 0: a card" in said, said
+    # once is enough: what flies in a container would end with it
+    code, said = machine.run("docker")
+    assert code == 0 and "starts again" not in said, said
+    assert (machine.home / "starts").read_text("utf-8").split() == ["again"]
 
 
 def test_the_machine_says_which_sign_in_it_has_and_one_is_enough(machine: Machine) -> None:

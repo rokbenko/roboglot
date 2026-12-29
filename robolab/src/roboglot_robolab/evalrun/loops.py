@@ -233,8 +233,10 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         "itself to every pilot, and then ours.",
         plays=" The calls of one answer are played one after another in the LLM's order, and "
         "nothing is changed in what it asked for: arguments that are no JSON come back to it as an "
-        f"error. An answer without a call ends its turn. One that was {cut_off}, or was empty, is "
-        f"dropped and asked for again, and {POOR_IN_A_ROW} such in a row end the session. A "
+        "error, and are left out of its own call in what it is sent from then on. An answer "
+        f"without a call ends its turn. One that was {cut_off}, was empty, or had a call "
+        "written into its text that the service did not read as one, is dropped and asked for "
+        f"again, and {POOR_IN_A_ROW} such in a row end the session. A "
         "request that meets a rate limit, or a service that is busy or gone, is sent again after "
         f"a wait.{capped}",
         shows=", in a message right after the tools' answers, each under the caption that "

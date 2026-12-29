@@ -309,8 +309,9 @@ def test_a_session_from_its_opening_to_its_last_word(seats: Callable[..., Seat])
         {"role": "tool", "tool_call_id": ids[1], "content": "call 2 is done"},
     ]
     [shown] = after[2:]
+    # each caption on a line of its own, for a template that puts nothing between the parts
     assert [part.get("text", "a picture") for part in shown["content"]] == [
-        *("The pictures of robot_observe:", "camera 1:", "a picture", "camera 2:", "a picture"),
+        *("The pictures of robot_observe:", "\ncamera 1:", "a picture", "\ncamera 2:", "a picture"),
     ]
     assert (shown["role"], second.pictures) == ("user", ["2.1", "2.2"])
     assert is_begun_by(second, first) and is_begun_by(third, second)
@@ -333,6 +334,7 @@ def test_what_an_llm_does_wrong_is_told_to_it(seats: Callable[..., Seat]) -> Non
             call("robot_run_verb", '{"verb": "move", '),
             call("robot_run_verb", '["move"]'),
             call("robot_run_verb", '{"verb": "move", "params": {"z": NaN}}'),
+            call("robot_run_verb", '{"verb": "move", "params": {"z": 1e999}}'),
             call("robot_list"),
             call("robot_observe", "", id=None),
             call("robot_observe", id="twice"),
@@ -350,16 +352,17 @@ def test_what_an_llm_does_wrong_is_told_to_it(seats: Callable[..., Seat]) -> Non
     assert told[0].startswith("Nothing was called: the arguments are no JSON (Expecting property")
     assert told[1] == "Nothing was called: the arguments have to be one JSON object."
     assert told[2] == "Nothing was called: the arguments are no JSON (NaN is no number of JSON's)."
+    assert told[3].startswith("Nothing was called: the arguments are no JSON (Out of range float")
     offered = ", ".join(pilot.OFFERED)
-    assert told[3] == f"There is no tool 'robot_list'. Your tools are {offered}."
-    assert told[4:6] == ["call 1 is done", "call 2 is done"]
-    assert told[6] == "robot_observe failed: nothing to see"
-    assert told[7] == "call 4 is done"
+    assert told[4] == f"There is no tool 'robot_list'. Your tools are {offered}."
+    assert told[5:7] == ["call 1 is done", "call 2 is done"]
+    assert told[7] == "robot_observe failed: nothing to see"
+    assert told[8] == "call 4 is done"
     results = [event["message"]["content"][0] for event in seat.events("user")]
-    assert [result["is_error"] for result in results] == [*[True] * 4, *[False, True, True, False]]
-    assert len({result["tool_use_id"] for result in results}) == 8
+    assert [result["is_error"] for result in results] == [*[True] * 5, *[False, True, True, False]]
+    assert len({result["tool_use_id"] for result in results}) == 9
     totals = seat.record.totals()
-    assert totals["tool_calls"] == {"robot_list": 1, "robot_observe": 3, "robot_run_verb": 4}
+    assert totals["tool_calls"] == {"robot_list": 1, "robot_observe": 3, "robot_run_verb": 5}
 
 
 def test_an_answer_that_is_none_is_asked_for_again(seats: Callable[..., Seat]) -> None:
@@ -396,6 +399,39 @@ def test_an_answer_that_is_none_is_asked_for_again(seats: Callable[..., Seat]) -
         [ending] = seats(service).here()
     assert (ending.kind, ending.sure) == ("outside", False)
     assert ending.why.endswith("3 answers in a row were cut off")
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        '<tool_call>\n{"name": "robot_observe", "arguments": {}}\n</tool_call>',
+        "I look once more.\n\n<function=robot_observe>\n</function>",
+    ],
+)
+def test_a_call_that_the_service_left_in_the_text_is_no_last_word(
+    seats: Callable[..., Seat], words: str
+) -> None:
+    """Nemotron writes its calls as text, and the service makes calls of them. What it cannot read
+    as one comes back as the answer's words, and the pilot has not stopped."""
+    with Chat(says(words), calls(look()), says("Done.")) as service:
+        seat = seats(service)
+        [ending] = seat.here()
+    assert (ending.kind, ending.why) == ("done", "completed")
+    assert service.asked[0].body == service.asked[1].body, "and it is told nothing of that"
+    assert seat.played() == ["robot_observe"]
+    again = [event.get("asked_again") for event in seat.events("assistant")]
+    assert again == ["garbled", None, None]
+
+
+def test_a_service_may_write_the_llms_name_otherwise(seats: Callable[..., Seat]) -> None:
+    """Its answers keep the name that was on them, and cost what the LLM costs."""
+    otherwise = LLM.partition("/")[2].lower()
+    with Chat(says("Done.", llm=otherwise)) as service:
+        seat = seats(service)
+        seat.here()
+    totals = seat.record.totals()
+    assert (totals["llms"], list(totals["by_llm"])) == ([otherwise], [otherwise])
+    assert totals["cost_usd"] == pytest.approx((400 * 0.30 + 600 * 0.06 + 50 * 0.90) / 1e6)
 
 
 TWICE = 1 + 2
@@ -449,6 +485,10 @@ def test_what_the_service_says_is_judged(
         waited += [error] * 2 * (error in chat.WAITED_OUT)
     waits = seat.events("system", "api_retry")
     assert [wait["error"] for wait in waits] == [*waited, "overloaded", "unknown"]
+    # and how long each request took that came to nothing, the last ones too
+    failed = [event for event in seat.events("assistant") if "error" in event]
+    assert len(failed) == len(cases)
+    assert all(0 <= event["failed_after_ms"] < 60_000 for event in (*waits, *failed))
     # as long as the service asks for, where it does: 30 s, which this test has no time for
     assert {wait["retry_delay_ms"] for wait in waits if "rate limits" in wait["words"]} == {30}
     assert {wait["retry_delay_ms"] for wait in waits if wait["error"] == "overloaded"} == {10, 20}
