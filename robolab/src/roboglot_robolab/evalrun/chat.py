@@ -502,15 +502,22 @@ def _whole_lines(path: Path) -> list[dict[str, Any]]:
 
 def _tell(told: list[dict[str, Any]], parts: list[dict[str, Any]]) -> None:
     """Adds a user's message of these parts, or adds them to the one that is last. One that is a
-    text and nothing else goes as a string, which every template knows."""
+    text and nothing else goes as a string, which every template knows. A later text begins a line
+    of its own: Nemotron's template puts nothing between the parts, and a caption would stand on the
+    line of the picture before it."""
     if not parts:
         return
+    whole: list[dict[str, Any]] = []
     if told[-1]["role"] == "user":
         before = told.pop()["content"]
-        before = [{"type": "text", "text": before}] if isinstance(before, str) else before
-        parts = [*before, *parts]
-    alone = len(parts) == 1 and parts[0]["type"] == "text"
-    told.append({"role": "user", "content": parts[0]["text"] if alone else parts})
+        whole = [{"type": "text", "text": before}] if isinstance(before, str) else [*before]
+    for part in parts:
+        if whole and part["type"] == "text":
+            whole.append({**part, "text": "\n" + part["text"]})
+        else:
+            whole.append(part)
+    alone = len(whole) == 1 and whole[0]["type"] == "text"
+    told.append({"role": "user", "content": whole[0]["text"] if alone else whole})
 
 
 # ── the robot ─────────────────────────────────────────────────────────────────────────────────

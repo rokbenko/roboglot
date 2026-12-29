@@ -309,8 +309,9 @@ def test_a_session_from_its_opening_to_its_last_word(seats: Callable[..., Seat])
         {"role": "tool", "tool_call_id": ids[1], "content": "call 2 is done"},
     ]
     [shown] = after[2:]
+    # each caption on a line of its own, for a template that puts nothing between the parts
     assert [part.get("text", "a picture") for part in shown["content"]] == [
-        *("The pictures of robot_observe:", "camera 1:", "a picture", "camera 2:", "a picture"),
+        *("The pictures of robot_observe:", "\ncamera 1:", "a picture", "\ncamera 2:", "a picture"),
     ]
     assert (shown["role"], second.pictures) == ("user", ["2.1", "2.2"])
     assert is_begun_by(second, first) and is_begun_by(third, second)
