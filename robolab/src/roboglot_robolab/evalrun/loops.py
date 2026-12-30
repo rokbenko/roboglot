@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .ledger import HOW, Flight
+from .llms import KNOWN
 from .pilot import CHAT
 
 WINDOW = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
@@ -203,7 +204,7 @@ def _claude_code(frozen: Mapping[str, Any]) -> Loop:
 
 
 def _ours(frozen: Mapping[str, Any]) -> Loop:
-    from .chat import CUT_OFF, POOR_IN_A_ROW
+    from .chat import CUT_OFF, FULL_TRIES, POOR_IN_A_ROW, WRITTEN
 
     longest, most = flag(frozen, "--longest-answer"), flag(frozen, "--pictures")
     answers, host = flag(frozen, "--most-answers"), SERVICES[frozen["session"]["billing"]].host
@@ -221,9 +222,20 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         if most.isdigit()
         else "The oldest pictures are taken out, and a line in their place says so."
     )
+    pictures += (
+        " All but those of the last look go in the same way once the service has turned a request "
+        f"down {FULL_TRIES} times because it was busy, and where that look was a close-up alone, "
+        "the last one at the whole stays too.{busy}"
+    )
     where = "a message right after the tools' answers"
     if flag(frozen, "--pictures-in") == "answers":
         where = "the answer of the tool that took it"
+    *more, last_mark = (f"`{one}`" for one in WRITTEN)
+    marks = f"it begins with {', '.join(more)} or {last_mark}"
+    quality = flag(frozen, "--picture-quality")
+    again = f", which our loop saves again at quality {quality} in the same size" if quality else ""
+    known = KNOWN.get(str(frozen.get("llm")))
+    dropped = "" if known and not known.drops else ", or of thinking that its template dropped"
     unit = counted = last = ""
     if flag(frozen, "--points-in") == "thousandths":
         unit = " but the unit of its pixels"
@@ -248,12 +260,12 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         "it as an error, and are left out of its own call in what it is sent from then on."
         f"{counted} An answer "
         f"without a call ends its turn. One that was {cut_off}, was empty, or had a call "
-        "written into its text that the service did not read as one, is dropped and asked for "
-        "again, after a cut with a message that says so and has the LLM think less, and "
+        f"written into its text that the service did not read as one ({marks}), is dropped and "
+        "asked for again, after a cut with a message that says so and has the LLM think less, and "
         f"{POOR_IN_A_ROW} such in a row end the session. A "
         "request that meets a rate limit, or a service that is busy or gone, is sent again after "
         f"a wait.{capped}",
-        shows=f", in {where}, each under the caption that Roboglot's server gave it",
+        shows=f"{again}, in {where}, each under the caption that Roboglot's server gave it",
         names=". No path of a file comes with them",
         begins=" Nor has what the server says of itself, with which the system prompt begins.",
         memory="Roboglot's own memory is off, and our loop has none.",
@@ -269,13 +281,14 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         "many of them as it names, or with half as many, and there are never more from then "
         "on.{fewer} What it turns down even so ends the session.{cut}{left}",
         shown_by="An answer that had less to read than the one before it tells of pictures that "
-        "went, or of thinking that the LLM's chat template dropped, and there was one in",
+        f"went{dropped}, and there was one in",
         breaks="a rate limit, an overload or an outage of the service, a lost connection or a "
         "crash of our loop",
         lost=f' A call whose answer was lost with it is answered with: "{CUT_OFF}"',
         waits="a wait for a rate limit, an overload or an outage of the service",
         waited="Where a request meets a rate limit, or a service that is busy or gone, our loop "
-        "waits and sends it again by itself, and says nothing of it to the LLM.{retried}",
+        "waits and sends it again by itself, and says nothing of it to the LLM but the line in the "
+        "place of pictures that it takes out.{retried}",
         fell="their session broke off in them",
         held=" What our loop waited by itself, before it sent a request again that had met a rate "
         "limit or a service that was busy or gone, is in the times.",
@@ -295,7 +308,7 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         left_out="a break of the session",
         unless="if no rate limit and no outage holds it up",
         price=f"at {host}'s list price",
-        no_price="what it cost is not known here, since the LLM has no price in `chat.PRICES`",
+        no_price="what it cost is not known here, since the LLM has no price in `llms.KNOWN`",
     )
 
 

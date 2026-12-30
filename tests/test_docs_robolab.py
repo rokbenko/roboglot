@@ -245,12 +245,12 @@ def test_the_runners_examples_would_start(
 
     flown = [words for words in _typed(f"{UV} roboglot-robolab") if words[0] == "run"]
     assert flown and all("--practice" in words for words in flown)
-    claude, nemotron = [words for words in flown if "world" in words]
-    assert "--dry-run" in claude and "--dry-run" in nemotron
+    claude, kimi = [words for words in flown if "world" in words]
+    assert "--dry-run" in claude and "--dry-run" in kimi
     fake = [sys.executable, str(REPO / "tests" / "robolab_fake_claude.py"), "claude"]
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("NEBIUS_API_KEY", "made-up")
-    for words in ([*claude, "--claude", json.dumps(fake)], nemotron):
+    for words in ([*claude, "--claude", json.dumps(fake)], kimi):
         assert cli.main(words) == runner.DONE
         printed = capsys.readouterr().out
         assert "this is practice" in printed and "would not start" not in printed, printed
@@ -275,16 +275,25 @@ def test_the_guide_says_when_a_run_stops_by_itself() -> None:
     assert "waits for the reset either way, up to six hours," in said
 
 
-def test_both_pages_say_what_nemotron_costs_and_the_guide_what_it_sees() -> None:
-    """The prices and the pictures of one request are those of the loop that asks it."""
-    from roboglot_robolab.evalrun import chat, pilot
+def test_the_guides_table_of_open_llms_is_what_is_known_of_them() -> None:
+    """How each one points, its pictures and its prices are what it is asked and charged by. The
+    machine's page names each of them too."""
+    from roboglot_robolab.evalrun import llms, pilot
 
-    (typed,) = [words for words in _typed(f"{UV} roboglot-robolab") if words[0] == "probe"]
-    read, cached, written = chat.PRICES[typed[typed.index("--llm") + 1]]
-    costs = f"${read:.2f} read, ${cached:.2f} read from the cache and ${written:.2f} written."
-    bridge = (REPO / "bridge" / "robolab" / "README.md").read_text(encoding="utf-8")
-    assert costs in " ".join(_guide().split()) and costs in " ".join(bridge.split())
-    assert f"**One request holds {pilot.PICTURES} pictures at most,**" in _guide()
+    page = (REPO / "bridge" / "robolab" / "README.md").read_text(encoding="utf-8")
+    bridge = " ".join(page.split())
+    for llm, known in llms.KNOWN.items():
+        read, cached, written = known.price
+        ways = known.ways
+        quality = f", at JPEG quality {ways.picture_quality}" if ways.picture_quality else ""
+        assert (
+            f"\n| `{llm}` | {known.name}, by {known.maker} | {ways.points_in} | {ways.pictures} at "
+            f"most{quality} | ${read:.2f} read, ${cached:.2f} read from the cache and "
+            f"${written:.2f} written |\n"
+        ) in _guide()
+        assert f"{known.name}, by {known.maker}, or" in bridge
+    named = re.findall(r"^\| `[\w.-]+/[\w.-]+` \|", _guide(), re.MULTILINE)
+    assert len(named) == len(llms.KNOWN)
     assert f"no session gets more than {pilot.MOST_ANSWERS} answers." in " ".join(_guide().split())
 
 

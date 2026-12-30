@@ -13,6 +13,10 @@ to, and what its own words for a limit are.
 from __future__ import annotations
 
 import _thread
+import base64
+import dataclasses
+import hashlib
+import io
 import json
 import os
 import re
@@ -30,10 +34,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from PIL import Image, ImageColor
 
-from roboglot_robolab.evalrun import chat, cli, pilot, stream
+from roboglot_robolab.evalrun import chat, cli, llms, pilot, probe, stream
 from roboglot_robolab.evalrun import ledger as ledgers
-from roboglot_robolab.evalrun.pointing import WORDS
+from roboglot_robolab.evalrun.pointing import UNITS, USUAL, WORDS
 from tests.robolab_fake_chat import (
     DOCUMENTED,
     KEY,
@@ -59,6 +64,7 @@ FAKE = Path(__file__).with_name("robolab_fake_chat.py")
 WORLD = Path(__file__).with_name("robolab_fake_claude.py")
 """Its `engine` is a quick simulator, and its `robot` a server that is seated at one."""
 NAME = pilot.BILLINGS["nebius"]
+KIMI = "moonshotai/Kimi-K3.1-Pro"
 SESSION = "0e0c3a52-5ad1-4b5c-9f0e-2f1d8c6b7a90"
 INSTRUCTION = "Do what the test asks."
 PROMPT = "You drive an arm, and \u017eivjo is a word of its prompt."
@@ -234,13 +240,13 @@ def is_begun_by(later: Asked, earlier: Asked) -> bool:
 # ── whole sessions ────────────────────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("place", pilot.PLACES)
+@pytest.mark.parametrize("place", llms.PLACES)
 def test_a_session_from_its_opening_to_its_last_word(
-    place: str, seats: Callable[..., Seat], monkeypatch: pytest.MonkeyPatch
+    place: str, seats: Callable[..., Seat]
 ) -> None:
     """The process itself, as the runner starts it, and a second turn in the same one. The proxy of
     the environment is not asked the way to this computer, and so hears no key."""
-    monkeypatch.setattr(pilot, "PICTURES_IN", place)
+    ways = dataclasses.replace(llms.ways_of(LLM), pictures_in=place)
     steps = [{"step": n, "verb": "move", "ok": True, "summary": "took 1.0 s"} for n in (1, 2)]
     report = json.dumps({"ok": True, "summary": "2 of 2 done", "steps": steps})
     plan = {
@@ -257,7 +263,7 @@ def test_a_session_from_its_opening_to_its_last_word(
     )
     with Chat(*script) as service, Chat() as proxy:
         proxies = {"HTTP_PROXY": proxy.url, "NO_PROXY": ""}
-        seat = seats(service, plan=plan, base=proxies, send_on=True)
+        seat = seats(service, plan=plan, base=proxies, send_on=True, ways=ways)
         seat.session.start()
         ending = seat.turned()
         assert (ending.kind, ending.why) == ("done", "completed"), seat.events("result")
@@ -289,7 +295,7 @@ def test_a_session_from_its_opening_to_its_last_word(
     assert always == {
         "model": LLM,
         "reasoning_effort": "high",
-        "max_tokens": pilot.LONGEST_ANSWER,
+        "max_tokens": ways.longest_answer,
         "temperature": 0.6,
         "top_p": 0.95,
         "tool_choice": "auto",
@@ -613,6 +619,45 @@ def test_a_service_that_takes_fewer_pictures_is_asked_with_as_many(
     assert json.dumps(service.asked[-1].messages).count(left_out) == 4
 
 
+@pytest.mark.parametrize(
+    ("status", "code", "times", "left"),
+    [
+        (529, None, chat.FULL_TRIES, 2),
+        (529, None, chat.FULL_TRIES - 1, 6),
+        (429, "slow_down", chat.FULL_TRIES, 2),
+        (429, None, chat.FULL_TRIES, 6),
+        (503, None, chat.FULL_TRIES, 6),
+    ],
+)
+def test_a_service_that_stays_full_gets_the_last_look_alone(
+    status: int,
+    code: str | None,
+    times: int,
+    left: int,
+    seats: Callable[..., Seat],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It may turn a request down for nothing but its many pictures. The older ones stay out then,
+    in a later process too, and new ones come in as ever. The record counts it. A limit by the
+    minute is no such thing, and neither is a service that is gone."""
+    monkeypatch.setattr(chat, "RETRIES_S", (0.01,) * 7)
+    busy = refuses(status, "System is overloaded", code=code)
+    looks = [calls(look()) for _ in range(3)]
+    with Chat(*looks, *[busy] * times, calls(look()), says("Done.")) as service:
+        seat = seats(service, plan={"calls": [{"pictures": 2}] * 4})
+        assert [ending.kind for ending in seat.here()] == ["done"], seat.events("result")
+        service.more(says("Done."))
+        assert [ending.kind for ending in seat.here(resume=True)] == ["done"]
+        sent = [len(asked.pictures) for asked in service.asked]
+    assert sent == [0, 2, 4, *[6] * times, left, left + 2, left + 2]
+    assert service.asked[-1].pictures[-4:] == ["3.1", "3.2", "4.1", "4.2"]
+    told = json.dumps(service.asked[-1].messages)
+    assert told.count("[2 pictures of an earlier look, taken out") == (6 - left) // 2
+    went = [event["pictures"] for event in seat.events("system", "last_look_alone")]
+    assert went == ([4] if left == 2 else [])
+    assert seat.record.totals().get("busy_cuts", 0) == len(went)
+
+
 def test_a_session_has_only_so_many_answers(
     seats: Callable[..., Seat], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -679,13 +724,16 @@ def test_a_process_that_is_interrupted_does_so_too(
 
 def test_the_real_server_is_flown_with(seats: Callable[..., Seat]) -> None:
     """Roboglot's own, with the small world it can bring: what it answers is what the stand-in has
-    been made after, and its tools' schemas reach the LLM."""
+    been made after, and its tools' schemas reach the LLM. A close-up comes alone where nothing has
+    moved, under the caption that our loop knows it by."""
+    closer = {"camera": "over_shoulder_left_camera", "u": 640, "v": 360, "factor": 2}
     script = (
         calls(
             call("robot_assess_task", {"verdict": "feasible", "reason": "it is within reach"}),
             call("robot_run_verb", {"verb": "move_tool", "params": {"z": 0.3}}),
             look(),
         ),
+        calls(call("robot_run_verb", {"verb": "zoom", "params": closer}), look()),
         says("Done."),
     )
     with Chat(*script) as service:
@@ -693,22 +741,24 @@ def test_the_real_server_is_flown_with(seats: Callable[..., Seat]) -> None:
         assert [ending.kind for ending in seat.here()] == ["done"], seat.events("result")
     [opening] = seat.events("system", "init")
     assert stream.objections(opening, seat.recipe.expected(SESSION)) == []
-    first, second = service.asked
+    first, second, _ = service.asked
     [system] = first.told("system")
     assert system.endswith(f"\n\n{PROMPT}\n\n{WORDS}") and len(system) > 700
     for tool in first.body["tools"]:
         about = tool["function"]
         assert about["description"] and about["parameters"]["type"] == "object", about
     results = [event["message"]["content"][0] for event in seat.events("user")]
-    assert [result["is_error"] for result in results] == [False] * 3, second.told("tool")
+    assert [result["is_error"] for result in results] == [False] * 5, results
     _, *shown = [part for part in second.told("tool")[-1] if part["type"] == "text"]
     captions = [part["text"] for part in shown]
-    assert len(captions) == seat.record.totals()["pictures"] >= 1, shown
+    assert len(captions) == seat.record.totals()["pictures"] - 1 >= 1, shown
     assert all("camera" in caption for caption in captions), captions
+    *_, last = seat.kept("result")
+    assert [picture["caption"] for picture in last["pictures"]] == [chat.CLOSE_UP] != captions
 
 
 def test_the_real_server_finds_the_same_thing_under_a_spot_in_thousandths(
-    seats: Callable[..., Seat], monkeypatch: pytest.MonkeyPatch
+    seats: Callable[..., Seat],
 ) -> None:
     """Two sessions in the same small world point at the same two spots, each in its own way. What
     the robot says is the same but for the spots, and each hears its own numbers again, also in a
@@ -719,7 +769,7 @@ def test_the_real_server_finds_the_same_thing_under_a_spot_in_thousandths(
         ("thousandths", [[500, 700], [600, 550]]),
         ("pixels", [[640, 504], [768, 396]]),
     ):
-        monkeypatch.setattr(pilot, "POINTS_IN", unit)
+        ways = dataclasses.replace(llms.ways_of(LLM), points_in=unit)
         locate = {"verb": "locate", "params": {"camera": camera, "points": spots}}
         u, v = spots[1]
         measure = {"verb": "measure", "params": {"camera": camera, "u": u, "v": v}}
@@ -732,7 +782,7 @@ def test_the_real_server_finds_the_same_thing_under_a_spot_in_thousandths(
             says("Done."),
         )
         with Chat(*script) as service:
-            seat = seats(service, server=pilot.ROBOGLOT)
+            seat = seats(service, server=pilot.ROBOGLOT, ways=ways)
             assert [ending.kind for ending in seat.here()] == ["done"], seat.events("result")
             assert [ending.kind for ending in seat.here(resume=True)] == ["done"]
         looked, located, assessed, _, measured = service.asked[-1].told("tool")
@@ -747,7 +797,30 @@ def test_the_real_server_finds_the_same_thing_under_a_spot_in_thousandths(
     assert "outside the picture" not in str(heard)
 
 
-# ── the whole runner around it ────────────────────────────────────────────────────────────────
+# ── the probe ─────────────────────────────────────────────────────────────────────────────────
+
+
+def points(unit: str, off: float = 0.0) -> Reply:
+    """Where the marks of the probe's picture are, counted in this unit, and all as far off."""
+    wide, high = (1000 / side if unit == "thousandths" else 1 for side in (1280, 720))
+    spots = [
+        {"colour": colour, "u": (u + off) * wide, "v": v * high}
+        for colour, (u, v) in probe.MARKS.items()
+    ]
+    return calls(call("point", {"spots": spots}))
+
+
+def probed(service: Chat, folder: Path, llm: str, *more: str) -> int:
+    prompt = folder / "prompt.md"
+    prompt.write_text(PROMPT, "utf-8")
+    return cli.main(
+        [
+            *("probe", "--billing", "nebius", "--llm", llm, "--effort", "high"),
+            *("--api", service.url, "--folder", str(folder / "record")),
+            *("--pilot-prompt", str(prompt), *more),
+            *("--roboglot", json.dumps([sys.executable, str(WORLD), "robot"])),
+        ]
+    )
 
 
 @pytest.mark.parametrize(
@@ -774,21 +847,174 @@ def test_the_probe_finds_a_service_that_hands_over_no_answer(
 ) -> None:
     """An episode counts that as the LLM's own failure, so nothing after the probe would say it."""
     monkeypatch.setenv(NAME, KEY)
-    prompt = tmp_path / "prompt.md"
-    prompt.write_text(PROMPT, "utf-8")
-    with Chat(*answers) as service:
-        ended = cli.main(
-            [
-                *("probe", "--billing", "nebius", "--llm", LLM, "--effort", "high"),
-                *("--api", service.url, "--folder", str(tmp_path / "record")),
-                *("--pilot-prompt", str(prompt)),
-                *("--roboglot", json.dumps([sys.executable, str(WORLD), "robot"])),
-            ]
-        )
-        assert service.at == len(service.asked) == len(answers)
+    with Chat(*[points("thousandths")] * probe.TIMES, *answers) as service:
+        ended = probed(service, tmp_path, LLM)
+        assert service.at == len(service.asked) == probe.TIMES + len(answers)
     said = capsys.readouterr().out
     assert (ended, words in said, "MAY NOT FLY" in said) == (code, True, code != 0), said
     holds_no_key(tmp_path)
+
+
+def test_the_probe_finds_out_how_an_llm_counts_a_pixel(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    hurried: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """One that nobody wrote down is asked in both ways, and its session is flown in the one that
+    fits. The picture it is shown has the marks where they are said to be, and it stands where a
+    flight has it, at the quality that a flight has it in."""
+    monkeypatch.setenv(NAME, KEY)
+    llm = "acme/Wonder-2"
+    right = [points("thousandths", off) for off in (2.0, 9.0, 5.0)]
+    for place, more, apart in (
+        ("answers", (), 0),
+        ("message", ("--picture-quality", "60"), 24),
+    ):
+        folder = tmp_path / place
+        folder.mkdir()
+        with Chat(points("thousandths"), *right, says("ready", llm=llm)) as service:
+            assert probed(service, folder, llm, "--pictures-in", place, *more) == 0
+            by_pixels, by_thousandths, _, _, session = service.asked
+        said = capsys.readouterr().out
+        assert (
+            "points in    thousandths (--points-in): asked for pixels it is 343 px off and asked "
+            "for thousandths it is 9 px off at most\n"
+        ) in said
+        assert by_pixels.told("system") == [probe.TOLD]
+        assert by_thousandths.told("system") == [f"{probe.TOLD}\n\n{WORDS}"]
+        assert session.told("system")[0].endswith(WORDS)
+        shows = by_pixels.told("tool" if place == "answers" else "user")[-1]
+        [url] = [part["image_url"]["url"] for part in shows if part["type"] == "image_url"]
+        with Image.open(io.BytesIO(base64.b64decode(url.partition(",")[2]))) as drawn:
+            assert (drawn.format, drawn.size) == ("JPEG" if more else "PNG", USUAL)
+            for colour, spot in probe.MARKS.items():
+                pairs = zip(drawn.getpixel(spot), ImageColor.getrgb(colour), strict=True)
+                assert max(abs(there - meant) for there, meant in pairs) <= apart, colour
+
+
+def marks_asked(unit: str, folder: Path, *script: Reply, key: str = KEY) -> dict[str, Any]:
+    """What the question for the marks came to, with Kimi told of a pixel in this unit, or in none.
+    Every reply of the script is needed for it, and no more."""
+    ways = dataclasses.replace(llms.ways_of(KIMI), points_in=unit)
+    with Chat(*script) as service:
+        recipe = pilot.Recipe(
+            (), "", KIMI, "high", PROMPT, None, billing="nebius", api=service.url, ways=ways
+        )
+        said = probe.points_of(recipe, {NAME: key}, folder)
+        assert service.at == len(service.asked) == len(script)
+    assert KEY[:16] not in json.dumps(said)
+    holds_no_key(folder)
+    return said
+
+
+def test_the_probe_holds_an_llm_to_the_unit_it_is_flown_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(probe, "RETRIES_S", (0.01,))
+    busy, cut = refuses(503, "the service is full"), answer(None, thinks="Hm.", finish="length")
+    good = [points("pixels", off) for off in (5.0, 0.0, 1.0)]
+    # an answer that was cut off is no answer, in a session either, and so it is asked again
+    right = marks_asked("pixels", tmp_path, busy, good[0], cut, cut, *good[1:])
+    assert (right["unit"], right["asked"]["pixels"]["off_px"]) == ("pixels", 5)
+    assert "objections" not in right
+    [wrong] = marks_asked("thousandths", tmp_path, points("pixels"), *good)["objections"]
+    assert wrong.startswith("--points-in thousandths is wrong for it: asked for thousandths it is ")
+    assert wrong.endswith(" px off and asked for pixels it is 5 px off at most")
+    # one that counts it now so and now so is found out too, by its worst answer
+    now_so, now_so_again = (*good[:2], points("thousandths")), (points("thousandths"), good[0])
+    [torn] = marks_asked("pixels", tmp_path, *now_so, *now_so_again)["objections"]
+    assert torn.startswith("it did not find the marks in a picture: asked for pixels it is 343 px")
+    # where it says nothing that can be read, nobody knows whether that unit is wrong
+    [mute] = marks_asked("pixels", tmp_path, *[cut] * 3, *[points("thousandths")] * 3)["objections"]
+    assert mute == (
+        "whether --points-in pixels is right did not come out: asked for pixels its answer was cut "
+        "off and asked for thousandths it is 0 px off at most"
+    )
+
+
+@pytest.mark.parametrize(
+    ("spots", "what"),
+    [
+        ([], "it named none of the 4 marks"),
+        ([{"colour": "red", "u": 1130, "v": 610}], "it named 1 of the 4 marks"),
+        ("[[1130, 610]]", "it named none of the 4 marks"),
+        ([{"colour": ["red"], "u": 1130, "v": 610}], "it named none of the 4 marks"),
+        ([{"colour": "red", "u": 10**400, "v": 610}], "it named none of the 4 marks"),
+        ([{"colour": "red", "u": None, "v": 610}, "red", None], "it named none of the 4 marks"),
+    ],
+    ids=["none", "one of them", "a text", "a list as its colour", "a huge number", "nothing"],
+)
+def test_the_probe_wants_every_mark_named(
+    spots: Any, what: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    odd = calls(call("point", {"spots": spots}))
+    said = marks_asked("", tmp_path, *[odd] * 6)
+    assert said["unit"] == ""
+    assert said["objections"] == [
+        f"it did not find the marks in a picture: asked for pixels {what} and asked for "
+        f"thousandths {what}"
+    ]
+
+
+def test_a_question_that_got_no_answer_is_no_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A session that calls nothing may go well all the same, and nothing after it would say that
+    the arm goes beside everything."""
+    monkeypatch.setattr(probe, "RETRIES_S", (0.01,))
+    busy, blind = refuses(529, "System is overloaded"), refuses(400, "no image input, please")
+    # found in one unit it is known, whatever became of the other question
+    known = marks_asked("", tmp_path, *[points("pixels")] * 3, busy, busy)
+    assert (known["unit"], "objections" in known) == ("pixels", False)
+    assert "no answer yet (overloaded): asked again in 0.01 s\n" in capsys.readouterr().err
+    # and asked otherwise a service that says nothing would say nothing either
+    for unit, *script in (
+        ("", busy, busy),
+        ("pixels", busy, busy),
+        ("", blind),
+        ("pixels", blind),
+        ("", refuses(401, f"no such key: {KEY}")),
+        ("", points("thousandths"), busy, busy),
+        ("pixels", points("pixels"), busy, busy),
+    ):
+        said = marks_asked(unit, tmp_path, *script)
+        [objection] = said["objections"]
+        assert said["unit"] == unit
+        assert objection.startswith("whether it finds the marks in a picture did not come out: ")
+        assert " no answer came: HTTP " in objection
+
+
+def test_the_probe_flies_no_session_blind(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    hurried: None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The LLM says its word, and its pictures are turned down."""
+    monkeypatch.setenv(NAME, KEY)
+    with Chat(refuses(400, "no image input, please"), says("ready", llm=KIMI)) as service:
+        assert probed(service, tmp_path, KIMI) == 4
+    said = capsys.readouterr().out
+    assert "THIS SESSION MAY NOT FLY\n  whether it finds the marks in a picture did not " in said
+    assert "it said      'ready'" in said
+
+
+@pytest.mark.parametrize("given", ["neb-key\nof-two-lines", "\u201cneb-key\u201d", "neb key"])
+def test_a_key_that_is_none_is_refused_and_never_shown(
+    given: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """No header takes it, and Python's own error on that has the whole key in it."""
+    monkeypatch.setenv(NAME, given)
+    with Chat() as service:
+        assert probed(service, tmp_path, KIMI) == 2
+        assert not service.asked
+    said = "".join(capsys.readouterr())
+    assert f"{NAME} holds something that is no key: a space, or a letter of no ASCII" in said
+    assert "neb" not in said
+
+
+# ── the whole runner around it ────────────────────────────────────────────────────────────────
 
 
 def experiment(under: Path, service: Chat, episodes: int) -> list[ledgers.Flight]:
@@ -918,11 +1144,105 @@ def test_every_call_has_a_name_that_no_other_has() -> None:
     assert (names[0], taken) == ("call-3-1", {*names, "call-3-3"})
 
 
+def test_each_llm_is_asked_in_its_own_way(seats: Callable[..., Seat]) -> None:
+    """Kimi points in pixels, as the robot's server does, and is told nothing of them. One that
+    nobody knows is asked as the service has it."""
+    asked = {}
+    for llm in (KIMI, "acme/Wonder-2"):
+        ways = dataclasses.replace(llms.ways_of(llm), points_in="pixels")
+        measure = {"verb": "measure", "params": {"camera": "a", "u": 700, "v": 500}}
+        told = {"text": "a: tool point at [640, 360]"}
+        script = (calls(call("robot_run_verb", measure), llm=llm), says("Done.", llm=llm))
+        with Chat(*script) as service:
+            seat = seats(service, llm=llm, ways=ways, plan={"calls": [told]})
+            assert [ending.kind for ending in seat.here()] == ["done"], seat.events("result")
+        first, second = service.asked
+        assert first.told("system") == [PROMPT]
+        assert second.told("tool") == ["a: tool point at [640, 360]"]
+        assert log_of(seat.plan)[1]["asked"] == measure
+        asked[llm] = {n: first.body.get(n) for n in ("model", "temperature", "top_p", "max_tokens")}
+    assert asked == {
+        KIMI: {"model": KIMI, "temperature": 1.0, "top_p": 0.95, "max_tokens": 16_384},
+        "acme/Wonder-2": dict(
+            model="acme/Wonder-2", temperature=None, top_p=None, max_tokens=16_384
+        ),
+    }
+
+
+def photo(mode: str = "RGB", kind: str = "PNG") -> str:
+    """A picture with much in it, in base64."""
+    kept = io.BytesIO()
+    made = Image.effect_noise((320, 180), 60).convert(mode)
+    if mode == "RGBA":
+        made.putalpha(Image.linear_gradient("L").resize(made.size))
+    made.save(kept, kind)
+    return base64.b64encode(kept.getvalue()).decode()
+
+
+@pytest.mark.parametrize(("llm", "quality"), [(KIMI, 60), (LLM, None)])
+def test_the_pictures_go_at_the_quality_that_the_llm_is_flown_with(
+    llm: str, quality: int | None, seats: Callable[..., Seat]
+) -> None:
+    """In the size that they have. What the LLM was sent is also what the record keeps and what a
+    later process goes on from. Nemotron gets them as the robot's server made them."""
+    ways, came = llms.ways_of(llm), photo()
+    assert ways.picture_quality == quality
+    script = (calls(look(), llm=llm), says("Done.", llm=llm))
+    with Chat(*script) as service:
+        seat = seats(service, llm=llm, ways=ways, plan={"calls": [{"photo": came}]})
+        assert [ending.kind for ending in seat.here()] == ["done"], seat.events("result")
+    [sent] = shown_in(service.asked[1].messages)
+    [[kept]] = [line["pictures"] for line in seat.kept("result")]
+    [recorded] = stream._pictures_in(seat.events("user"))
+    raw = base64.b64decode(sent)
+    assert kept["data"] == sent and recorded["sha256"] == hashlib.sha256(raw).hexdigest()
+    assert (recorded["width"], recorded["height"]) == (320, 180)
+    with Image.open(io.BytesIO(raw)) as seen:
+        assert (seen.format, seen.size) == ("JPEG" if quality else "PNG", (320, 180))
+        assert kept["mime"] == Image.MIME[str(seen.format)]
+    assert (sent == came) == (quality is None)
+
+
+def test_a_lower_quality_makes_a_picture_smaller_and_one_that_cannot_be_read_goes_as_it_came() -> (
+    None
+):
+    """One with a palette or with some of it clear is a picture too. Of the kinds of file only
+    those are read that a camera's picture comes in."""
+    sizes = [len(chat.saved_at(at, "image/png", photo())[1]) for at in (None, 95, 60, 20)]
+    assert sizes == sorted(sizes, reverse=True) and sizes[2] < sizes[0] / 2
+    for mode in ("P", "RGBA", "L"):
+        mime, data = chat.saved_at(60, "image/png", photo(mode))
+        with Image.open(io.BytesIO(base64.b64decode(data))) as seen:
+            assert (mime, seen.format, seen.mode) == ("image/jpeg", "JPEG", "RGB")
+    cut = base64.b64encode(base64.b64decode(photo())[:900]).decode()
+    unread = (cut, base64.b64encode(picture("a cup")).decode(), "no base64", "", photo(kind="BMP"))
+    for data in unread:
+        assert chat.saved_at(60, "image/png", data) == ("image/png", data)
+
+
+def test_what_is_known_of_an_llm_can_be_flown() -> None:
+    """Every entry has a way to point, efforts that the command line takes and a full name, and its
+    flags say what they were made of."""
+    assert {LLM, KIMI} <= set(llms.KNOWN)
+    for llm, known in llms.KNOWN.items():
+        assert pilot.full_name(llm, known.service) and known.service in pilot.CHAT
+        assert known.ways.points_in in UNITS and known.ways.pictures_in in llms.PLACES
+        assert set(known.efforts) <= set(pilot.EFFORTS) and "high" in known.efforts
+        assert llms.Ways.of(["--llm", llm, *known.ways.flags, "--most-answers", "3"]) == known.ways
+        read, cached, wrote = known.price
+        assert 0 < cached < read < wrote
+    nobody = llms.ways_of("acme/Wonder-2")
+    assert nobody == llms.Ways() == llms.Ways.of(nobody.flags)
+    unsaid = {"--points-in", "--temperature", "--top-p", "--picture-quality"}
+    assert not unsaid & set(nobody.flags)
+
+
 def test_the_cost_is_by_the_list_and_no_other_llms_is_known() -> None:
     million = {"input_tokens": 10**6, "cache_read_input_tokens": 0, "output_tokens": 0}
     assert chat.cost_of(LLM, million) == pytest.approx(0.30)
     each = {"input_tokens": 0, "cache_read_input_tokens": 2 * 10**6, "output_tokens": 10**6}
     assert chat.cost_of(LLM, each) == pytest.approx(0.12 + 0.90)
+    assert chat.cost_of(KIMI, each) == pytest.approx(0.40 + 10.00)
     assert chat.cost_of("somebody/Another-1", million) is None
 
 
@@ -982,12 +1302,17 @@ def conversation(path: Path, looks: Sequence[int]) -> chat.Conversation:
     return kept
 
 
-def add_look(kept: chat.Conversation, number: int, pictures: int) -> None:
+def add_look(kept: chat.Conversation, number: int, pictures: int, closer: int = 0) -> None:
+    """With so many pictures, of which the last `closer` are close-ups."""
     said = chat.answer_of(body_of(calls(call("robot_observe", id=f"look-{number}"))), number, set())
     asked = [{"id": one.id, "tool": one.name} for one in said.calls]
-    kept.add("answer", llm=LLM, usage=said.usage, calls=asked, message=chat._as_said(said))
+    kept.add("answer", llm=LLM, usage=said.usage, calls=asked, message=chat.as_said(said))
     data = [f"{number}.{view}" for view in range(pictures)]
-    shown = [{"mime": "image/png", "data": one, "caption": f"camera {one}:"} for one in data]
+    names = [*data[: pictures - closer], *["close_up"] * closer]
+    shown = [
+        {"mime": "image/png", "data": one, "caption": f"camera {name}:"}
+        for one, name in zip(data, names, strict=True)
+    ]
     text = f"look {number}"
     kept.add("result", call=asked[0]["id"], tool="robot_observe", text=text, pictures=shown)
 
@@ -1049,6 +1374,38 @@ def test_what_the_llm_has_not_seen_yet_goes_last(
     every = [f"{number}.{view}" for number, look in enumerate(looks) for view in range(look)]
     assert shown_in(kept.messages("")) == every[len(every) - left :]
     assert kept.make_room(most) == left, "and nothing more goes until more has come"
+    kept.close()
+
+
+@pytest.mark.parametrize(
+    ("looks", "most", "left"),
+    [
+        (["ww", "ww"], 24, 2),
+        (["ww", "ww", "www", "", ""], 24, 3),
+        (["ww", "c", "ww"], 24, 2),
+        (["ww", "ww", "c"], 24, 3),
+        (["ww", "ww", "", "c", "", "c", ""], 24, 4),
+        (["ww", "wwc"], 24, 3),
+        (["ww", "wwwwww"], 4, 4),
+        (["wwww"], 24, 4),
+        (["", ""], 24, 0),
+        ([], 24, 0),
+    ],
+)
+def test_the_last_look_is_the_last_one_at_the_whole(
+    tmp_path: Path, looks: list[str], most: int, left: int
+) -> None:
+    """`w` is a picture of the whole and `c` a close-up. After one the robot does not bring the
+    whole again before something has moved, so that stays too. What went before, since a request may
+    hold no more than `most`, does not come back."""
+    kept = conversation(tmp_path / "conversation.jsonl", [])
+    for number, look_ in enumerate(looks):
+        add_look(kept, number, len(look_), look_.count("c"))
+    there = kept.make_room(most)
+    assert kept.keep_last_look() == there - left
+    every = [f"{number}.{view}" for number, look_ in enumerate(looks) for view in range(len(look_))]
+    assert shown_in(kept.messages("")) == every[len(every) - left :]
+    assert (kept.keep_last_look(), kept.make_room(24)) == (0, left)
     kept.close()
 
 

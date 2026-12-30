@@ -16,8 +16,9 @@ with 418, which no service says.
 **`robot`** is a quick robot server with the names of the real one's tools. PLAN is a JSON file:
 `{"instructions": TEXT, "starts": true, "calls": [CALL, ...]}`. The calls are answered in their
 order over every process that has the plan, and one beyond the list is simply done. A CALL has
-`text`, `pictures` (how many, each under a caption as the real server has them), `failed`, `refused`
-(a JSON-RPC error in place of an answer), and `then`: `dies` or `hangs` in the middle of the call.
+`text`, `pictures` (how many, each under a caption as the real server has them), `photo` (one that
+can be looked at, a PNG in base64), `failed`, `refused` (a JSON-RPC error in place of an answer),
+and `then`: `dies` or `hangs` in the middle of the call.
 What it was asked is in `PLAN.log`, a line as each call begins and one as it ends.
 
 **`chat`** is the program itself, with its waits cut short from outside. WAITS is how long it waits
@@ -505,8 +506,9 @@ def robot(argv: Sequence[str]) -> int:
         content: list[dict[str, Any]] = [
             {"type": "text", "text": does.get("text", f"call {number} is done")}
         ]
-        for view in range(1, 1 + does.get("pictures", 0)):
-            data = base64.b64encode(picture(f"{number}.{view}")).decode()
+        views = [picture(f"{number}.{view}") for view in range(1, 1 + does.get("pictures", 0))]
+        shown = [base64.b64encode(view).decode() for view in views]
+        for view, data in enumerate([*shown, *filter(None, [does.get("photo")])], 1):
             content.append({"type": "text", "text": f"camera {view}:"})
             content.append({"type": "image", "data": data, "mimeType": "image/png"})
         note(ended=params["name"])

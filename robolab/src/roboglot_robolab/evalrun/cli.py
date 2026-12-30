@@ -58,6 +58,7 @@ from .experiment import (
     Refusal,
     allowed_by,
     commit_of,
+    differences,
     draw,
     installed,
     part_of,
@@ -67,6 +68,7 @@ from .experiment import (
     whole_of,
 )
 from .ledger import Ledger, LedgerError, read
+from .llms import KNOWN, PLACES, Ways, ways_of
 from .pilot import (
     APIS,
     BILLINGS,
@@ -84,6 +86,7 @@ from .pilot import (
     passed_on,
     too_long,
 )
+from .pointing import UNITS
 from .rows import RowError
 from .runner import DONE, REFUSED, WRONG, Options, Runner
 
@@ -144,7 +147,8 @@ def _run(args: argparse.Namespace) -> int:
     practice = [] if there else not_for_the_form(whole_of(asked))
     if args.dry_run:
         air = _air(args.air, read(Experiment(root).ledger))
-        for line in _shown(recipe, Experiment(root).air(air), asked, practice):
+        changed = differences(there, asked) if there else []
+        for line in _shown(recipe, Experiment(root).air(air), asked, practice, changed):
             _say(line)
         return DONE
     base = dict(os.environ)
@@ -302,14 +306,17 @@ def _signals(runner: Runner) -> Iterator[None]:
 def _recipe(args: argparse.Namespace, root: Path, there: Mapping[str, Any]) -> Recipe:
     """How this start would fly: what is given, or what the folder has, or the default."""
     session = there.get("session", {})
+    llm = args.llm or there.get("llm")
+    # another LLM than the folder's is asked in its own way, and the start is refused by its name
+    same = llm == there.get("llm") and session.get("billing") in CHAT
     kept = Experiment(root)
     # A runner killed in its first second may have frozen the settings and not kept these two yet.
     # What stands in for them then has to have the frozen hash, like any other.
     prompt = kept.prompt if there and kept.prompt.exists() else None
     contract = kept.contract if there and kept.contract.exists() else CONTRACT
-    return _session_recipe(
+    recipe = _session_recipe(
         args,
-        llm=args.llm or there.get("llm"),
+        llm=llm,
         effort=args.effort or there.get("effort"),
         prompt=args.pilot_prompt or prompt,
         glotfile=(args.glotfile or contract).resolve(),
@@ -319,7 +326,15 @@ def _recipe(args: argparse.Namespace, root: Path, there: Mapping[str, Any]) -> R
         wait_s=args.max_wait_hours * 3600,
         send_on=args.send_on or bool(session.get("send_on")),
         api=args.api or str(session.get("api") or ""),
+        flown=(session.get("flags") or []) if same else [],
     )
+    if recipe.ways and not recipe.ways.points_in:
+        raise Refusal(
+            f"nobody has written down how {recipe.llm} names a spot in a picture, and an LLM that "
+            f"is asked in the wrong way points beside everything: --points-in says "
+            f"{' or '.join(UNITS)}, and `roboglot-robolab probe` finds out which"
+        )
+    return recipe
 
 
 def _session_recipe(
@@ -335,7 +350,9 @@ def _session_recipe(
     wait_s: float,
     send_on: bool,
     api: str,
+    flown: Sequence[str] = (),
 ) -> Recipe:
+    """`flown` are the flags that the sessions of this experiment have had so far."""
     such = "nvidia/Nemotron-3.5-Super-VL" if billing in CHAT else "claude-opus-5-6"
     if llm is None:
         raise Refusal(f"--llm says which LLM flies: its full name, such as {such}")
@@ -349,6 +366,7 @@ def _session_recipe(
         )
     if effort is None:
         raise Refusal(f"--effort says how hard it thinks: {', '.join(EFFORTS)}")
+    ways = _ways(args, llm, effort, billing, flown)
     claude, version = _program(args.claude, billing, own_sign_in, api)
     return Recipe(
         claude=claude,
@@ -366,7 +384,29 @@ def _session_recipe(
         wait_s=wait_s,
         send_on=send_on,
         api=api,
+        ways=ways,
     )
+
+
+def _ways(
+    args: argparse.Namespace, llm: str, effort: str, billing: str, flown: Sequence[str]
+) -> Ways | None:
+    """How the LLM is asked: as is said here, or as in the experiment so far, or as is known of
+    it. Claude Code asks in its own way."""
+    said = {name: getattr(args, name) for name, _ in Ways.names()}
+    said = {name: value for name, value in said.items() if value is not None}
+    if billing not in CHAT:
+        if said:
+            flag = dict(Ways.names())[next(iter(said))]
+            raise Refusal(f"{flag} is for --billing {' or '.join(CHAT)}: Claude Code has its own")
+        return None
+    known = KNOWN.get(llm)
+    if known and effort not in known.efforts:
+        raise Refusal(f"{llm} takes --effort {', '.join(known.efforts)}, and not {effort}")
+    ways = Ways.of(flown) if flown else ways_of(llm)
+    if not ways.points_in:  # an older version began that folder, and did not write it down
+        ways = dataclasses.replace(ways, points_in=ways_of(llm).points_in)
+    return dataclasses.replace(ways, **said)
 
 
 def _program(
@@ -571,7 +611,11 @@ def _text(path: Path | None, what: str, flag: str) -> str:
 
 
 def _shown(
-    recipe: Recipe, folder: Path, asked: Mapping[str, Any], practice: Sequence[str]
+    recipe: Recipe,
+    folder: Path,
+    asked: Mapping[str, Any],
+    practice: Sequence[str],
+    changed: Sequence[str],
 ) -> list[str]:
     """One episode's session as it would be started. The environment is told by its names, and no
     value of this shell's own is looked at, so there is nothing secret in it."""
@@ -593,6 +637,9 @@ def _shown(
     missing = recipe.sign_in_missing(os.environ)
     if practice and not asked["practice"]:
         missing = missing or "it can be no entry for the leaderboard's form, and --practice says so"
+    if changed:
+        words = "this experiment was frozen with other settings:\n  " + "\n  ".join(changed)
+        missing = missing or words
     return [
         "settings",
         json.dumps(asked, indent=2, ensure_ascii=False),
@@ -711,11 +758,13 @@ def _probe(args: argparse.Namespace) -> int:
 # ── the flags ─────────────────────────────────────────────────────────────────────────────────
 
 
-def _whole(least: int) -> Callable[[str], int]:
+def _whole(least: int, most: int | None = None) -> Callable[[str], int]:
     def number(text: str) -> int:
         value = int(text)
         if value < least:
             raise argparse.ArgumentTypeError(f"{value} is below {least}")
+        if most is not None and value > most:
+            raise argparse.ArgumentTypeError(f"{value} is above {most}")
         return value
 
     return number
@@ -740,6 +789,17 @@ def _share(text: str) -> float:
     if not 0 < value <= 1:
         raise argparse.ArgumentTypeError(f"{text} is no share: 0.9 is nine tenths")
     return value
+
+
+def _from_to(least: float, most: float) -> Callable[[str], str]:
+    """A number, in the one way in which it is written down: 1 is no other setting than 1.0."""
+
+    def number(text: str) -> str:
+        if not least <= float(text) <= most:
+            raise argparse.ArgumentTypeError(f"{text} is not from {least:g} to {most:g}")
+        return str(float(text))
+
+    return number
 
 
 def _which(text: str) -> tuple[int, int]:
@@ -850,6 +910,7 @@ def _session_flags(asked: argparse._ActionsContainer) -> None:
         help=f"where that LLM answers, by OpenAI's Chat Completions API (default: "
         f"{APIS['nebius']})",
     )
+    _ways_flags(asked)
     asked.add_argument(
         "--own-sign-in",
         action="store_true",
@@ -861,6 +922,42 @@ def _session_flags(asked: argparse._ActionsContainer) -> None:
         help="for practice: tell a pilot that stops while its episode runs that it runs on, up to "
         "three times in a row without a move or a wait in between. By default it has stopped, "
         "since what it is told so says that the success check has not passed",
+    )
+
+
+def _ways_flags(asked: argparse._ActionsContainer) -> None:
+    """How an LLM of `CHAT` is asked, each by the name that it has in `llms.Ways`."""
+    asked.add_argument(
+        "--points-in",
+        choices=UNITS,
+        help="what that LLM counts a pixel in, which `probe` finds out. This and the six below "
+        "are known of some LLMs (`llms.KNOWN`), and need not be said of those",
+    )
+    asked.add_argument(
+        "--pictures", type=_whole(1), metavar="N", help="the most pictures in one request to it"
+    )
+    asked.add_argument(
+        "--pictures-in",
+        choices=PLACES,
+        help="where they stand: in the answers of the tools, or in a message after them",
+    )
+    asked.add_argument(
+        "--picture-quality",
+        type=_whole(1, 95),
+        metavar="N",
+        help="the JPEG quality to save them at again, for a service that turns large ones down",
+    )
+    asked.add_argument(
+        "--temperature", type=_from_to(0, 2), metavar="X", help="how freely its answers are drawn"
+    )
+    asked.add_argument(
+        "--top-p", type=_from_to(0, 1), metavar="X", help="and from what share of the likeliest"
+    )
+    asked.add_argument(
+        "--longest-answer",
+        type=_whole(1),
+        metavar="TOKENS",
+        help="the most tokens of one of its answers, its thinking among them",
     )
 
 

@@ -24,7 +24,13 @@ the LLM thought before the last message of a user, so with that one it loses its
 look, and with the pictures in the answers it keeps all of it. Once a request would hold more than
 `--pictures`, the oldest go, down to half of that at once: a service reads from its cache up to the
 first thing that changed. One that takes fewer says so in its refusal, and is asked again with as
-many as it takes.
+many as it takes. With `--picture-quality` each is saved again as JPEG of that quality, in the size
+that it has, since a service that is busy may turn a request down for its bytes.
+
+It may do so above all where it has to read them all anew: after the oldest went, or once its cache
+has let them go. So after `FULL_TRIES` such refusals of one request all pictures go but those of the
+last look, and the LLM goes on without the older ones. Where that look was a close-up alone, the
+last one at the whole stays too: the robot does not show that again before something has moved.
 
 **What is asked for again.** A service that is busy or gone, after a while, and the runner is told
 that this waits (`system/api_retry`). An answer that was cut off at `--longest-answer`, after a
@@ -44,9 +50,11 @@ and it is in no event, no file and on no command line.
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import email.utils
 import http.client
+import io
 import itertools
 import json
 import os
@@ -66,19 +74,22 @@ from typing import Any, NoReturn
 
 import anyio
 import anyio.to_thread
+from PIL import Image
 
+from .llms import KNOWN, PLACES
 from .pilot import (
     BILLINGS,
     EFFORTS,
+    NO_KEY,
     OFFERED,
-    PLACES,
     SERVER,
     SERVER_START_MS,
     SIGN_IN_NAMES,
     TOOL_CALL_MS,
+    is_key,
 )
 from .pointing import UNITS, Pointing
-from .stream import is_ours
+from .stream import PICTURE_FORMATS, is_ours
 
 KEY = SIGN_IN_NAMES[list(BILLINGS).index("nebius")]
 """The variable that holds the key, and the name by which the opening event says where it was."""
@@ -89,6 +100,13 @@ for 900 seconds for one that lost its connection."""
 RETRIES_S = (1.0, 2.0, 5.0, 10.0, 20.0, 40.0, 60.0)
 """How long to wait before each new try where the service is busy or gone. After the last of them
 the session ends, and the runner starts it again once it has waited longer."""
+FULL_TRIES = 5
+"""After so many refusals of one request by a service that is full, the pictures from before the
+last look at the whole are not sent any more. On 29 December 2026 Nebius turned Kimi's request with
+48 pictures down 15 times in ten minutes, and when it was asked beside that, it took the same one
+with the last two at once."""
+CLOSE_UP = "camera close_up:"
+"""The caption of a picture that shows a part of another one, as the robot's server writes it."""
 LONGEST_WAIT_S = 600.0
 """The most that a service may ask for between two tries."""
 WAITED_OUT = ("rate_limit", "overloaded", "server_error", "unknown")
@@ -116,18 +134,14 @@ CUT_SHORT = ("length", "repetition")
 there may be, or said the same over and over (vLLM's word)."""
 BROKEN_OFF = ("abort", "error")
 """And one that the service itself broke off (vLLM's words)."""
-WRITTEN_OUT = re.compile(r"<tool_call>|<function=", re.IGNORECASE)
-"""How a call begins as Nemotron writes it, by its chat template. The service makes the answer's
-calls of these, and leaves in its text what it cannot read as one."""
+WRITTEN = ("<tool_call>", "<function=", "<|open|>")
+"""How a call begins as Nemotron writes it, by its chat template, and as Kimi does. The service
+makes the answer's calls of these, and leaves in its text what it cannot read as one."""
+WRITTEN_OUT = re.compile("|".join(map(re.escape, WRITTEN)), re.IGNORECASE)
 ASSESS = "robot_assess_task"
 """The tool that repeats what the LLM wrote, its spots among it, and tells none of its own."""
 POOR_IN_A_ROW = 3
 """The answer that ends the session, where none before it in a row was whole either."""
-
-PRICES = {"nvidia/Nemotron-3.5-Super-VL": (0.30, 0.06, 0.90)}
-"""US dollars for a million tokens read, read from the cache, and written, by the service's own list
-(tokenfactory.nebius.com, read on 28 December 2026). The cost of any other LLM is not known here,
-and nothing is said of it."""
 
 CUT_OFF = (
     "Nobody heard what came of this call: the session broke off while it ran. It may have been "
@@ -451,16 +465,29 @@ class Conversation:
 
     # ── what is sent ─────────────────────────────────────────────────────────────────────────
 
+    def _looks(self) -> list[list[str]]:
+        """The captions of the pictures that came after each answer."""
+        looks: list[list[str]] = []
+        for line in self.lines:
+            if line["kind"] == "answer":
+                looks.append([])
+            elif line["kind"] == "result" and looks:
+                looks[-1] += [picture["caption"] for picture in line["pictures"]]
+        return looks
+
+    def _let_go(self, gone: int) -> int:
+        """Lets the oldest pictures go until so many have, and answers how many went just now."""
+        now = max(gone - self.gone, 0)
+        if now:
+            self.gone = gone
+            self.add("gone", pictures=gone)
+        return now
+
     def make_room(self, most: int) -> int:
         """Lets the oldest pictures go where there are more than `most`, and answers how many are
         left. Those of the last answer's calls, which the LLM has not seen yet, stay as long as they
         are no more than that themselves."""
-        looks: list[int] = []
-        for line in self.lines:
-            if line["kind"] == "answer":
-                looks.append(0)
-            elif line["kind"] == "result" and looks:
-                looks[-1] += len(line["pictures"])
+        looks = [len(look) for look in self._looks()]
         total = sum(looks)
         if total - self.gone > most:
             left = 0
@@ -468,9 +495,16 @@ class Conversation:
                 if left and look and left + look > most // 2:
                     break
                 left += look
-            self.gone = total - min(left, most)
-            self.add("gone", pictures=self.gone)
+            self._let_go(total - min(left, most))
         return total - self.gone
+
+    def keep_last_look(self) -> int:
+        """Lets the pictures go that are older than the last look at the whole, and answers how many
+        those were. After that look there can only be close-ups."""
+        looks = self._looks()
+        while looks and all(caption == CLOSE_UP for caption in looks[-1]):
+            looks.pop()
+        return self._let_go(sum(len(look) for look in looks[:-1]))
 
     def messages(self, system: str, *, in_answers: bool = False) -> list[dict[str, Any]]:
         """The conversation as the API takes it. What follows on an answer is first what each of its
@@ -598,6 +632,20 @@ def _block(one: Any) -> dict[str, Any]:
         source = {"type": "base64", "media_type": one.mime_type, "data": one.data}
         return {"type": "image", "source": source}
     return {"type": "text", "text": one.model_dump_json(by_alias=True, exclude_none=True)}
+
+
+def saved_at(quality: int | None, mime: str, data: str) -> tuple[str, str]:
+    """A picture as JPEG of this quality, in the size that it has, or as it came where nobody asks
+    for one or where it cannot be read."""
+    if quality is None:
+        return mime, data
+    kept = io.BytesIO()
+    try:
+        with Image.open(io.BytesIO(base64.b64decode(data)), formats=PICTURE_FORMATS) as picture:
+            picture.convert("RGB").save(kept, "JPEG", quality=quality, optimize=True)
+    except Exception:  # Pillow raises whatever a broken file makes its readers raise
+        return mime, data
+    return "image/jpeg", base64.b64encode(kept.getvalue()).decode("ascii")
 
 
 def _parted(blocks: Sequence[Mapping[str, Any]]) -> tuple[str, list[dict[str, str]]]:
@@ -734,8 +782,8 @@ class Pilot:
                 "model": asked.llm,
                 "reasoning_effort": asked.effort,
                 "max_tokens": asked.longest_answer,
-                "temperature": asked.temperature,
-                "top_p": asked.top_p,
+                **({} if asked.temperature is None else {"temperature": asked.temperature}),
+                **({} if asked.top_p is None else {"top_p": asked.top_p}),
                 "tools": [as_function(tool) for tool in robot.tools],
                 "tool_choice": "auto",
             },
@@ -803,7 +851,7 @@ class Pilot:
 
     async def _answer(self, service: Service, system: str) -> Answer:
         """The LLM's next answer, once the service has one, kept and said."""
-        tries = 0
+        tries = full = 0
         while True:
             sent = self.kept.make_room(self.most)
             in_answers = self.asked.pictures_in == "answers"
@@ -834,6 +882,10 @@ class Pilot:
                     words=e.words,
                 )
                 await anyio.sleep(wait_s)
+                # at 503 it may be gone instead, and then no request is too large for it
+                full += e.error == "overloaded" and e.status != 503
+                if full == FULL_TRIES and (went := self.kept.keep_last_look()):
+                    self._say("system", subtype="last_look_alone", pictures=went)
         answer = answer_of(body, 1 + self.kept.answers, self.kept.calls)
         calls = () if answer.poor else answer.calls
         if answer.poor:
@@ -845,7 +897,7 @@ class Pilot:
                 llm=answer.llm,
                 usage=answer.usage,
                 calls=[{"id": call.id, "tool": call.name} for call in calls],
-                message=_as_said(answer),
+                message=as_said(answer),
             )
         self._say_answer(answer, calls)
         return answer
@@ -873,6 +925,10 @@ class Pilot:
     async def _play(self, robot: Robot, call: Call) -> None:
         """One call of an answer's, and what came of it, in the LLM's own way to point."""
         blocks, failed = await robot.call(replace(call, asked=self.pointing.to_robot(call.asked)))
+        for source in (one["source"] for one in blocks if one["type"] == "image"):
+            source["media_type"], source["data"] = saved_at(
+                self.asked.picture_quality, source["media_type"], source["data"]
+            )
         self.pointing.shown(_parted(blocks)[1])
         if call.name != ASSESS:  # it repeats the LLM's own words, with its spots as it named them
             blocks = [
@@ -975,7 +1031,7 @@ class Pilot:
         )
 
 
-def _as_said(answer: Answer) -> dict[str, Any]:
+def as_said(answer: Answer) -> dict[str, Any]:
     """An answer as it goes back to the API. A service of this kind reads the arguments of earlier
     calls as JSON, and turns the whole request down where they are none."""
     message: dict[str, Any] = {"role": "assistant", "content": answer.text}
@@ -994,10 +1050,10 @@ def _as_said(answer: Answer) -> dict[str, Any]:
 
 
 def cost_of(llm: str, counts: Mapping[str, int]) -> float | None:
-    """What so many tokens cost by the service's list, or None where that has no price here."""
-    if llm not in PRICES:
+    """What so many tokens cost by the service's list, or None where `llms.KNOWN` has no price."""
+    if llm not in KNOWN:
         return None
-    read, cached, wrote = PRICES[llm]
+    read, cached, wrote = KNOWN[llm].price
     return (
         counts["input_tokens"] * read
         + counts["cache_read_input_tokens"] * cached
@@ -1032,10 +1088,11 @@ def parser() -> argparse.ArgumentParser:
     asked.add_argument("--mcp-config", type=Path, required=True, metavar="FILE")
     asked.add_argument("--api", required=True, metavar="URL")
     asked.add_argument("--longest-answer", type=int, required=True, metavar="TOKENS")
-    asked.add_argument("--temperature", type=float, required=True)
-    asked.add_argument("--top-p", type=float, required=True)
+    asked.add_argument("--temperature", type=float, help="left to the service without it")
+    asked.add_argument("--top-p", type=float, help="and this one")
     asked.add_argument("--pictures", type=int, required=True, metavar="N")
     asked.add_argument("--pictures-in", choices=PLACES, required=True)
+    asked.add_argument("--picture-quality", type=int, metavar="N", help="as they come without it")
     asked.add_argument("--points-in", choices=UNITS, required=True)
     asked.add_argument("--most-answers", type=int, required=True, metavar="N")
     asked.add_argument("--input-format", choices=("stream-json",), help="read messages from stdin")
@@ -1045,12 +1102,10 @@ def parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     asked = parser().parse_args(argv)
-    # popped, and so it is in no environment that is handed on from here. A file or a shell may have
-    # left a line's end on it, which a header does not take, and the error would have the key in it
+    # popped, and so it is in no environment that is handed on from here
     key = os.environ.pop(KEY, "").strip()
-    if not re.fullmatch(r"[!-~]+", key):
-        wrong = "holds something that is no key: a space, or a letter of no ASCII" if key else ""
-        sys.stderr.write(f"{KEY} {wrong or 'is not set'}\n")
+    if not is_key(key):
+        sys.stderr.write(f"{KEY} {NO_KEY if key else 'is not set'}\n")
         return 1
     pilot = Pilot(asked, key)
     try:
@@ -1068,4 +1123,4 @@ if __name__ == "__main__":
     os._exit(code)  # a request that is still out, or a read of standard input, would hold the exit
 
 
-__all__ = ["KEY", "PRICES", "Answer", "Call", "Conversation", "Service", "answer_of", "cost_of"]
+__all__ = ["KEY", "Answer", "Call", "Conversation", "Service", "answer_of", "as_said", "cost_of"]

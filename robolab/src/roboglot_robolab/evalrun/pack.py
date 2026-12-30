@@ -45,6 +45,7 @@ from .experiment import CHANGES, Code, Experiment, Refusal, groups_of, same_comm
 from .far import NOT_THE_PILOT, not_asked_for, read_log
 from .figures import many, percentile, wilson
 from .ledger import CLOSED, ROW_LOST, Flight, LedgerError, fold, read
+from .llms import KNOWN
 from .loops import SERVICES, by_chat, end_of, flag, loop_of
 from .pilot import APIS, BILLINGS, CHAIN_MAX, OFFERED, RESUME_PROMPT, ROBOT_TOOLS, SENT_IN_A_ROW
 from .rows import NAME, Row, RowError, rows
@@ -940,53 +941,6 @@ def _resolution(ready: Mapping[str, Any]) -> str:
 
 
 @dataclass(frozen=True)
-class Known:
-    """What an LLM's maker says of it, and the service that hosts it. No program can find that
-    out."""
-
-    maker: str
-    name: str
-    size: str
-    licence: str
-    checkpoint: str
-    too_large: str
-    """Why nobody takes that link for a download, by the form's own limit."""
-    effort: str
-    """What its maker's card knows of an effort."""
-    drops: str
-    """What its chat template does not keep of the thinking that it is sent back."""
-    service: str
-    """Whose word the next two are, by the names in `SERVICES`."""
-    serves: str
-    """What that one says of the checkpoint."""
-    precision: str
-    """At which precision it serves the LLM, and where."""
-
-
-KNOWN = {
-    "nvidia/Nemotron-3.5-Super-VL": Known(
-        maker="NVIDIA",
-        name="Nemotron 3.5 Super VL",
-        size="120B, a mixture of experts with 12B of them active at a time",
-        licence="the OpenMDW License Agreement 1.1",
-        checkpoint="https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4",
-        too_large="With 120 billion parameters of 4 bits it takes 60 GB and more of VRAM, and the "
-        "form takes a download for 36 GB at the most",
-        effort="reasoning on, medium and off",
-        drops="the thinking before the last message of a user's kind",
-        service="nebius",
-        serves="Nebius's page on this LLM links it",
-        precision="Nebius's own pages do not agree on the precision and the region it serves this "
-        "LLM in. Its public list of LLMs says `fp4` and us-north1. Its page on this one, "
-        "https://nebius.com/models/nvidia/Nemotron-3.5-Super-VL, says BF16 and Global, and links "
-        "NVIDIA's NVFP4 checkpoint. Both were read on 28 December 2026.",
-    )
-}
-"""The LLMs behind a Chat Completions API that something is known of, as a person read it on 28
-December 2026. Any other is told by its id, and what a person has to know of it is marked."""
-
-
-@dataclass(frozen=True)
 class Hosted:
     """What is told of the LLM and of whoever hosts it, in the words of the answers."""
 
@@ -1089,7 +1043,10 @@ def _by_a_chat_api(frozen: Mapping[str, Any]) -> Hosted:
     heat, top_p, longest = (
         flag(frozen, name) for name in ("--temperature", "--top-p", "--longest-answer")
     )
-    drawn = f"at temperature {heat} and top-p {top_p}" if heat and top_p else "by chance"
+    set_here = [f"{what} {to}" for what, to in (("temperature", heat), ("top-p", top_p)) if to]
+    drawn = (
+        f"at {' and '.join(set_here)}" if set_here else "by chance, at the service's own settings"
+    )
     at_most = (
         f", and none has more than {int(longest):,} tokens, its thinking among them"
         if longest.isdigit()
@@ -1178,7 +1135,9 @@ def _by_a_chat_api(frozen: Mapping[str, Any]) -> Hosted:
         computed=computed,
         way=way,
         precision=precision,
-        thinking=f"{thinks}: that drops {known.drops}"
+        thinking=f"{thinks}, and that keeps all of it."
+        if not known.drops
+        else f"{thinks}: that drops {known.drops}"
         + (
             ". Here that is the task's instruction, or what a session was told as it went on, and "
             "so all that it thought after that stays."
@@ -1811,11 +1770,12 @@ def _context(
 
 def _summed_up(frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]]) -> str:
     """What happens when the context fills, by the loop that keeps it, and how often it did: a
-    summary by Claude Code's own word, and what was taken out by how much the next answer had to
-    read, since no loop says that of itself (`stream.Record`)."""
+    summary by Claude Code's own word, what our loop took out for a busy service by its own, and
+    what else was taken out by how much the next answer had to read, since no loop says that of
+    itself (`stream.Record`)."""
     loop = loop_of(frozen)
     counted, left = _figures(whole, "compactions", "context_cuts", "largest_context")
-    said = dict.fromkeys(("summed", "held", "fewer", "cut"), "")
+    said = dict.fromkeys(("summed", "held", "busy", "fewer", "cut"), "")
     if counted:
         of = many(len(counted), "session")
         fullest = (
@@ -1826,6 +1786,10 @@ def _summed_up(frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]]) -
             f"{fullest}"
         )
         said["held"] = f" Of {of} {fullest}"
+        said["busy"] = (
+            " A busy service made pictures go in "
+            f"{sum(bool(told.get('busy_cuts')) for told in counted)} of {of}."
+        )
         said["cut"] = (
             f" {loop.shown_by} {sum(bool(told['context_cuts']) for told in counted)} of {of}."
         )

@@ -97,8 +97,8 @@ issue.
 
 What a pilot of `roboglot-robolab run` signs in with is such a key: `CLAUDE_CODE_OAUTH_TOKEN` or
 `ANTHROPIC_API_KEY`, which Claude Code is handed, and `NEBIUS_API_KEY`, which the runner's own loop
-is handed for Nemotron. None has a place on a command line or in an experiment's folder, and neither
-the simulator's process nor the robot's server is given one.
+is handed for an open LLM. None has a place on a command line or in an experiment's folder, and
+neither the simulator's process nor the robot's server is given one.
 
 That loop sends its key to the address of `--api` alone, and a redirect is not followed.
 `roboglot-robolab pack` takes such a key out of what it writes, with whatever else has the shape of
