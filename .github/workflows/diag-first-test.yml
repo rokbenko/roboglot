@@ -1,0 +1,108 @@
+# Throwaway, and never for main. The first test on a rented machine, less all that needs a card: the machine is
+# booted from the image that Vast.ai starts its virtual machines from, the engine is the package's own small world,
+# and the LLM's service is a stand-in on the machine itself. No secret is needed, and nothing of NVIDIA's is fetched.
+name: diag first test
+on:
+  push:
+    branches: ["diag/first-test"]
+permissions:
+  contents: read
+jobs:
+
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    env:
+      IMAGE: docker.io/vastai/kvm:cuda-12.9.1-auto
+      RESULTS: /tmp/results
+      ENV_FILE: /tmp/env
+      NVIDIA: none
+      KNOCK_S: 5
+      KEEP_S: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: room, and the machine's disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/share/swift || true
+          sudo mkdir -p /mnt/vm && sudo chown "$USER" /mnt/vm; df -h / /mnt; free -g; ls -la /dev/kvm
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 qemu-utils cloud-image-utils > /dev/null
+          sudo chmod 666 /dev/kvm; sudo sysctl -w vm.overcommit_memory=1
+          docker pull --quiet "$IMAGE" && docker create --name look "$IMAGE" true
+          docker cp look:/root/images/ubuntu.img /mnt/vm/ubuntu.img
+          docker rm look && docker image rm "$IMAGE" > /dev/null
+          qemu-img create -q -f qcow2 -b /mnt/vm/ubuntu.img -F qcow2 /mnt/vm/disk.qcow2 200G
+          df -h / /mnt
+
+      - name: the machine starts
+        run: |
+          mkdir -p ~/.ssh && ssh-keygen -q -t ed25519 -N '' -C robolab-box -f ~/.ssh/robolab_box
+          python3 diag/user_data.py diag ~/.ssh/robolab_box.pub > /tmp/user-data
+          printf 'instance-id: rented-1\nlocal-hostname: rented\n' > /tmp/meta-data
+          cloud-localds /mnt/vm/seed.iso /tmp/user-data /tmp/meta-data
+          sed -i "s/^COMMIT=\S*/COMMIT=f6dfcadbedfa12f8136161f428c650ac981e6147/" diag/names-6.sh && grep -E '^(COMMIT|MOVEMENTS)=' diag/names-6.sh
+          qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 34G \
+            -drive file=/mnt/vm/disk.qcow2,if=virtio,discard=unmap -drive file=/mnt/vm/seed.iso,if=virtio,format=raw,readonly=on \
+            -netdev user,id=n,hostfwd=tcp:127.0.0.1:50983-:22 -device virtio-net-pci,netdev=n \
+            -display none -serial file:/tmp/serial.txt -daemonize
+          echo started
+
+      - name: the test, and all goes well
+        run: |
+          set -o pipefail
+          echo 'NEBIUS_API_KEY="stand-in-key-right-0123456789-0123456789-0123456789"' > /tmp/env
+          printf '%s\n' '#!/bin/bash' 'exec ssh -p 50983 -i ~/.ssh/robolab_box -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@127.0.0.1 "$@"' > /tmp/as_root; chmod +x /tmp/as_root
+          (until /tmp/as_root 'test -e /var/lib/no-pictures && rm -f /var/lib/no-pictures' 2> /dev/null; do sleep 5; done) &
+          bash diag/first-test.sh 'ssh -p 50983 root@127.0.0.1 -L 8080:localhost:8080' | tee /tmp/said-1.txt
+          grep -q 'NEXT, ON THE SAME MACHINE' /tmp/said-1.txt; grep "recording of this flight could not be counted" /tmp/said-1.txt
+          /tmp/as_root 'cat /home/robolab/robolab-run/first-test/most.txt; ls -la /home/robolab/robolab-run /home/robolab/robolab-run/output'
+
+      - name: refusals
+        run: |
+          PILOT=nemotron bash diag/first-test.sh compare && exit 1
+          MOST_USD=1.5 bash diag/first-test.sh compare && exit 1
+          bash diag/first-test.sh enough && exit 1
+          mv diag/facts.py /tmp/; bash diag/first-test.sh && exit 1; mv /tmp/facts.py diag/
+
+      - name: the comparison, until its sum is used up
+        run: |
+          set -o pipefail
+          /tmp/as_root 'touch /var/lib/dear'
+          code=0; time MOST_USD=1 bash diag/first-test.sh compare | tee /tmp/said-2.txt || code=$?
+          echo "exit $code"; test "$code" = 1; grep -q 'No more flights are begun, since it has cost' /tmp/said-2.txt
+          grep -q 'IT IS NOT THROUGH: stopped same' /tmp/said-2.txt; cat diag/isaac-vs-mine.md; ls -la /tmp/results/*/ diag
+
+      - name: on with it, and enough after a while
+        run: |
+          set -o pipefail
+          /tmp/as_root 'rm -f /var/lib/dear; touch /var/lib/slow; sed -i s/CORES_EACH=2/CORES_EACH=4/ /etc/roboglot-rehearsal.env; cat /etc/roboglot-rehearsal.env; nproc'
+          before=$(/tmp/as_root 'wc -l < /home/robolab/robolab-run/first-test/log.txt')
+          (until /tmp/as_root "tail -n +$((before + 1)) /home/robolab/robolab-run/first-test/log.txt | grep -q 'flying, session'"; do sleep 2; done
+           sleep 5; timeout 30 bash diag/first-test.sh enough | head -20) > /tmp/enough.txt 2>&1 &
+          code=0; time MOST_USD=60 bash diag/first-test.sh compare | tee /tmp/said-3.txt || code=$?
+          echo "exit $code"; cat /tmp/enough.txt | cut -c1-160; test "$code" = 1; grep -q 'you said that it is enough' /tmp/said-3.txt
+          cat diag/isaac-vs-mine.md
+
+      - name: pictures are turned down for a while, and then the rest flies
+        run: |
+          set -o pipefail
+          /tmp/as_root 'rm -f /var/lib/slow; touch /var/lib/no-pictures'
+          (sleep 150; /tmp/as_root 'rm -f /var/lib/no-pictures'; echo "[pictures are taken again]") &
+          code=0; time bash diag/first-test.sh compare | tee /tmp/said-4.txt || code=$?
+          echo "exit $code"; test "$code" = 0; grep -q 'THE COMPARISON IS IN' /tmp/said-4.txt; cat diag/isaac-vs-mine.md
+          grep -q 'Nothing has landed with that' /tmp/said-4.txt; ls /tmp/results/*/output/same-*/facts.json
+          ls /tmp/results/*/output; cat /tmp/results/*/output/same-*/experiment.json | grep -E '"(seed|llm)"' | sort | uniq -c
+
+      - name: asked again
+        if: always()
+        run: |
+          bash diag/first-test.sh | tail -25; echo; echo -----; bash diag/first-test.sh compare | tail -25
+          bash diag/first-test.sh help
+          echo "--- is a key in there?"; if grep -rl stand-in-key /tmp/results diag/isaac-vs-mine.md; then exit 1; fi
+
+      - name: a look at the machine
+        if: always()
+        run: |
+          /tmp/as_root 'cd /home/robolab/robolab-run; cat first-test/log.txt | cut -c1-220; ls -la first-test output; pgrep -af first-test-box; tail -5 /var/log/service.log; free -m; df -h /'

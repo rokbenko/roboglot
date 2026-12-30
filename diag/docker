@@ -1,0 +1,41 @@
+#!/bin/bash
+# Docker itself is the real one. What needs a card or NVIDIA's software gets a stand-in.
+real=/usr/bin/docker
+if [ ! -e /usr/local/bin/git ] && [ -x /usr/bin/git ]; then sudo install -m 755 /opt/standins/git /usr/local/bin/git; fi
+if [ ! -e ~/robolab-run/isaac-licence.txt ] && [ -d ~/robolab-run ]; then
+  echo "a rehearsal: nothing of NVIDIA's is downloaded here, and nobody has said yes to anything" > ~/robolab-run/isaac-licence.txt
+fi
+all=" $* "
+case $1 in
+  run)
+    if [[ $all == *"--gpus all"* ]]; then
+      said=$($real run --rm --gpus all ubuntu:24.04 true 2>&1)
+      printf '%s real docker with --gpus all: %s\n' "$(date +%T)" "$said" >> /tmp/docker-said.txt
+      if [[ $said == *"could not select device driver"* ]]; then printf '%s\n' "$said" >&2; exit 125; fi
+      if [[ $all == *"nvidia-smi -L"* ]]; then
+        printf '%s\n' "GPU 0: a stand-in for a card" libGLX_nvidia.so.0 libnvidia-rtcore.so.580.95.05; exit 0
+      fi
+      if [[ $all == *pytest* ]]; then sleep 150; echo "tests/test_run_empty.py::test_run_empty_episode PASSED"; exit 0; fi
+      if [[ $all == *"facts.py --out "* && -e /tmp/counted-once ]]; then  # RoboLab's recordings, as if they were there
+        to=${all##*--out }; to=${to%% *}
+        python3 - "$to" "$HOME/robolab-run/mine-35.json" << 'EOF'
+import json, pathlib, sys
+to, mine = pathlib.Path(sys.argv[1]), json.load(open(sys.argv[2]))["tasks"]
+flown = {json.loads(one).get("task") for one in open(to.parent / "ledger.jsonl")}
+said = {f"{t}/0": {"of": "a stand-in", "steps": one["steps"], "start": one["start"], "end": one["start"], "closings": one["closings"]} for t, one in mine.items() if t in flown}
+to.write_text(json.dumps(said)); print("a stand-in for", len(said), "recordings")
+EOF
+        exit
+      fi
+      touch /tmp/counted-once  # the first time it fails, which has to be told and to stop nothing
+      echo "the stand-in for docker knows nothing of: ${*: -4}" >&2; exit 9
+    fi ;;
+  pull)
+    left=$(cat /var/lib/no-download 2> /dev/null || echo 0)
+    if [[ ${2-} == nvcr.io/* ]] && [ "$left" -gt 0 ]; then
+      echo $((left - 1)) | sudo -n tee /var/lib/no-download > /dev/null
+      echo "a stand-in for a download that breaks: read tcp 10.0.2.15:44320->1.2.3.4:443: connection reset by peer" >&2; exit 1
+    fi
+    if [[ ${2-} == nvcr.io/* ]]; then for n in 1 2 3 4; do echo "a stand-in: nothing of NVIDIA's is pulled, $n of 4"; sleep 45; done; exec $real tag ubuntu:24.04 "$2"; fi ;;
+esac
+exec $real "$@"

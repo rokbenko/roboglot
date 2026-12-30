@@ -1,0 +1,9 @@
+[Unit]
+Description=a stand-in for the service that hosts the LLM
+[Service]
+ExecStart=/usr/bin/python3 /opt/standins/service.py 8011 /opt/standins/plan.json
+StandardOutput=append:/var/log/service.log
+StandardError=append:/var/log/service.log
+Restart=always
+[Install]
+WantedBy=multi-user.target
