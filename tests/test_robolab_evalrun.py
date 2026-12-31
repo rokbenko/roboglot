@@ -1779,7 +1779,8 @@ class SimSession:
     request of our own loop's that brings nothing for N looks and is then sent again, `busy N` and
     `unpaid N`, which are one that the service turns down for N looks and that goes out again every
     minute, and a stop by itself after the last. `heard` ends its turn as our own loop does where a
-    tool has said that the episode is over.
+    tool has said that the episode is over, and `give up` says an outage's last words with its
+    process still there.
 
     Where it is sent on, its process waits once a turn has ended. After `leave` it does not, and
     before `deaf` it goes as it is told more. `down` has the turn that begins there open without the
@@ -1949,6 +1950,9 @@ class SimSession:
         elif what.startswith("cut "):
             engine.in_the_air = int(what.removeprefix("cut "))
             self.end("outage")
+        elif what == "give up":
+            self.feed(self.events.failed("overloaded", "HTTP 529: it is full"))
+            self.feed(self.events.broke(529, "HTTP 529: it is full"))
         else:
             self.end(what)
 
@@ -2624,6 +2628,20 @@ def test_a_long_wait_of_the_sessions_own_is_told_of_and_is_nobodys_time(
     ):
         assert line in looks
     assert "A run 0: the service answers again" in "\n".join(sim.said)
+
+
+def test_a_session_that_gives_up_is_no_service_that_answers(sims: Callable[..., Sim]) -> None:
+    """Its last words are heard before its process has ended. The runner's own wait goes on from
+    there, and nobody is told that the service answers again."""
+    sim = sims(episodes=1, plans=[[None, "act", "busy 20", "give up", "crash", "win"]])
+    assert sim.fly(poll_s=10.0) == DONE
+    sim.check()
+    [session] = sim.sessions
+    inside, broken = sim.flight(0).waits
+    assert session.starts == [False, True]
+    assert [bool(wait.get("inside")) for wait in (inside, broken)] == [True, False]
+    assert inside["since"] + inside["s"] == pytest.approx(broken["since"]) and broken["s"] > 0
+    assert "answers again" not in "\n".join(sim.said)
 
 
 def test_an_outage_from_the_first_request_on_costs_no_episode(sims: Callable[..., Sim]) -> None:

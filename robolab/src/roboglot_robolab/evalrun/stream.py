@@ -383,7 +383,7 @@ class Record:
         failed_s = _number(event.get("failed_after_ms")) / 1000
         self.failed_s += failed_s
         if kind in ("assistant", "user", "result"):
-            self.retrying, self.unanswered = "", 0.0
+            self.retrying = ""
             if self.waiting_for_limit:
                 self.limit_waits[-1][1] = received
                 self.waiting_for_limit = False
@@ -439,6 +439,7 @@ class Record:
             self.error_words = " ".join(str(b.get("text") or "") for b in blocks).strip()
             return
         self.error = self.error_words = ""
+        self.unanswered = 0.0  # which an error is not: with one of those a session gives up
         llm, answer = str(message.get("model") or ""), str(message.get("id"))
         # Claude Code writes its own notices under the name `<synthetic>`, which is no LLM's
         if event.get("parent_tool_use_id") is None and not llm.startswith("<"):
