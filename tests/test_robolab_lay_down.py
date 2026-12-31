@@ -5,13 +5,16 @@ from __future__ import annotations
 
 import math
 import re
+from typing import Any
 
 import numpy as np
 import pytest
 
 pytest.importorskip("roboglot_robolab")
 
-from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, holding
+from tests.test_robolab_measure import scene
+from tests.test_robolab_over import ABOVE, FRONT
+from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, floor, holding
 
 __all__ = ["_loops_closed"]
 
@@ -128,7 +131,84 @@ class Slips(SolvedArm):
             self.kilos, self.thing_mm = 0.0, 0.0
 
 
-def test_what_slips_out_of_the_hand_as_it_is_laid_down_is_said() -> None:
+def test_where_the_fingers_run_shut_on_the_way_round_it_lets_go_and_draws_back_all_the_same() -> (
+    None
+):
+    """In our practice flights 5 of 11 answers told that the thing was gone, and once it was: the
+    others were thin, and stayed in a hand that nobody had opened."""
     fly, place = hanging(0.5, 60, 1, Slips)
+    said = fly.ok("lay_down", z=float(place[2]))
+    assert re.match(
+        r"It was stopped from below with .*, the fingers ran shut on the way round, so it may have "
+        r"slid out, opened to 85 mm( at \(.*?\))?, drew back 8 cm, took \d+\.\d s\. Nothing of ",
+        said,
+    ), said
+    assert "look how it lies. " in said and not fly.arm.closed
+
+
+class Slides(Hangs):
+    """One whose end slides along on what it touches by most of the way that the hand goes aside."""
+
+    def __init__(self, arm: SolvedArm, end: list[float]) -> None:
+        super().__init__(arm, end)
+        self.was = arm.point.copy()
+
+    def __call__(self, point: np.ndarray) -> np.ndarray:
+        held = super().__call__(point)
+        self.end[:2] += np.clip(0.75 * (held - self.was)[:2], -0.004, 0.004)
+        self.was = held.copy()
+        return held
+
+
+def test_the_hand_goes_no_farther_aside_than_the_thing_is_long() -> None:
+    """Once it went 26 cm so, with something 19 cm long, whose end had slid along."""
+    fly, place = hanging(0.3, 75, 1)
+    end = fly.arm.wall.end.tolist()  # type: ignore[attr-defined]
+    fly.arm.wall, aside = Slides(fly.arm, end), list[float]()
+
+    async def beside() -> None:
+        aside.append(float(np.linalg.norm((fly.arm.point - place)[:2])))
+
+    fly.arm.beside = beside
     said = fly.no("lay_down", z=float(place[2]))
-    assert said.startswith("What the hand held is gone as it was laid down. Before that: it was ")
+    assert FAR < max(aside) < FAR + 0.06
+    assert "The end that touched slides along with the hand, which went 20 cm aside: look." in said
+
+
+UNDER = (0.62, 0.0, 0.03), (0.06, 0.2, 0.06), 0.0
+"""Something that stands under one end of what the hand holds."""
+
+
+def held_over(*things: Any) -> Pilot:
+    """The hand high over the table with something 24 cm long, held at its middle, as a look shows
+    it there with these under it."""
+    fly = Pilot(SolvedArm("joint", thing_mm=30))
+    fly.ok("move_tool", x=0.5, y=0.0, z=0.25, yaw=0)
+    fly.ok("gripper", action="close")
+    long = (0.5, 0.0, 0.24), (0.24, 0.03, 0.03), 0.0
+    fly.arm.cameras = scene(long, *things, eyes=(FRONT, ABOVE))
+    fly.ok("observe")
+    return fly
+
+
+def test_it_is_laid_only_onto_what_is_level_for_its_length_unless_anyway() -> None:
+    """In our practice flights something long that was laid across something round slid off the
+    table with it."""
+    fly = held_over(UNDER)
+    sent = len(fly.arm.sent)
+    said = fly.no("lay_down", z=0.02)
+    assert re.match(
+        r"Not moved: by the looks the place under it, along its yaw, is not level: it goes from z "
+        r"-?0\.00 up to 0\.06, at \(0\.(5[89]|6[0-4]), -?0\.00\)\. Turn the hand by yaw, or go to "
+        r"where it is level\. With anyway true it goes there even so\.",
+        said,
+    ), said
+    assert len(fly.arm.sent) == sent
+    fly.arm.wall = floor(0.02)
+    said = fly("lay_down", z=0.02, anyway=True).summary
+    assert "It went anyway, though by the looks the place under it, along its yaw, is not " in said
+    aside = (0.5, 0.2, 0.03), (0.06, 0.06, 0.06), 0.0
+    for some in ((), (aside,)):
+        fly = held_over(*some)
+        fly.arm.wall = floor(0.02)
+        assert "not level" not in fly("lay_down", z=0.02).summary
