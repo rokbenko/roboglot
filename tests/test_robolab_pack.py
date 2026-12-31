@@ -801,7 +801,11 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
         ("take", "From 0.6 kg on it puts it back and stays closed on it, by our rule, unless the"),
         ("take", "lifts by 1 cm more than it is to and goes down again by that"),
         ("take", "stops the open hand 5 cm or more before the point, it draws back by up to 1 cm"),
+        ("take", "the open hand goes there first: to 10 cm before it, or to 6, with either"),
+        ("take", "If none does, or what the grip was on is no longer there, nothing moves"),
         ("room", "names up to three places"),
+        ("carry", "the code reckons where the hand has to be for what it holds to hang over the"),
+        ("set_down", "over that place, and lets go of it there although nothing was felt"),
         ("stand_up", "it gives way upwards, by up to 4 cm"),
         ("hop", "or than 8 cm where it says nothing of that, nothing moves"),
         ("hop", "lowers what hangs there until that stands, by up to 10 cm, unless the LLM has"),
@@ -815,13 +819,16 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
     own = Path(roboglot_robolab.__file__).parent / "movements"
     asks = re.compile(r"to_thread\((?:in_the_way|Free\.of)|Ahead\.of\(|def ways\(")
     asking = {path.stem for path in own.glob("*.py") if asks.search(path.read_text("utf-8"))}
+    # `bring` does it for the two that go to a grip or a place by its number
+    asking = asking - {"bring"} | {"take", "carry"}
     assert asking == {name for name, said in settled.items() if "the cameras' depth" in said}
     # and each whose answer has a call ready to send
     sends = re.compile(r"(?<!def )\b(?:call|ready)\(")
     offers = {path.stem for path in own.glob("*.py") if sends.search(path.read_text("utf-8"))}
-    offers -= {"body"}
+    offers &= {one.name for one in MOVEMENTS}
     told = {name for name, said in settled.items() if re.search(r"answer (?:may )?names?", said)}
-    assert offers == told == {"look_at", "take", "carry", "set_down", "lay_down", "hop"}
+    assert offers == told, offers ^ told
+    assert {"look_at", "room", "take", "carry", "set_down", "lay_down", "hop"} <= offers
     # only of what the contract allows
     few = pack._whats_new(settings(verbs=["observe", "take", "press", "stop"]))
     assert few.count("SETTLED BY OUR CODE: ") == 1 and settled["take"] in few

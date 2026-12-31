@@ -1326,9 +1326,9 @@ def _settled() -> dict[str, str]:
         "room": f"It names up to {_word(room.MANY)} places on the surface at the LLM's pixel, or "
         "on the floor inside what that shows, each by a number. It looks for the thing that the "
         "hand holds or that was measured last, unless the LLM names a grip or a size, and names "
-        "those places first where the hand has room by a grip that `measure` had named. The answer "
-        "ends in the calls that take the thing, carry it to the first of them and set it down, "
-        "and the LLM sends these or not.",
+        "those places first where the hand has room by a grip that was named for the thing. The "
+        "answer names the calls that take the thing, carry it to the first of them and set it "
+        "down, which the LLM may send or not.",
         "look_at": "It has the picture the right way up or turned by half, whichever turns the "
         "hand less, or the other where the arm has no way to that or something stands there, and "
         "says which. It gets there as a plain move does, so an empty hand goes over what the "
