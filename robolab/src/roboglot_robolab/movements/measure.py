@@ -28,6 +28,8 @@ from roboglot_robolab.farend.geometry import base_for_point, from_matrix, pad_fo
 from roboglot_robolab.farend.wirecodec import Camera
 from roboglot_robolab.movements import placed
 from roboglot_robolab.movements.earlier import Earlier, before, same
+from roboglot_robolab.movements.grips import CORNER_M, Cloud, Study, _filled, _map
+from roboglot_robolab.movements.named import FAIR
 from roboglot_robolab.movements.named import name as numbered
 from roboglot_robolab.movements.named import words as told
 from roboglot_robolab.movements.opening import End, open_end
@@ -148,6 +150,11 @@ ADDS_M = 0.01
 """By how much larger a thing has to be with what begins right beside it for that to be told."""
 SEEN_M = 0.005
 """What is hidden beyond an edge for less than this is not worth a word."""
+GOES_M = 0.078
+"""What is wider than this hardly goes between the pads, wide as they open, and sticks there."""
+DIPS_M, DIPS, LEAST_HIGH_M = 0.006, 0.1, 0.005
+"""What is closed has nowhere on top, but for so much of its outline, a place that lies so far under
+what stands on both sides of it. And what is no higher than the last is a floor or a sheet."""
 LEVEL_DEG, TILTS_DEG = 1.5, 3.0
 """Up to the first a top is told to be level, and from the second on to be off that. The plane is
 right to within a degree. But some things that stand as they should, with nobody having touched
@@ -881,6 +888,8 @@ class Thing:
     """Those at its two ends, then those to its left and right."""
     cut: bool = False
     """Whether it goes on outside a picture."""
+    whole: bool = True
+    """And whether one picture at the least has it whole."""
     crease: bool = False
     """Whether the pixel was in a crease, and this is what is on the nearer side of it."""
     looks: int = 1
@@ -1094,7 +1103,8 @@ def _measured(
     points = np.concatenate([p.edged(masks[n]) for n, p in parts.items()])
     out = Thing(points, [n for n in parts if masks[n].any()])
     out.looks = len({parts[n].look for n in out.cameras})
-    out.cut = any(_cut(n, parts, masks) for n in parts)
+    cut = [_cut(n, parts, masks) for n in parts if masks[n].any()]
+    out.cut, out.whole = any(cut), not all(cut)
     out.top, out.low = float(points[:, 2].max()), float(points[:, 2].min())
     out.yaw, uneven = _box(points)
     out.round_ = uneven < 0.08
@@ -2084,6 +2094,8 @@ async def measure(ctx: VerbContext, p: Params) -> VerbResult:
     size = placed.remember(memory, thing, float(seen.state.t))
     if own is not None and own.holds:  # what is measured then is where that is to go
         said = [f"{here}: {words(thing, grips=False)}", left]
+    elif up := await _on_its_side(ctx, thing):
+        said = [f"{here}: {words(thing, grips=False)}", up, left]
     else:
         more = await asyncio.to_thread(whole_hand, looks, thing)
         if grips := await asyncio.to_thread(numbered, memory, looks, thing, size):
@@ -2092,6 +2104,66 @@ async def measure(ctx: VerbContext, p: Params) -> VerbResult:
     if (age := state.t - seen.state.t) > v._step_s(ctx) / 2:
         said.insert(0, f"The picture is {age:.1f} s old: what moved since is no longer there.")
     return VerbResult.success("\n".join(said))
+
+
+def _shut(thing: Thing) -> bool:
+    """Whether a thing that is seen whole is closed on top and too wide for the hand both ways, and
+    has no rim, no handle and no narrower part that the pads would close on from above. What else
+    `named` finds on such a thing is a corner of it or a part of a round: 0 of 5 called fair held in
+    our practice engine."""
+    ground = thing.low if thing.stands is None else thing.stands
+    if min(thing.length, thing.width) <= GOES_M or thing.top - ground <= LEAST_HIGH_M:
+        return False
+    if any(isinstance(one, Hold) or one.size <= GOES_M for one in thing.told):
+        return False
+    if thing.part is not None or thing.slides is not None:
+        return False
+    if thing.on is not None or not thing.whole:
+        return False
+    study = Study(Cloud(thing.points, thing.rest, ground, thing.fine))
+    if _dips(study.cloud) > DIPS_M:
+        return False
+    fair = [one for one in study.down() if one.rate >= FAIR]
+    return all(one.marks.widens > CORNER_M[0] for one in fair)
+
+
+def _dips(cloud: Cloud) -> float:
+    """How far under what stands on both sides of it a tenth of the outline of a thing lies at the
+    least, seen from above. What nobody sees in there counts as deep."""
+    low, cell = cloud.own[:, :2].min(axis=0), cloud.cell
+    rows, columns = (np.ptp(cloud.own[:, :2], axis=0) / cell).astype(int) + 2
+    high = _filled(_map(cloud.own, low, (int(rows), int(columns)), cell))
+    rims = []
+    for axis in (0, 1):
+        a = np.moveaxis(high, axis, 0)
+        both = np.maximum.accumulate(a, axis=0), np.maximum.accumulate(a[::-1], axis=0)[::-1]
+        rims.append(np.moveaxis(np.minimum(*both), 0, axis))
+    inside = np.isfinite(rim := np.maximum(*rims))
+    deep = np.minimum(rim[inside] - high[inside], 1.0)
+    return float(np.percentile(deep, 100 * (1 - DIPS)))
+
+
+async def _on_its_side(ctx: VerbContext, thing: Thing) -> str:
+    """What to do with a closed thing that is too wide for the hand as it lies: the call that brings
+    it up on its side, if its height goes between the pads and it has room for that. Nothing where
+    something else is to be said of it, as where no such call goes and the pads just close on it."""
+    from roboglot_robolab.movements.tip_over import brings_up  # which measures by what is here
+
+    if not await asyncio.to_thread(_shut, thing):
+        return ""
+    ground = thing.low if thing.stands is None else thing.stands
+    if (high := thing.top - ground) > GOES_M:
+        return "" if thing.told else "No side of it goes between the fingers."
+    said = f"It is too wide for the hand as it lies, and {mm(high)} mm high"
+    call_, why = await brings_up(ctx, thing)
+    if call_:
+        said += f": on its side the pads close on that. {call_} brings it up so. Then look, and "
+        said += "`measure` it as it stands."
+        for one in thing.told[:1]:  # where that did not go
+            yaw = round(math.degrees(_its(one).yaw))
+            said += f" As it lies they close on it only wide open, at yaw {yaw}."
+        return said
+    return "" if thing.told else f"{said}{why}"
 
 
 def _where(two: Sequence[Beside | None], *between: bool) -> str:

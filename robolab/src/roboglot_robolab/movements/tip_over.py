@@ -28,10 +28,12 @@ import asyncio
 import math
 from contextlib import suppress
 from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
 
 import numpy as np
 from pydantic import Field
 
+from roboglot.verbs.registry import VerbContext
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import matrix, pad_forward
 from roboglot_robolab.movements.ahead import Ahead, Strip
@@ -53,6 +55,9 @@ from roboglot_robolab.movements.body import (
 from roboglot_robolab.movements.measure import _along, _box
 from roboglot_robolab.movements.over import in_the_way
 from roboglot_robolab.movements.push import far_side
+
+if TYPE_CHECKING:
+    from roboglot_robolab.movements.measure import Thing
 
 FEELS_M_S, FEELS_N = 0.05, 2.0
 """How it comes up to the side. What stands is moved by little more than that, high up."""
@@ -92,6 +97,9 @@ FLAT, LONG = 0.18, 1.2
 """What lies does not come up where they push no higher than this share of its width: they slip up
 along it, or it slides. A box 2.5 cm high and 13 cm wide came up 0 of 5 times in our practice
 engine. What is so much longer one way than the other goes with less over its long side."""
+SLIPS_UP = math.tan(math.radians(15))
+"""Of a thing whose near side leans in by more than this no call is named to `measure`: the
+fingertips would slip up along it. Nothing of that kind was tried in our practice engine."""
 WALL_M = 0.025
 """What is no thicker than this may be a wall of something larger."""
 PASSES_M = 0.005
@@ -154,6 +162,8 @@ UP_M = 0.10
 In our practice flights it often stayed, and came down on the thing with the next move."""
 WIDE_M = 0.078
 """What is wider does not go between the pads (`measure`)."""
+SAME_M = 0.01
+"""What is as high here as `measure` found it, give or take this, is that thing."""
 
 
 class Params(v._Params):
@@ -195,11 +205,11 @@ class _Side:
             way = _level(yaw + quarter * round((math.atan2(way[1], way[0]) - yaw) / quarter))
         (near, far), (right, left) = (_along(ahead.own, w[:2]) for w in (way, _left(way)))
         foot = far * way + (right + left) / 2 * _left(way)
-        # and as high as it goes there, and not what stands behind it on that line
-        points, near_, over = ahead.space.points, near - LIGHT_M, far + LIGHT_M
+        # and as high as it goes there, and not what stands behind it on that line or against it
+        points, top = ahead.space.points, float(ahead.own[:, 2].max())
         on, aside = points[:, :2] @ way[:2], points[:, :2] @ _left(way)[:2]
-        its = (on > near_) & (on < over) & (aside > right - LIGHT_M) & (aside < left + LIGHT_M)
-        high = min(ahead.high, float(points[its, 2].max(initial=ahead.ground)) - ahead.ground)
+        its = _within(on, near, far) & _within(aside, right, left)
+        high = min(ahead.high, float(points[its, 2].max(initial=top)) - ahead.ground)
         its_own = replace(ahead, high=high)
         return cls(its_own, way, np.array([*foot[:2], ahead.ground]), far - near, left - right)
 
@@ -227,6 +237,12 @@ class _Side:
         """Whether it lies, and too flat to come up."""
         low = self.tips - self.ahead.ground < FLAT * self.wide
         return low and self.ahead.high < self.wide
+
+    @property
+    def leans_in(self) -> bool:
+        """Whether its near side leans in up to there by so much that they would slip up along."""
+        up = self.tips - self.ahead.ground
+        return self.meets(self.tips) - float(self.near @ self.way) > LEVEL_M + SLIPS_UP * up
 
     @property
     def over_short(self) -> bool:
@@ -416,6 +432,63 @@ def _instead(body: Body, side: _Side) -> str:
     return "By the looks it goes over no other side either."
 
 
+async def brings_up(ctx: VerbContext, thing: Thing) -> tuple[str, str]:
+    """For `measure`: the call that brings a closed thing that lies up on a narrow side, so that its
+    height goes between the pads then, or what to say where none does. Nothing moves for it."""
+    arm = v.Arm.of(await ctx.transport.get_state(), v._memory(ctx).bare)
+    if arm is None:
+        return "", "."
+    return await asyncio.to_thread(_brings_up, Body(ctx, arm, arm, False), thing)
+
+
+def _brings_up(body: Body, thing: Thing) -> tuple[str, str]:
+    ground = thing.low if thing.stands is None else thing.stands
+    yaw, high, at = _level(thing.yaw), thing.top - ground, body.arm.leaves()[0][:2]
+    ways = [(way, thing.width) for way in (_left(yaw), -_left(yaw))]
+    ways += [(way, thing.length) for way in (yaw, -yaw)]
+
+    def last(its: tuple[np.ndarray, float]) -> tuple[bool, float, float]:
+        """Over a long side first, then away from the robot, then from where the hand is."""
+        way, wide = its
+        over_short = wide > LONG * min(thing.length, thing.width)
+        away = float(way[:2] @ thing.middle / max(float(np.linalg.norm(thing.middle)), 1e-9))
+        return over_short, -round(away, 1), float(way[:2] @ (at - thing.middle))
+
+    side, whys = None, list[str]()
+    for way, wide in sorted(ways, key=last):
+        edge = np.array([*(thing.middle + wide / 2 * way[:2]), ground])
+        # what one look rules out needs no other, and what goes is looked at along its own line,
+        # as `tip_over` does it then
+        why = _stays(body, _Side.of(side.ahead, way), edge, way) if side is not None else None
+        if why is None:
+            its = _meant(body, edge, way)
+            side = None if its is None else _Side.of(its, way)
+            if side is None or abs(side.ahead.high - high) > SAME_M:
+                side = None  # with that look something else is taken for it
+                continue
+            if (why := _stays(body, side, edge, way)) is None:
+                return side.call(), ""
+        whys.append(why)
+    would = ": on its side the pads would close on that"
+    return "", next((why for why in whys if why), f"{would}, and `tip_over` is for that.")
+
+
+def _stays(body: Body, side: _Side, edge: np.ndarray, way: np.ndarray) -> str | None:
+    """Why no call is named to `measure` that tips a thing so, as the end of a sentence, or "" where
+    there is nothing to tell of it. None where it goes."""
+    if side.flat:
+        return ", too flat to be tipped up on its side. `push` moves it along."
+    if _off(side, edge, way) or side.leans_in:
+        return ""
+    if met := _in_the_way(side.strip(), side.ahead.high):
+        to = round(math.degrees(math.atan2(way[1], way[0])))
+        met = f"it has no room here to go over, towards yaw {to} {met}"
+    elif not (met := _comes(body, side, side.foot, side.way)[1]):
+        return None
+    would = f": on its side the pads would close on that, but {met}."
+    return f"{would} `push` can bring it to a freer place."
+
+
 def _meant(body: Body, edge: np.ndarray, way: np.ndarray) -> Ahead | None:
     """The thing over whose far edge a call goes: the first one back from there. A pilot may name
     that edge some centimetres too far on, where the next thing begins. None for something open too,
@@ -525,7 +598,9 @@ def _comes(body: Body, side: _Side, edge: np.ndarray, way: np.ndarray) -> tuple[
             poses = [(shut, turn), (high, turn), (across + aside, to), (begin, to)]
             met = met or in_the_way(hand, poses)
         done, last, _ = hand.reaches(ways)
-        stuck = f"the hand does not get behind it: {met.rstrip('.')}" if met else ""
+        # where and how high that is, and not how to go over it: the way here is not the pilot's
+        met = met.partition(". ")[0].rstrip(".")
+        stuck = f"the hand does not get behind it: {met}" if met else ""
         if done < len(ways):
             stuck = (
                 f"on its way behind it and round the arm gets no farther than {v._numbers(last)}"
@@ -550,6 +625,13 @@ def _arc(edge: np.ndarray, way: np.ndarray) -> Lay:
         return where, round_it.radius * whole, 0.0
 
     return lay
+
+
+def _within(places: np.ndarray, low: float, high: float) -> np.ndarray:
+    """Which of these are between two sides of a thing: not right at one of them, since something
+    else may stand against that, or a little past them where it is thin."""
+    by = LIGHT_M if high - low > 4 * LIGHT_M else -LIGHT_M
+    return np.asarray((places > low + by) & (places < high - by))
 
 
 def _level(yaw: float) -> np.ndarray:
