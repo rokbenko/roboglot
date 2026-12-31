@@ -15,6 +15,10 @@ import pytest
 pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab import verbs
+from roboglot_robolab.farend import geometry as g
+from roboglot_robolab.farend import kinematics, play, tabletop
+from roboglot_robolab.movements import space
+from roboglot_robolab.transport import Seen
 from tests.test_robolab_measure import Box, scene
 from tests.test_robolab_over import SIDES, WALL, room
 from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, floor
@@ -230,6 +234,29 @@ def test_after_a_thing_was_set_down_the_look_before_still_tells_what_stands_ther
     assert spare(way, [wall]) > 0.005
     still: Box = (0.5, -0.2, 0.06), (0.05, 0.05, 0.12), 0.0
     assert spare(way[1:], [still]) > 0.005 or opened != "set_down"
+
+
+def test_the_mocks_own_arm_is_nothing_that_stands_in_its_way() -> None:
+    """The looks tell the arm from what stands round it by the robot's own skin. The mock drew its
+    arm up to 6 cm outside of that, and its first move straight down was refused."""
+    world, places = play.World(next(iter(tabletop.TASKS))), []
+    for at, yaw, pitch, shut in (
+        (None, 0.0, 90.0, 0.0),
+        ((0.45, 0.2, 0.05), 45.0, 90.0, 0.0),
+        ((0.55, 0.1, 0.2), 90.0, 30.0, 1.0),
+    ):
+        if at is not None:
+            turn = verbs.rotation_of(yaw, pitch, 0.0)
+            hand = g.base_for_point(np.array(at), turn, g.pad_forward(shut))
+            joints = kinematics.inverse(hand, world.q)
+            assert isinstance(joints, kinematics.Solved)
+            for _ in range(60):
+                world.step([*joints.q, shut])
+        seen = Seen(world.state(), {camera.name: camera for camera in world.look()})
+        own = space.body_of(seen.state.q, seen.state.tool, shut, space.lens_of(seen))
+        places.append(space.Space.seen([seen], own).points)
+    tallest = max(thing.at[2] + thing.reach for thing in world.things.values())
+    assert [int((points[:, 2] > tallest).sum()) for points in places] == [0, 0, 0]
 
 
 # ── look_at ──────────────────────────────────────────────────────────────────────────────────
