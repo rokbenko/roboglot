@@ -276,6 +276,13 @@ is their gap at full closure (`geometry.PAD_GAP_M`), and RoboLab's own episode r
 nothing."""
 OPEN_MM = 80.0
 """Pads told to open that stand nearer than this are held by something: open is 85 mm."""
+UNDER_UP_M = 0.10
+"""So much higher the hand turns level, with one finger under what is as wide as it opens and stays
+in it. In two practice flights such a thing of 0.2 kg stayed through three `set_down`s, two
+closings and openings, two ways aside, two leans by 45 degrees and a turn by as much. One of them
+fell as the hand turned level so, the one time that was tried. On our practice engine, whose open
+pads press on it with 5 to 13 N, nothing freed the hand of what is 85 to 91 mm wide: 35 tries in 7
+ways, 9 of them this one. So the answer does not promise it."""
 SLIPPED_MM = 2.0
 """A gap that changed by this much while the gripper was told to stay closed is worth saying."""
 TIPS_PAST, TIP_M = "1 to 2 cm", 0.019
@@ -2222,12 +2229,57 @@ def _pushed(arm: Arm) -> str | None:
     return f"something pushed the hand {_ways(way)} meanwhile"
 
 
+def _one_under(arm: Arm, like: Angles | None, step: float, joint: bool) -> dict[str, float] | None:
+    """The move that turns the hand level, `UNDER_UP_M` higher, with one finger under what hangs on
+    it and the other above: whichever of the two the arm can bring there, or None."""
+    for roll in (90, -90):
+        call = {"z": round(float(arm.at[2]) + UNDER_UP_M, 2), "pitch": 0, "roll": roll}
+        with contextlib.suppress(_No):
+            _worked_out(arm, [MoveToolParams(**call)], like, step, joint)
+            return call
+    return None
+
+
+async def _stays(ctx: VerbContext, before: Arm, arm: Arm) -> str:
+    """What an answer says of something that still hangs on the hand that was told to open, by the
+    weight the arm bears, or nothing: an open hand reads as it does without. With the call that
+    frees the hand of it. What was between the fingers with room to spare is hooked on one of them:
+    `set_down` has the count of that. For the rest see `UNDER_UP_M`."""
+    if arm.closed or arm.load_n is None:
+        return ""
+    memory, (at, turn, _) = _memory(ctx), arm.leaves()
+    memory.weight = None
+    await _hung(ctx, arm, _Goal(at, turn, angles_of(turn), SPEED_MIN_M_S))
+    kilos = 0.0 if memory.weight is None else round(memory.weight[1] / G_M_S2, 1)
+    if kilos < 0.1:
+        return ""
+    said = f", but about {kilos:.1f} kg still hangs on the hand"
+    if before.closed and before.gap_mm <= OPEN_MM:
+        down = {"down_cm": min(max(math.ceil(100 * float(at[2])), 5), 40), "turn": 45}
+        return (
+            f"{said}, hooked on a finger. This stands it on what is under it and turns the hand "
+            f"out of it: `set_down` {json.dumps(down)}"
+        )
+    wide = "as wide as it opens" + ("" if before.closed else ", or hooked on a finger")
+    joint = (await ctx.transport.get_state()).extras.get("action_space") == "joint"
+    under = await asyncio.to_thread(_one_under, arm, memory.angles, _step_s(ctx), joint)
+    if under is None:
+        return (
+            f"{said}, {wide}: what let go of such a thing was a level hand with one finger under it"
+        )
+    return (
+        f"{said}, {wide}. This turns the hand level with one finger under it, and it may fall off "
+        f"there, ahead of the fingertips: `move_tool` {json.dumps(under)}"
+    )
+
+
 async def gripper(ctx: VerbContext, p: GripperParams) -> VerbResult:
     transport: Any = ctx.transport
     async with transport.move_lock:
         try:
             before = await _read(ctx)
             arm = await _grip(ctx, before, opened=p.action == "open")
+            stays = await _stays(ctx, before, arm)
         except _Cut as cut:
             return await _stopped(ctx, cut, f"Stopped: {cut.why}.")
         if arm is not before:
@@ -2238,7 +2290,7 @@ async def gripper(ctx: VerbContext, p: GripperParams) -> VerbResult:
             said = "Nothing sent: it is closing already. Fingers that stick go on as the arm moves"
         else:
             said = f"Nothing sent: it is {'closed' if arm.closed else 'open'} already"
-        return VerbResult.success(f"{said}. {_line(ctx, await transport.get_state())}")
+        return VerbResult.success(f"{said}{stays}. {_line(ctx, await transport.get_state())}")
 
 
 async def wait(ctx: VerbContext, p: WaitParams) -> VerbResult:
