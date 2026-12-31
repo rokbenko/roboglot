@@ -22,8 +22,8 @@ from roboglot_robolab.farend.geometry import (
     multiply,
     turned,
 )
-from roboglot_robolab.movements import MOVEMENTS
-from roboglot_robolab.movements.body import Body, movement, straight
+from roboglot_robolab.movements import MOVEMENTS, pull
+from roboglot_robolab.movements.body import Body, Short, movement, straight
 from tests.test_robolab_hop import ready
 from tests.test_robolab_measure import scene
 from tests.test_robolab_over import ABOVE, FRONT
@@ -2646,6 +2646,71 @@ def test_a_take_that_cannot_lean_so_far_moves_nothing(monkeypatch: pytest.Monkey
 
 
 # ── pull ─────────────────────────────────────────────────────────────────────────────────────
+
+
+def held_long(
+    yaw: float = 30, *, size: tuple[float, float] = (0.3, 0.03), off: float = 0.11
+) -> tuple[Pilot, np.ndarray, np.ndarray]:
+    """The hand closed on something that lies so long and wide along this yaw, so far from its
+    middle, as a look showed it just before. With where its middle is, and the way to the end that
+    is nearer to the hand."""
+    fly, middle = Pilot(SolvedArm("joint", thing_mm=30)), np.array([0.6, 0.0, 0.015])
+    out = -np.array([math.cos(math.radians(yaw)), math.sin(math.radians(yaw)), 0.0])
+    x, y, _ = middle + off * out
+    fly.arm.cameras = scene((tuple(middle), (*size, 0.03), yaw), eyes=(FRONT, ABOVE))
+    fly.ok("move_tool", x=x, y=y, z=0.2, yaw=yaw)
+    fly.ok("observe")
+    fly.ok("move_tool", z=0.02)
+    fly.ok("gripper", action="close")
+    return fly, middle, out
+
+
+@pytest.mark.parametrize("yaw", [30, -70])
+def test_what_is_caught_is_drawn_out_along_its_own_length_its_nearer_end_first(yaw: float) -> None:
+    """In our practice flights something 1 kg heavy came along by 8 to 15 cm so where no lift had
+    brought it out, and what is long slid out of the hand that lifted it by one end."""
+    fly, middle, out = held_long(yaw)
+    began = fly.arm.point.copy()
+    said = fly.ok("pull", by_cm=12)
+    goes = (fly.arm.point - began) / float(np.linalg.norm(fly.arm.point - began))
+    assert goes @ out > math.cos(math.radians(3)), said
+    found = re.search(
+        r"The hand went 1[12]\.\d cm straight on, .* If it came along, its other end is at "
+        r"\((.*?), (.*?), (.*?)\) now, by the looks before, (\d+) cm behind where the hand began: ",
+        said,
+    )
+    assert found is not None, said
+    other = [float(at) for at in found.groups()[:3]]
+    assert other == pytest.approx(middle - 0.15 * out + 0.12 * out, abs=0.02)
+    assert int(found[4]) == pytest.approx(26 - 12, abs=2)
+
+
+def test_without_a_point_a_pull_needs_the_length_of_what_the_hand_holds() -> None:
+    fly, _, _ = held_long(size=(0.06, 0.05), off=0.0)
+    said = fly.no("pull", by_cm=12)
+    assert "by the looks what the hand holds is about as wide as long, so it has no way " in said
+    fly, _, _ = held_long(off=0.01)
+    assert "holds it near its middle, so either end may be the one to go first" in fly.no(
+        "pull", by_cm=12
+    )
+    fly = Pilot(SolvedArm("joint", thing_mm=30))
+    fly.ok("gripper", action="close")
+    assert "Not moved: no look since something was last touched shows the length" in fly.no(
+        "pull", by_cm=12
+    )
+    assert fly.no("pull", degrees=30).startswith("Not moved: the tool point is there already.")
+    upright = pull._Own(np.array([1.0, 0.0, 0.0]), np.zeros(3), long=8.0, nearer=0.2)
+    with pytest.raises(Short, match="the end that is nearer to the hand points down"):
+        pull._first(upright, verbs.rotation_of(0, 90, 0))
+
+
+def test_a_pull_that_holds_nothing_and_feels_nothing_says_that_nothing_came_along() -> None:
+    fly = Pilot(SolvedArm("joint"))
+    x = float(fly.arm.point[0])
+    for action, hand in (("close", "is shut on nothing"), ("open", "is open")):
+        fly.ok("gripper", action=action)
+        said = fly.no("pull", x=x + (0.1 if action == "close" else 0.0), y=0.0)
+        assert said.startswith(f"Nothing came along: the hand {hand} and went "), said
 
 
 class Leads:
