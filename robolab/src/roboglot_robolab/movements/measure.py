@@ -2157,8 +2157,9 @@ async def _on_its_side(ctx: VerbContext, thing: Thing) -> str:
     said = f"It is too wide for the hand as it lies, and {mm(high)} mm high"
     call_, why = await brings_up(ctx, thing)
     if call_:
-        said += f": on its side the pads close on that. {call_} brings it up so. Then look, and "
-        said += "`measure` it as it stands."
+        # which nobody needs who only asks where to put something
+        said += f": on its side the pads close on that. To take it, {call_} brings it up so. "
+        said += "Then look, and `measure` it as it stands."
         for one in thing.told[:1]:  # where that did not go
             yaw = round(math.degrees(_its(one).yaw))
             said += f" As it lies they close on it only wide open, at yaw {yaw}."

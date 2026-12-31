@@ -69,6 +69,7 @@ def test_the_answer_on_something_closed_too_wide_and_low_ends_in_the_call_that_b
     # over a long side
     assert abs(call["yaw"]) == 90 and call["y"] == pytest.approx(0.06 * call["yaw"] / 90, abs=0.004)
     assert (call["x"], call["z"]) == pytest.approx((0.5, 0.0), abs=0.004)
+    assert " the pads close on that. To take it, `tip_over` {" in said
     assert re.search(r"\} brings it up so\. Then look, and `measure` it as it stands\.\n", said)
     assert "Not moved" not in fly("tip_over", **call).summary, "and it takes what it was told"
 
