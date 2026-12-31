@@ -322,6 +322,72 @@ def test_it_ends_over_the_walls_round_its_place() -> None:
     fly.ok("set_down", place=spot.number)
 
 
+def test_it_ends_over_those_walls_too_where_the_thing_itself_had_stopped_the_hand() -> None:
+    """Something as wide as the open hand stopped the fingertips on its top, and the hand closed
+    right there. That counted as a touch after which nobody knows what stands where, so it went as
+    low as it was, into the wall round its place."""
+    walls = [((0.5, 0.2 + y, 0.06), (0.2, 0.01, 0.12), 0.0) for y in (-0.05, 0.05)]
+    walls += [((0.5 + x, 0.2, 0.06), (0.01, 0.11, 0.12), 0.0) for x in (-0.1, 0.1)]
+    fly = flies(BLOCK, *walls)
+    one, spot = measures(fly)[0], rooms(fly)[0]
+    stands, stops = fly.arm.wall, floor(float(one.at[2]) + 0.01)
+    fly.arm.wall = lambda at: stands(stops(at))
+    said = fly.ok("take", grip=one.number)
+    assert "before the point, " in said, said
+    fly.arm.wall = stands
+    assert memory(fly).taken is not None and memory(fly).grip is not None
+    fly.ok("carry", place=spot.number)
+    its = placed.held(memory(fly))
+    assert its is not None and fly.arm.point[2] - float(its.at[2]) > 0.12
+
+
+def test_after_a_touch_on_its_way_it_still_goes_over_what_the_last_look_showed() -> None:
+    """What stands where may have changed a little by then, and is still the best guess there is: it
+    keeps the hand from nowhere, but the hand goes over it."""
+    fly = taken(((0.5, 0.0, 0.1), (0.5, 0.03, 0.2), 0.0))
+    spot = rooms(fly)[0]
+    stands, fly.arm.wall = fly.arm.wall, lambda at: np.array([at[0], min(at[1], -0.16), at[2]])
+    assert "Stopped at the first touch" in fly.no("carry", y=-0.1)
+    assert memory(fly).taken is None
+    fly.arm.wall, before = stands, path(fly)
+    fly.ok("carry", place=spot.number)
+    its = placed.held(memory(fly))
+    assert its is not None
+    over = [at[2] - float(its.at[2]) for at in before if abs(at[1]) < 0.03]
+    assert over and min(over) > 0.2
+
+
+def test_what_the_hand_has_met_somewhere_else_is_not_what_it_closes_on() -> None:
+    fly = flies(BLOCK)
+    one = measures(fly)[0]
+    stands, fly.arm.wall = fly.arm.wall, floor(0.1)
+    fly.no("move_tool", x=0.45, y=0.1, z=0.05)
+    fly.arm.wall = stands
+    fly.ok("take", grip=one.number)
+    assert memory(fly).taken is None and memory(fly).grip is None
+
+
+@pytest.mark.parametrize("looked", [False, True])
+def test_something_tall_is_carried_so_high_that_all_of_it_passes_over_its_neighbour(
+    looked: bool,
+) -> None:
+    """A box of 9 by 5 by 18 cm has more points than what counted as held, so only what was between
+    the pads did, and what stood near it counted as a part of it. It was carried against that."""
+    box, beside = (0.09, 0.05, 0.18), ((0.5, -0.09, 0.085), (0.09, 0.05, 0.17), 0.0)
+    fly = flies(((0.5, -0.2, 0.09), box, 0.0), beside, thing_mm=50)
+    fly.ok("take", grip=measures(fly, (0.5, -0.2, 0.18))[0].number)
+    spot = rooms(fly)[0]
+    if looked:
+        up = float(fly.arm.point[2] - memory(fly).closed[0][2])
+        looks(fly, ((0.5, -0.2, 0.09 + up), box, 0.0), beside)
+    its, before = placed.held(memory(fly)), path(fly)
+    assert its is not None
+    fly.ok("carry", place=spot.number)
+    under = float(its.at[2])  # so far under the tool point is its lower side
+    over = [at[2] - under for at in before if abs(at[1] + 0.09) < 0.045]
+    assert over and min(over) > 0.17 + 0.01, min(over)
+
+
 def test_it_does_not_set_out_for_a_place_where_the_arm_gets_no_way_down() -> None:
     """One thing hung over its place so in our practice flights, and could not be set down there."""
     fly = taken()

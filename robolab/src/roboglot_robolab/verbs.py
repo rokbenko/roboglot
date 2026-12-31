@@ -780,6 +780,10 @@ class _Memory:
     """What the hand has closed on since then, one after the other, where that and its opening again
     are all that was touched: each of these stands where it was let go of, and all else where the
     last look showed it. None where the arm met something: nobody knows what that has moved."""
+    met: tuple[np.ndarray, bool, tuple[_Taken, ...] | None] | None = None
+    """Where the tool point was as the arm met something, and `touched` and `taken` as they were
+    before that. A hand that closes right there (`MET_M`) has met what it closes on, and nothing
+    else has moved."""
     hopped: tuple[tuple[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]] | None = None
     """The same grip once `hop` has set over what the hand closed on there, and where the open hand
     was left round it: from there the next hop knows as much."""
@@ -826,10 +830,17 @@ def _memory(ctx: VerbContext) -> _Memory:
     return _MEMORIES.setdefault(transport.move_lock, _Memory())
 
 
+MET_M = 0.02
+"""A hand that closes so near to where something has stopped it has met what it closes on."""
+
+
 def _touched(ctx: VerbContext, grip: Pose | None = None, *, opened: bool = False) -> None:
     """What stands where is, or may be, no longer as the looks so far show it: the hand closed, at
     `grip`, or `opened`, or the arm met something on its way."""
     memory = _memory(ctx)
+    met, memory.met = memory.met, None
+    if met is not None and grip is not None and np.linalg.norm(grip[0] - met[0]) <= MET_M:
+        _, memory.touched, memory.taken = met
     taken = memory.taken if memory.touched else ()
     if taken is not None and grip is not None:
         taken = (*taken, _Taken(grip))
@@ -1987,8 +1998,13 @@ async def _let_off(ctx: VerbContext) -> Arm:
     stopped short presses no more, and one that is still on its way does not run on. The drives hold
     up no weight that the hand has lost: the arm would rise by it."""
     transport: Any = ctx.transport
+    memory = _memory(ctx)
+    met, known = memory.met, (memory.touched, memory.taken)
     _touched(ctx)
-    arm = Arm.of(await transport.get_state(), _memory(ctx).bare)
+    arm = Arm.of(await transport.get_state(), memory.bare)
+    if arm is not None:
+        near = met is not None and np.linalg.norm(met[0] - arm.at) <= MET_M
+        memory.met = met if near else (arm.at, *known)
     transport.let_off(None if arm is None else _dropped(arm))
     return await _read(ctx)
 
@@ -2803,6 +2819,7 @@ async def observe(ctx: VerbContext, _: NoParams) -> VerbResult:
         if before is not None and not still and not memory.touched:
             memory.looks = (_bare(before), *memory.looks)[:LOOKS]
         memory.shown, memory.whole, memory.touched = seen, not missing, False
+        memory.met = None
         memory.close_up = window if closer else None
         if closer:  # it comes with one look
             transport.set_window(None)

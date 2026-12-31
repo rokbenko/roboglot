@@ -74,7 +74,7 @@ def counts(body: Body, seen: Any) -> None:
     even where no `observe` ends the chain. One that does brings its pictures all the same: the
     pilot has not seen these (`whole`)."""
     memory = v._memory(body.ctx)
-    memory.shown, memory.whole, memory.touched = seen, False, False
+    memory.shown, memory.whole, memory.touched, memory.met = seen, False, False, None
 
 
 async def look(body: Body) -> Any | None:

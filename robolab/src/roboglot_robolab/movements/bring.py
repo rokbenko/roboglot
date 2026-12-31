@@ -12,6 +12,7 @@ import asyncio
 import math
 from collections.abc import Iterator, Sequence
 from dataclasses import replace
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -225,24 +226,33 @@ async def over_place(body: Body, number: int, goes: Any) -> dict[str, float]:
     out the arm's way there and from there down to a height, and raises where it has none."""
     memory, (spot, its) = v._memory(body.ctx), await _both(body, number)
     free = await asyncio.to_thread(Free.of, body)
-    found, why = await asyncio.to_thread(_over, body, free, spot, its, goes)
+    last = None if free is not None else await asyncio.to_thread(Free.last, body)
+    over = partial(_over, body, free, last=last)
+    found, why = await asyncio.to_thread(over, spot, its, goes)
     if found is not None:
         return found
     others = [one for one in memory.places if one.t == spot.t and one.number != number]
     for other in others:
         if other.used or other.of is not spot.of:
             continue
-        if (await asyncio.to_thread(_over, body, free, other, its, goes))[0] is not None:
+        if (await asyncio.to_thread(over, other, its, goes))[0] is not None:
             why += f". Place {other.number} goes: {call('carry', place=other.number)}"
             break
     raise Short(f"Not moved: {why}.")
 
 
 def _over(
-    body: Body, free: Free | None, spot: placed.Spot, its: placed.Held, goes: Any
+    body: Body,
+    free: Free | None,
+    spot: placed.Spot,
+    its: placed.Held,
+    goes: Any,
+    *,
+    last: Free | None = None,
 ) -> tuple[dict[str, float] | None, str]:
     """The same for one place, or None and what keeps the hand from there: for each way round that
-    the thing goes there, first that for which the hand turns least."""
+    the thing goes there, first that for which the hand turns least. `last`: what the last look
+    showed where something has been met since. That keeps it from nowhere, but it goes over it."""
     here, turn, like = _turned(body)
     why = ""
     for at, angles in placed.goals(its, spot, like):
@@ -253,6 +263,9 @@ def _over(
                 why = why or f"{way}"
                 continue
             to = way[-1][0]
+        elif last is not None:
+            way = last.over([(here, turn), (to, v.rotation_of(*angles))], stays=True)
+            to = to if isinstance(way, Stands) else way[-1][0]
         asked = dict(zip(("x", "y", "z"), map(float, to), strict=True))
         asked |= dict(zip(("yaw", "pitch", "roll"), map(float, angles), strict=True))
         try:

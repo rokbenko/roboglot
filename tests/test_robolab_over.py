@@ -19,7 +19,7 @@ from roboglot_robolab import verbs
 from roboglot_robolab.farend import geometry as g
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.wirecodec import State
-from roboglot_robolab.movements import measure, over, space
+from roboglot_robolab.movements import measure, over, placed, space
 from roboglot_robolab.transport import Seen
 from tests.test_robolab_measure import Box, scene, under
 
@@ -373,6 +373,63 @@ def test_after_a_grip_and_nothing_else_the_look_before_it_still_says_what_stands
     assert " higher than the lower side of what you hold " in over.in_the_way(after, across(0.36))
     after.ctx.grip = None  # it touched something else too, and nobody knows what stands where
     assert over.in_the_way(after, across(0.36)) == ""
+
+
+TALL: Box = (0.5, 0.25, 0.25), (0.09, 0.05, 0.18), 0.0
+"""Held near its top, 14 cm of it under the tool point."""
+
+
+@pytest.mark.parametrize(
+    ("had", "hidden", "aside"),
+    [(False, False, 0.0), (True, True, 0.0), (True, True, 0.05), (True, False, 0.05)],
+)
+def test_what_was_measured_hangs_from_the_hand_down_to_its_foot_and_what_is_near_it_does_not(
+    had: bool, hidden: bool, aside: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """But for what has swung in the hand: a look that shows all of it says how that hangs, and
+    where none does, what is near it may be of it still."""
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    near = (0.5, 0.33, 0.2), (0.09, 0.05, 0.4), 0.0
+    round_it = [((0.5 + x, 0.255, 0.165), (0.01, 0.24, 0.33), 0.0) for x in (-0.11, 0.11)]
+    round_it += [((0.5, 0.255 + y, 0.165), (0.23, 0.01, 0.33), 0.0) for y in (-0.12, 0.12)]
+    x, y, z = np.mgrid[0.455:0.546:0.01, 0.225:0.276:0.01, 0.18:0.341:0.01]  # no look had its foot
+    upper = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
+    upper = upper[(np.abs(upper[:, 0] - 0.5) > 0.04) | (np.abs(upper[:, 1] - 0.25) > 0.02)]
+    size = placed.Size(np.array([0.5, 0.25]), 0.0, 0.09, 0.05, 0.16, 0.18, upper, False, -2.0)
+    here, others = ((0.5 + aside, 0.25, 0.25), *TALL[1:]), [near, *(round_it if hidden else [])]
+    shown = carries(here, *others, wide=0.05 if had else 0.0).ctx.shown
+    closed = np.array([0.5, 0.25, 0.3]), g.DOWN, -1.0 if had else 1.0
+    after = carries(shown=shown, touched=not had, measured=(size,), closed=closed)
+    after.ctx.grip = None if had else closed[:2]
+    load = over.loaded(after)
+    assert load is not None
+    low = float((load.hangs @ g.matrix(g.DOWN).T)[:, 2].min())
+    whole = bool(aside) and not hidden
+    assert low == pytest.approx(-0.14 if whole else -0.14 + over.SEEN_M, abs=0.002)
+    if not whole:
+        beside = load.others[np.abs(load.others[:, 1] - 0.33) < 0.026]
+        assert (float(beside[:, 2].max(initial=0.0)) > 0.35) == (not aside)
+
+
+@pytest.mark.parametrize("had", [True, False])
+def test_the_last_look_still_tells_most_of_it_once_the_arm_has_met_something(
+    had: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whether the hand held the thing in that look already or has closed on it since."""
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    before = carries(HELD, WALL, wide=0.05 if had else 0.0).ctx.shown
+    closed = np.array([0.5, 0.25, 0.3]), g.DOWN, -1.0 if had else 1.0
+    after = carries(HELD, WALL, shown=before, touched=True, closed=closed)
+    assert over.loaded(after) is None and over.Free.of(after) is None
+    load, last = over.loaded(after, old=True), over.Free.last(after)
+    assert load is not None and last is not None
+    plain = over.loaded(carries(HELD, WALL))
+    assert plain is not None
+    assert load.hangs.min(axis=0) == pytest.approx(plain.hangs.min(axis=0), abs=0.011)
+    assert load.hangs.max(axis=0) == pytest.approx(plain.hangs.max(axis=0), abs=0.011)
+    assert load.meets(across(0.36)) is not None and load.meets(across(0.5)) is None
+    after.ctx.closed = None
+    assert over.Free.last(after) is None, "nobody knows what it holds"
 
 
 def test_what_the_hand_hides_of_a_thing_it_holds_does_not_stand_in_its_own_way(

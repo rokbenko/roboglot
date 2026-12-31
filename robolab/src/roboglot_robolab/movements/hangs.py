@@ -25,7 +25,7 @@ from roboglot_robolab.farend.geometry import as_pose, matrix, pad_gap
 from roboglot_robolab.movements import anew, bring
 from roboglot_robolab.movements import space as s
 from roboglot_robolab.movements.body import Body, ways_of
-from roboglot_robolab.movements.over import _hangs, _stood
+from roboglot_robolab.movements.over import Measured, _hangs, _stood
 
 MOST, FEW = 3000, 12
 """So many points a thing may have here at the most: one of 20 by 30 cm has 2,000. And of so few
@@ -145,6 +145,17 @@ def seen(look: Any) -> Hangs | None:
     return Hangs(at + told[0] @ matrix(turn).T, space.points[told[1]], at, turn)
 
 
+def as_measured(memory: Any, look: Any) -> Hangs | None:
+    """The same as it was measured before the hand closed on it, or None where nobody has, or where
+    a look shows that it hangs otherwise. The hand hides much of what it holds, and beside something
+    else a look takes that for a part of it."""
+    its = Measured.of(memory)
+    if its is None or look is None or not look.state.readable or its.swung(look):
+        return None
+    at, turn = _stood(look)
+    return Hangs(its.now(at, turn), its.own[:0], at, turn)
+
+
 def known(body: Body) -> Was | None:
     """What the hand holds, as it was before: as it hung there in the last look, if nothing was
     touched since, or as it was measured where the hand has closed on it."""
@@ -163,15 +174,17 @@ def known(body: Body) -> Was | None:
 
 
 async def how_it_hangs(body: Body, was: Was | None) -> str:
-    """The sentence for an answer, by a look at the hand as it is now, or nothing where that does
-    not show the whole of what it held before. What has swung in the hand meanwhile goes by this
-    look from here on: a way with it is reckoned by the last one, and a bar that hangs down needs
-    other room than one that lies level."""
+    """The sentence for an answer, by a look at the hand as it is now: as it was measured if it
+    still hangs so, else by that look if it shows the whole of what the hand held before, and
+    nothing where it does not. What has swung in the hand meanwhile goes by this look from here on:
+    a way with it is reckoned by the last one, and a bar that hangs down needs other room than one
+    that lies level."""
     if was is None or (look := await anew.picture(body)) is None:
         return ""
-    its = await asyncio.to_thread(seen, look)
-    if its is None or not its.whole(was.sizes):
-        return ""
-    if its.swung(was):
-        anew.counts(body, look)
+    if (its := await asyncio.to_thread(as_measured, v._memory(body.ctx), look)) is None:
+        its = await asyncio.to_thread(seen, look)
+        if its is None or not its.whole(was.sizes):
+            return ""
+        if its.swung(was):
+            anew.counts(body, look)
     return f" {its.words}" if its.words else ""
