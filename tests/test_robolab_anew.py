@@ -133,7 +133,7 @@ def test_a_grip_that_reaches_little_over_it_and_what_it_weighs_are_reasons_too(
     assert re.search(
         r", it slipped out after the lift, 4 cm further up\. By the looks so far it reached [4-7] "
         r"mm back from the tool point there, and under 15 it often slips out, and it weighs about "
-        r"0\.9 kg\. The hand is open and ",
+        r"0\.9 kg and balances [12] cm lower than the pads had it\. The hand is open and ",
         said,
     ), said
 

@@ -98,8 +98,9 @@ FLAT, LONG = 0.18, 1.2
 along it, or it slides. A box 2.5 cm high and 13 cm wide came up 0 of 5 times in our practice
 engine. What is so much longer one way than the other goes with less over its long side."""
 SLIPS_UP = math.tan(math.radians(15))
-"""Of a thing whose near side leans in by more than this no call is named to `measure`: the
-fingertips would slip up along it. Nothing of that kind was tried in our practice engine."""
+"""Of a thing that lies and whose near side leans in by more than this no call is named: the
+fingertips would slip up along it. Nothing of that kind was tried in our practice engine. What
+stands goes over by the push alone, wherever that meets it so high up."""
 WALL_M = 0.025
 """What is no thicker than this may be a wall of something larger."""
 PASSES_M = 0.005
@@ -280,11 +281,15 @@ class _Side:
         """The place where it falls."""
         return self.ahead.strip(self.foot, self.way, self.ahead.high, LEANS)
 
+    @property
+    def params(self) -> dict[str, float]:
+        """What the call that tips it so names."""
+        x, y, z = (round(float(a), 3) + 0.0 for a in self.foot)
+        return {"x": x, "y": y, "z": z, "yaw": round(math.degrees(math.atan2(*self.way[1::-1])))}
+
     def call(self) -> str:
         """The call that tips it so."""
-        x, y, z = (round(float(a), 3) + 0.0 for a in self.foot)
-        yaw = round(math.degrees(math.atan2(self.way[1], self.way[0])))
-        return call("tip_over", x=x, y=y, z=z, yaw=yaw)
+        return call("tip_over", **self.params)
 
 
 @dataclass(frozen=True)
@@ -455,13 +460,39 @@ async def brings_up(ctx: VerbContext, thing: Thing) -> tuple[str, str]:
 
 
 def _brings_up(body: Body, thing: Thing) -> tuple[str, str]:
+    side, whys = _goes_over(body, thing, short=False)
+    if side is not None:
+        return side.call(), ""
+    if not (why := next((why for why in whys if why), "")):
+        return "", ": on its side the pads would close on that, and `tip_over` is for that."
+    if why == FLAT_IT_IS:
+        return "", f", {why} to be tipped up on its side. `push` moves it along."
+    would = f": on its side the pads would close on that, but {why}."
+    return "", f"{would} `push` can bring it to a freer place."
+
+
+def lays_down(body: Body, thing: Thing) -> tuple[dict[str, float] | None, str]:
+    """For `take`: with what `tip_over` lays down what stands too tall for the hand, on its narrow
+    side, so that the pads get at the place where it balances. Or why that does not go by the looks,
+    as far as they tell."""
+    side, whys = _goes_over(body, thing, short=True)
+    if side is not None:
+        return side.params, ""
+    return None, next((why for why in whys if why), "")
+
+
+def _goes_over(body: Body, thing: Thing, *, short: bool) -> tuple[_Side | None, list[str]]:
+    """A thing as it goes over one of its sides, or why it does not, side by side: over a long one
+    first, or over a `short` one alone where it has such. Then away from the robot, then from where
+    the hand is."""
     ground = thing.low if thing.stands is None else thing.stands
     yaw, high, at = _level(thing.yaw), thing.top - ground, body.arm.leaves()[0][:2]
-    ways = [(way, thing.width) for way in (_left(yaw), -_left(yaw))]
-    ways += [(way, thing.length) for way in (yaw, -yaw)]
+    wide_ways = [(way, thing.width) for way in (_left(yaw), -_left(yaw))]
+    long_ways = [(way, thing.length) for way in (yaw, -yaw)]
+    uneven = thing.length > LONG * thing.width
+    ways = long_ways if short and uneven else [*wide_ways, *long_ways]
 
     def last(its: tuple[np.ndarray, float]) -> tuple[bool, float, float]:
-        """Over a long side first, then away from the robot, then from where the hand is."""
         way, wide = its
         over_short = wide > LONG * min(thing.length, thing.width)
         away = float(way[:2] @ thing.middle / max(float(np.linalg.norm(thing.middle)), 1e-9))
@@ -480,26 +511,25 @@ def _brings_up(body: Body, thing: Thing) -> tuple[str, str]:
                 side = None  # with that look something else is taken for it
                 continue
             if (why := _stays(body, side, edge, way)) is None:
-                return side.call(), ""
+                return side, whys
         whys.append(why)
-    would = ": on its side the pads would close on that"
-    return "", next((why for why in whys if why), f"{would}, and `tip_over` is for that.")
+    return None, whys
+
+
+FLAT_IT_IS = "too flat"
 
 
 def _stays(body: Body, side: _Side, edge: np.ndarray, way: np.ndarray) -> str | None:
-    """Why no call is named to `measure` that tips a thing so, as the end of a sentence, or "" where
-    there is nothing to tell of it. None where it goes."""
+    """Why no call is named that tips a thing so, or "" where there is nothing to tell of it. None
+    where it goes."""
     if side.flat:
-        return ", too flat to be tipped up on its side. `push` moves it along."
-    if _off(side, edge, way) or side.leans_in:
+        return FLAT_IT_IS
+    if _off(side, edge, way) or (side.leans_in and side.ahead.high < side.wide):
         return ""
     if met := _in_the_way(side.strip(), side.ahead.high):
         to = round(math.degrees(math.atan2(way[1], way[0])))
-        met = f"it has no room here to go over, towards yaw {to} {met}"
-    elif not (met := _comes(body, side, side.foot, side.way)[1]):
-        return None
-    would = f": on its side the pads would close on that, but {met}."
-    return f"{would} `push` can bring it to a freer place."
+        return f"it has no room here to go over, towards yaw {to} {met}"
+    return _comes(body, side, side.foot, side.way)[1] or None
 
 
 def _meant(body: Body, edge: np.ndarray, way: np.ndarray) -> Ahead | None:

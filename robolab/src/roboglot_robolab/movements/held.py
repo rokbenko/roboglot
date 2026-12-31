@@ -52,6 +52,8 @@ LONG_M, LONG, SLICE_M, HEAVIER = 0.1, 1.7, 0.005, 1.5
 """What is this long, and by so much longer than wide, balances by its width, slice by slice, each
 of which weighs as its width to this power (`measure`), and anything else in the middle of its
 box."""
+LEVEL = 0.1
+"""Of a way so little of which is level none of it counts as that."""
 UNSEEN_M, CAUGHT_M = 0.04, 0.02
 """Where more behind an end is hidden than this nobody knows where it balances, and so much is where
 another thing begins there as well: then it goes on under that."""
@@ -216,13 +218,25 @@ class Held:
         return np.array([*middle, float(its.top) - self.tall_m / 2])
 
     @property
+    def level(self) -> np.ndarray:
+        """The level way square to the line on which the pads close. By how far off along it a thing
+        balances its weight turns it between them, however the fingers come in."""
+        fingers, closes, wide = matrix(self.turn).T
+        way = np.array([-closes[1], closes[0], 0.0])
+        if (far := float(np.linalg.norm(way))) < LEVEL:  # one finger over the other
+            return np.asarray(wide)
+        way /= far
+        off = float(way @ wide)
+        return np.asarray(way * math.copysign(1.0, off if abs(off) > LEVEL else way @ fingers))
+
+    @property
     def beside(self) -> tuple[float, float] | None:
-        """How far from the tool point it balances: along the width of the pads, and on along the
-        fingers. Along the line on which they close it does not matter."""
+        """How far from the tool point it balances: beside it, level (`level`), and under it. Along
+        the line on which the pads close it does not matter."""
         if self.balances is None:
             return None
-        on, _, along = (self.balances - self.at) @ matrix(self.turn)
-        return float(along), float(on)
+        off = self.balances - self.at
+        return float(off @ self.level), -float(off[2])
 
     @cached_property
     def had_m(self) -> float:

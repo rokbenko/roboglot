@@ -1462,7 +1462,7 @@ PUSHED = r"It does not hang free: up to \d+ N push up on the hand after the lift
         (
             0.012,
             r"It does not come along: the hand got no further than 4 cm up\.",
-            "An end or a side of it still stands, or it is fixed and the pads slid on it. Of 14 ",
+            "An end or a side of it still stands, or it is fixed and the pads slid on it. Took ",
         ),
     ],
 )
@@ -1478,7 +1478,7 @@ def test_fingers_that_slide_on_something_that_stays_have_taken_nothing(
     assert re.match(why, said), said
     assert "Before that: closed on 16 mm at (" in said and "gripper closed at 16 mm" in said
     assert goes_on in said, said
-    if "Of 14" in said:
+    if "An end or a side" in said:
         [params] = map(json.loads, re.findall(r"`robot_run_verbs` (\{.*\})\. ", said))
         assert params == {"steps": [{"verb": "set_down"}, {"verb": "observe"}]}
 
@@ -1491,19 +1491,60 @@ def stays(rubs: float) -> Pilot:
     return fly
 
 
-def test_the_far_end_of_what_is_light_comes_up_by_the_call_that_the_answer_names(
-    monkeypatch: pytest.MonkeyPatch,
+class Tips(Stays):
+    """Something light whose far end still stands for as long as the pads are lower than `free`."""
+
+    rubs, free = 0.00125, 0.15
+
+    def _slid(self, point: np.ndarray) -> np.ndarray:
+        return point if self.point[2] > self.free else super()._slid(point)
+
+
+def tipping(free: float = 0.15, **arm: Any) -> Pilot:
+    """The open hand over that, 8 cm above where it closes on it."""
+    fly = Pilot(Tips("joint", **{"thing_mm": 16, "kilos": 0.3, **arm}))
+    fly.arm.free = free
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
+    return fly
+
+
+@pytest.mark.parametrize("asked", [{}, {"lean": 0}, {"lift_cm": 5}])
+def test_what_still_stands_on_one_end_goes_straight_on_up_until_it_hangs_free(
+    asked: dict[str, float],
 ) -> None:
-    monkeypatch.setattr("roboglot_robolab.movements.take.LIGHT_N", 7.0)  # this arm says 5
-    fly = stays(0.00125)
+    """In RoboLab's own hand such things turned between the pads on that way and stayed in it. In
+    our practice flights an answer that said to put them down sent the pilot round in circles."""
+    fly = tipping()
+    said = fly.ok("take", z=0.04, **asked)
+    up = r", lifted 20 cm, as an end of it still stood [46] cm up, carries about 0\.[34] kg, took "
+    assert re.search(up, said) and " push up on it" not in said, said
+    assert fly.arm.point == pytest.approx([0.5, -0.1, 0.24], abs=0.01) and fly.arm.grips
+
+
+def test_what_still_does_not_hang_free_as_high_as_a_lift_goes_is_to_be_put_down() -> None:
+    fly = tipping(free=1.0)
     said = fly.no("take", z=0.04, lean=0)
-    assert "So little says that only its far end still stands. Took " in said
-    assert "What is light mostly comes free on the way straight up: `move_tool` {" in said
-    [params] = map(json.loads, re.findall(r"`move_tool` (\{[^}]*\})", said))
-    assert list(params) == ["z"]
-    stood = fly.arm.point.copy()
-    fly.ok("move_tool", **params)
-    assert fly.arm.point == pytest.approx([*stood[:2], stood[2] + 0.2], abs=0.01)
+    assert "It does not hang free: up to " in said and " still stands, or it is fixed and " in said
+    assert fly.arm.point[2] == pytest.approx(0.24, abs=0.015)
+    [params] = map(json.loads, re.findall(r"`robot_run_verbs` (\{.*\})\. ", said))
+    assert params == {"steps": [{"verb": "set_down"}, {"verb": "observe"}]}
+
+
+def test_what_bears_down_as_heavy_once_it_hangs_free_is_set_back() -> None:
+    """While its far end stands the arm bears a part of it alone."""
+    fly = tipping(kilos=0.4)
+    heavier = fly.arm._step
+
+    def step(target: np.ndarray) -> None:
+        fly.arm.kilos = 0.9 if fly.arm.point[2] > fly.arm.free else 0.4
+        heavier(target)
+
+    fly.arm._step = step
+    said = fly.ok("take", z=0.04)
+    assert re.search(
+        r", set it back from [12]\d cm up, where it bore more than at first, not lifted: ", said
+    ), said
+    assert fly.arm.point[2] == pytest.approx(0.04, abs=0.01) and fly.arm.grips
 
 
 def test_what_counts_as_taken_and_is_still_pushed_up_is_said(
@@ -1514,25 +1555,19 @@ def test_what_counts_as_taken_and_is_still_pushed_up_is_said(
     monkeypatch.setattr("roboglot_robolab.movements.take.STAYS_N", 7.0)  # this arm says 5
     said = stays(0.00125).ok("take", z=0.04, lean=0)
     assert re.search(
-        r", took \d\.\d s\. But [4-6] N still push up on it, as where an end of it stands on "
+        r", took \d\.\d s\. But [2-6] N still push up on it, as where an end of it stands on "
         r"something: look how it hangs before it goes across\. Tool point \(",
         said,
     ), said
     assert " push up on it" not in above(kilos=0.4, thing_mm=36, stands=True).ok("take", z=0.04)
 
 
-def test_the_grip_counts_though_the_answer_names_what_goes_next(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """One advice at once: that it is the third grip here is said where nothing else is known."""
+def test_the_grip_counts_though_the_answer_names_what_goes_next() -> None:
     fly = stays(0.00125)
-    with monkeypatch.context() as light:
-        light.setattr("roboglot_robolab.movements.take.LIGHT_N", 7.0)
-        for _ in range(2):
-            assert "grips here" not in fly.no("take", z=0.04, lean=0)
-            fly.ok("gripper", action="open")
+    fly.no("take", z=0.04, lean=0)
+    fly.ok("gripper", action="open")
     said = fly.no("take", z=0.04, lean=0)
-    assert "still stands, or it is fixed" in said and "That makes 3 grips here, " in said
+    assert "still stands, or it is fixed" in said and "That makes 2 grips here, " in said
 
 
 def test_what_did_not_come_along_as_it_was_weighed_is_not_told_as_heavy() -> None:
