@@ -234,6 +234,11 @@ class Record:
         """How long the requests took, all together, that our own loop said brought no answer."""
         self.retrying = ""
         """The error Claude Code said last that it tries again after, until something else comes."""
+        self.retrying_words = ""
+        """And the service's own words for it, where our own loop asked."""
+        self.unanswered = 0.0
+        """Since when, in Unix time, the service has answered nothing that it was asked, and 0 where
+        it has. A usage limit is no such case, and is in `limit_waits`."""
         self.waiting_for_limit = False
         self.limit_waits: list[list[float]] = []
         """From when to when Claude Code itself waited for a usage limit, in Unix time."""
@@ -306,6 +311,7 @@ class Record:
             return
         self.result = None
         self.error = self.error_words = self.retrying = ""
+        self.unanswered = 0.0
         self.heard = time.monotonic()
         self.unheard = line["event"] == "sent_on"
         self.sent_on += self.unheard
@@ -374,9 +380,10 @@ class Record:
         self.unheard = False
         kind, subtype = event.get("type"), event.get("subtype")
         received = float(event.get("received") or time.time())
-        self.failed_s += _number(event.get("failed_after_ms")) / 1000
+        failed_s = _number(event.get("failed_after_ms")) / 1000
+        self.failed_s += failed_s
         if kind in ("assistant", "user", "result"):
-            self.retrying = ""
+            self.retrying, self.unanswered = "", 0.0
             if self.waiting_for_limit:
                 self.limit_waits[-1][1] = received
                 self.waiting_for_limit = False
@@ -386,6 +393,7 @@ class Record:
             self._given = received
         elif kind == "system" and subtype == "api_retry":
             self.retrying = str(event.get("error") or "unknown")
+            self.retrying_words = str(event.get("words") or "")
             self._retries[self.retrying] += 1
             wait_s = _number(event.get("retry_delay_ms")) / 1000
             self.waits_until = time.monotonic() + wait_s
@@ -394,6 +402,8 @@ class Record:
                     self.limit_waits.append([received, received])
                 self.waiting_for_limit = True
                 self.limit_waits[-1][1] = received + wait_s
+            elif not self.unanswered:
+                self.unanswered = received - failed_s
         elif kind == "system" and subtype == "compact_boundary":
             self._summed_up.append(len(self._answers))
         elif kind == "system" and subtype == "fewer_pictures":

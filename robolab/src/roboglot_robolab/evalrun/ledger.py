@@ -72,6 +72,9 @@ FAULTS = (
 )
 """The ends that are no doing of the pilot's. Such an episode counts as its row says, like every
 other, and whoever reads the result is told how many there were."""
+LONG_WAIT_S = 120.0
+"""How long a session may ask the service again and again by itself, until the ledger has that as a
+wait (`inside`). A shorter one is a part of the time that the LLM took to answer."""
 ROW_LOST = "row_lost"
 """What it is called where a flight had ended as it should and the simulator then failed before it
 wrote the row: the row there is now is of a second start of that run, which nobody flew."""
@@ -102,7 +105,8 @@ class Flight:
     told: dict[str, Any] = field(default_factory=dict)
     """What the session's record adds up to (`stream.Record.totals`)."""
     waits: list[dict[str, Any]] = field(default_factory=list)
-    """The times it stood still for a limit or an outage: why, and for how many seconds."""
+    """The times it stood still for a limit or an outage: why, since when and for how many seconds.
+    In one that is `inside` its session broke off nothing, and asked again by itself."""
     grounded: list[str] = field(default_factory=list)
     """Why each session that never could act could not."""
     row_lost: bool = False
@@ -156,7 +160,11 @@ def advance(flight: Flight, event: Mapping[str, Any]) -> None:
         flight.began = float(event["time"])
         flight.waits = []
     elif kind == "wait":
-        flight.waits.append({"why": event.get("why", ""), "s": 0.0, "since": event["time"]})
+        since = event.get("since", event["time"])
+        if flight.waits and not flight.waits[-1]["s"]:  # then this one goes on from that
+            flight.waits[-1]["s"] = max(0.0, float(since) - float(flight.waits[-1]["since"]))
+        inside = {"inside": True} if event.get("inside") else {}
+        flight.waits.append({"why": event.get("why", ""), "s": 0.0, "since": since, **inside})
     elif kind == "resume":
         if flight.waits:
             last = flight.waits[-1]
@@ -304,6 +312,7 @@ __all__ = [
     "FAULTS",
     "FLYING",
     "HOW",
+    "LONG_WAIT_S",
     "OPEN",
     "ROW_LOST",
     "STEPS",

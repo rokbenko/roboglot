@@ -30,16 +30,22 @@ many as it takes. With `--picture-quality` each is saved again as JPEG of that q
 that it has, since a service that is busy may turn a request down for its bytes.
 
 It may do so above all where it has to read them all anew: after the oldest went, or once its cache
-has let them go. So after `FULL_TRIES` such refusals of one request all pictures go but those of the
-last look, and the LLM goes on without the older ones. Where that look was a close-up alone, the
-last one at the whole stays too: the robot does not show that again before something has moved.
+has let them go. So after `FULL_TRIES` such refusals of one request every other try has no pictures
+but those of the last look, and where the service answers one of these, the LLM goes on without the
+older ones. Where that look was a close-up alone, the last one at the whole stays too: the robot
+does not show that again before something has moved.
 
-**What is asked for again.** A service that is busy or gone, after a while, and the runner is told
-that this waits (`system/api_retry`). A request that nothing comes of in its time (`CONNECT_S`,
-`ANSWER_S`), at once where it is the first time, and then with more time. An answer that was cut off
-at `--longest-answer`, after a word to the LLM that it was (`THINK_LESS`), and without one an answer
-that has no word and no call in it, or whose words have a call among them that the service did not
-read as one: none of these is anybody's last word. The third such in a row ends the session.
+**What is asked for again.** Whatever a service that is busy or gone gave no answer to, for as long
+as `--wait` says. The robot's server, the pilot's verdict in it and its last look stay as they are
+meanwhile, and the runner is told of every wait (`system/api_retry`). A service that has answered
+before (`--served`) is asked again too where it knows the key, the account or the LLM no more: an
+answer ago they were right. A request that nothing comes of in its time (`CONNECT_S`, `ANSWER_S`)
+goes out again at once where it is the first time, and then has more time.
+
+An answer that was cut off at `--longest-answer` is asked for again after a word to the LLM that it
+was (`THINK_LESS`), and without one an answer that has no word and no call in it, or whose words
+have a call among them that the service did not read as one: none of these is anybody's last word.
+The third such in a row ends the session.
 
 **Going on after a break.** Every line of the conversation is in `DIR/conversation.jsonl` before the
 next thing happens, so `--resume ID` goes on from all of it in a new process. A call that nobody
@@ -109,20 +115,28 @@ None of 2,525 answers of Kimi's took more than 41 seconds, and none of 883 of Ne
 The runner takes a session that has said nothing for 900 seconds for one that lost its
 connection."""
 RETRIES_S = (1.0, 2.0, 5.0, 10.0, 20.0, 40.0, 60.0)
-"""How long to wait before each new try where the service is busy or gone. After the last of them
-the session ends, and the runner starts it again once it has waited longer."""
+"""How long to wait before each new try where the service is busy or gone. After the last of them it
+is asked every so often as that one says, until `--wait` is over, and then the session ends. On 29
+December 2026 Nebius turned one request of Kimi's down for 44 minutes on end. A session that ended
+meanwhile had a new robot's server when it went on, which had no verdict and had shown nothing: in 9
+of 9 such cases it refused the pilot's next call."""
+WRONG_TRIES = 2
+"""How often a request goes out again that the service will not have, and that it did not find too
+long or too full of pictures. The same words will hardly be right later, and a service in trouble
+may say so all the same."""
 FULL_TRIES = 5
-"""After so many refusals of one request by a service that is full, the pictures from before the
-last look at the whole are not sent any more. On 29 December 2026 Nebius turned Kimi's request with
-48 pictures down 15 times in ten minutes, and when it was asked beside that, it took the same one
-with the last two at once."""
+"""After so many refusals of one request by a service that is full, every other try is without the
+pictures from before the last look at the whole. On 29 December 2026 Nebius turned Kimi's request
+with 48 pictures down 15 times in ten minutes, and when it was asked beside that, it took the same
+one with the last two at once. They are gone for good only once it has taken one without them: of
+ten requests that lost theirs before that, seven were turned down without them too."""
 CLOSE_UP = "camera close_up:"
 """The caption of a picture that shows a part of another one, as the robot's server writes it."""
 LONGEST_WAIT_S = 600.0
 """The most that a service may ask for between two tries."""
 WAITED_OUT = ("rate_limit", "overloaded", "server_error", "unknown")
-"""The errors that are asked again after, in the words of Claude Code's `error` field. `unknown` is
-here a connection that brought no answer."""
+"""The errors that are asked again after also where the service has not answered yet, in the words
+of Claude Code's `error` field. `unknown` is here a connection that brought no answer."""
 STATUS = {
     **dict.fromkeys((301, 302, 303, 307, 308), "model_not_found"),
     401: "authentication_failed",
@@ -196,6 +210,49 @@ class Trouble(Exception):
 
 class ServerGone(Exception):
     """The robot's server answers no more."""
+
+
+@dataclass
+class Tries:
+    """What has come of one request until now, and whether it goes out again."""
+
+    most_s: float
+    """For how long it does."""
+    served: bool
+    """Whether the service has answered before."""
+    count: int = 0
+    waits: int = 0
+    hung: int = 0
+    """How often nothing came of it in its time."""
+    full: int = 0
+    """How often the service said that it is full."""
+    wrong: int = 0
+    since: float = field(default_factory=time.monotonic)
+
+    @property
+    def light(self) -> bool:
+        """Whether it goes out with the pictures of the last look alone."""
+        return self.full >= FULL_TRIES and (self.full - FULL_TRIES) % 2 == 0
+
+    def wait_s(self, e: Trouble) -> float | None:
+        """How long to wait before it goes out again after this, or None where it does not."""
+        self.count += 1
+        self.hung += e.hung
+        # at 503 it may be gone instead, and then no request is too large for it
+        self.full += e.error == "overloaded" and e.status != 503
+        if e.hung and self.hung == 1:
+            return 0.0  # one alone says nothing of the service
+        if e.error == "invalid_request":
+            self.wrong += 1
+            if self.wrong > WRONG_TRIES:
+                return None
+        elif e.error not in WAITED_OUT and not self.served:
+            return None
+        if self.waits >= len(RETRIES_S) and time.monotonic() - self.since >= self.most_s:
+            return None
+        wait_s = RETRIES_S[min(self.waits, len(RETRIES_S) - 1)]
+        self.waits += 1
+        return max(wait_s, e.after_s)
 
 
 # ── the service ───────────────────────────────────────────────────────────────────────────────
@@ -551,7 +608,7 @@ class Conversation:
                 looks[-1] += [picture["caption"] for picture in line["pictures"]]
         return looks
 
-    def _let_go(self, gone: int) -> int:
+    def let_go(self, gone: int) -> int:
         """Lets the oldest pictures go until so many have, and answers how many went just now."""
         now = max(gone - self.gone, 0)
         if now:
@@ -571,25 +628,28 @@ class Conversation:
                 if left and look and left + look > most // 2:
                     break
                 left += look
-            self._let_go(total - min(left, most))
+            self.let_go(total - min(left, most))
         return total - self.gone
 
-    def keep_last_look(self) -> int:
-        """Lets the pictures go that are older than the last look at the whole, and answers how many
-        those were. After that look there can only be close-ups."""
+    def older(self) -> int:
+        """How many pictures came before the last look at the whole. After that look there can only
+        be close-ups."""
         looks = self._looks()
         while looks and all(caption == CLOSE_UP for caption in looks[-1]):
             looks.pop()
-        return self._let_go(sum(len(look) for look in looks[:-1]))
+        return sum(len(look) for look in looks[:-1])
 
-    def messages(self, system: str, *, in_answers: bool = False) -> list[dict[str, Any]]:
+    def messages(
+        self, system: str, *, in_answers: bool = False, gone: int | None = None
+    ) -> list[dict[str, Any]]:
         """The conversation as the API takes it. What follows on an answer is first what each of its
         calls said, and then their pictures, with whatever else the LLM is told. With `in_answers`
-        the pictures are in what the call said that took them."""
+        the pictures are in what the call said that took them. `gone` is how many of the oldest are
+        left out this time, where those are more than are gone for good."""
         told: list[dict[str, Any]] = [{"role": "system", "content": system}]
         shown: list[dict[str, Any]] = []
         """The pictures of the calls whose answers are being told."""
-        gone = self.gone
+        gone = self.gone if gone is None else gone
         for line in self.lines:
             if line["kind"] == "answer":
                 _tell(told, shown)
@@ -930,14 +990,19 @@ class Pilot:
 
     async def _answer(self, service: Service, system: str) -> Answer:
         """The LLM's next answer, once the service has one, kept and said."""
-        tries = waits = hung = full = 0
+        tries = Tries(self.asked.wait, self.asked.served or self.kept.answers > 0)
+        in_answers = self.asked.pictures_in == "answers"
         while True:
             sent = self.kept.make_room(self.most)
-            in_answers = self.asked.pictures_in == "answers"
-            messages = self.kept.messages(system, in_answers=in_answers)
+            gone = self.kept.older() if tries.light else 0
+            if light := gone > self.kept.gone:
+                sent -= gone - self.kept.gone
+            messages = self.kept.messages(
+                system, in_answers=in_answers, gone=gone if light else None
+            )
             asked = time.monotonic()
             try:
-                body = await in_its_time(service, messages, hung)
+                body = await in_its_time(service, messages, tries.hung)
                 break
             except Trouble as e:
                 # the key goes before the words are cut: nobody knows a part of it again
@@ -945,20 +1010,13 @@ class Pilot:
                 e.took_s = time.monotonic() - asked
                 if self._takes_fewer(e, sent):
                     continue
-                hung += e.hung
-                if e.hung and hung == 1:
-                    wait_s = 0.0  # one alone says nothing of the service
-                elif e.error in WAITED_OUT and waits < len(RETRIES_S):
-                    wait_s = max(RETRIES_S[waits], e.after_s)
-                    waits += 1
-                else:
+                wait_s = tries.wait_s(e)
+                if wait_s is None:
                     raise
-                tries += 1
                 self._say(
                     "system",
                     subtype="api_retry",
-                    attempt=tries,
-                    max_retries=len(RETRIES_S) + min(hung, 1),
+                    attempt=tries.count,
                     retry_delay_ms=round(wait_s * 1000),
                     failed_after_ms=round(e.took_s * 1000),
                     error_status=e.status,
@@ -966,10 +1024,8 @@ class Pilot:
                     words=e.words,
                 )
                 await anyio.sleep(wait_s)
-                # at 503 it may be gone instead, and then no request is too large for it
-                full += e.error == "overloaded" and e.status != 503
-                if full == FULL_TRIES and (went := self.kept.keep_last_look()):
-                    self._say("system", subtype="last_look_alone", pictures=went)
+        if light:
+            self._say("system", subtype="last_look_alone", pictures=self.kept.let_go(gone))
         answer = answer_of(body, 1 + self.kept.answers, self.kept.calls)
         calls = () if answer.poor else answer.calls
         if answer.poor:
@@ -1169,6 +1225,18 @@ def parser() -> argparse.ArgumentParser:
     which.add_argument("--session-id", metavar="ID", help="begin a session of this name")
     which.add_argument("--resume", metavar="ID", help="go on with the one in --folder")
     asked.add_argument("--folder", type=Path, required=True, help="where the conversation is kept")
+    asked.add_argument(
+        "--wait",
+        type=float,
+        default=0.0,
+        metavar="S",
+        help="how long one request goes out again to a service that is busy or gone",
+    )
+    asked.add_argument(
+        "--served",
+        action="store_true",
+        help="the service has answered in this run before, so its refusals pass",
+    )
     asked.add_argument("--llm", required=True, metavar="NAME")
     asked.add_argument("--effort", required=True, choices=EFFORTS)
     asked.add_argument("--system-prompt", required=True, metavar="TEXT")

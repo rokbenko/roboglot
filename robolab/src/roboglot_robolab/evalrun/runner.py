@@ -62,7 +62,18 @@ from .experiment import CHANGES, Experiment, Refusal, same_commit
 from .far import Gone, Line, say_end
 from .figures import in_words, many
 from .keeper import HOLD
-from .ledger import CLOSED, ENDED, FLYING, OPEN, Flight, Key, Ledger, LedgerError, stamp
+from .ledger import (
+    CLOSED,
+    ENDED,
+    FLYING,
+    LONG_WAIT_S,
+    OPEN,
+    Flight,
+    Key,
+    Ledger,
+    LedgerError,
+    stamp,
+)
 from .pilot import SENT_IN_A_ROW, Air, Session
 from .rows import Row, RowError, mend, row_of, rows, sync
 from .stream import (
@@ -128,7 +139,7 @@ class Pilot(Protocol):
     def runs(self) -> bool: ...
     @property
     def waits(self) -> bool: ...
-    def start(self, *, resume: bool = False, words: str = "") -> None: ...
+    def start(self, *, resume: bool = False, words: str = "", served: bool = False) -> None: ...
     def say(self, words: str) -> None: ...
     def finish(self) -> None: ...
     def stop(self, *, ask_s: float = 0.0) -> None: ...
@@ -294,6 +305,9 @@ class Runner:
         self.begun = 0
         self.aside: set[str] = set()
         """The tasks nothing more is flown of until the runner is started again."""
+        self.served = False
+        """Whether the LLM has answered any session since the runner was started. What the service
+        turns down before that is most likely wrong here, as a key with a letter missing is."""
         self._out = out
         self._asked = GO
         self._lock = threading.RLock()
@@ -1063,6 +1077,8 @@ class _Flying:
         """How often in a row it was told so with no step in between, and the steps there were."""
         self._still = _Still(self.options.still_s)
         self._waiting = False
+        self._told_of = False
+        """Whether the ledger has it that the session waits by itself just now."""
         self._ticked = time.monotonic()
 
     def run(self) -> Landed:
@@ -1083,7 +1099,7 @@ class _Flying:
         """Starts the session's process, the first one or the next. Where the computer will not have
         it, as where no memory is left, the pilot has said nothing yet or goes on later."""
         try:
-            self.session.start(resume=self.resumed, words=words)
+            self.session.start(resume=self.resumed, words=words, served=self.runner.served)
         except OSError as e:
             why = f"its process could not be started: {e}"
             if self.resumed:
@@ -1169,14 +1185,16 @@ class _Flying:
             # that: its word from before the turn's last move is no word on where that move led.
             stopped = self.session.waits and self.record.init is checked
             self._look()
+            self._tell_of_waits()
             now = time.monotonic()
             if self.over:
                 over_since = over_since or now
                 if now - over_since > self.options.grace_s:
                     self.session.stop(ask_s=ASK_S)
                     return Landed("episode_over", "the session talked on and was stopped")
-            asked = self.session.expected.llm
-            others = [name for name in self.record.llms if not is_ours(name, asked)]
+            asked, answered = self.session.expected.llm, self.record.llms
+            self.runner.served = self.runner.served or bool(answered)
+            others = [name for name in answered if not is_ours(name, asked)]
             if others:
                 why = f"{', '.join(others)} answered in place of the LLM that was asked for"
                 self.session.stop()
@@ -1207,6 +1225,22 @@ class _Flying:
             elif finished and now - finished > self.options.grace_s:
                 self.session.stop()  # its last turn has ended, and that is what it is judged by
             time.sleep(self.options.poll_s)
+
+    def _tell_of_waits(self) -> None:
+        """Writes it down where the session has asked the service for long and heard nothing, and
+        where it was answered then. It asks again by itself, whatever is told here."""
+        since, (task, run) = self.record.unanswered, self.key
+        if self._told_of and not since:
+            self._told_of = False
+            self.runner.ledger.say("resume", task=task, run=run)
+            self.say(f"{task} run {run}: the service answers again")
+        elif since and not self._told_of and time.time() - since > LONG_WAIT_S:
+            self._told_of = True
+            why = ": ".join(filter(None, (self.record.retrying, self.record.retrying_words)))
+            self.runner.ledger.say(
+                "wait", task=task, run=run, why=why, inside=True, since=round(since, 3)
+            )
+            self.say(f"{task} run {run}: waiting for the service, which is asked again: {why}")
 
     # ── a pilot that stopped too early ───────────────────────────────────────────────────────
 
@@ -1279,8 +1313,11 @@ class _Flying:
         return Landed("session_failed", ending.why)
 
     def _outlasted(self, why: str) -> Landed:
-        """The wait allowed is used up. The next episode would be begun into the same outage."""
-        return Landed("outage", why, halt=f"{self.key[0]} run {self.key[1]} was given up: {why}")
+        """The wait allowed is used up. The next episode would be begun into the same outage. One
+        whose pilot had called nothing yet has not begun either."""
+        began = self.steps > 0 or self.record.calls > 0
+        halt = f"{self.key[0]} run {self.key[1]} was given up: {why}"
+        return Landed("outage", why, flown=began, halt=halt)
 
     def _wait_out(self, ending: Ending) -> Landed | None:
         """Waits until the session may go on, or says why it may not. The engine stands still."""
@@ -1302,6 +1339,7 @@ class _Flying:
         if self.waited_s + wait_s > self.options.wait_s:
             return self._outlasted(f"{ending.why}, and it may wait no longer")
         task, run = self.key
+        self._told_of = False
         self.runner.ledger.say("wait", task=task, run=run, why=ending.why, for_s=round(wait_s, 1))
         self.say(f"{task} run {run}: waiting {wait_s / 60:.1f} min: {ending.why}")
         until = time.monotonic() + wait_s

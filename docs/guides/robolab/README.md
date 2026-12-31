@@ -499,12 +499,19 @@ uv run --no-sync roboglot-robolab run kimi --billing nebius \
 - **So Kimi's pictures are saved again** at JPEG quality 60, which is a quarter of their bytes, and
   as wide and as high as they were. In 6 rounds of tries the two of a look came through every time
   so, and never as they had been.
-- **What is turned down even so is asked again,** and after five refusals with the pictures of the
-  last look alone, since a long flight may have too many that are not in the cache. Where that look
-  was a close-up alone, the last one at the whole goes along. The pilot flies on without the older
-  ones, and `form.md` says in how many sessions that happened. After about two minutes the session
-  gives up, and the runner asks on from there for as long as `--max-wait-hours` allows. The
-  simulator stands still meanwhile.
+- **What is turned down even so is asked again,** every minute after the first few tries, for as
+  long as `--max-wait-hours` allows. The simulator stands still meanwhile, and the session stays as
+  it is. After two minutes `status` says that it waits, and for what.
+- **After five refusals every other try has the pictures of the last look alone,** since a long
+  flight may have too many that are not in the cache. Where that look was a close-up alone, the last
+  one at the whole goes along. Once Nebius takes such a request the pilot flies on without the older
+  ones, and `form.md` says in how many sessions that happened.
+- **A key, an account or an LLM that Nebius no longer knows is waited for in the same way,** if it
+  has answered in this run before. `status` then says that something is wrong. Put money on the
+  account, for instance, and every flight in the air goes on where it was. Before the first answer
+  such a refusal stops the run at once, and costs no episode.
+- **A request that hangs is given up:** after 20 seconds where it does not get through to Nebius, and
+  after four minutes without an answer. It is sent again at once.
 
 ## What is built, and what has not been run
 

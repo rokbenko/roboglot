@@ -131,7 +131,8 @@ def nemotron(tmp_path_factory: pytest.TempPathFactory) -> SimpleNamespace:
         glotfile_sha256=text_hash("glot: 1\n"),
     )
     flown.fly(one, 0, success=True, **spent())
-    flown.fly(one, 1, retries={"rate_limit": 2, "overloaded": 1})
+    full = [("overloaded: HTTP 529", 600.0)]
+    flown.fly(one, 1, retries={"rate_limit": 2, "overloaded": 1}, inside=full)
     flown.fly(one, 2, context_cuts=3, fewer_pictures=8, largest_context=61_000, **spent(0.5))
     flown.fly(one, 3, how="pilot_done", why="completed", busy_cuts=1)
     flown.fly(one, 4, how="pilot_done", why="max_answers")
@@ -239,8 +240,9 @@ def test_no_word_of_claude_is_told_of_a_run_it_had_no_part_in(nemotron: SimpleNa
                 "Nothing is ever summed up, and our loop takes no text out.",
                 "One request holds at most 8 pictures. Where there would be more, the oldest are "
                 "taken out until 4 or fewer are left, or only those of the last look, and a line "
-                "in their place says so. All but those of the last look go in the same way once "
-                "the service has turned a request down 5 times because it was busy, and where that "
+                "in their place says so. Once the service has turned a request down 5 times "
+                "because it was busy, every other try has none but those of the last look, and "
+                "where it takes one of these, the older ones are gone in the same way. Where that "
                 "look was a close-up alone, the last one at the whole stays too. A busy service "
                 "made pictures go in 1 of 15 sessions.",
                 "tells of pictures that went, or of thinking that its template dropped, and there "
@@ -252,9 +254,10 @@ def test_no_word_of_claude_is_told_of_a_run_it_had_no_part_in(nemotron: SimpleNa
         (
             "timing_notes",
             [
-                "left out because their session broke off in them, and 0 episodes had none",
-                "What our loop waited by itself, before it sent a request again that had met a "
-                "rate limit or a service that was busy or gone, is in the times.",
+                "left out because their session broke off in them, or waited for the service for "
+                "longer than 2 minutes at a stretch, and 0 episodes had none",
+                "Where our loop waited for less than that, before it sent a request again that had "
+                "met a rate limit or a service that was busy or gone, that is in the times.",
                 "the LLM was reached from there over the internet. ",
                 "any wait for a rate limit or an outage among it",
                 # the two sources do not agree, and neither is told as if it were settled
@@ -428,7 +431,8 @@ def test_what_became_of_the_sessions_is_counted(nemotron: SimpleNamespace) -> No
         assert words in said
     for words in (
         "says nothing of it to the LLM but the line in the place of pictures that it takes out. "
-        "It did so in 1 of 15 sessions. 1 session had no count",
+        "It did so in 1 of 15 sessions. 1 session had no count of this. It waited for longer than "
+        "2 minutes at a stretch in 1 of 16 sessions.",
         "The reasons: once rate_limit; once connection.",
         "Once the pilot ended its session with the episode still running.",
         "Once a rate limit or an outage of the service outlasted the wait allowed.",
@@ -518,7 +522,7 @@ def test_status_tells_the_money_and_the_waits_as_they_are(
 ) -> None:
     for words in (
         "an episode, and $0.62 in all at Nebius's list price\n",
-        " between a break of the session and its going on\n",
+        " waiting for the service, or for a session that broke off to go on\n",
         " and no session summed up (our loop never does that)\n",
         " less to read, as where our loop takes the oldest pictures out: Task000 run 2 (3x)\n",
         "  a rate limit or an outage of the service outlasted the wait allowed\n",
@@ -561,8 +565,10 @@ def test_a_time_that_a_broken_session_holds_is_left_out_and_said(tmp_path: Path)
     flown = ByChat(tmp_path / "run", episodes=2)
     times = timing.measure(flown.land())
     told = {**times, "left_out": 3}
-    assert "3 more are left out because their session broke off in them, and " in timing.notes(told)
-    assert "and 3 left out for a break of the session in them" in "\n".join(timing.table(told))
+    assert "3 more are left out because their session broke off in them, or " in timing.notes(told)
+    assert (
+        "and 3 left out for a break of the session or a long wait for the service in them"
+    ) in "\n".join(timing.table(told))
 
 
 def test_a_round_by_claude_code_is_held_against_one_by_our_loop(

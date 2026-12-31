@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from .ledger import HOW, Flight
+from .ledger import HOW, LONG_WAIT_S, Flight
 from .llms import KNOWN
 from .pilot import CHAT
 
@@ -23,6 +23,8 @@ CAPPED = "max_answers"
 `--most-answers` gives it."""
 SPEECHLESS = "no_answer"
 """And where the LLM came to no answer: each was cut off at its most tokens, or empty."""
+LONG = f"longer than {LONG_WAIT_S / 60:g} minutes at a stretch"
+"""How long our loop waits for the service until the ledger has that as a wait."""
 
 
 @dataclass(frozen=True)
@@ -223,9 +225,10 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         else "The oldest pictures are taken out, and a line in their place says so."
     )
     pictures += (
-        " All but those of the last look go in the same way once the service has turned a request "
-        f"down {FULL_TRIES} times because it was busy, and where that look was a close-up alone, "
-        "the last one at the whole stays too.{busy}"
+        f" Once the service has turned a request down {FULL_TRIES} times because it was busy, "
+        "every other try has none but those of the last look, and where it takes one of these, the "
+        "older ones are gone in the same way. Where that look was a close-up alone, the last one "
+        "at the whole stays too.{busy}"
     )
     where = "a message right after the tools' answers"
     if flag(frozen, "--pictures-in") == "answers":
@@ -290,10 +293,11 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         waits="a wait for a rate limit, an overload or an outage of the service",
         waited="Where a request meets a rate limit, or a service that is busy or gone, our loop "
         "waits and sends it again by itself, and says nothing of it to the LLM but the line in the "
-        "place of pictures that it takes out.{retried}",
-        fell="their session broke off in them",
-        held=" What our loop waited by itself, before it sent a request again that had met a rate "
-        "limit or a service that was busy or gone, is in the times.",
+        f"place of pictures that it takes out.{{retried}} It waited for {LONG} in {{long}} of "
+        "{sessions}.",
+        fell=f"their session broke off in them, or waited for the service for {LONG}",
+        held=" Where our loop waited for less than that, before it sent a request again that had "
+        "met a rate limit or a service that was busy or gone, that is in the times.",
         accounts="our loop's accounts of the sessions",
         ends={
             **HOW,
@@ -305,9 +309,9 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         },
         summed_up="summed up (our loop never does that)",
         cut="went on with less to read, as where our loop takes the oldest pictures out",
-        waiting="between a break of the session and its going on",
+        waiting="waiting for the service, or for a session that broke off to go on",
         stands_still="any wait for a rate limit or an outage among it",
-        left_out="a break of the session",
+        left_out="a break of the session or a long wait for the service",
         unless="if no rate limit and no outage holds it up",
         price=f"at {host}'s list price",
         no_price="what it cost is not known here, since the LLM has no price in `llms.KNOWN`",

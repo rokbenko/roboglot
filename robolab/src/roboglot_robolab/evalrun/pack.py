@@ -1809,9 +1809,14 @@ def _figures(whole: Sequence[tuple[Flight, Row]], *names: str) -> tuple[list[dic
 
 
 def _resumed(whole: Iterable[tuple[Flight, Row]]) -> list[Flight]:
-    """The flights whose session broke off and went on. A wait that nothing came after has no
-    length."""
-    return [flight for flight, _row in whole if any(wait["s"] > 0 for wait in flight.waits)]
+    """The flights whose session broke off and went on."""
+    return [flight for flight, _row in whole if any(map(_a_break, flight.waits))]
+
+
+def _a_break(wait: Mapping[str, Any]) -> bool:
+    """Whether a session broke off for this wait and went on after it. One that nothing came after
+    has no length, and one that is `inside` broke nothing off."""
+    return wait["s"] > 0 and not wait.get("inside")
 
 
 def _gone_on(frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]]) -> str:
@@ -2401,7 +2406,7 @@ def _broke_off(frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]]) -
         str(wait["why"]).partition(":")[0]
         for flight in _resumed(whole)
         for wait in flight.waits
-        if wait["s"] > 0
+        if _a_break(wait)
     )
     said = f"Broken sessions. {_gone_on(frozen, whole)}"
     if reasons:
@@ -2410,6 +2415,7 @@ def _broke_off(frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]]) -
         limits=sum(bool(flight.told.get("limit_waits")) for flight, _row in whole),
         sessions=many(len(whole), "session"),
         retried=_retried(whole),
+        long=sum(any(w.get("inside") for w in flight.waits) for flight, _row in whole),
     )
     return f"{said} {waited}"
 

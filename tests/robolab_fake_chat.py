@@ -22,7 +22,9 @@ and `then`: `dies` or `hangs` in the middle of the call.
 What it was asked is in `PLAN.log`, a line as each call begins and one as it ends.
 
 **`chat`** is the program itself, with its waits cut short from outside. WAITS is how long it waits
-before each new try, such as `0.1,0.2`.
+before each new try, such as `0.1,0.2`. An answer or a call whose `id` begins with `dies` is the end
+of it, as if somebody had killed it: before it has made anything of the answer, or once the call has
+been played and before it has heard so.
 
 **Where the shapes come from.** The errors are the examples of Nebius Token Factory's own
 description (`DOCUMENTED`), and the rest is the published reference of the API and vLLM's source as
@@ -572,6 +574,21 @@ def chat(argv: Sequence[str]) -> int:
     waits, answer_s, *rest = argv
     program.RETRIES_S = tuple(float(wait) for wait in waits.split(","))
     program.ANSWER_S = (float(answer_s),)
+    ask, play = program.Service.ask, program.Robot.call
+
+    def asked(service: Any, *said: Any, **more: Any) -> dict[str, Any]:
+        body = ask(service, *said, **more)
+        if str(body.get("id")).startswith("dies"):
+            os._exit(9)
+        return body
+
+    async def played(robot: Any, one: Any) -> Any:
+        said = await play(robot, one)
+        if one.id.startswith("dies"):
+            os._exit(9)
+        return said
+
+    program.Service.ask, program.Robot.call = asked, played  # type: ignore[method-assign]
     return program.main(rest)
 
 
