@@ -9,6 +9,7 @@ moved until the look of the chain, so a pixel that is named by the one is right 
 
 from __future__ import annotations
 
+import asyncio
 import math
 from contextlib import suppress
 from dataclasses import dataclass
@@ -140,6 +141,28 @@ def _alike(one: Any, other: Any) -> bool:
 
     pairs = zip(sizes(one), sizes(other), strict=True)
     return all(abs(a - b) <= max(ALIKE_M, ALIKE * max(a, b)) for a, b in pairs)
+
+
+async def tells(
+    body: Body,
+    was: Held | None,
+    at: np.ndarray,
+    turn: np.ndarray,
+    gap_m: float,
+    *,
+    part: bool = False,
+    count: str = "",
+    stopped: np.ndarray | None = None,
+) -> str:
+    """The end of an answer that has brought nothing: the hand opens and goes back from there, or
+    from where it was `stopped`, and a look says where the thing is by now, with the call that
+    measures it, or another `part` of it."""
+    back = await draws_back(body, at if stopped is None else stopped)
+    seen, now = await look(body), None
+    if seen is not None:
+        now = await asyncio.to_thread(find, seen, was, at, turn, gap_m)
+    goes = await asyncio.to_thread(goes_on, body, now, at, part)
+    return f"{back}, took {body.took:.1f} s.{count} {goes}"
 
 
 async def draws_back(body: Body, at: np.ndarray) -> str:

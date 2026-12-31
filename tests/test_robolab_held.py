@@ -16,6 +16,7 @@ pytest.importorskip("roboglot_robolab")
 from roboglot_robolab import verbs
 from roboglot_robolab.farend.geometry import point_at
 from roboglot_robolab.movements import held
+from tests.test_robolab_bring import chain, flies, measures, rooms
 from tests.test_robolab_measure import lying, scene
 from tests.test_robolab_movements import above, stays
 from tests.test_robolab_over import ABOVE, FRONT
@@ -119,7 +120,35 @@ def test_no_lean_is_named_for_sides_that_lean_in_and_the_answer_says_by_how_much
     )
     assert told is not None and 25 <= int(told[1]) <= 37, said
     assert "lean 30" not in said and named(said, "take") == [], said
-    assert "No look shows such a part of it with two upright sides. Low hops: `hop` {" in said
+    assert "with two upright sides. It can be set over by `hop` {" in said
+
+
+def test_what_is_tall_is_to_be_laid_down_before_it_goes_over_a_wall() -> None:
+    middle, top = (0.5, -0.2, 0.09), (0.5, -0.2, 0.18)
+
+    def takes(length: float) -> str:
+        fly = flies((middle, (length, 0.036, 0.18), 0.0), kilos=0.9)
+        return fly.ok("take", grip=measures(fly, top)[0].number)
+
+    said = takes(0.09)
+    assert "not lifted: it weighs about 0.9 kg" in said and "`hop` {" in said, said
+    assert (
+        "Over a wall hardly anything so tall came by a hop. If it may lie there, `tip_over` along "
+        "its longer side first, and take it by its middle then." in said
+    ), said
+    assert "lie there, `tip_over` first, and take " in takes(0.04)
+    assert "tip_over" not in seen(FLAT).ok("take", z=0.02, x=0.53)
+
+
+def test_what_is_too_heavy_is_hopped_to_its_place_if_it_has_one() -> None:
+    """Without one the answer only says how a hop is written, and where to is the pilot's to say."""
+    fly = flies(((0.5, -0.2, 0.09), (0.09, 0.036, 0.18), 0.0), kilos=0.9)
+    [grip, *_], place = measures(fly, (0.5, -0.2, 0.18)), rooms(fly, (0.5, 0.0, 0.0))[0]
+    said = fly.ok("take", grip=grip.number)
+    assert f"can be set over by low hops to place {place.number}: `robot_run_verbs` " in said, said
+    *hops, last = chain(said)
+    assert last == ("observe", {}) and {verb for verb, _ in hops} == {"hop"} and len(hops) > 1
+    assert (hops[-1][1]["x"], hops[-1][1]["y"]) == pytest.approx(place.middle, abs=0.02)
 
 
 def test_a_part_with_two_upright_sides_is_named_where_a_look_shows_one() -> None:

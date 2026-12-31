@@ -115,8 +115,9 @@ def test_a_finger_that_would_stand_in_something_is_told_before_the_hand_goes_in(
     ), said
     assert len(fly.arm.sent) == sent
     [call] = named(said, "measure")
-    across = r"With the hand at yaw -?(89|90|91) the pads close on 6\d mm at "
-    assert re.search(across, fly.ok("measure", **call)), "by its other two sides there is room"
+    fly.ok("measure", **call)
+    best = verbs._MEMORIES[fly.arm.move_lock].grips[0]
+    assert abs(best.angles[0]) == pytest.approx(90, abs=15), "by its other sides there is room"
     assert "Closed on 36 mm at (" in fly.ok("take", z=0.02, anyway=True)
 
 

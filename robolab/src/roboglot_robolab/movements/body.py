@@ -117,7 +117,16 @@ def call(verb: str, **params: Any) -> str:
     """A call ready to send, for an answer that names what can go next. In our practice flights the
     small LLM sent its own call once more with the one number that the answer had named in 28 of 30
     cases, and the other movement that an answer had named without any in 2 of 64."""
-    return f"`{verb}` {json.dumps(params)}"
+    return f"`{verb}` {json.dumps(_short(params))}"
+
+
+def _short(one: Any) -> Any:
+    """The same with its numbers as long as a pilot writes them: a millimetre is enough."""
+    if isinstance(one, dict):
+        return {name: _short(value) for name, value in one.items()}
+    if isinstance(one, list | tuple):
+        return [_short(value) for value in one]
+    return round(one, 3) + 0.0 if isinstance(one, float) else one
 
 
 Where = Callable[[float], tuple[np.ndarray, np.ndarray]]

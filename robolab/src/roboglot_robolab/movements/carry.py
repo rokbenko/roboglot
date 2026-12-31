@@ -264,7 +264,7 @@ def _too_heavy(body: Body, p: Params) -> str | None:
     goes, hops = "With lean 0 it goes all the same.", ""
     if memory.grip is not None:  # it stands where the last look has it, and the hand closed on it
         held = between((memory.shown,), *memory.grip, body.arm.gap_mm / 1000)
-        if (known := unfit(body, held, weight[1])) is not None:
+        if (known := unfit(body, held, weight[1], p.place)) is not None:
             return f"Not moved: {known[0]}. {known[1]} {goes}"
     x, y = (float(now if to is None else to) for now, to in zip(here, (p.x, p.y), strict=False))
     to = {"x": x, "y": y}

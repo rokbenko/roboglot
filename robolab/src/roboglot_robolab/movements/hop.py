@@ -6,7 +6,8 @@ does: in what others recorded of RoboLab's own arm a box of 1 kg was out of the 
 long one. This is one low hop: the hand closes, goes a few centimetres up, across and down until the
 thing stands, and opens. It stands round it still, so a longer way is several hops in one
 `robot_run_verbs`, and between two of them nothing slides. Who asks for such a way in one call gets
-these calls for an answer (`ready`).
+these calls for an answer, with a look at their end (`ready`). They go on from one to the next only
+as long as the thing comes down as it stood (`FLUSH_M`).
 
 On our practice engine, whose hand is as weak as in those recordings, it was begun from 24 places
 in the practice scenes where a pilot's grip on something of 0.5 to 1.5 kg had failed. 18 stood
@@ -47,12 +48,14 @@ from __future__ import annotations
 
 import asyncio
 import math
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
 from pydantic import Field
 
 from roboglot_robolab import verbs as v
+from roboglot_robolab.movements import anew
 from roboglot_robolab.movements.body import (
     LOST,
     THERE,
@@ -67,6 +70,7 @@ from roboglot_robolab.movements.body import (
     movement,
     straight,
 )
+from roboglot_robolab.movements.held import between
 from roboglot_robolab.movements.over import ANYWAY, Pose, in_the_way
 
 UP_M_S, FALL_M_S = 0.5, 0.4
@@ -85,6 +89,13 @@ from as high as z was named too high."""
 UNDER_M, HIGH_M = 0.04, 0.05
 """So far under that height it still looks for what it is to stand on. And stopped from below by so
 much over it, it stands on something else, and is not let go."""
+FLUSH_M = 0.017
+"""What comes down so much over it, or more, leans or stands on an edge. So does what the pads have
+further apart by then, or nearer, than as they closed on it. That ends the hop as one that failed,
+and with it the chain that it is in. In a test on RoboLab's own simulator and in our practice
+flights, something of 1 kg stood after 17 of 18 hops that ended otherwise, and after 6 of 8 that
+ended so it leaned by 14 degrees and more, or had fallen. Chains of hops that an answer had written
+out were flown 8 times, and in 6 of them it was gone within three hops."""
 EACH_CM, LONGEST_CM, MOST = 8.0, 50.0, 12
 """How far one hop goes where nobody says so, how far it may be told to go, and how many calls one
 `robot_run_verbs` takes."""
@@ -119,9 +130,9 @@ class Params(v._Params):
 CARD = (
     "Set over what is too heavy to carry, by two vertical sides, the hand round it, open or "
     "closed, in one hop to x, y: it closes, goes over_cm (3) over the higher place, across, down "
-    "until it stands, and opens. One goes each_cm at most (8); for more, several in one "
-    "`robot_run_verbs`. z: the tool point there, as now if left out. drop lets go up there. If the "
-    "looks show something in the way it stays, unless anyway. In the air it feels nothing: look."
+    "until it stands, and opens. One goes each_cm at most (8); for more, several in one chain, a "
+    "look last: it ends where one comes down askew. z: the tool point there, as now if left out. "
+    "drop lets go up there. If the looks show something in the way it stays, unless anyway."
 )
 
 
@@ -131,9 +142,9 @@ def _to(start: np.ndarray, p: Params) -> np.ndarray:
 
 
 def ready(start: np.ndarray, p: Params) -> str:
-    """The hops from there to the place of `p`, one after the other, as the words that send them. In
-    between nobody has said how high the ground is, so there each looks for it from as high as it
-    began."""
+    """The hops from there to the place of `p`, one after the other and a look at their end, as the
+    words that send them. In between nobody has said how high the ground is, so there each looks for
+    it from as high as it began."""
     to, each, last = _to(start, p), p.each_cm / 100, 0.0
     far = float(np.linalg.norm((to - start)[:2]))
     if p.drop or abs(float(to[2] - start[2])) > EDGE_M:
@@ -149,12 +160,11 @@ def ready(start: np.ndarray, p: Params) -> str:
     steps[-1]["params"] |= p.model_dump(include={"z", "drop"}, exclude_defaults=True)
     if last > each:
         steps[-1]["params"]["each_cm"] = round(100 * last)
-    if len(steps) == 1:
-        return call("hop", **steps[0]["params"])
-    said = call("robot_run_verbs", steps=steps[:MOST])
-    if len(steps) > MOST:
+    said = call("robot_run_verbs", steps=[*steps[: MOST - 1], {"verb": "observe"}])
+    if len(steps) >= MOST:
         return f"{said}, and so on from there"
-    return f"{said}, if the ground before the last of them is as high as here" if last else said
+    before = last and len(steps) > 1
+    return f"{said}, if the ground before the last of them is as high as here" if before else said
 
 
 def _top(start: np.ndarray, to: np.ndarray, p: Params) -> float:
@@ -183,9 +193,9 @@ def _way(to: np.ndarray, p: Params) -> Lay:
 
 
 async def run(body: Body, p: Params) -> str:
-    if (had := body.arm.closed) and not body.arm.holds:
-        raise Short("Not moved: the hand is closed on nothing. Open it round the thing first.")
     (start, turn, _), memory = body.arm.leaves(), v._memory(body.ctx)
+    if (had := body.arm.closed) and await body.tells() == LOST:
+        raise await _nothing(body, start, turn, "Not set over: the hand was closed on nothing.")
     light = had and memory.weight is not None and memory.weight[1] < BORNE_N
     to, leans = _to(start, p), body.level() if had and not p.drop else None
     far = float(np.linalg.norm((to - start)[:2]))
@@ -196,7 +206,7 @@ async def run(body: Body, p: Params) -> str:
     await asyncio.to_thread(body.goes_by, [*levels, _way(to, p)], p.speed)
     if far > p.each_cm / 100 + SHORT_M:
         said = f"Not moved: that is {100 * far:.0f} cm, and one hop goes {p.each_cm:g} at most."
-        if (calls := ready(start, p)).startswith("`hop`"):
+        if (calls := ready(start, p)).count('"hop"') == 1:
             raise Short(f"{said} To go there in one: {calls}.")
         said += f" In several: {calls}."
         if 100 * far <= LONGEST_CM:
@@ -211,14 +221,20 @@ async def run(body: Body, p: Params) -> str:
         start, turn, _ = body.arm.leaves()
         to[2] = start[2] if p.z is None else p.z
     no, top = "Not set over" if body.done else "Not moved", _top(start, to, p)
-    known = memory.looks, memory.touched, memory.grip, memory.hopped
+    known = memory.looks, memory.touched, memory.grip, memory.hopped, memory.taken
     if not had:
         await body.close()
-    if not body.arm.holds:
-        raise Short(f"Not moved: the hand closed on nothing, to {body.arm.gap_mm:.0f} mm.")
+    if not had and await body.tells() == LOST:
+        looks = () if known[1] else (memory.shown, *known[0])
+        said = f"Not set over: the hand closed on nothing at {v._numbers(start)}."
+        raise await _nothing(body, start, turn, said, looks)
     if memory.grip is None and known[3] is not None and _same(known[3][1], (start, turn)):
-        memory.grip = known[3][0]  # only hops since then, and all else stands as the looks have it
-    grip = memory.grip
+        # only hops since then, so it hangs here as in the first of them, and all else stands as the
+        # looks have it
+        memory.grip = known[3][0]
+        if memory.taken is not None:
+            memory.taken = (*memory.taken[:-2], v._Taken(memory.grip))
+    grip, taken = memory.grip, memory.taken if memory.touched else ()
 
     def over(z: float) -> str:
         cm = math.ceil(100 * (z - top) + p.over_cm)
@@ -231,7 +247,8 @@ async def run(body: Body, p: Params) -> str:
         if not had:  # what it had before may not be let go of
             await body.open()
             await body.line(start, turn, speed=OVER_M_S)  # the pads draw back as they open
-            memory.looks, memory.touched, memory.grip, memory.hopped = known  # it stands as before
+            # it stands as before
+            memory.looks, memory.touched, memory.grip, memory.hopped, memory.taken = known
         stand = "" if p.drop else " If it is to stand on that, name z for there."
         stand += "" if had else " It had closed on it, and opened again."
         raise Short(f"{no}: {met}{stand} {ANYWAY}")
@@ -241,8 +258,6 @@ async def run(body: Body, p: Params) -> str:
     if p.drop:
         return await _drops(body, to, p, start)
     closed, stood = body.arm, await _hop(body, to, turn, p, start, light)
-    if grip is not None:
-        memory.hopped = grip, body.arm.leaves()[:2]
     over_m, slipped = float(stood.at[2] - to[2]), v._slipped(closed, stood)
     early = f", {1000 * over_m:.0f} mm over that height: it slid down so far, or stands higher"
     body.done += [
@@ -257,13 +272,29 @@ async def run(body: Body, p: Params) -> str:
     said = f"{v._capital(', '.join(body.done))}. The hand is open{still}"
     if (pushed := float(body.felt[2])) >= TOUCH_N:
         said += f", and was pushed up with {pushed:.0f} N as it went back down{round_it}"
-    if slipped:
-        # So it was after 41 of the 112 hops of our practice flights that said that it stood, and 22
-        # of these times it leaned, or had stayed over 3 cm behind. After the other 71 it was so 5
-        # times. Of the 14 that had stayed behind 5 were within 1 cm of where they had stood, and 9
-        # were 1.4 to 6.2 cm on.
-        return f"{said}: look, for by that gap the thing may lean, or have stayed behind."
+    if slipped or over_m >= FLUSH_M:
+        # By the gap it was so after 41 of the 112 hops of our practice flights that said that it
+        # stood, and 22 of these times it leaned, or had stayed over 3 cm behind. After the other 71
+        # it was so 5 times. Of the 14 that had stayed behind 5 were within 1 cm of where they had
+        # stood, and 9 were 1.4 to 6.2 cm on.
+        body.done.clear()
+        by = "by that gap" if slipped else "so high"
+        raise Short(f"{said}. Look before you go on: {by} it may lean, or have stayed behind.")
+    v._set_down(body.ctx, taken, stood)
+    if grip is not None:
+        memory.hopped = grip, body.arm.leaves()[:2]
     return f"{said}: look whether it stands."
+
+
+async def _nothing(
+    body: Body, at: np.ndarray, turn: np.ndarray, said: str, looks: Sequence[Any] = ()
+) -> Short:
+    """What is said where the hand has shut on nothing: where the thing is by now, as `take` says
+    it. Of 41 hops that one LLM flew in our practice flights and in a test 9 ended so, and the hand
+    stayed shut there."""
+    gap_m = v.OPEN_MM / 1000
+    was = await asyncio.to_thread(between, looks, at, turn, gap_m)
+    return Short(f"{said} {await anew.tells(body, was, at, turn, gap_m)}")
 
 
 def _same(one: Pose, other: Pose) -> bool:

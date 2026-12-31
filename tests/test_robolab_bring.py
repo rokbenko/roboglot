@@ -293,7 +293,8 @@ def test_what_is_too_heavy_to_carry_is_hopped_to_its_place() -> None:
     near = rooms(fly, (0.5, -0.05, 0.0))[0]
     said = fly("carry", place=near.number).summary
     assert said.startswith("Not moved: it weighs about 0.9 kg"), said
-    hop = ready(said, "hop")
+    [(_, hop), look] = chain(said)
+    assert look == ("observe", {}), "for whether it still stands"
     assert hop["x"] == pytest.approx(near.middle[0], abs=0.02)
     assert hop["y"] < -0.05  # as far on the way there as it goes at once
 
