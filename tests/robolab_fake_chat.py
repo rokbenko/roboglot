@@ -88,6 +88,11 @@ class Reply:
     """`at once`, or `halfway` through the body."""
     held: threading.Event | None = None
     """It comes once this is set."""
+    after_s: float = 0.0
+    """It comes after so long."""
+    drips: bool = False
+    """It begins to come and never ends: blanks, one at a time, as from a service that keeps the
+    line open while its LLM thinks."""
 
 
 def answer(
@@ -362,7 +367,7 @@ class Chat:
                     while not reply.held.wait(0.02):
                         if service._closing.is_set():
                             return
-                if reply.hangs_up == "at once":
+                if reply.hangs_up == "at once" or service._closing.wait(reply.after_s):
                     self.close_connection = True
                     return
                 body = reply.body if isinstance(reply.body, bytes) else json.dumps(reply.body)
@@ -372,6 +377,12 @@ class Chat:
                     self.send_header("Content-Type", "application/json")
                     for name, value in reply.headers.items():
                         self.send_header(name, value)
+                    if reply.drips:
+                        self.close_connection = True
+                        self.end_headers()
+                        while not service._closing.wait(0.05):
+                            self.wfile.write(b" ")
+                        return
                     if reply.chunked:
                         self.send_header("Transfer-Encoding", "chunked")
                         self.end_headers()
@@ -560,7 +571,7 @@ def chat(argv: Sequence[str]) -> int:
 
     waits, answer_s, *rest = argv
     program.RETRIES_S = tuple(float(wait) for wait in waits.split(","))
-    program.ANSWER_S = float(answer_s)
+    program.ANSWER_S = (float(answer_s),)
     return program.main(rest)
 
 

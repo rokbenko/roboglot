@@ -35,10 +35,11 @@ last look, and the LLM goes on without the older ones. Where that look was a clo
 last one at the whole stays too: the robot does not show that again before something has moved.
 
 **What is asked for again.** A service that is busy or gone, after a while, and the runner is told
-that this waits (`system/api_retry`). An answer that was cut off at `--longest-answer`, after a
-word to the LLM that it was (`THINK_LESS`), and without one an answer that has no
-word and no call in it, or whose words have a call among them that the service did not read as one:
-none of these is anybody's last word. The third such in a row ends the session.
+that this waits (`system/api_retry`). A request that nothing comes of in its time (`CONNECT_S`,
+`ANSWER_S`), at once where it is the first time, and then with more time. An answer that was cut off
+at `--longest-answer`, after a word to the LLM that it was (`THINK_LESS`), and without one an answer
+that has no word and no call in it, or whose words have a call among them that the service did not
+read as one: none of these is anybody's last word. The third such in a row ends the session.
 
 **Going on after a break.** Every line of the conversation is in `DIR/conversation.jsonl` before the
 next thing happens, so `--resume ID` goes on from all of it in a new process. A call that nobody
@@ -71,6 +72,7 @@ import urllib.request
 from collections import Counter
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -96,9 +98,16 @@ from .stream import HEARD_OVER, PICTURE_FORMATS, is_ours, says_over
 KEY = SIGN_IN_NAMES[list(BILLINGS).index("nebius")]
 """The variable that holds the key, and the name by which the opening event says where it was."""
 
-ANSWER_S = 600.0
-"""How long the service may take for one answer. The runner takes a session that has said nothing
-for 900 seconds for one that lost its connection."""
+CONNECT_S = 20.0
+"""How long it may take to connect to the service. Two of the 828 requests of 30 December 2026 hung
+as they did that, for all of the ten minutes that an answer had then, and each was answered within
+6 seconds as it was sent once more."""
+ANSWER_S = (240.0, 480.0, 600.0)
+"""And how long the service for an answer, by how often it has let the same request hang before.
+None of 2,525 answers of Kimi's took more than 41 seconds, and none of 883 of Nemotron's more than
+136, those among them that were cut off at the most tokens there may be (29 to 31 December 2026).
+The runner takes a session that has said nothing for 900 seconds for one that lost its
+connection."""
 RETRIES_S = (1.0, 2.0, 5.0, 10.0, 20.0, 40.0, 60.0)
 """How long to wait before each new try where the service is busy or gone. After the last of them
 the session ends, and the runner starts it again once it has waited longer."""
@@ -169,10 +178,18 @@ class Trouble(Exception):
     """The service gave no answer. `error` is Claude Code's word for the kind of it."""
 
     def __init__(
-        self, error: str, words: str, status: int | None = None, after_s: float = 0.0
+        self,
+        error: str,
+        words: str,
+        status: int | None = None,
+        after_s: float = 0.0,
+        *,
+        hung: bool = False,
     ) -> None:
         super().__init__(words)
         self.error, self.words, self.status, self.after_s = error, words, status, after_s
+        self.hung = hung
+        """Whether it is that nothing came in the time there is for it."""
         self.took_s = 0.0
         """How long the request took that came to this. It is no time of the LLM's."""
 
@@ -227,6 +244,47 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
+@contextlib.contextmanager
+def _soon(connection: http.client.HTTPConnection) -> Iterator[None]:
+    """Gives connecting a time of its own. After it the answer's holds, which the connection was
+    made with."""
+    answer_s, connection.timeout = connection.timeout, CONNECT_S
+    try:
+        yield
+    finally:
+        connection.timeout = answer_s
+    connection.sock.settimeout(answer_s)
+
+
+class _Plain(http.client.HTTPConnection):
+    def connect(self) -> None:
+        with _soon(self):
+            super().connect()
+
+
+class _Sealed(http.client.HTTPSConnection):
+    """It agrees on its keys within that time too."""
+
+    def connect(self) -> None:
+        with _soon(self):
+            super().connect()
+
+
+class _Http(urllib.request.HTTPHandler):
+    def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(_Plain, req)
+
+
+class _Https(urllib.request.HTTPSHandler):
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(_Sealed, req)  # which checks the certificate, unless told otherwise
+
+
+def _answer_s(hung: int) -> float:
+    """How long the answer to a request may take that has hung so often before."""
+    return ANSWER_S[min(hung, len(ANSWER_S) - 1)]
+
+
 class Service:
     """The LLM's side. Each request holds the whole conversation, and there is one at a time."""
 
@@ -242,24 +300,27 @@ class Service:
         self._always = dict(always)
         near = urllib.parse.urlsplit(api).hostname in HERE
         self._opener = urllib.request.build_opener(
-            _NoRedirects, *([urllib.request.ProxyHandler({})] if near else [])
+            _NoRedirects, _Http, _Https, *([urllib.request.ProxyHandler({})] if near else [])
         )
 
-    def ask(self, messages: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-        """The body of the service's answer, or `Trouble`."""
+    def ask(self, messages: Sequence[Mapping[str, Any]], *, hung: int = 0) -> dict[str, Any]:
+        """The body of the service's answer, or `Trouble`. `hung` is how often the same request has
+        come to nothing in its time."""
         body = json.dumps({**self._always, "messages": messages}).encode("ascii")
         request = urllib.request.Request(self._url, data=body, headers=self._headers, method="POST")
         try:
-            with self._opener.open(request, timeout=ANSWER_S) as response:
+            with self._opener.open(request, timeout=_answer_s(hung)) as response:
                 said = response.read()
         except urllib.error.HTTPError as e:
             raise _refused(e) from None
         except (OSError, http.client.HTTPException) as e:
-            if isinstance(getattr(e, "reason", e), ssl.SSLCertVerificationError):
+            why = getattr(e, "reason", e)
+            if isinstance(why, ssl.SSLCertVerificationError):
                 # nothing that passes by itself, and no key goes to somebody who is not known
                 raise Trouble("authentication_failed", f"HTTPS: {_words_of(e)}") from None
             # an address that is wrong and a service that is gone look the same from here
-            raise Trouble("unknown", f"connection error: {_words_of(e)}") from None
+            late = isinstance(why, TimeoutError)
+            raise Trouble("unknown", f"connection error: {_words_of(e)}", hung=late) from None
         try:
             answer = json.loads(said)
         except (ValueError, RecursionError):
@@ -271,6 +332,19 @@ class Service:
             status = _status_in(answer)
             raise Trouble(_kind_of(status or 500), told, status)
         return answer
+
+
+async def in_its_time(
+    service: Service, messages: Sequence[Mapping[str, Any]], hung: int
+) -> dict[str, Any]:
+    """What the service answers to one request, or `Trouble`. A socket's own time is for each of its
+    reads and not for all of them, and the look-up of a name has none, so there is an end to the
+    whole here too."""
+    most_s = _answer_s(hung) + 3 * CONNECT_S
+    with anyio.move_on_after(most_s):
+        ask = partial(service.ask, messages, hung=hung)
+        return await anyio.to_thread.run_sync(ask, abandon_on_cancel=True)
+    raise Trouble("unknown", f"connection error: no whole answer in {most_s:g} s", hung=True)
 
 
 def _words_of(e: BaseException) -> str:
@@ -856,14 +930,14 @@ class Pilot:
 
     async def _answer(self, service: Service, system: str) -> Answer:
         """The LLM's next answer, once the service has one, kept and said."""
-        tries = full = 0
+        tries = waits = hung = full = 0
         while True:
             sent = self.kept.make_room(self.most)
             in_answers = self.asked.pictures_in == "answers"
             messages = self.kept.messages(system, in_answers=in_answers)
             asked = time.monotonic()
             try:
-                body = await anyio.to_thread.run_sync(service.ask, messages, abandon_on_cancel=True)
+                body = await in_its_time(service, messages, hung)
                 break
             except Trouble as e:
                 # the key goes before the words are cut: nobody knows a part of it again
@@ -871,15 +945,20 @@ class Pilot:
                 e.took_s = time.monotonic() - asked
                 if self._takes_fewer(e, sent):
                     continue
-                if e.error not in WAITED_OUT or tries >= len(RETRIES_S):
+                hung += e.hung
+                if e.hung and hung == 1:
+                    wait_s = 0.0  # one alone says nothing of the service
+                elif e.error in WAITED_OUT and waits < len(RETRIES_S):
+                    wait_s = max(RETRIES_S[waits], e.after_s)
+                    waits += 1
+                else:
                     raise
-                wait_s = max(RETRIES_S[tries], e.after_s)
                 tries += 1
                 self._say(
                     "system",
                     subtype="api_retry",
                     attempt=tries,
-                    max_retries=len(RETRIES_S),
+                    max_retries=len(RETRIES_S) + min(hung, 1),
                     retry_delay_ms=round(wait_s * 1000),
                     failed_after_ms=round(e.took_s * 1000),
                     error_status=e.status,

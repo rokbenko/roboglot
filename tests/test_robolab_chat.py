@@ -21,6 +21,7 @@ import json
 import os
 import re
 import signal
+import socket
 import ssl
 import sys
 import threading
@@ -36,7 +37,7 @@ from typing import Any
 import pytest
 from PIL import Image, ImageColor
 
-from roboglot_robolab.evalrun import chat, cli, llms, pilot, probe, stream
+from roboglot_robolab.evalrun import chat, cli, llms, pilot, probe, runner, stream
 from roboglot_robolab.evalrun import ledger as ledgers
 from roboglot_robolab.evalrun.pointing import UNITS, USUAL, WORDS
 from tests.robolab_fake_chat import (
@@ -603,6 +604,33 @@ def test_what_the_service_says_is_judged(
     totals = seat.record.totals()
     assert totals["whole"] and totals["turns"] == 3
     holds_no_key(seat.folder)
+
+
+def test_a_request_that_hangs_goes_out_again_at_once_and_then_with_more_time(
+    seats: Callable[..., Seat], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first is never answered. The second begins to be, a blank at a time, each of them well
+    within what a socket waits for. The third takes longer than either had, and is heard."""
+    whole = max(chat.ANSWER_S) + 3 * chat.CONNECT_S
+    assert whole < runner.Options(max_sessions=1).silent_s, "or the runner would end it first"
+    monkeypatch.setattr(chat, "CONNECT_S", 0.5)
+    monkeypatch.setattr(chat, "ANSWER_S", (0.5, 1.0, 60.0))
+    monkeypatch.setattr(chat, "RETRIES_S", (0.01,))
+    never = says("Too late.", held=threading.Event())
+    with Chat(never, says("Never.", drips=True), says("Done.", after_s=3.0)) as service:
+        seat = seats(service)
+        [ending] = seat.here()
+        first, second, third = (asked.body for asked in service.asked)
+    assert (ending.kind, ending.why) == ("done", "completed"), ending
+    assert first == second == third
+    waits = seat.events("system", "api_retry")
+    assert [(wait["retry_delay_ms"], wait["error"]) for wait in waits] == [
+        (0, "unknown"),
+        (10, "unknown"),
+    ]
+    assert "timed out" in waits[0]["words"] and "no whole answer in 2.5 s" in waits[1]["words"]
+    # and all that time is the service's
+    assert waits[0]["failed_after_ms"] >= 450 and waits[1]["failed_after_ms"] >= 2400
 
 
 def test_the_key_is_taken_out_before_an_error_is_cut(seats: Callable[..., Seat]) -> None:
@@ -1497,8 +1525,27 @@ def test_a_service_is_read_whatever_it_sends_its_answer_by() -> None:
         assert [one.length > 10_000_000 for one in service.asked] == [True, True]
 
 
+def test_connecting_has_a_time_of_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Somebody takes the connection and then agrees on no keys, which is where a request hung for
+    ten minutes, twice on 30 December 2026. An answer may take longer than that all the same."""
+    monkeypatch.setattr(chat, "CONNECT_S", 0.5)
+    monkeypatch.setattr(chat, "ANSWER_S", (60.0,))
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        asked = chat.Service(f"https://127.0.0.1:{silent.getsockname()[1]}/v1", KEY, {})
+        begun = time.monotonic()
+        with pytest.raises(chat.Trouble) as hung:
+            asked.ask([])
+        assert time.monotonic() - begun < 30.0
+    assert (hung.value.error, hung.value.hung) == ("unknown", True)
+    assert "handshake operation timed out" in hung.value.words
+    with Chat(says("Done.", after_s=1.5)) as service:
+        asked = chat.Service(service.url, KEY, {})
+        body = asked.ask([{"role": "user", "content": "Go."}])
+    assert chat.answer_of(body, 1, set()).text == "Done."
+
+
 def test_a_service_that_never_answers_or_is_not_known(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(chat, "ANSWER_S", 0.2)
+    monkeypatch.setattr(chat, "ANSWER_S", (0.2,))
     with Chat(says("Too late.", held=threading.Event())) as service:
         with pytest.raises(chat.Trouble) as slow:
             chat.Service(service.url, KEY, {}).ask([{"role": "user", "content": "Go."}])
@@ -1507,6 +1554,7 @@ def test_a_service_that_never_answers_or_is_not_known(monkeypatch: pytest.Monkey
     with pytest.raises(chat.Trouble) as nobody:
         chat.Service(gone, KEY, {}).ask([])
     assert (nobody.value.error, nobody.value.status) == ("unknown", None)
+    assert (slow.value.hung, nobody.value.hung) == (True, False)
 
     # a certificate that is not trusted here will not be later either
     asked = chat.Service("https://127.0.0.1:1/v1", KEY, {})

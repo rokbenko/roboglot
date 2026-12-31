@@ -204,7 +204,7 @@ def _claude_code(frozen: Mapping[str, Any]) -> Loop:
 
 
 def _ours(frozen: Mapping[str, Any]) -> Loop:
-    from .chat import CUT_OFF, FULL_TRIES, POOR_IN_A_ROW, WRITTEN
+    from .chat import ANSWER_S, CONNECT_S, CUT_OFF, FULL_TRIES, POOR_IN_A_ROW, WRITTEN
 
     longest, most = flag(frozen, "--longest-answer"), flag(frozen, "--pictures")
     answers, host = flag(frozen, "--most-answers"), SERVICES[frozen["session"]["billing"]].host
@@ -265,7 +265,8 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         "and asked for again, after a cut with a message that says so and has the LLM think less, "
         f"and {POOR_IN_A_ROW} such in a row end the session. A "
         "request that meets a rate limit, or a service that is busy or gone, is sent again after "
-        f"a wait.{capped}",
+        f"a wait, and one that is not connected within {CONNECT_S:g} seconds or not answered "
+        f"within {ANSWER_S[0]:g} is given up and sent again, the first time at once.{capped}",
         shows=f"{again}, in {where}, each under the caption that Roboglot's server gave it",
         names=". No path of a file comes with them",
         begins=" Nor has what the server says of itself, with which the system prompt begins.",

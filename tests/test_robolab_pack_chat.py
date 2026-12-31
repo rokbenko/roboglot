@@ -212,7 +212,9 @@ def test_no_word_of_claude_is_told_of_a_run_it_had_no_part_in(nemotron: SimpleNa
                 "service did not read as one (it begins with `<tool_call>`, `<function=` or "
                 "`<|open|>`), is dropped and asked for again, after a cut with a message that says "
                 "so and has the LLM think less, and 3 such in a row end the session.",
-                "meets a rate limit, or a service that is busy or gone, is sent again after a wait",
+                "meets a rate limit, or a service that is busy or gone, is sent again after a wait"
+                ", and one that is not connected within 20 seconds or not answered within 240 is "
+                "given up and sent again, the first time at once",
             ],
         ),
         (
