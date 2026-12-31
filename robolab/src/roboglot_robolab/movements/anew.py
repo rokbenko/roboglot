@@ -9,6 +9,7 @@ moved until the look of the chain, so a pixel that is named by the one is right 
 
 from __future__ import annotations
 
+import asyncio
 import math
 from contextlib import suppress
 from dataclasses import dataclass
@@ -59,17 +60,28 @@ class Now:
     """Whether it still is where that was."""
 
 
-async def look(body: Body) -> Any | None:
-    """What the cameras show now, or None where no picture comes. It counts as the last look from
-    here on, so a pixel that the answer names goes by it even where no `observe` ends the chain.
-    One that does brings its pictures all the same: the pilot has not seen these (`whole`)."""
-    transport, memory = body.ctx.transport, v._memory(body.ctx)
+async def picture(body: Body) -> Any | None:
+    """What the cameras show now, or None where no picture comes."""
+    transport: Any = body.ctx.transport
     with suppress(TransportError):
-        seen: Any = await transport.look()  # type: ignore[attr-defined]
-        if seen.state.readable:
-            memory.shown, memory.whole, memory.touched = seen, False, False
-            return seen
+        seen = await transport.look()
+        return seen if seen.state.readable else None
     return None
+
+
+def counts(body: Body, seen: Any) -> None:
+    """This look counts as the last one from here on, so a pixel that the answer names goes by it
+    even where no `observe` ends the chain. One that does brings its pictures all the same: the
+    pilot has not seen these (`whole`)."""
+    memory = v._memory(body.ctx)
+    memory.shown, memory.whole, memory.touched = seen, False, False
+
+
+async def look(body: Body) -> Any | None:
+    """What the cameras show now, which counts from here on, or None where no picture comes."""
+    if (seen := await picture(body)) is not None:
+        counts(body, seen)
+    return seen
 
 
 def find(seen: Any, was: Held | None, at: np.ndarray, turn: np.ndarray, gap_m: float) -> Now | None:
@@ -129,6 +141,28 @@ def _alike(one: Any, other: Any) -> bool:
 
     pairs = zip(sizes(one), sizes(other), strict=True)
     return all(abs(a - b) <= max(ALIKE_M, ALIKE * max(a, b)) for a, b in pairs)
+
+
+async def tells(
+    body: Body,
+    was: Held | None,
+    at: np.ndarray,
+    turn: np.ndarray,
+    gap_m: float,
+    *,
+    part: bool = False,
+    count: str = "",
+    stopped: np.ndarray | None = None,
+) -> str:
+    """The end of an answer that has brought nothing: the hand opens and goes back from there, or
+    from where it was `stopped`, and a look says where the thing is by now, with the call that
+    measures it, or another `part` of it."""
+    back = await draws_back(body, at if stopped is None else stopped)
+    seen, now = await look(body), None
+    if seen is not None:
+        now = await asyncio.to_thread(find, seen, was, at, turn, gap_m)
+    goes = await asyncio.to_thread(goes_on, body, now, at, part)
+    return f"{back}, took {body.took:.1f} s.{count} {goes}"
 
 
 async def draws_back(body: Body, at: np.ndarray) -> str:

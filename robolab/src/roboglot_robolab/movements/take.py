@@ -48,8 +48,10 @@ from roboglot_robolab.movements.body import (
     tilt,
     ways_of,
 )
+from roboglot_robolab.movements.hangs import how_it_hangs, known
 from roboglot_robolab.movements.held import HALF_M, NEAR_M, Held, between
-from roboglot_robolab.movements.hop import CLOSE_M, EACH_CM
+from roboglot_robolab.movements.hop import CLOSE_M, EACH_CM, ready
+from roboglot_robolab.movements.hop import Params as Hop
 from roboglot_robolab.movements.over import ANYWAY, Between, stands
 
 LIFT_M_S = 0.1
@@ -143,6 +145,8 @@ DRAWS_M = (0.12, 0.08)
 """So far, or so far, something that is caught is drawn out along its own line in one go. In a test
 on RoboLab's own simulator what lay under others came 15 and 8 cm on that way, with 4 to 12 N, and
 no lift had brought it out."""
+LONGER = 1.2
+"""From how many times its width on a side of something counts as its longer one."""
 PUSHED_KG, TALL_M = 1.0, 0.2
 PUSHES = (
     "`push` is surer where the ground on its way is free: open, go behind it with the closed hand, "
@@ -210,8 +214,6 @@ async def run(body: Body, p: Params) -> str:
     memory.missed = tuple(one for one in memory.missed if np.linalg.norm(one[0] - at) > AGAIN_M)
     if not body.arm.holds or memory.left is not None:
         return said
-    if placed.held(memory) is None and grip.looks:  # nobody has measured it, but the looks show it
-        await asyncio.to_thread(bring.know, memory, grip.looks, body.arm.gap_mm / 1000)
     if (place := bring.next_place(memory)) is not None:
         said += f" {call('carry', place=place)} brings it there."
     return said
@@ -318,7 +320,7 @@ async def _takes(body: Body, p: Params, grip: _Grip) -> str:
     grip.newtons = max(grip.newtons, _bears_n(body))
     rose = float(body.arm.at[2] - closed.at[2])
     up = f"{100 * rose:.0f} cm"
-    if closed.holds and not body.arm.holds:  # they were still on their way as it got there
+    if closed.holds and await body.tells() == LOST:  # they were still on their way as it got there
         raise body.ran_shut(rose, closed.thin)
     if why := _empty(body):
         raise Gone("", f"{why}, {up} further up")
@@ -328,7 +330,7 @@ async def _takes(body: Body, p: Params, grip: _Grip) -> str:
     pushed = (await body.still())[2]
     ends = await body.line(body.arm.leaves()[0] - [0.0, 0.0, NOD_M], speed=NOD_M_S)
     pushed = max(pushed, (await body.still())[2] if ends == THERE else body.felt[2])
-    if ends == LOST or (closed.holds and not body.arm.holds):  # what is heavy slides on for a while
+    if ends == LOST or (closed.holds and await body.tells() == LOST):  # it slides on for a while
         raise Gone("", f"it slipped out after the lift, {up} further up")
     if (ends != THERE and not v._drifts(body.arm)) or pushed > STAYS_N:
         up = f"up to {pushed:.0f} N push up on the hand after the lift and 1 cm down again"
@@ -342,8 +344,11 @@ async def _takes(body: Body, p: Params, grip: _Grip) -> str:
     leans = f"leaning {p.lean:g} degrees {lower_side(leant)}" if leant is not None else None
     lifted, slid = f"lifted {lift_cm:g} cm{high}", v._slipped(closed, body.arm)
     said = [*body.done, lifted, leans, slid, weighs, took]
-    stands = ENDS.format(pushed) if pushed > FREE_N else ""
-    return v._capital(", ".join(filter(None, said))) + f".{stands}"
+    ends = ENDS.format(pushed) if pushed > FREE_N else ""
+    if placed.held(memory) is None and looks:  # nobody has measured it, but the looks show it
+        await asyncio.to_thread(bring.know, memory, looks, body.arm.gap_mm / 1000)
+    hangs = await how_it_hangs(body, await asyncio.to_thread(known, body))
+    return v._capital(", ".join(filter(None, said))) + f".{hangs}{ends}"
 
 
 async def _opens(body: Body) -> None:
@@ -493,13 +498,39 @@ def _why(grip: _Grip, closed: v.Arm, was: Held | None, open_m: float) -> str:
     return f" By the looks so far {', and '.join(why[:2])}." if why else ""
 
 
-def _over(newtons: float, held: Held | None) -> str:
+def _over(body: Body, newtons: float, held: Held | None) -> str:
     """How to set over something of so much weight from where the hand is round it."""
+    hops = f"{_hops(body)}{_lies(held)}"
     if newtons < PUSHED_KG * v.G_M_S2 or (held is not None and held.tall_m < TALL_M):
-        return HOPS
+        return hops
     if held is None:
-        return f"{HOPS} If it stands over {100 * TALL_M:.0f} cm high, {PUSHES}"
-    return f"{HOPS} It stands {100 * held.tall_m:.0f} cm high, so {PUSHES}"
+        return f"{hops} If it stands over {100 * TALL_M:.0f} cm high, {PUSHES}"
+    return f"{hops} It stands {100 * held.tall_m:.0f} cm high, so {PUSHES}"
+
+
+def _hops(body: Body, place: int | None = None) -> str:
+    """How what the hand has closed on is set over from here: the hops themselves where it has a
+    place, this one or the next that `room` found for it, and else how they are written."""
+    if (n := bring.next_place(v._memory(body.ctx)) if place is None else place) is not None:
+        here, to = body.arm.leaves()[0], bring.unturned(body, n)
+        if to is not None and np.linalg.norm((to - here)[:2]) >= v.ARRIVED_M:
+            its = Hop.model_validate(dict(zip("xyz", map(float, to), strict=True)))
+            return f"low hops to place {n}: {ready(here, its)}."
+    return HOPS
+
+
+def _lies(held: Held | None) -> str:
+    """The surer way over a wall for what stands so tall that from above the palm keeps the pads off
+    its middle. A box of 1 kg, 18 cm high, came behind a wall in 7 of 12 tries that laid it down
+    first, and in 1 of 12 by hops (`tip_over`). Of 4 hops over a wall in our practice flights and in
+    a test none set one down standing. Along its shorter side it comes to lie too wide."""
+    if held is None or held.tall_m / 2 <= PALM_M + HALF_M or held.tall_m <= held.thing.length:
+        return ""
+    long = " along its longer side" if held.thing.length > LONGER * held.thing.width else ""
+    return (
+        " Over a wall hardly anything so tall came by a hop. If it may lie there, "
+        f"`tip_over`{long} first, and take it by its middle then."
+    )
 
 
 def _leans(turn: np.ndarray) -> bool:
@@ -573,7 +604,7 @@ async def _sets_back(body: Body, looks: Sequence[Any], closed: v.Arm) -> str:
     stays = stays or float((await body.still())[2]) > STAYS_N
     speed = NOD_M_S if body.arm.at[2] - start[2] < WEIGHS_M else LIFT_M_S
     end = LOST if end == LOST else await body.line(start, speed=speed)
-    if end == LOST or not body.arm.holds:
+    if end == LOST or await body.tells() == LOST:
         memory.weight = None
         raise Gone("", f"it slipped out as it was weighed, with about {newtons / v.G_M_S2:.1f} kg")
     memory.left = body.arm.leaves()[:2]
@@ -614,7 +645,7 @@ def _fits(
         off, other = _off_balance(held), held.other(abs(held.beside[0]))
         if off and other:
             return what, f"It balances {off}, so take it there: {other}."
-    over = f"From right here it can be set over by {_over(newtons, held)}"
+    over = f"From right here it can be set over by {_over(body, newtons, held)}"
     return what, over if stays else f"{over} With lean 0 `take` lifts it all the same."
 
 
@@ -626,9 +657,12 @@ def _off_balance(held: Held) -> str:
     return f"{100 * abs(far):.0f} cm further {ways_of(far * matrix(held.turn)[:2, 2])}"
 
 
-def unfit(body: Body, held: Held | None, newtons: float) -> tuple[str, str] | None:
+def unfit(
+    body: Body, held: Held | None, newtons: float, place: int | None = None
+) -> tuple[str, str] | None:
     """What keeps a closed hand from bearing something so heavy, however it leans, as far as the
-    looks show that, and what comes next: it is caught, or it gets wider under the pads.
+    looks show that, and what comes next: it is caught, or it gets wider under the pads. `place`:
+    where it is to go, if that is known.
 
     The advice was one for all of it once: `hop`, or a lean. In our practice flights an LLM named
     one in 69 of 331 takes, 30 degrees 41 times and 0 28 times, and one of these held: most of what
@@ -647,7 +681,8 @@ def unfit(body: Body, held: Held | None, newtons: float) -> tuple[str, str] | No
     )
     if other := held.other():
         return what, f"Two flat, upright sides hold it, and it has such a part: {other}."
-    return what, f"No look shows such a part of it with two upright sides. Low hops: {HOPS}"
+    no = "No look shows such a part of it with two upright sides."
+    return what, f"{no} It can be set over by {_hops(body, place)}"
 
 
 def _bears(body: Body, looks: Sequence[Any], held: Held) -> bool:

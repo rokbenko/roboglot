@@ -79,11 +79,13 @@ def test_what_hangs_with_an_end_down_is_laid_down_at_its_place(
     assert np.linalg.norm((let_go - place)[:2]) < 0.012, "it lies beside its place"
 
 
-def test_set_down_keeps_it_and_names_this_way_out() -> None:
+def test_set_down_keeps_it_and_names_a_look_at_how_it_hangs() -> None:
+    """No look has shown it yet. Where one has, the answer names this movement (`under.py`)."""
     fly, place = hanging(0.3, 60, 1)
     said = fly.no("set_down", z=float(place[2]))
     assert said.startswith("Not let go: something stopped it from below with the tool point at (")
-    assert " cm over that z. Go up and past that; or `lay_down`, if an end of it hangs; " in said
+    assert " cm over that z. An end of it may stand there, or a part of it on something " in said
+    assert ' Go up and look how it hangs: `robot_run_verbs` {"steps": [{"verb": "carry", ' in said
     assert "gripper closed at 36 mm" in said
     assert ", laid down on " in fly.ok("lay_down", z=float(place[2]))
 

@@ -38,6 +38,7 @@ from roboglot_robolab.farend.geometry import (
     slerp,
     turned,
 )
+from roboglot_robolab.wrist import STEPS
 
 THERE, TOUCHED, BLOCKED, LOST = "there", "touched", "blocked", "lost"
 """How a way ends: at its end, where the movement's own rule stopped it, where the arm went no
@@ -91,6 +92,13 @@ off what it stands on, which pushes too. Of what weighed over 600 g in those rec
 stayed in the hand where its first 5 cm went slower than 0.12 m/s, and 51 of 95 where they went
 faster. Under 250 g it made no difference."""
 
+ASKS_STEPS = STEPS + 2
+"""For so many steps, 0.4 s, a hand whose fingers have run shut on its way goes on before what it
+held counts as gone. For it may have slid down in the hand to where it is thin, and that only the
+wrist tells, after `wrist.STEPS` of them. In a test on RoboLab's own simulator 58 answers that said
+"gone" could be held against where things were: 56 were true, and in both of the others something
+thin hung there still. The pilot opened the hand in the air to free it."""
+
 
 class Short(Exception):
     """A movement that ends before it has done what it was asked, with what it says of that."""
@@ -109,7 +117,16 @@ def call(verb: str, **params: Any) -> str:
     """A call ready to send, for an answer that names what can go next. In our practice flights the
     small LLM sent its own call once more with the one number that the answer had named in 28 of 30
     cases, and the other movement that an answer had named without any in 2 of 64."""
-    return f"`{verb}` {json.dumps(params)}"
+    return f"`{verb}` {json.dumps(_short(params))}"
+
+
+def _short(one: Any) -> Any:
+    """The same with its numbers as long as a pilot writes them: a millimetre is enough."""
+    if isinstance(one, dict):
+        return {name: _short(value) for name, value in one.items()}
+    if isinstance(one, list | tuple):
+        return [_short(value) for value in one]
+    return round(one, 3) + 0.0 if isinstance(one, float) else one
 
 
 Where = Callable[[float], tuple[np.ndarray, np.ndarray]]
@@ -192,6 +209,8 @@ class Body:
     z, metres, and then each joint, radians."""
     _moved: np.ndarray = field(default_factory=lambda: np.zeros(3))
     """How far it went in the last step."""
+    _asked: int = 0
+    """For how many steps running the wrist has yet to tell whether something thin is held still."""
 
     @classmethod
     async def of(cls, ctx: VerbContext) -> Body:
@@ -534,13 +553,17 @@ class Body:
                     goes = np.append(goes, place.spins) / len(mounts)
                     speeds = _solved(kinematics.jacobian(row), goes)[None]
                     speeds /= max(1.0, float(np.abs(speeds / kinematics.SPEED_RAD_S).max()))
-                intent = v._pose_intent(mount, last.closed, 1, joints, speeds, v._dropped(last))
+                intent = v._pose_intent(mount, last.closed, 1, joints, speeds, _dropped(last))
                 self.arm = await v._played(self.ctx, intent)
                 self._went(last)
                 if joints is not None and speeds is not None:
                     sent = np.clip(joints + last.lead_s * speeds, *kinematics.LIMITS_RAD.T)
                     due = self.arm.due(v._driven(due, sent, self.step_s))
                     self._off = (self._off[1], self._behind(due))
+                if held and self.arm.asks:  # it stands meanwhile, for nothing sure leads the hand
+                    if await self.tells() == LOST:
+                        return LOST
+                    due = row
                 if held and not self.arm.holds:
                     return await self._end(LOST)
             comes = self._comes(comes, place.at)
@@ -551,7 +574,23 @@ class Body:
         await self.still()
         memory = v._memory(self.ctx)
         memory.angles = v.angles_of(self.arm.turn, memory.angles)
-        return LOST if held and not self.arm.holds else TOUCHED
+        return await self.tells(TOUCHED) if held else TOUCHED
+
+    def _gone(self) -> bool:
+        """Whether what the hand held is gone by this step, as far as its fingers and its wrist have
+        told: they are asked for `ASKS_STEPS`."""
+        self._asked = self._asked + 1 if self.arm.asks else 0
+        return not self.arm.holds and not 0 < self._asked < ASKS_STEPS
+
+    async def tells(self, end: str = THERE) -> str:
+        """How a way ended with something in the hand: `end`, or `LOST` where nothing is in it any
+        more. Where its fingers have run shut it stands until the wrist has told."""
+        goal = self._goal_here()
+        for _ in range(ASKS_STEPS):
+            if not self.arm.asks:
+                break
+            self.arm = await v._played(self.ctx, v._held(self.arm, goal, _dropped(self.arm)))
+        return end if self.arm.holds else await self._end(LOST)
 
     def _laid(
         self,
@@ -610,6 +649,12 @@ class Body:
     async def _go(
         self, leg: v._Leg, until: Callable[[Body], bool] | None, most_n: float | None
     ) -> str:
+        held, end = self.has, await self._goes(leg, until, most_n)
+        return await self.tells(end) if held and end != LOST else end
+
+    async def _goes(
+        self, leg: v._Leg, until: Callable[[Body], bool] | None, most_n: float | None
+    ) -> str:
         held, goal, sends = self.has, leg.goal, leg.sends(self.arm.lead_s)
         due = np.array(self.arm.at if sends is None else self.arm.q)
         self._forget()
@@ -642,15 +687,16 @@ class Body:
             self.even = self.even + 1 if evenly else 0
             if self.even >= FREE_FROM:
                 self.free.append(self.felt)
-            if held and not self.arm.holds:
+            if held and self._gone():
                 return await self._end(LOST)
-            if until is not None and until(self):
+            # what slides down in the hand bears on it less meanwhile, and that is no touch
+            if until is not None and not self._asked and until(self):
                 await self._end(TOUCHED)
                 if held:  # a weight that slips off reads as a push before the fingers have shut
                     met = self._off
                     await self.still()
                     self._off = met
-                return LOST if held and not self.arm.holds else TOUCHED
+                return TOUCHED
             edge = i < EDGE_STEPS or i >= len(leg.parts) - 1
             gathers = EDGE_N * leg.stride[0] / self.step_s if edge else 0.0
             if self._too_hard(held, None if most_n is None else most_n + gathers):
@@ -710,7 +756,7 @@ class Body:
         joints, speeds = (None if r is None else r[row : row + 1] for r in (leg.joints, leg.speeds))
         if joints is not None:
             joints = np.clip(joints + beside, *kinematics.LIMITS_RAD.T)
-        mount, load = leg.mount(leg.parts[row][0]), v._dropped(self.arm)
+        mount, load = leg.mount(leg.parts[row][0]), _dropped(self.arm)
         mount = np.append(mount[:3] + self.aside, mount[3:])
         if joints is not None and beside.any():
             # Where they come to, and not where they were to: the transport takes no joints that are
@@ -765,7 +811,7 @@ class Body:
 
     def _forget(self) -> None:
         """What it felt and how fast it went before is no reading of what comes now."""
-        self._off, self._moved = (np.zeros(10), np.zeros(10)), np.zeros(3)
+        self._off, self._moved, self._asked = (np.zeros(10), np.zeros(10)), np.zeros(3), 0
 
     async def still(self) -> np.ndarray:
         """Stand where the arm is until it moves no more, nor do its fingers, for a second at the
@@ -775,7 +821,7 @@ class Body:
         goal = self._goal_here()
         for _ in range(round(1.0 / self.step_s)):
             last = self.arm
-            intent = v._held(last, goal, v._dropped(last))
+            intent = v._held(last, goal, _dropped(last))
             self.arm = await v._played(self.ctx, intent)
             if self.joint and self.arm.q_sent is not None:
                 self._off = self._behind(self.arm.q_sent, last), self._behind(self.arm.q_sent)
@@ -800,7 +846,7 @@ class Body:
         point. Whether it got there. `began`: where the tool point was as a way of several such
         lifts began, if this is not the first of them."""
         start, memory = self.arm.leaves()[0] if began is None else began, v._memory(self.ctx)
-        leg = await asyncio.to_thread(self._up, metres, speed, turn, clear, out_m)
+        held, leg = self.has, await asyncio.to_thread(self._up, metres, speed, turn, clear, out_m)
         self.takes(len(leg.parts) * self.step_s, metres, speed)
         if turn is not None:
             memory.angles = v.angles_of(turn, memory.angles)
@@ -809,7 +855,15 @@ class Body:
             self.arm, there = await v._go(self.ctx, self.arm, leg)
         except v._Lost as lost:
             await self.let_off()
-            raise self.ran_shut(float(lost.firm.at[2] - start[2]), lost.firm.thin) from None
+            memory.weight = None
+            if await self.tells() == LOST:
+                rose = float(lost.firm.at[2] - start[2])
+                raise self.ran_shut(rose, lost.firm.thin) from None
+            left = max(0.0, float(leg.goal.at[2] - self.arm.leaves()[0][2]))
+            turns = None if turn is None else 0.0
+            return await self.lift(left, speed=speed, turn=turn, clear=turns, began=start)
+        if held and await self.tells() == LOST:
+            raise self.ran_shut(float(self.arm.at[2] - start[2]), False)
         self.sticks = self.sticks and v._sticks(memory, self.arm)
         if not there:
             await self.let_off()
@@ -974,6 +1028,12 @@ def ways_of(push: np.ndarray) -> str:
     most = float(np.abs(push).max())
     ways = [way[int(n < 0)] for n, way in zip(push, v._WAYS, strict=False) if abs(n) > most / 2]
     return " and ".join(ways)
+
+
+def _dropped(arm: v.Arm) -> float | None:
+    """What the drives are to be told of a weight that the hand has lost, and nothing before its
+    wrist has told that: the arm would come down by it, and read that as a push."""
+    return None if arm.asks else v._dropped(arm)
 
 
 def _stride(a: tuple[np.ndarray, np.ndarray], b: tuple[np.ndarray, np.ndarray]) -> Any:

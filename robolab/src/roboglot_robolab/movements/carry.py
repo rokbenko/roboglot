@@ -58,6 +58,7 @@ from roboglot_robolab.movements.body import (
     turning,
     ways_of,
 )
+from roboglot_robolab.movements.hangs import how_it_hangs, known
 from roboglot_robolab.movements.held import between
 from roboglot_robolab.movements.hop import Params as Hop
 from roboglot_robolab.movements.hop import ready
@@ -277,7 +278,7 @@ def _too_heavy(body: Body, p: Params) -> str | None:
     goes, hops = "With lean 0 it goes all the same.", ""
     if memory.grip is not None:  # it stands where the last look has it, and the hand closed on it
         held = between((memory.shown,), *memory.grip, body.arm.gap_mm / 1000)
-        if (known := unfit(body, held, weight[1])) is not None:
+        if (known := unfit(body, held, weight[1], p.place)) is not None:
             return f"Not moved: {known[0]}. {known[1]} {goes}"
     x, y = (float(now if to is None else to) for now, to in zip(here, (p.x, p.y), strict=False))
     to = {"x": x, "y": y}
@@ -329,6 +330,7 @@ async def run(body: Body, p: Params) -> str:
         way.append((part.at, part.turn))
     slides = _slides(body, way, p.speed)
     met = await asyncio.to_thread(in_the_way, body, way, slides=slides)
+    was = await asyncio.to_thread(known, body)
     if met and not p.anyway:
         hops = HOPS if slides and met.startswith("what stands") else ""
         raise Short(f"Not moved: {met}{hops} {ANYWAY}")
@@ -364,7 +366,9 @@ async def run(body: Body, p: Params) -> str:
             # where the last part only turns the hand it stays that of the one before, or none: the
             # least of the two counts, so it can only take back what the bound alone would tell
             usual = body.usual()[:2] if meets else usual
-        went = f"{100 * float(np.linalg.norm(body.arm.at - here)):.0f} cm {name}"
+        # what is lost was last held firm there, and the hand went on until it was sure of that
+        firm = body.held_at if end == LOST and body.held_at is not None else body.arm.at
+        went = f"{100 * float(np.linalg.norm(firm - here)):.0f} cm {name}"
         went = went if far else "as the hand turned"
         if end == LOST:
             raise Short(f"What the hand held is gone, {went}.")
@@ -406,8 +410,7 @@ async def run(body: Body, p: Params) -> str:
         looks.append(0.0 if v._drifts(body.arm) else pushed)  # that it turns there reads as much
     newtons = min(looks[-LAST:])
     off = (body.arm.at - goal.at)[:2]
-    if held and not body.arm.holds:  # what is heavy slides on until it stands
-        await body.let_off()
+    if held and await body.tells() == LOST:  # what is heavy slides on until it stands
         memory.weight = None
         raise Short("What the hand held is gone, as the arm came to a stand.")
     if newtons >= STANDS_N:
@@ -420,6 +423,7 @@ async def run(body: Body, p: Params) -> str:
     fast = [f"at speed {MOST_M_S:g}, the most"] if quick else []
     said = ", ".join([*body.done, *fast, f"took {body.took:.1f} s", *felt])
     said = f"{'; '.join(filter(None, [v._capital(said), body.bears() or empty]))}."
+    said += await how_it_hangs(body, was)
     if p.place is not None:
         said += f" {call('set_down', place=p.place)} sets it down there."
     return said

@@ -42,6 +42,7 @@ from roboglot_robolab.movements.body import (
     straight,
     touch,
 )
+from roboglot_robolab.movements.under import Under
 
 DOWN_M_S, DOWN_CM, MOST_CM = 0.05, 10.0, 40.0
 """How fast it goes down where nobody knows how far, how far where nobody says, and at the most,
@@ -53,13 +54,17 @@ UNDER_M, OVER_M, HIGH_M = 0.04, 0.01, 0.05
 the answer says that something touched too early, and from `HIGH_M` on it is not let go: it met
 something else, such as the rim of what it is to go into. On our practice engine what came to stand
 was stopped at most 2 cm over that height, and what weighs over 600 g slides down by up to 5 cm in
-the hand on its way."""
+the hand on its way. Where nobody names one it is the height at which the thing stands on what is
+under its middle, by the looks (`Under`)."""
 KNOWN_M = 0.015
 """And so far where the height was measured: what is felt no sooner is light, and slides up in the
 hand."""
 LOWER_M = 0.05
 """By so much more over the height that is given a leaning hand has to expect the lower side of what
 it holds: what is 14 cm wide stands 3 cm earlier so than level, at 30 degrees."""
+UP_M = 0.05
+"""So far up a look shows how something hangs that stands on what it is not to stand on."""
+SLID_UP = "Something thin may have slid up between the fingers, so look where its lower end is."
 LEVEL_RAD = math.radians(5.0)
 """So far off level it may let go: under that 60 of 70 things stayed as they were."""
 LEVELS_N = 25.0
@@ -92,10 +97,10 @@ class Params(v._Params):
 
 CARD = (
     "Set down what the hand holds: down until something stops it, then open, and back along the "
-    "fingers by back_cm (8). place: the one that `carry` took it to, which says how high. Or z: "
-    "the tool point's height when it stands: quickly to 3 cm over it, slowly to 4 cm under it; "
-    "over 5 cm above it, or in the air, it is not let go. With neither slowly, at most down_cm "
-    "(10). It levels a leaning hand. turn: only where a finger stands in the thing: 45 to 90."
+    "fingers by back_cm (8). place: the one `carry` took it to. Or z: the tool point's height when "
+    "it stands: quickly to 3 cm over it, slowly to 4 cm under it; over 5 cm above it, or in the "
+    "air, it is kept. With neither slowly, down_cm (10) at most; kept too if far over what is "
+    "under it. It levels a leaning hand. turn: only where a finger stands in it: 45 to 90."
 )
 
 
@@ -109,7 +114,7 @@ async def run(body: Body, p: Params) -> str:
         return await put(body, p)
     place = p.place
     z, fits = await bring.on_place(body, place)
-    p = p.model_copy(update={"z": z} if p.z is None else {})
+    p = p.model_copy(update={"z": z} if p.z is None else {"place": None})
     said = await put(body, p, under=KNOWN_M, known=True, fits=fits)
     bring.use(v._memory(body.ctx), place)
     return said
@@ -225,6 +230,62 @@ def _out(at: np.ndarray, out: np.ndarray, back: float) -> list[tuple[np.ndarray,
     return [(at - min(CLEAR_M, back) * out, CLEAR_M_S), (at - back * out, OUT_M_S)]
 
 
+def _gets_back(
+    body: Body, stood: np.ndarray, turn: np.ndarray, out: np.ndarray, back: float
+) -> tuple[float, str]:
+    """How far back from there the open hand goes, and what the answer says of that: less than was
+    asked for where the arm has no way so far. That is no reason not to let go of what stands. Two
+    answers of a test named the arm's reach, with the thing at its place, and the pilot went to look
+    for another."""
+    for far in (back, back / 2, min(CLEAR_M, back)):
+        with contextlib.suppress(v._No):
+            body.goes(stood - far * out, turn)
+            return far, "" if far == back else ", as far as the arm gets"
+    return 0.0, ", since the arm gets no farther there"
+
+
+def _on_what(body: Body, below: Under | None, stands: float | None) -> str:
+    """What the thing stands on that was stopped too high, as far as the looks tell it, and the call
+    that goes on from there. `stands`: how high the hand is once it stands on what is under its
+    middle."""
+    here = body.arm.at
+    up = [{"verb": "carry", "params": {"z": float(here[2]) + UP_M}}, {"verb": "observe"}]
+    goes_up = call("robot_run_verbs", steps=up)
+    if below is None or stands is None:
+        what = "An end of it may stand there, or a part of it on something higher"
+        return f"{what}. Go up and look how it hangs: {goes_up}."
+    if float(here[2]) - stands <= HIGH_M:
+        return "By the looks so far it stands there on what is under its middle."
+    if below.on_end(here):
+        return f"It stands on its lower end: {call('lay_down', z=stands)}."
+    return f"Something higher is under a part of it. Go up and past that: {goes_up}."
+
+
+def _further(body: Body, below: Under | None) -> str:
+    """How far from what is under it the thing is still, by the looks, where it has touched nothing,
+    and the call that goes on down to that. Nothing where nobody knows, or it should have touched it
+    by now."""
+    here = body.arm.at
+    touches = None if below is None else below.touches(here)
+    if touches is None or (left := float(here[2]) - touches) < OVER_M:
+        return ""
+    goes = call("set_down", z=touches)
+    return f"By the looks so far it is still {100 * left:.0f} cm over what is under it: {goes}."
+
+
+async def _gone(body: Body, said: str, back: float) -> Short:
+    """What is said where nothing is in the hand any more, by its fingers and by its wrist. It opens
+    and draws back all the same: should something hang there after all, it lies where it was to go,
+    and the next look shows the place and not the hand."""
+    here, turn, _ = body.arm.leaves()
+    await body.open()
+    with contextlib.suppress(v._No):
+        for to, speed in _out(here, matrix(turn)[:, 0], back):
+            await body.line(to, speed=speed)
+    came = 100 * float((here - body.arm.at) @ matrix(turn)[:, 0])
+    return Short(f"{said} It opened all the same and drew back {came:z.0f} cm: look where it lies.")
+
+
 async def put(
     body: Body,
     p: Params,
@@ -240,15 +301,17 @@ async def put(
     how far under the height that is given that part goes on. `known`: whether that height was
     measured, so that what is too light to be felt stands there. `fits`: whether it has room there,
     since what has none is stopped earlier and has to lean on that."""
-    if body.arm.closed and not body.arm.holds:
-        raise Short("Not moved: the hand is closed on nothing.")
+    if body.arm.closed and await body.tells() == LOST:
+        raise await _gone(body, "The hand is closed on nothing.", p.back_cm / 100)
     wide = body.arm.holds and not body.arm.thin
     memory = v._memory(body.ctx)
+    below = await asyncio.to_thread(Under.of, body) if lays is None and by is None else None
     taken = memory.taken if memory.touched else ()  # what is known of all else holds after it too
     (start, turn, _), leans = body.arm.leaves(), body.level()
     lowest = start[2] - min(p.down_cm, MOST_CM) / 100 if p.z is None else p.z - under
+    named_z = "that z" if p.place is None else f"its height at place {p.place}"
     if lowest >= start[2]:
-        raise Short("Not moved: the tool point is more than 4 cm under this z.")
+        raise Short(f"Not moved: the tool point is more than {100 * under:g} cm under {named_z}.")
     end, now, ways = THERE, turn, list[Way]()
     if leans is not None:
         turn, named = leans
@@ -285,30 +348,37 @@ async def put(
     if end == THERE:
         here, _, _ = body.arm.leaves()
         end = await body.seek(np.array([*here[:2], lowest]), speed=DOWN_M_S, by=by)
-    went = max(0.0, 100 * float(start[2] - body.arm.at[2]))
+    last = body.held_at if end == LOST and body.held_at is not None else body.arm.at
+    went = max(0.0, 100 * float(start[2] - last[2]))
+    gone = f"What the hand held is gone, {went:z.0f} cm further down."
     if end == LOST:
-        raise Short(f"What the hand held is gone, {went:z.0f} cm further down.")
+        raise await _gone(body, gone, back)
     if end == THERE and not known:
         no_lower = ", the most at once" if p.z is None and p.down_cm > MOST_CM else ""
         no_lower = ", and the arm gets no lower there" if lowest > whole else no_lower
+        further = "" if lowest > whole else await asyncio.to_thread(_further, body, below)
         raise Short(
-            f"Not let go: it felt no touch on {went:z.0f} cm down{no_lower}. Something thin may "
-            "have slid up between the fingers, so look where its lower end is."
+            f"Not let go: it felt no touch on {went:z.0f} cm down{no_lower}. {further or SLID_UP}"
         )
     await body.still()
-    if wide and not body.arm.holds:  # what is pressed out as it touches goes by and by
-        raise Short(f"What the hand held is gone, {went:z.0f} cm further down.")
+    if wide and await body.tells() == LOST:  # what is pressed out as it touches goes by and by
+        raise await _gone(body, gone, back)
     stood, out = body.arm.at, matrix(turn)[:, 0]
     at = f"with the tool point at {v._numbers(stood)}"
     over = 0.0 if p.z is None else float(stood[2] - p.z)
-    if over > HIGH_M and lays is None and fits:
-        slants = "" if body.level() is None else " The hand leans, so a side of it may stand there."
-        raise Short(
-            f"Not let go: something stopped it from below {at}, {went:z.0f} cm down and still "
-            f"{100 * over:z.0f} cm over that z.{slants} Go up and past that; or `lay_down`, if an "
-            "end of it hangs; or leave z out, if it is to stand there."
-        )
-    early = f", {100 * over:z.0f} cm over that z" if over >= OVER_M else ""
+    if lays is None and by is None and fits:
+        stands = None if below is None else await asyncio.to_thread(below.stands, float(stood[2]))
+        high = over if p.z is not None or stands is None else float(stood[2]) - stands
+        if high > HIGH_M:
+            than = named_z if p.z is not None else "where it stands by the looks so far"
+            slants = " The hand leans, so a side of it may stand there."
+            raise Short(
+                f"Not let go: something stopped it from below {at}, {went:z.0f} cm down and still "
+                f"{100 * high:z.0f} cm over {than}.{slants if body.level() is not None else ''} "
+                f"{await asyncio.to_thread(_on_what, body, below, stands)} To let go of it as it "
+                f"stands there, name z {stood[2]:.3f}."
+            )
+    early = f", {100 * over:z.0f} cm over {named_z}" if over >= OVER_M else ""
     if end == THERE:
         body.done.append(f"{went:z.1f} cm down it felt no touch, but stands by what was measured")
     else:
@@ -320,8 +390,9 @@ async def put(
         stood = body.arm.at
         where = f" at {v._numbers(stood)}" if apart else ""
     spun = multiply(turned(out, math.radians(p.turn)), turn)
-    body.goes(stood, spun)  # both before the thing is let go of
-    body.goes(stood - back * out, spun)
+    if p.turn:
+        body.goes(stood, spun)  # both before the thing is let go of
+    back, short = await asyncio.to_thread(_gets_back, body, stood, spun, out, back)
     lets_go = body.arm
     await body.open()
     body.done.append(f"opened to {body.arm.gap_mm:z.0f} mm{where}")
@@ -333,7 +404,7 @@ async def put(
     for to, speed in _out(here, out, back):  # a wall may hold a finger up at first: the end counts
         end = await body.line(to, speed=speed)
     came = 100 * float((here - body.arm.at) @ out)
-    said = v._capital(", ".join([*body.done, f"drew back {came:z.0f} cm"]))
+    said = v._capital(", ".join([*body.done, f"drew back {came:z.0f} cm{short}"]))
     hung = await body.bears_kg()
     if hung or end != THERE:
         body.done.clear()

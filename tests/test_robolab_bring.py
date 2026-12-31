@@ -331,7 +331,8 @@ def test_what_is_too_heavy_to_carry_is_hopped_to_its_place() -> None:
     near = rooms(fly, (0.5, -0.05, 0.0))[0]
     said = fly("carry", place=near.number).summary
     assert said.startswith("Not moved: it weighs about 0.9 kg"), said
-    hop = ready(said, "hop")
+    [(_, hop), look] = chain(said)
+    assert look == ("observe", {}), "for whether it still stands"
     assert hop["x"] == pytest.approx(near.middle[0], abs=0.02)
     assert hop["y"] < -0.05  # as far on the way there as it goes at once
 
@@ -373,7 +374,7 @@ def test_where_it_has_no_room_it_is_let_go_of_where_it_was_stopped() -> None:
     assert its is not None
     fly.arm.wall = floor(float(its.at[2]) + 0.07)
     said = fly.ok("set_down", place=spot.number)
-    assert not fly.arm.closed and "7 cm over that z" in said
+    assert not fly.arm.closed and f"7 cm over its height at place {spot.number}, " in said
 
 
 def test_what_stops_it_far_over_a_place_where_it_has_room_is_told_and_it_is_kept() -> None:
@@ -385,6 +386,8 @@ def test_what_stops_it_far_over_a_place_where_it_has_room_is_told_and_it_is_kept
     fly.arm.wall = floor(float(its.at[2]) + 0.07)
     said = fly.no("set_down", place=spot.number)
     assert said.startswith("Not let go: something stopped it from below") and fly.arm.closed
+    assert f" and still 7 cm over its height at place {spot.number}. " in said, "it named no z"
+    assert " a part of it. Go up and past that: `robot_run_verbs` {" in said
 
 
 def test_a_place_where_something_stands_by_now_is_not_named_again() -> None:
