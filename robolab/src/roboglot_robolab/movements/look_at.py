@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import math
 from dataclasses import dataclass, replace
+from itertools import product
 from typing import Any
 
 import numpy as np
@@ -25,6 +26,7 @@ from roboglot_robolab.farend.geometry import (
     pose_matrix,
 )
 from roboglot_robolab.farend.wirecodec import Camera
+from roboglot_robolab.movements import space as s
 from roboglot_robolab.movements.body import Body, Short, call, movement
 from roboglot_robolab.movements.over import ANYWAY, Free, go_by, way_to
 
@@ -35,6 +37,11 @@ TRIED, APART = 8, 12.0
 """So many other views are tried for one that goes, since one that does not takes half a second to
 work out, and up to 3. And none is tried that is so near to one that did not: by degrees between the
 ways they look, where a centimetre of distance counts as one."""
+
+FROM = (0, 45, -45, 90, -90, 180), (30, 0, 60, -30, -60), (0.3, 0.45, 0.6), (0.0, 0.1, 0.2)
+"""From where a place is looked at that no look has shown (`shows`): so many degrees round from the
+way that leads out to it from the base, so many down, and so far off from a point so far under it,
+since a hand that cannot rise there has it in the upper part of its picture."""
 
 
 class Params(v._Params):
@@ -65,6 +72,8 @@ class View:
     """The tool point."""
     turn: np.ndarray
     upright: bool
+    camera: np.ndarray
+    """The camera's pose there, 4 by 4."""
 
 
 def _looks(p: Params) -> np.ndarray:
@@ -83,7 +92,8 @@ def views(p: Params, on_hand: np.ndarray, closure: float) -> list[View]:
         camera[:3, :3] = np.column_stack((across, np.cross(looks, across), looks))
         camera[:3, 3] = np.array([p.x, p.y, p.z]) - p.distance * looks
         hand = pose_from_matrix(camera @ np.linalg.inv(on_hand))
-        out.append(View(point_ahead(hand, pad_forward(closure)), hand[3:], across is right))
+        at = point_ahead(hand, pad_forward(closure))
+        out.append(View(at, hand[3:], across is right, camera))
     return out
 
 
@@ -105,7 +115,7 @@ async def run(body: Body, p: Params) -> str:
         instead = await asyncio.to_thread(_instead, body, free, p, on_hand, stands=bool(stands))
         why = next((one for one in wrong if "along the straight line" in one), (*wrong, "")[0])
         raise Short(f"Not moved: {stands or why}. {instead}{f' {ANYWAY}' * bool(stands)}")
-    stopped = await go_by(body, way)
+    pressed = await go_by(body, way)
     arm = body.arm
     hand = pose_matrix(base_for_point(arm.at, arm.turn, pad_forward(arm.closure)))
     u, w, _ = pixel_of(replace(camera, pose=hand @ on_hand), np.array([p.x, p.y, p.z]))
@@ -113,10 +123,12 @@ async def run(body: Body, p: Params) -> str:
     falls = f"at [{u:.0f}, {w:.0f}]" if 0 <= u < width and 0 <= w < height else "outside"
     upright = "the right way up" if view.upright else "turned by 180 degrees"
     said = f"In the next picture of {camera.name}, {upright}, the point is {falls}."
-    if stopped is not None:
-        short = 100 * float(np.linalg.norm(arm.at - view.at))
-        ends = f"Stopped {short:.0f} cm short of there{way.how}"
-        raise Short(f"{ends}: the arm goes no further. {said}")
+    if pressed is not None:
+        short, goal = 100 * float(np.linalg.norm(arm.at - view.at)), way.goals[-1]
+        work = (goal.angles, body.step_s, body.joint)
+        stop = await asyncio.to_thread(v._stop, body.ctx, free, pressed, arm, goal, work, speed)
+        ends = f"Stopped {short:.0f} cm short of there{way.how}: the arm goes no further."
+        raise Short(f"{ends}{stop.why} {said}{stop.call}")
     return f"Reached, took {body.took:.1f} s{way.how}. {said}"
 
 
@@ -195,6 +207,53 @@ def _instead(body: Body, free: Free | None, p: Params, on_hand: np.ndarray, *, s
     if not said:
         return f"Nothing near it goes from here. The start pose always does: {v._named(v.START)}."
     return f"{said}."
+
+
+def shows(body: Body, free: Free, place: np.ndarray, push: np.ndarray) -> str:
+    """A call ready to send that shows a place which no look has: a look from here, if the camera on
+    the hand sees it now, or else the nearest view of it to which the hand gets straight from here,
+    and not on into what it was to be `push`ed through. Or nothing."""
+    try:
+        camera, on_hand = _hands_camera(v._memory(body.ctx).shown)
+    except Short:
+        return ""
+    arm, ahead = body.arm, pad_forward(body.arm.closure)
+    high, wide = camera.depth.shape
+
+    def sees(pose: np.ndarray) -> bool:
+        u, w, deep = pixel_of(replace(camera, pose=pose), place)
+        inside = deep > 0 and 0.1 < u / wide < 0.9 and 0.1 < w / high < 0.9
+        # the place itself may be on something
+        return inside and not free.between(np.linspace(pose[:3, 3], place, 40)[2:-4])
+
+    now = pose_matrix(base_for_point(arm.at, arm.turn, ahead)) @ on_hand
+    hand, line = s.Hand.of(arm.closure), np.linspace(now[:3, 3], place, 40)[2:]
+    own = np.column_stack((hand.stands(arm.at[None], matrix(arm.turn)[None])[0], hand.radii))
+    if sees(now) and not s.near_any(line, own).any():
+        return call("observe")
+    out, asks = math.degrees(math.atan2(place[1], place[0])), list[Params]()
+    for by, pitch, far, under in product(*FROM):
+        aim = dict(zip("xyz", (round(float(a), 2) for a in place - under * v._Z), strict=True))
+        yaw = round(v._wrapped(math.radians(out + by)))
+        asks.append(Params.model_validate({**aim, "yaw": yaw, "pitch": pitch, "distance": far}))
+    seen = [(asked, view) for asked in asks for view in views(asked, on_hand, arm.closure)]
+    seen = [one for one in seen if float((one[1].at - arm.at) @ push) <= 0.0]
+    if not seen:
+        return ""
+    hands = np.array([base_for_point(view.at, view.turn, ahead) for _, view in seen])
+    holds = kinematics._which_hold(np.array([matrix(hand[3:]) for hand in hands]), hands[:, :3])
+    some = [one for one, ok in zip(seen, holds, strict=True) if ok]
+    tried = 0
+    for asked, view in sorted(some, key=lambda one: float(np.linalg.norm(one[1].at - arm.at))):
+        if free.stands_in((view.at, view.turn)) is not None or not sees(view.camera):
+            continue
+        with contextlib.suppress(v._No, v._InTheWay):
+            if not way_to(body, free, (view.at, view.turn), v.SPEED_M_S).how:
+                return call("look_at", **asked.model_dump(exclude={"anyway", "speed"}))
+        tried += 1
+        if tried == TRIED:
+            break
+    return ""
 
 
 def _apart(one: Params, other: Params) -> float:
