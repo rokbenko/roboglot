@@ -720,6 +720,23 @@ def test_a_hand_that_begins_over_the_thing_or_too_low_is_sent_behind_it() -> Non
         assert right(named(said))
 
 
+def test_what_is_open_is_tipped_by_the_numbers_of_the_call_since_a_look_shows_a_wall_of_it() -> (
+    None
+):
+    """And no more of it as one. In our practice flights 8 calls were for such a thing."""
+    walls = [((x, -0.09, 0.09), (0.01, 0.17, 0.18), 0.0) for x in (0.41, 0.59)]
+    far = (0.5, -0.17, 0.09), (0.18, 0.01, 0.18), 0.0
+    fly = looked(*walls, far, thing=((0.5, -0.005, 0.09), (0.18, 0.01, 0.18), 0.0))
+    fly.arm.wall = lambda point: point
+    fly.ok("move_tool", x=0.5, y=-0.25, z=0.15)
+    fly.ok("observe")
+    stands_there(fly, AWAY, high=0.18, wide=0.175)
+    said = fly("tip_over", **OVER).summary
+    assert not said.startswith("Not moved") and "touched at (0.500, -0.1" in said, said
+    said = fly.no("tip_over", **OVER, yaw=90)
+    assert said.startswith("Not moved: no look since something was last touched shows what "), said
+
+
 def test_an_edge_named_too_far_is_that_of_the_thing_before_it() -> None:
     """And not of the next one, whose near side begins there."""
     fly = looked(((0.5, 0.075, 0.03), (0.18, 0.09, 0.06), 0.0), thing=FLAT)
