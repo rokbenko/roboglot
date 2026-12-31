@@ -303,11 +303,14 @@ class Recipe:
             "--verbose",
         ]
 
-    def command(self, air: Air, words: str, session: str, *, resume: bool) -> list[str]:
+    def command(
+        self, air: Air, words: str, session: str, *, resume: bool, served: bool = False
+    ) -> list[str]:
         """The command line of a session whose first message is `words`. Where it is sent on, they
         come on its standard input (`message`). Where not, they stand right after `-p`, since
         `--tools`, `--mcp-config`, `--allowedTools` and `--disallowedTools` each take as many
-        words as follow them."""
+        words as follow them. `served` tells `chat.py` that the service has answered in this run
+        before."""
         which = ["--resume", session] if resume else ["--session-id", session]
         prompt = [] if self.send_on else [words]
         flags = self.flags(str(air.robot_json))
@@ -315,7 +318,9 @@ class Recipe:
             # The words may begin with a dash of their own. Where they come later there is no `--`
             # either: the keeper takes one at the very end for a command that was left out.
             behind = ["--", *prompt] if prompt else []
-            return [*CHAT_PROGRAM, *which, "--folder", str(air.config), *flags, *behind]
+            now = ["--folder", str(air.config), "--wait", f"{self.wait_s:g}"]
+            now += ["--served"] if served else []
+            return [*CHAT_PROGRAM, *which, *now, *flags, *behind]
         return [*self.claude, "-p", *prompt, *which, *flags]
 
     def settings(self) -> dict[str, str]:
@@ -516,12 +521,12 @@ class Session:
         self._stderr: deque[str] = deque(maxlen=40)
         air.robot_json.write_text(json.dumps(recipe.servers(air, address), indent=1), "utf-8")
 
-    def start(self, *, resume: bool = False, words: str = "") -> None:
+    def start(self, *, resume: bool = False, words: str = "", served: bool = False) -> None:
         """Starts the process, and tells it `words`: without any, the task's instruction, or what
         there is to say after an outage. What it says itself goes to the record on a thread of its
         own, or a line with three pictures in it would fill the pipe and stop the session."""
         words = words or (RESUME_PROMPT if resume else self.instruction)
-        command = self.recipe.command(self.air, words, self.id, resume=resume)
+        command = self.recipe.command(self.air, words, self.id, resume=resume, served=served)
         env = self.recipe.environment(self.air, self._base)
         self.record.begin_process(
             session=self.id,
