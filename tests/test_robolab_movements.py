@@ -490,59 +490,86 @@ def test_going_round_ends_where_what_was_held_is_gone() -> None:
 
 EDGE = np.array([0.5, 0.0, 0.0])
 """The far lower edge of something 9 cm wide, wherever the hand comes from."""
+AWAY = np.array([0.0, 1.0, 0.0])
+"""The way over that edge, away from where y is less."""
+
+
+def bears(arm: SolvedArm, point: np.ndarray, *newtons: float) -> np.ndarray:
+    """Where such a push along x, y and z leaves the tool point in a step, by the arm's springs."""
+    moves, share = arm.levers(arm.q), 1.0 - math.exp(-1 / 15 / kinematics.LAG_S)
+    return np.asarray(point + share * moves @ moves.T @ newtons / kinematics.STIFFNESS_NM)
+
+
+def stands_there(
+    fly: Pilot,
+    way: np.ndarray,
+    high: float,
+    wide: float = 0.09,
+    *,
+    pushed: float = 7,
+    drags: float = 0.0,
+    lost: float = math.inf,
+    after: Any = lambda point: point,
+) -> list[np.ndarray]:
+    """Such a thing for the hand, 1 cm before its fingers' middle, which goes over once it has been
+    pushed for half a second, and is `after` that for it. From then on it `drags` down on the
+    fingertips with so many newtons, until they are so high. Where the tool point was in every step,
+    as it comes along."""
+    path, pushes = list[np.ndarray](), 0
+
+    def wall(point: np.ndarray) -> np.ndarray:
+        nonlocal pushes
+        path.append(point)
+        into = float((point - EDGE) @ way) + wide + 0.01
+        if pushes > pushed:
+            tips = point[2] - verbs.TIP_M
+            return (
+                bears(fly.arm, point, 0.0, 0.0, -drags) if drags and tips < lost else after(point)
+            )
+        if 0.0 < into <= wide and point[2] - verbs.TIP_M < high:
+            pushes += 1
+            return np.asarray(point - into * way)
+        return point
+
+    fly.arm.wall = wall
+    return path
 
 
 def tips_over(way: np.ndarray, high: float, wide: float = 0.09) -> Pilot:
-    """The hand 5 cm beside such a thing, which falls over once it has been pushed for half a
-    second."""
+    """The hand 5 cm beside such a thing."""
     fly = Pilot(SolvedArm("joint"))
     at = EDGE - (wide + 0.05) * way
     fly.ok("move_tool", x=float(at[0]), y=float(at[1]), z=high)
-    pushed = []
-
-    def wall(point: np.ndarray) -> np.ndarray:
-        into = float((point - EDGE) @ way) + wide
-        if into <= 0 or len(pushed) > 7:
-            return point
-        pushed.append(into)
-        return np.asarray(point - into * way)
-
-    fly.arm.wall = wall
+    stands_there(fly, way, high, wide)
     return fly
+
+
+WENT = (
+    r"Touched at \((.*?), (.*?), (.*?)\), (\d+) cm before that edge, went (\d+) degrees round, "
+    r"took \d+\.\d s: "
+)
 
 
 @pytest.mark.parametrize("angle", [0, 90, 180, 215])
 def test_tipping_over_goes_up_and_over_the_far_edge_from_whatever_side_it_begins(
     angle: int,
 ) -> None:
-    """Round a line that nobody has named, and the right way round it."""
+    """Round a line that nobody has named, and the right way round it, until the fingertips are 3 cm
+    past it. And then straight up, out of the way of what comes next."""
     way = np.array([np.cos(np.radians(angle)), np.sin(np.radians(angle)), 0.0])
     fly = tips_over(way, high=0.13)
-    said = fly.ok("tip_over", x=EDGE[0], y=EDGE[1], z=EDGE[2], degrees=60)
-    found = re.match(
-        r"Touched at \((.*?), (.*?), (.*?)\), 9 cm before that edge, went (\d+) degrees round, "
-        r"took \d\.\d s: .*\. "
-        r"Look what became of it\. Tool point ",
-        said,
-    )
-    assert found is not None, said
-    touched = np.array([float(found[n]) for n in (1, 2, 3)])
-    assert (touched - EDGE) @ way == pytest.approx(-0.09, abs=0.012)
-    assert float(found[4]) == pytest.approx(60, abs=3)
-    out, was = tips(fly.arm) - EDGE, touched - [0, 0, verbs.TIP_M] - EDGE
-    spin = matrix(turned(np.cross([0, 0, 1], way), np.radians(60)))
-    assert out == pytest.approx(spin @ was, abs=0.025), "a little nearer: it presses towards it"
-    assert out @ way > 0.03 and fly.arm.closed
-
-
-@pytest.mark.parametrize(("high", "wide"), [(0.13, 0.09), (0.04, 0.09), (0.13, 0.04)])
-def test_it_goes_as_far_round_as_what_is_so_wide_there_needs(high: float, wide: float) -> None:
-    """Until the place that it pushes is over the edge, and 10 degrees more."""
-    fly = tips_over(np.array([0.0, 1.0, 0.0]), high, wide)
     said = fly.ok("tip_over", x=EDGE[0], y=EDGE[1], z=EDGE[2])
-    found = re.search(r"went (\d+) degrees round", said)
-    needs = np.degrees(np.arctan2(wide, high - verbs.TIP_M)) + 10
-    assert found is not None and float(found[1]) == pytest.approx(needs, abs=5), said
+    found = re.match(f"{WENT}.* No look had shown where it falls. Look what became of it. ", said)
+    assert found is not None and found[4] == "10", said
+    touched = np.array([float(found[n]) for n in (1, 2, 3)])
+    assert (touched - EDGE) @ way == pytest.approx(-0.1, abs=0.005)
+    corner = touched + [0.0, 0.0, -verbs.TIP_M] + 0.01 * way - EDGE
+    far, first = float(np.linalg.norm(corner)), np.degrees(np.arctan2(corner[2], -corner @ way))
+    assert float(found[5]) == pytest.approx(90 - first + np.degrees(0.03 / far), abs=3)
+    out = tips(fly.arm) + 0.01 * way - EDGE
+    assert out[:2] == pytest.approx(0.03 * way[:2], abs=0.012)
+    assert far + 0.07 < out[2] < far + 0.11, "10 cm over where it ended"
+    assert fly.arm.closed
 
 
 def test_what_it_does_not_find_or_has_the_wrong_edge_of_is_not_gone_round() -> None:
@@ -552,53 +579,181 @@ def test_what_it_does_not_find_or_has_the_wrong_edge_of_is_not_gone_round() -> N
     assert said.startswith("Felt no push of 2 N on 14 cm, up to over that edge. Look: what "), said
     said = fly.no("tip_over", x=0.5, y=0.0, z=0.0)
     assert said.startswith("Not moved: the hand is over that edge. Begin beside "), said
-    fly = tips_over(np.array([0.0, 1.0, 0.0]), high=0.13)
+    fly = tips_over(AWAY, high=0.13)
     said = fly.no("tip_over", x=0.5, y=-0.1, z=0.0)
     assert said.startswith("Felt no push of 2 N on 4 cm, up to over that edge. Look: what "), said
     assert "may lie there all the same, or that is its near edge. " in said
-    said = fly.no("tip_over", x=0.5, y=-0.08, z=0.0)
+    said = fly.no("tip_over", x=0.5, y=-0.09, z=0.0)
     assert "that is its near edge. Name the one on its other side. Before that: touched" in said
 
 
 TALL = (0.5, -0.045, 0.09), (0.05, 0.09, 0.18), 0.0
 """Such a thing for the cameras, tipped away from where y is less."""
+FLAT = (0.5, -0.045, 0.0225), (0.18, 0.09, 0.045), 0.0
+"""And one that lies there, too wide for the hand."""
+OVER: dict[str, Any] = {"x": 0.5, "y": 0.0, "z": 0.0}
+"""The call that tips either, from where `looked` leaves the hand."""
 
 
-def looked(*things: Any, eyes: Sequence[Any] = (FRONT, ABOVE), up: float = 0.0) -> Pilot:
+def looked(
+    *things: Any, thing: Any = TALL, eyes: Sequence[Any] = (FRONT, ABOVE), up: float = 0.0
+) -> Pilot:
     """The hand beside it, after a look at it and at these. It stands so far `up`."""
-    fly = tips_over(np.array([0.0, 1.0, 0.0]), high=0.13 + up)
-    (x, y, z), size, yaw = TALL
+    (x, y, z), size, yaw = thing
+    fly = tips_over(AWAY, high=(0.72 if thing is TALL else 1.0) * size[2] + up)
+    if thing is not TALL:
+        stands_there(fly, AWAY, high=size[2] + up, after=on_its_side)
     fly.arm.cameras = scene(((x, y, z + up), size, yaw), *things, eyes=eyes)
     fly.ok("observe")
     return fly
 
 
+def on_its_side(point: np.ndarray) -> np.ndarray:
+    """What lay flat, once it is over: 4.5 cm wide behind that edge, and 9 cm high."""
+    over = abs(point[1] - 0.0225) < 0.0325
+    return floor(0.09 + verbs.TIP_M)(point) if over else point
+
+
+def named(said: str) -> dict[str, Any]:
+    """The one call that an answer has ready."""
+    assert said.count("`tip_over` {") == 1, said
+    return dict(json.JSONDecoder().raw_decode(said.partition("`tip_over` ")[2])[0])
+
+
+def right(call: dict[str, Any], yaw: float = 90, y: float = 0.0) -> bool:
+    turned = (call["yaw"] - yaw + 180) % 360 - 180
+    at = [call["x"], call["y"], call["z"]]
+    return bool(abs(turned) <= 3 and np.allclose(at, [0.5, y, 0.0], atol=0.006))
+
+
+@pytest.mark.parametrize(
+    ("thing", "asked", "why"),
+    [
+        (TALL, {"y": 0.04}, r"that point is 4\.\d cm beyond its far lower edge"),
+        (FLAT, {"y": 0.04}, r"that point is 4\.\d cm beyond its far lower edge"),
+        (FLAT, {"y": -0.03}, r"that point is [23]\.\d cm before its far lower edge"),
+        (TALL, {"yaw": 75}, r"that way is 1[3-7] degrees off square to its side"),
+        (FLAT, {"yaw": 75}, r"that way is 1[3-7] degrees off square to its side"),
+        (TALL, {"x": 0.52}, r"that way goes 2 cm beside the middle of its side"),
+        (FLAT, {"x": 0.55}, r"that way goes 5 cm beside the middle of its side"),
+    ],
+)
+def test_a_call_that_is_off_is_not_begun_and_its_answer_has_the_right_one(
+    thing: Any, asked: dict[str, float], why: str
+) -> None:
+    """In our practice flights 6 of 6 went over with the hand square to the long side, at its middle
+    and that edge named to 2 cm, and 0 of 9 with one of these wrong."""
+    fly = looked(thing=thing)
+    sent = len(fly.arm.sent)
+    said = fly.no("tip_over", **{**OVER, "yaw": 90, **asked})
+    assert re.match(rf"Not moved: {why}\. By the looks this is right: `tip_over` \{{", said), said
+    assert "}. With anyway true it goes as you named it. Tool point " in said
+    assert len(fly.arm.sent) == sent
+    assert right(named(said)), said
+    assert fly("tip_over", **named(said)).summary.startswith("Touched at (")
+
+
+def test_told_to_go_anyway_it_goes_and_the_answer_says_what_spoke_against_it() -> None:
+    fly = looked(thing=FLAT)
+    stands_there(fly, AWAY, high=0.045)
+    said = fly.no("tip_over", **{**OVER, "y": 0.04}, anyway=True)
+    assert said.startswith("Not tipped: ") and "`tip_over` {" not in said, said
+    assert "It went anyway, though by the looks that point is 4.0 cm beyond its far lower" in said
+
+
+def test_what_lies_too_flat_goes_over_its_long_side_or_not_at_all() -> None:
+    fly = looked(thing=FLAT)
+    said = fly.no("tip_over", x=0.59, y=-0.045, z=0.0, yaw=0)
+    flat = r"Not moved: it lies too flat to come up, 4[4-6] mm high and 1[78]\d wide that way\. "
+    assert re.match(f"{flat}Over its long side it goes: ", said) and right(named(said)), said
+    fly = looked(thing=((0.5, -0.065, 0.0125), (0.2, 0.13, 0.025), 0.0))
+    sent = len(fly.arm.sent)
+    said = fly.no("tip_over", **OVER, yaw=90)
+    assert ", 25 mm high and 130 wide that way. By the looks it goes over no other side " in said
+    assert len(fly.arm.sent) == sent
+
+
+@pytest.mark.parametrize("yaw", [0, 90, 140])
+def test_with_a_yaw_the_hand_comes_down_behind_the_thing_by_itself(yaw: float) -> None:
+    """From the other side of it, open and turned otherwise: up, shut, across over it, and down."""
+    fly = looked()
+    fly.arm.wall = lambda point: point
+    fly.ok("move_tool", x=0.45, y=0.12, z=0.06, yaw=yaw)
+    fly.ok("observe")
+    path = stands_there(fly, AWAY, high=0.18)
+    said = fly.ok("tip_over", **OVER, yaw=90)
+    found = re.match(WENT, said)
+    assert found is not None and fly.arm.closed, said
+    assert float(found[2]) == pytest.approx(-0.1, abs=0.005)
+    assert 0.13 < float(found[3]) < 0.17, "a third of its height under its top, or 4 cm"
+    came = next(i for i, at in enumerate(path) if at[1] < -0.11 and at[2] < 0.17)
+    over = np.array([at for at in path[:came] if -0.11 < at[1] < 0.02])
+    assert over[:, 2].min() - verbs.TIP_M > 0.18 + 0.02
+    square = angle_between(fly.arm.tool[3:], verbs.rotation_of(90, 90, 0))
+    assert min(square, math.pi - square) < 0.05, "its fingers one behind the other along the way"
+
+
+def test_a_hand_with_no_way_behind_the_thing_goes_the_other_way_round() -> None:
+    behind = (0.5, -0.14, 0.12), (0.2, 0.06, 0.24), 0.0
+    fly = looked(behind)
+    fly.arm.wall = lambda point: point
+    fly.ok("move_tool", x=0.35, y=0.1, z=0.3)
+    fly.ok("observe")
+    sent = len(fly.arm.sent)
+    said = fly.no("tip_over", **OVER, yaw=90)
+    assert said.startswith("Not moved: the hand does not get behind it: "), said
+    assert len(fly.arm.sent) == sent
+    assert " By the looks it goes over no other side either. " in said, "it would fall on that"
+
+
+def test_a_hand_that_begins_over_the_thing_or_too_low_is_sent_behind_it() -> None:
+    for y, z, why in (
+        (-0.05, 0.25, "the hand is over it and not beside it"),
+        (-0.14, 0.25, r"the fingertips are at z 0\.2\d\d and pass over its top at 0\.1[78]\d"),
+        (-0.14, 0.05, "the fingertips are too low to tip what is so tall"),
+    ):
+        fly = looked()
+        fly.arm.wall = lambda point: point
+        fly.ok("move_tool", x=0.5, y=y, z=z)
+        said = fly.no("tip_over", **OVER)
+        assert re.match(rf"Not moved: {why}\. By the looks this is right: ", said), said
+        assert right(named(said))
+
+
+def test_an_edge_named_too_far_is_that_of_the_thing_before_it() -> None:
+    """And not of the next one, whose near side begins there."""
+    fly = looked(((0.5, 0.075, 0.03), (0.18, 0.09, 0.06), 0.0), thing=FLAT)
+    said = fly.no("tip_over", **{**OVER, "y": 0.04}, yaw=90)
+    assert said.startswith("Not moved: that point is 4.0 cm beyond its far lower edge"), said
+
+
 def test_what_stands_where_it_would_fall_is_named_and_nothing_moves_unless_it_is_to() -> None:
     behind = (0.5, 0.08, 0.05), (0.05, 0.04, 0.1), 0.0
     fly = looked(behind)
-    sent, edge = len(fly.arm.sent), {"x": 0.5, "y": 0.0, "z": 0.0}
-    said = fly.no("tip_over", **edge)
+    sent = len(fly.arm.sent)
+    said = fly.no("tip_over", **OVER)
     assert re.match(
         r"Not moved: what falls there is 18 cm high, and behind that edge after [67] cm something "
-        r"stands at \(0\.\d\d, 0\.0[67]\), up to z 0\.10\. The other way round, over its near edge "
-        r"at \(0\.500, -0\.\d+, 0\.00\d\), it has room\. With anyway true it is tipped there ",
+        r"stands at \(0\.\d\d, 0\.0[67]\), up to z 0\.10\. The other way round it goes: ",
         said,
     ), said
-    assert len(fly.arm.sent) == sent
-    assert fly.ok("tip_over", **edge, anyway=True).startswith("Touched at (")
+    assert right(named(said), yaw=-90, y=-0.09) and len(fly.arm.sent) == sent
+    assert fly.ok("tip_over", **OVER, anyway=True).startswith("Touched at (")
     both = looked(behind, ((0.5, -0.2, 0.05), (0.05, 0.04, 0.1), 0.0))
-    assert ", it has no room either. With anyway true " in both.no("tip_over", **edge)
+    said = both.no("tip_over", **OVER)
+    assert " By the looks it goes over no other side either. With anyway true " in said, said
     beyond = looked(behind, eyes=(((0.5, 0.6, 0.5), (0.5, 0.0, 0.05)),))
-    hidden = ", it has room, though most of that no look shows. With anyway true "
-    assert hidden in beyond.no("tip_over", **edge), "what it stands on is hidden from there"
+    hidden = " it goes, though most of the place where it falls no look shows: `tip_over` "
+    assert hidden in beyond.no("tip_over", **OVER), "what it stands on is hidden from there"
 
 
 def test_where_it_has_room_it_is_tipped_and_what_no_look_shows_is_told() -> None:
     shown = "No look had shown where it falls."
-    assert shown not in looked().ok("tip_over", x=0.5, y=0.0, z=0.0)
-    fly = tips_over(np.array([0.0, 1.0, 0.0]), high=0.13)
-    said = fly.ok("tip_over", x=0.5, y=0.0, z=0.0)
+    assert shown not in looked().ok("tip_over", **OVER)
+    said = tips_over(AWAY, high=0.13).ok("tip_over", **OVER)
     assert f"{shown} Look what became of it." in said, said
+    said = tips_over(AWAY, high=0.13).no("tip_over", **OVER, yaw=90)
+    assert said.startswith("Not moved: no look since something was last touched shows what "), said
 
 
 @pytest.mark.parametrize("ends", [0.08, 0.145])
@@ -623,15 +778,65 @@ def test_what_a_look_showed_before_the_last_touch_is_not_held_against_it() -> No
     fly.ok("feel", y=0.0)
     fly.arm.wall = lambda point: point
     fly.ok("move_tool", y=-0.14)
-    fly.arm.wall = tips_over(np.array([0.0, 1.0, 0.0]), high=0.13).arm.wall  # it did not fall yet
-    said = fly.ok("tip_over", x=0.5, y=0.0, z=0.0)
+    stands_there(fly, AWAY, high=0.18)  # it did not fall yet
+    said = fly.ok("tip_over", **OVER)
     assert "No look had shown where it falls. Look what became of it." in said, said
+
+
+def test_what_lay_flat_is_felt_for_on_its_side_and_the_answer_says_where_it_stands() -> None:
+    said = looked(thing=FLAT).ok("tip_over", **OVER, yaw=90)
+    now = re.search(
+        r"it stands on its side now, its middle at \((.*?), (.*?), (.*?)\)\. Look", said
+    )
+    assert now is not None, said
+    assert [float(at) for at in now.groups()] == pytest.approx([0.5, 0.0225, 0.045], abs=0.006)
+    fly = looked(thing=FLAT)
+    stands_there(fly, AWAY, high=0.045)
+    said = fly.no("tip_over", **OVER, yaw=90)
+    assert re.match(
+        r"Not tipped: it was felt up to \d+ degrees, past 6[34] it falls by itself, and it does "
+        r"not stand there: it slid or slipped off\. Took \d+\.\d s\. Look\. Before that: touched ",
+        said,
+    ), said
+
+
+def test_what_slips_off_the_fingertips_too_soon_stood_back_and_how_far_it_came_is_said() -> None:
+    fly = looked(thing=FLAT)
+    stands_there(fly, AWAY, high=0.045, drags=5.0, lost=0.05)
+    said = fly.no("tip_over", **OVER, yaw=90)
+    found = re.match(
+        r"Not tipped: it came to (\d+) degrees and stood back, past 6[34] it falls by itself\. ",
+        said,
+    )
+    assert found is not None and 5 < float(found[1]) < 30, said
+    assert "tip_over` {" not in said, "the numbers were right, so none are better"
+
+
+def test_what_does_not_give_at_all_is_heavy_or_fixed() -> None:
+    fly = looked(thing=FLAT)
+    stands_there(fly, AWAY, high=0.045, pushed=10**6)
+    said = fly.no("tip_over", **OVER, yaw=90)
+    assert "it did not give at 25 N, so it weighs over 2 kg or is fixed. Took " in said, said
+
+
+@pytest.mark.parametrize("thing", [TALL, ((0.5, -0.025, 0.09), (0.09, 0.05, 0.18), 0.0)])
+def test_how_wide_it_lies_then_is_said_where_that_is_too_wide_for_the_hand(thing: Any) -> None:
+    fly = looked(thing=thing)
+    if thing is TALL:
+        assert " mm wide then" not in fly.ok("tip_over", **OVER)
+        return
+    said = fly.ok("tip_over", **OVER, yaw=90)
+    assert re.search(
+        r"By the looks it lies (8[5-9]|9[0-4]) mm wide then, and over its longer side (4[5-9]|"
+        r"5[0-4])\. Look what became of it\.",
+        said,
+    ), said
 
 
 def pressed(steps: int) -> tuple[Pilot, list[bool]]:
     """An open hand beside what tips over. From the first touch on its wrist reads for so many steps
     as with something thin in the hand, and then as with nothing: what it read, step by step."""
-    fly = tips_over(np.array([0.0, 1.0, 0.0]), high=0.13)
+    fly = tips_over(AWAY, high=0.13)
     wall, feel, met, read = fly.arm.wall, fly.arm.reads.feel, [], []
 
     def pushes(point: np.ndarray) -> np.ndarray:
@@ -655,8 +860,8 @@ def test_what_pushes_on_shut_tips_is_nothing_that_they_can_lose(steps: int) -> N
     """The push turns the wrist as something thin between the tips does, and reads so for a while.
     In our practice flights 3 of 54 calls ended there, with something "gone" that was never held."""
     fly, read = pressed(steps)
-    said = fly.ok("tip_over", x=EDGE[0], y=EDGE[1], z=EDGE[2], degrees=60)
-    assert "gone" not in said and re.search(r"went (5[789]|6[0-3]) degrees round", said), said
+    said = fly.ok("tip_over", x=EDGE[0], y=EDGE[1], z=EDGE[2])
+    assert "gone" not in said and re.match(WENT, said), said
     assert read.count(True) == steps
 
 
@@ -664,10 +869,7 @@ def test_what_pushes_on_shut_tips_is_nothing_that_they_can_lose(steps: int) -> N
 def test_a_hand_that_shut_itself_for_a_push_holds_nothing_after_it_either(steps: int) -> None:
     """The wrist may read so up to the end of the call and beyond it."""
     fly, _ = pressed(steps)
-    for verb, asked in (
-        ("tip_over", {"x": EDGE[0], "y": EDGE[1], "z": EDGE[2], "degrees": 60}),
-        ("move_tool", {"z": 0.3}),
-    ):
+    for verb, asked in (("tip_over", OVER), ("move_tool", {"z": 0.3})):
         said = fly.ok(verb, **asked)
         assert "gripper closed at 2 mm, " in said and "something thin" not in said, said
 
