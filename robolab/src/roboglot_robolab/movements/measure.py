@@ -27,6 +27,8 @@ from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import base_for_point, from_matrix, pad_forward, point_at
 from roboglot_robolab.farend.wirecodec import Camera
 from roboglot_robolab.movements.earlier import Earlier, before, same
+from roboglot_robolab.movements.named import name as numbered
+from roboglot_robolab.movements.named import words as told
 from roboglot_robolab.movements.opening import End, open_end
 from roboglot_robolab.movements.over import NO_ROOM, whole_hand
 from roboglot_robolab.movements.own import Own
@@ -880,6 +882,10 @@ class Thing:
     """Whether the pixel was in a crease, and this is what is on the nearer side of it."""
     looks: int = 1
     """How many looks show it."""
+    rest: np.ndarray = field(default_factory=lambda: np.empty((0, 3)))
+    """What else is seen round it, less the arm as it stood in each picture."""
+    fine: float = STEP_M
+    """How far apart its points are."""
     moved: bool = False
     """Whether earlier looks show something else here, and so count for nothing."""
     part: Piece | None = None
@@ -1095,7 +1101,15 @@ def _measured(
 
     # it stands on the level surface that it meets, or else on the highest one beside it that is not
     # over the lowest of it
-    others = np.concatenate([p.at[p.seen & ~masks[n]] for n, p in parts.items()])
+    round_it = [p.at[p.seen & ~masks[n]] for n, p in parts.items()]
+    others, now = np.concatenate(round_it), eyes[0][1]
+    out.rest = np.concatenate(  # an earlier look shows nothing of its own hand (`Part`)
+        [
+            at if now is None or p.look else at[~now.has(at)]
+            for at, p in zip(round_it, parts.values(), strict=True)
+        ]
+    )
+    out.fine = max(p.pitch for n, p in parts.items() if masks[n].any())
     s, t = others[:, :2] @ ahead, others[:, :2] @ left
     off = np.hypot(np.clip(s, a0, a1) - s, np.clip(t, b0, b1) - t)
     beside = others[(off > 0) & (off < BESIDE_M), 2]
@@ -1124,7 +1138,6 @@ def _measured(
 
     name = out.cameras[0]
     part = parts[name]
-    now = eyes[0][1]  # an earlier look shows nothing of its own hand (`Part`)
     on = [p.at[p.mask(_on(p, masks[n], points, None if p.look else now))] for n, p in parts.items()]
     beside_ = partial(_beside, eyes, part.pitch)
     whole = points
@@ -2063,8 +2076,15 @@ async def measure(ctx: VerbContext, p: Params) -> VerbResult:
     left = f"{v._capital(v._left(state))}."
     if isinstance(thing, str):
         return VerbResult.fail(f"{here}: {thing}. {left}")
-    more = await asyncio.to_thread(whole_hand, (seen, *v._memory(ctx).looks), thing)
-    said = [f"{here}: {words(thing)}", *more, left]
+    memory = v._memory(ctx)
+    looks = seen, *memory.looks
+    if own is not None and own.holds:  # what is measured then is where that is to go
+        said = [f"{here}: {words(thing, grips=False)}", left]
+    else:
+        more = await asyncio.to_thread(whole_hand, looks, thing)
+        if grips := await asyncio.to_thread(numbered, memory, looks, thing):
+            more = told(grips, looks, thing)
+        said = [f"{here}: {words(thing, grips=not grips)}", *more, left]
     if (age := state.t - seen.state.t) > v._step_s(ctx) / 2:
         said.insert(0, f"The picture is {age:.1f} s old: what moved since is no longer there.")
     return VerbResult.success("\n".join(said))
@@ -2105,10 +2125,10 @@ def _far(thing: Thing, one: Grip | Hold) -> str:
     return f", {1000 * far:.0f} mm from the middle of the whole, which is towards yaw {yaw}"
 
 
-def _grip_words(grip: Grip, size: str, spot: str, far: str, m: Callable[[float], str]) -> str:
+def _grip_words(grip: Grip, size: str, where: str, far: str) -> str:
     """One grip from above that goes, and how far it is from the middle, if it is."""
     said = f"With the hand at yaw {round(math.degrees(grip.yaw))} the pads close on {size} mm at "
-    said += f"{spot}{_off(grip)}{far}"
+    said += f"{where}{_off(grip)}{far}"
     if also := _where(grip.also, True, False):
         said += f", with what stands {also}"
     unseen = [
@@ -2135,7 +2155,7 @@ def _off(grip: Grip) -> str:
     return f", {off:.0f} mm off its middle, away from what stands beside it" if off >= 0.5 else ""
 
 
-def _piece_words(part: Piece, holds: Sequence[str], mm: Callable[[float], str]) -> list[str]:
+def _piece_words(part: Piece, holds: Sequence[str]) -> list[str]:
     """What the pixel is on by itself, with how the hand takes it."""
     yaw = round(90 - (90 - math.degrees(part.yaw)) % 180)
     said = (
@@ -2148,7 +2168,7 @@ def _piece_words(part: Piece, holds: Sequence[str], mm: Callable[[float], str]) 
     return [said, *holds]
 
 
-def _hold_words(hold: Hold, far: str, mm: Callable[[float], str]) -> str:
+def _hold_words(hold: Hold, far: str) -> str:
     """One grip that goes of a hand that need not point straight down, and how far it is from the
     middle, if it is."""
     yaw, pitch, roll = (round(x) + 0 for x in hold.angles)
@@ -2181,7 +2201,7 @@ def _its(one: Grip | Hold) -> Grip:
     return one if isinstance(one, Grip) else one.grip
 
 
-def _refused(one: Grip | Hold, mm: Callable[[float], str]) -> str:
+def _refused(one: Grip | Hold) -> str:
     """A grip at which all of the hand cannot be: why, and neither where it is nor how wide the
     thing is there, for a pilot sends such numbers on."""
     if isinstance(one, Hold):
@@ -2207,67 +2227,51 @@ def _refused(one: Grip | Hold, mm: Callable[[float], str]) -> str:
     return f"Straight down at yaw {round(math.degrees(one.yaw))} {why}."
 
 
-def words(thing: Thing) -> str:
-    """A thing in a few lines: sizes in millimetres, places in metres, yaws in degrees."""
+def mm(size: float) -> str:
+    return f"{1000 * size:.0f}"
 
-    def mm(size: float) -> str:
-        return f"{1000 * size:.0f}"
 
-    def m(place: float) -> str:
-        return f"{round(place, 3) + 0.0:.3f}"
+def m(place: float) -> str:
+    return f"{round(place, 3) + 0.0:.3f}"
 
-    def spot(at: np.ndarray) -> str:
-        return f"({m(float(at[0]))}, {m(float(at[1]))})"
 
-    def turned(by: float) -> int:
-        return round(v._wrapped(math.radians(yaw + by)))
+def spot(at: np.ndarray) -> str:
+    return f"({m(float(at[0]))}, {m(float(at[1]))})"
 
-    yaw = round(90 - (90 - math.degrees(thing.yaw)) % 180)  # over -90 and up to 90
-    back = abs(math.degrees(thing.yaw) - yaw) % 360 > 90
-    way = f"its length along yaw {yaw}"
-    if thing.round_:
-        way = "round"
-    elif thing.length < 1.1 * thing.width:
-        way = f"its sides along yaw {yaw} and {turned(90)}"
-    under = f"on nothing level that is seen, lowest seen at z {m(thing.low)}"
-    if thing.stands is not None:
-        under = f"stands on z {m(thing.stands)}"
+
+def _turned(yaw: float, by: float) -> int:
+    return round(v._wrapped(math.radians(yaw + by)))
+
+
+def _lies(thing: Thing) -> list[str]:
+    """What else is to know of a thing whose grips are told by number: which way its open end is and
+    where its foot, and what the pixel is on by itself."""
+    lines = []
+    if thing.end is not None:
+        looks = round(math.degrees(math.atan2(thing.end.out[1], thing.end.out[0])))
+        unsure = "" if thing.end.seen else ", if that is open, which no camera sees"
+        lines.append(f"It lies with its open end towards yaw {looks}{unsure}. {_foot(thing)}")
+    if thing.part is not None and thing.part.holds:
+        lines += _piece_words(thing.part, [])
+    return lines
+
+
+def _foot(thing: Thing) -> str:
+    assert thing.end is not None
+    ground = thing.low if thing.stands is None else thing.stands
+    return f"The foot, at its other end: {spot(thing.end.foot)}, z {m(ground)}."
+
+
+def _ways_in(thing: Thing, yaw: int, back: bool) -> list[str]:
+    """How to hold a thing, by the rules here: `yaw` is that of its length, as it is told, and
+    `back` whether that is the other way round than `thing.yaw`."""
     told, lines = thing.told, list[str]()
-    refused = [_refused(one, mm) for one in told if not _its(one).goes]
-    if refused and len(refused) == len(told) and thing.leant is None:
-        first = refused.pop(next((i for i, one in enumerate(refused) if NO_ROOM in one), 0))
-        lines.append(
-            "no grip found here has room for all of the hand: "
-            f"{first[0].lower()}{first[1:].replace(NO_ROOM, '')} If that is another thing, it has "
-            "to go first, or `push` this one out from beside it."
-        )
-    lines.append(
-        f"{mm(thing.length)} by {mm(thing.width)} mm from above, {way}; middle "
-        f"{spot(thing.middle)}, top z {m(thing.top)}, {under}."
-    )
-    if thing.handed:
-        lines.append(
-            "The robot's own hand is right at it, so these sizes and grips may be partly the "
-            "hand's, and what it hides is left out."
-        )
-    elif thing.level is not None and (said_ := _level_words(thing.level)):
-        lines.append(said_)
-    if thing.head is not None:
-        begins, long, wide = thing.head
-        lines.append(
-            f"Its wider end, {mm(long)} by {mm(wide)} mm from {v._numbers(begins)} on, lies across "
-            "a step and is counted in."
-        )
-    if thing.on is not None:
-        lines.append(
-            f"Something stands on it, a part of it or another thing, up to z {m(thing.on)}."
-        )
     if thing.upper is not None:
         (long, wide, z), of = thing.upper, "of that " if thing.of_that else ""
         wider = "" if z is None else f", wider from z {m(z)} down"
         lines.append(f"The top 3 cm {of}are {mm(long)} by {mm(wide)} mm{wider}.")
     if thing.balance:
-        towards = yaw if (thing.balance > 0) != back else turned(180)
+        towards = yaw if (thing.balance > 0) != back else _turned(yaw, 180)
         ahead = np.array([math.cos(thing.yaw), math.sin(thing.yaw)])
         there = thing.middle + thing.balance * ahead
         lines.append(
@@ -2288,7 +2292,6 @@ def words(thing: Thing) -> str:
         )
     if thing.end is not None:
         looks = round(math.degrees(math.atan2(thing.end.out[1], thing.end.out[0])))
-        ground = thing.low if thing.stands is None else thing.stands
         way = f"It lies with an open end towards yaw {looks}: hold"
         if not thing.end.seen:
             way = f"If its end towards yaw {looks} is open, which no camera sees, hold"
@@ -2296,7 +2299,7 @@ def words(thing: Thing) -> str:
         if not thing.along[0].grip.goes:
             unsure = "" if thing.end.seen else ", if that is open, which no camera sees"
             way = f"It lies with its open end towards yaw {looks}{unsure}"
-        lines.append(f"{way}. The foot, at its other end: {spot(thing.end.foot)}, z {m(ground)}.")
+        lines.append(f"{way}. {_foot(thing)}")
     elif thing.here:
         rim, how = "but not where the pixel is, on a rim, a wall or a handle", ":"
         if thing.slope is None:
@@ -2312,14 +2315,14 @@ def words(thing: Thing) -> str:
     elif thing.along:
         along = f", and {along}:" if thing.along[0].grip.goes else "."
         lines.append(f"Where the pads go it {leans}{along}")
-    lines += [_hold_words(one, _far(thing, one), mm) for one in thing.along if one.grip.goes]
+    lines += [_hold_words(one, _far(thing, one)) for one in thing.along if one.grip.goes]
     said = thing.on if thing.of_that and thing.on is not None else thing.top
     leant = [] if thing.leant is None else [thing.leant.grip]
     for grip in [*leant, *(one for one in thing.grips if one.goes)][:2]:
         high = f", top z {m(grip.top)} there" if abs(grip.top - said) > SEEN_M else ""
-        lines.append(_grip_words(grip, mm(grip.size), spot(grip.at) + high, _far(thing, grip), m))
+        lines.append(_grip_words(grip, mm(grip.size), spot(grip.at) + high, _far(thing, grip)))
         if thing.leant is not None and grip is thing.leant.grip:
-            lines[-1] = _hold_words(thing.leant, _far(thing, thing.leant), mm)
+            lines[-1] = _hold_words(thing.leant, _far(thing, thing.leant))
         if grip.widens:
             lines.append("Its sides widen there, so the pads may slide off along it.")
         if (lean := grip.leans) is not None:
@@ -2347,10 +2350,56 @@ def words(thing: Thing) -> str:
         )
     holds = [one for one in told[len(thing.along) + len(thing.grips) :] if isinstance(one, Hold)]
     if thing.part is not None and holds:
-        some = [_hold_words(one, _far(thing, one), mm) for one in holds if one.grip.goes]
-        lines += _piece_words(thing.part, some, mm)
-    lines += refused
-    ends = (f"end towards yaw {yaw}", f"end towards yaw {turned(180)}")
+        some = [_hold_words(one, _far(thing, one)) for one in holds if one.grip.goes]
+        lines += _piece_words(thing.part, some)
+    return lines
+
+
+def words(thing: Thing, grips: bool = True) -> str:
+    """A thing in a few lines: sizes in millimetres, places in metres, yaws in degrees. With the
+    grips that were found here by the rules above, or without, where the pilot is told better ones
+    (`named`)."""
+    yaw = round(90 - (90 - math.degrees(thing.yaw)) % 180)  # over -90 and up to 90
+    back = abs(math.degrees(thing.yaw) - yaw) % 360 > 90
+    way = f"its length along yaw {yaw}"
+    if thing.round_:
+        way = "round"
+    elif thing.length < 1.1 * thing.width:
+        way = f"its sides along yaw {yaw} and {_turned(yaw, 90)}"
+    under = f"on nothing level that is seen, lowest seen at z {m(thing.low)}"
+    if thing.stands is not None:
+        under = f"stands on z {m(thing.stands)}"
+    lines, refused = list[str](), [_refused(one) for one in thing.told if not _its(one).goes]
+    if grips and refused and len(refused) == len(thing.told) and thing.leant is None:
+        first = refused.pop(next((i for i, one in enumerate(refused) if NO_ROOM in one), 0))
+        lines.append(
+            "no grip found here has room for all of the hand: "
+            f"{first[0].lower()}{first[1:].replace(NO_ROOM, '')} If that is another thing, it has "
+            "to go first, or `push` this one out from beside it."
+        )
+    lines.append(
+        f"{mm(thing.length)} by {mm(thing.width)} mm from above, {way}; middle "
+        f"{spot(thing.middle)}, top z {m(thing.top)}, {under}."
+    )
+    if thing.handed:
+        lines.append(
+            "The robot's own hand is right at it, so these sizes and grips may be partly the "
+            "hand's, and what it hides is left out."
+        )
+    elif thing.level is not None and (said_ := _level_words(thing.level)):
+        lines.append(said_)
+    if thing.head is not None:
+        begins, long, wide = thing.head
+        lines.append(
+            f"Its wider end, {mm(long)} by {mm(wide)} mm from {v._numbers(begins)} on, lies across "
+            "a step and is counted in."
+        )
+    if thing.on is not None:
+        lines.append(
+            f"Something stands on it, a part of it or another thing, up to z {m(thing.on)}."
+        )
+    lines += [*_ways_in(thing, yaw, back), *refused] if grips else _lies(thing)
+    ends = (f"end towards yaw {yaw}", f"end towards yaw {_turned(yaw, 180)}")
     names = (*(ends[::-1] if back else ends), *(("right", "left") if back else ("left", "right")))
     unseen = [
         f"up to {mm(side.hidden)} mm beyond its {name}{' side' * (name in ('left', 'right'))}"

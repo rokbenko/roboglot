@@ -721,6 +721,8 @@ class _Memory:
     grip: tuple[np.ndarray, np.ndarray] | None = None
     """Where the hand closed, the tool point and its turn, where that is all it has touched since
     the last look: all but what it closed on still stands where that look showed it."""
+    grips: tuple[Any, ...] = ()
+    """The grips that the pilot was told, with their numbers (`movements/named.py`)."""
     hopped: tuple[tuple[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]] | None = None
     """The same grip once `hop` has set over what the hand closed on there, and where the open hand
     was left round it: from there the next hop knows as much."""
