@@ -36,7 +36,16 @@ from roboglot_robolab.farend.kinematics import link_points
 from roboglot_robolab.farend.wirecodec import Camera
 from roboglot_robolab.movements import look_at, measure, named, placed
 from roboglot_robolab.movements.body import Body, call
-from roboglot_robolab.movements.over import UNDER_M, Grip, Meets, Over, _stands, loaded
+from roboglot_robolab.movements.over import (
+    ARM_IN_M,
+    IN_M,
+    UNDER_M,
+    Grip,
+    Meets,
+    Over,
+    _stands,
+    loaded,
+)
 from roboglot_robolab.movements.own import ARM_M, Own
 
 CELL_M, TURN_DEG = 0.004, 5
@@ -163,6 +172,8 @@ class Place:
     """What hangs over it, and how a hand gets in under that, in words (`Hand.hangs`)."""
     unseen: np.ndarray | None = None
     """The middle of the height over it that is outside of all pictures."""
+    first_look: bool = False
+    """Whether the answer ends in the look at that, and not in the calls that bring it there."""
 
 
 @dataclass
@@ -900,8 +911,8 @@ class Hand:
         points, stood = self.over.points, f"Straight down, the tool point at z {down.at[2]:.2f},"
         self.over.points = points[points[:, 2] > down.top]  # of what is lower the answer tells
         ways = [_stands(self.over, down), _stands(self.over, down.half_round())]
-        to = gets_in(self.over, down, height, any_) if seen and None not in ways else None
         self.over.points = points
+        to = gets_in(self.over, down, height, any_) if seen and None not in ways else None
         if None in ways:
             return f"{stood} the hand has room under that." if hangs else ""
         meets = next((one for one in ways if isinstance(one, Meets)), None)
@@ -918,19 +929,26 @@ class Hand:
 def gets_in(over: Over, down: Grip, height: float, any_: bool) -> Grip | None:
     """The hand that gets in where the one that points straight down does not, over a surface so
     high: turned otherwise, if the thing may be (`any_`), or else leaning the least. It comes in
-    along its own fingers, and has room so for the last `over.BACK_M`."""
+    along its own fingers, and has room so for the last `over.BACK_M`. One that nothing touches by
+    the looks goes before one that may only just get in: of 27 that were named without that, for
+    places in recorded flights, 5 were 2 to 16 mm in something by the true shapes."""
     yaws = {down.angles[0]}
     if any_:
         yaws |= {(down.angles[0] + by + 90.0) % 180.0 - 90.0 for by in range(0, 180, ROUND_DEG)}
     turned = [replace(down, angles=(yaw, 90.0, 0.0)) for yaw in sorted(yaws)]
     ways = [*turned, *(one for grip in turned for one in over.leaning(grip, height))]
     ways.sort(key=lambda one: (-one.angles[1], abs(one.angles[0] - down.angles[0])))
-    for one, meets in zip(ways, over.meets(ways), strict=True):
-        if meets is not None or over.arm_meets(one) is not None or not over.goes_in(one):
+    ways = [one for one, meets in zip(ways, over.meets(ways), strict=True) if meets is None]
+    just = None
+    for one, close in zip(ways, over.meets(ways, IN_M), strict=True):
+        if over.arm_meets(one) is not None or not over.goes_in(one):
             continue
-        if one.angles[1] == 90 or not over.goes_under(one):
+        if one.angles[1] < 90 and over.goes_under(one):
+            continue
+        if close is None and over.arm_meets(one, ARM_IN_M) is None:
             return one
-    return None
+        just = just or one
+    return just
 
 
 async def room(ctx: VerbContext, p: Params) -> VerbResult:
@@ -970,9 +988,10 @@ async def room(ctx: VerbContext, p: Params) -> VerbResult:
     look = above = into = ""
     if isinstance(found, Found) and found.hidden is not None and seen.state.readable:
         look = named.look_down((seen, *memory.looks), found.hidden)
-    for one in found.places if isinstance(found, Found) and body is not None else ():
+    for one in found.places[:1] if isinstance(found, Found) and body is not None else ():
         if one.unseen is not None and body is not None:
             above = await asyncio.to_thread(look_at.showing, body, one.unseen)
+            one.first_look = bool(above)
             above += f" shows what is over place {one.number}. Then ask again." if above else ""
             break
     if isinstance(found, Found) and found.aside is not None and body is not None:
@@ -1138,9 +1157,13 @@ def words(p: Params, thing: Thing, found: Found | str, look: str = "", into: str
 
 def _brings(thing: Thing, one: Place) -> str:
     """The calls that bring the thing to a place, if the hand has room there by a grip that it can
-    go to at once, and the thing does not lie too far beyond it."""
+    go to at once, the thing does not lie too far beyond it, and no look goes first."""
     by = next((number for number in one.grips if number in thing.sure), None)
-    if by is None or min(free for free, *_ in one.rooms) < -LEANS * thing.shape.length:
+    if (
+        by is None
+        or one.first_look
+        or min(free for free, *_ in one.rooms) < -LEANS * thing.shape.length
+    ):
         return ""
     steps = [("take", {"grip": by})] if by else []
     steps += [(verb, {"place": one.number}) for verb in ("carry", "set_down")]

@@ -358,6 +358,8 @@ LOW_EYE = ((-0.1, 0.1, 0.3), (0.6, 0.1, 0.12))
 """A camera that sees under a board from the front, and what is 45 cm over the table no more."""
 FAR_EYE = ((-0.4, 0.1, 0.45), (0.65, 0.1, 0.3))
 """One that sees all that the arm needs over a place."""
+SIDE_EYE = ((0.62, -0.9, 0.5), (0.62, 0.1, 0.05))
+"""And one that sees the table under a board from the side."""
 
 
 def board(z: float, *, posts: float = 0.0) -> list[Any]:
@@ -366,15 +368,16 @@ def board(z: float, *, posts: float = 0.0) -> list[Any]:
     return [((0.65, 0.1, z + 0.01), (0.25, 0.5, 0.02), 0.0), *legs]
 
 
-def under(*things: Any, eye: Any = LOW_EYE, high: float = 15.0) -> list[room.Place]:
-    """The places on the table round (0.62, 0.1), with what one look says is over them."""
-    seen = hands.look(*things, eyes=[eye])
-    column, row = pixel(seen.cameras["eye0"], (0.62, 0.1, 0.0))
-    p = room.Params(camera="eye0", u=column, v=row, length_cm=10, width_cm=6, height_cm=high)
+def under(*things: Any, eyes: Any = (LOW_EYE,), high: float = 15.0) -> list[room.Place]:
+    """The places on the table round (0.62, 0.1), by the last of these cameras, with what one look
+    says is over them."""
+    seen, name = hands.look(*things, eyes=eyes), f"eye{len(eyes) - 1}"
+    column, row = pixel(seen.cameras[name], (0.62, 0.1, 0.0))
+    p = room.Params(camera=name, u=column, v=row, length_cm=10, width_cm=6, height_cm=high)
     thing = room.meant(nothing_known(), p, np.array([0.62, 0.1, 0.0]))
     assert isinstance(thing, room.Thing)
     hand = partial(room.Hand, [seen], thing.ways, (0.0, 90.0, 0.0))
-    found = room.find(seen.cameras, "eye0", column, row, p, thing, hand=hand)
+    found = room.find(seen.cameras, name, column, row, p, thing, hand=hand)
     assert isinstance(found, room.Found) and found.goes
     said = room.words(p, thing, found)
     assert all(f". {one.over}" in said for one in found.places if one.over), said
@@ -400,15 +403,37 @@ def test_what_hangs_over_a_place_is_told_with_a_hand_that_gets_in_under_it() -> 
     assert float(told[5]) < 90 and leans > -0.005
 
 
+def test_a_hand_that_nothing_touches_goes_before_one_that_may_just_get_in() -> None:
+    """Under this board one that leans less would stand in it by 2 mm, by the true shapes. That is
+    less than the looks tell for sure, so such a hand is named only where no other goes."""
+    roof = board(0.245)
+    first = under(*roof, eyes=(FAR_EYE,))[0]
+    told = re.search(r"Gripped at pitch (\d+) and set down at yaw (-?\d+) it gets in\.", first.over)
+    assert told is not None, first.over
+    at = (*first.middle, 0.13)
+    assert hands.room(float(told[2]), float(told[1]), at, roof[0]) > 0.01
+    assert hands.room(float(told[2]), float(told[1]) + 15, at, roof[0]) < 0
+
+
+def test_a_hand_that_leans_stays_off_what_stands_low_beside_the_place_as_well() -> None:
+    """Lower than the thing goes, that is in the way of no hand that points straight down."""
+    roof, low = board(0.245), ((0.49, 0.1, 0.065), (0.06, 0.4, 0.13), 0.0)
+    first = under(*roof, low, eyes=(FAR_EYE, SIDE_EYE))[0]
+    told = re.search(r"Gripped at pitch (\d+) and set down at yaw (-?\d+) it gets in\.", first.over)
+    assert told is not None, first.over
+    way = float(told[2]), float(told[1]), (*first.middle, 0.13)
+    assert min(hands.room(*way, roof[0]), hands.room(*way, low)) > 0.01
+
+
 def test_a_board_that_hangs_high_enough_leaves_room_and_a_bare_table_says_nothing() -> None:
-    first = under(*board(0.6), eye=FAR_EYE)[0]
+    first = under(*board(0.6), eyes=(FAR_EYE,))[0]
     assert first.over == (
         "Something hangs over it from z 0.60 on. Straight down, the tool point at z 0.13, the hand "
         "has room under that."
     )
     low = ((0.62, -0.1, 0.05), (0.1, 0.1, 0.1), 0.0)
     for things in ((), (low,)):
-        assert [one.over for one in under(*things, eye=FAR_EYE)] == [""] * 3
+        assert [one.over for one in under(*things, eyes=(FAR_EYE,))] == [""] * 3
 
 
 def test_where_no_picture_goes_up_so_far_the_answer_says_from_which_height_on() -> None:

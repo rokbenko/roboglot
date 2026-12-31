@@ -176,12 +176,13 @@ class Over:
         tips += [False] * (len(self.hand.parts) - len(tips))
         self.least = np.where(tips, -TIPS_IN_M, -IN_M)
 
-    def meets(self, grips: Sequence[Grip]) -> list[Meets | None]:
-        """What the hand meets at each of these grips, or on its last way there."""
+    def meets(self, grips: Sequence[Grip], more: float = 0.0) -> list[Meets | None]:
+        """What the hand meets at each of these grips, or on its last way there, if it is to have
+        so much `more` room round it than it needs."""
         if not len(grips) or not len(self.points):
             return [None] * len(grips)
         far, which = s.nearest(self.points, self._comes(grips).reshape(-1, 3), 0.1)
-        spare = far.reshape(len(grips), -1, len(self.least)) - self.hand.radii - self.least
+        spare = far.reshape(len(grips), -1, len(self.least)) - self.hand.radii - self.least - more
         which = which.reshape(spare.shape)
         out: list[Meets | None] = []
         for own, near in zip(spare, which, strict=True):
@@ -212,15 +213,16 @@ class Over:
         parts = np.array(self.hand.parts)
         return any(under[:, parts == part].mean() > 1 - SEEN for part in set(self.hand.parts))
 
-    def arm_meets(self, grip: Grip) -> Meets | str | None:
-        """What the arm behind the hand meets there, or why it cannot hold the hand so."""
+    def arm_meets(self, grip: Grip, more: float = 0.0) -> Meets | str | None:
+        """What the arm behind the hand meets there, with so much `more` room round it than it
+        needs, or why it cannot hold the hand so."""
         ahead = pad_forward(0.0)
         mount = base_for_point(grip.at, v.rotation_of(*grip.angles), ahead)
         held = kinematics.inverse(mount, kinematics.START_RAD if self.q is None else self.q)
         if isinstance(held, kinematics.Unreachable):
             return held.why
         into, point = arm_in(self.points, held.q)
-        return None if into <= ARM_IN_M else self._told("arm", point)
+        return None if into <= ARM_IN_M - more else self._told("arm", point)
 
     def goes_in(self, grip: Grip) -> bool:
         """Whether the arm goes on from where the hand begins to come straight in as far as the
