@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from .ledger import HOW, Flight
+from .ledger import HOW, LONG_WAIT_S, Flight
 from .llms import KNOWN
 from .pilot import CHAT
 
@@ -23,6 +23,8 @@ CAPPED = "max_answers"
 `--most-answers` gives it."""
 SPEECHLESS = "no_answer"
 """And where the LLM came to no answer: each was cut off at its most tokens, or empty."""
+LONG = f"longer than {LONG_WAIT_S / 60:g} minutes at a stretch"
+"""How long our loop waits for the service until the ledger has that as a wait."""
 
 
 @dataclass(frozen=True)
@@ -204,7 +206,7 @@ def _claude_code(frozen: Mapping[str, Any]) -> Loop:
 
 
 def _ours(frozen: Mapping[str, Any]) -> Loop:
-    from .chat import CUT_OFF, FULL_TRIES, POOR_IN_A_ROW, WRITTEN
+    from .chat import ANSWER_S, CONNECT_S, CUT_OFF, FULL_TRIES, POOR_IN_A_ROW, WRITTEN
 
     longest, most = flag(frozen, "--longest-answer"), flag(frozen, "--pictures")
     answers, host = flag(frozen, "--most-answers"), SERVICES[frozen["session"]["billing"]].host
@@ -223,9 +225,10 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         else "The oldest pictures are taken out, and a line in their place says so."
     )
     pictures += (
-        " All but those of the last look go in the same way once the service has turned a request "
-        f"down {FULL_TRIES} times because it was busy, and where that look was a close-up alone, "
-        "the last one at the whole stays too.{busy}"
+        f" Once the service has turned a request down {FULL_TRIES} times because it was busy, "
+        "every other try has none but those of the last look, and where it takes one of these, the "
+        "older ones are gone in the same way. Where that look was a close-up alone, the last one "
+        "at the whole stays too.{busy}"
     )
     where = "a message right after the tools' answers"
     if flag(frozen, "--pictures-in") == "answers":
@@ -254,17 +257,22 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         "its session",
         harness="Custom: an agent loop of our own, `evalrun/chat.py`, open source with the rest of "
         "Roboglot, one session an episode. Its system prompt is what Roboglot's server says of "
-        f"itself to every pilot, and then ours{last}.",
+        f"itself to every pilot, and then ours{last}. Our loop leaves out of the server's words on "
+        "itself and on its tools whatever this pilot has not got: the other tools, task files, "
+        "other robots and somebody to ask, and the three fields of a verdict that are for those "
+        "(`NOT_HERE` and `NOT_ASKED` in `evalrun/chat.py`).",
         plays=" The calls of one answer are played one after another in the LLM's order, and "
         f"nothing is changed in what it asked for{unit}: arguments that are no JSON come back to "
         "it as an error, and are left out of its own call in what it is sent from then on."
         f"{counted} An answer "
-        f"without a call ends its turn. One that was {cut_off}, was empty, or had a call "
-        f"written into its text that the service did not read as one ({marks}), is dropped and "
-        "asked for again, after a cut with a message that says so and has the LLM think less, and "
-        f"{POOR_IN_A_ROW} such in a row end the session. A "
+        "without a call ends its turn. So does the word of Roboglot's server that the episode is "
+        f"over: no request goes out after that. An answer that was {cut_off}, was empty, or had a "
+        f"call written into its text that the service did not read as one ({marks}), is dropped "
+        "and asked for again, after a cut with a message that says so and has the LLM think less, "
+        f"and {POOR_IN_A_ROW} such in a row end the session. A "
         "request that meets a rate limit, or a service that is busy or gone, is sent again after "
-        f"a wait.{capped}",
+        f"a wait, and one that is not connected within {CONNECT_S:g} seconds or not answered "
+        f"within {ANSWER_S[0]:g} is given up and sent again, the first time at once.{capped}",
         shows=f"{again}, in {where}, each under the caption that Roboglot's server gave it",
         names=". No path of a file comes with them",
         begins=" Nor has what the server says of itself, with which the system prompt begins.",
@@ -274,8 +282,9 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         "for its conversation. Our loop reads and keeps nothing else, so nothing carries over from "
         "one episode to the next.",
         set_up="The system prompt is what Roboglot's server says of itself to every pilot "
-        f"(`INSTRUCTIONS` in `roboglot/mcp_server.py`), and then ours{last}. The flags of our "
-        "loop: {flags}. It has no other settings.",
+        "(`INSTRUCTIONS` in `roboglot/mcp_server.py`), without what this one has not got "
+        f"(`NOT_HERE` in `evalrun/chat.py`), and then ours{last}. The flags of our loop: "
+        "{flags}. It has no other settings.",
         full=f"Nothing is ever summed up, and our loop takes no text out.{{held}} {pictures} A "
         "request that the service turns down for its pictures or its length goes again with as "
         "many of them as it names, or with half as many, and there are never more from then "
@@ -288,10 +297,11 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         waits="a wait for a rate limit, an overload or an outage of the service",
         waited="Where a request meets a rate limit, or a service that is busy or gone, our loop "
         "waits and sends it again by itself, and says nothing of it to the LLM but the line in the "
-        "place of pictures that it takes out.{retried}",
-        fell="their session broke off in them",
-        held=" What our loop waited by itself, before it sent a request again that had met a rate "
-        "limit or a service that was busy or gone, is in the times.",
+        f"place of pictures that it takes out.{{retried}} It waited for {LONG} in {{long}} of "
+        "{sessions}.",
+        fell=f"their session broke off in them, or waited for the service for {LONG}",
+        held=" Where our loop waited for less than that, before it sent a request again that had "
+        "met a rate limit or a service that was busy or gone, that is in the times.",
         accounts="our loop's accounts of the sessions",
         ends={
             **HOW,
@@ -303,9 +313,9 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         },
         summed_up="summed up (our loop never does that)",
         cut="went on with less to read, as where our loop takes the oldest pictures out",
-        waiting="between a break of the session and its going on",
+        waiting="waiting for the service, or for a session that broke off to go on",
         stands_still="any wait for a rate limit or an outage among it",
-        left_out="a break of the session",
+        left_out="a break of the session or a long wait for the service",
         unless="if no rate limit and no outage holds it up",
         price=f"at {host}'s list price",
         no_price="what it cost is not known here, since the LLM has no price in `llms.KNOWN`",

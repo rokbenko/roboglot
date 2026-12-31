@@ -79,6 +79,13 @@ def test_what_only_another_camera_sees_begin_beside_a_thing_is_told_if_it_goes_o
         assert thing.both is not None and thing.both[:2] == pytest.approx((0.12, 0.11), abs=0.004)
 
 
+def test_a_side_of_the_thing_that_only_another_camera_sees_is_nothing_beside_it() -> None:
+    over = (0.5, 0.0, 1.2), (0.5, 0.01, 0.0)
+    thing = under(scene(BOX, eyes=(over, FAR)), (0.5, 0.0, 0.1))
+    assert thing.meets is not None, "which begins at the edge of its top"
+    assert "begins right beside it" not in measure.words(thing)
+
+
 # ── how far a grip is from the middle of the whole ───────────────────────────────────────────
 
 

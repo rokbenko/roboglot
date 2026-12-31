@@ -1,0 +1,304 @@
+"""The hand on its way to a grip or a place that was given a number.
+
+`measure` numbers the grips of a thing and `room` the places where it goes. A pilot that sends such
+a number to `take`, `carry` or `set_down` leaves the way there to the harness, which has all of it
+measured: where the hand comes in from, how high it has to go over what stands between, how it is
+turned there for the thing to lie as it goes, and how high it is as that stands. Which way goes is
+worked out before anything moves. Each is one fixed way, and none is tried by moving."""
+
+from __future__ import annotations
+
+import asyncio
+import math
+from collections.abc import Iterator, Sequence
+from dataclasses import replace
+from typing import Any
+
+import numpy as np
+
+from roboglot_robolab import verbs as v
+from roboglot_robolab.farend import kinematics
+from roboglot_robolab.farend.geometry import (
+    DOWN,
+    angle_between,
+    base_for_point,
+    matrix,
+    pad_forward,
+)
+from roboglot_robolab.movements import earlier, named, placed
+from roboglot_robolab.movements.body import Body, Short, call
+from roboglot_robolab.movements.held import between
+from roboglot_robolab.movements.over import Free, Grip, Stands, each_stands, go_by, way_to
+
+BACKS_M = (named.BEGINS_M, 0.06)
+"""How far back along its fingers from the grip the hand begins to come straight in: nearer only
+where from farther off nothing goes."""
+ON_IT_M, ON_IT_RAD = 0.006, math.radians(4.0)
+"""A hand so near to that way in, and turned no farther off, is on it already."""
+CLOSED_M = 0.01
+"""And one that has closed on something so near to the grip has closed there."""
+MOVED_M = 0.03
+"""What the hand has taken so near to a grip is what that grip was on."""
+OVER_M = 0.05
+"""So far over its place what the hand holds goes at the least on the way there."""
+BESIDE_M, ASKEW_DEG = 0.025, 12.0
+"""What the hand holds is over its place if it is no farther beside that, and turned no farther
+off."""
+
+
+# ── to a grip ────────────────────────────────────────────────────────────────────────────────
+
+
+async def to_grip(
+    body: Body, number: int, given: Sequence[float | None], anyway: bool = False
+) -> np.ndarray:
+    """Take the open hand to where it comes in to a grip, and say where that is. `given` are the
+    coordinates that the pilot names besides, which go before those of the grip. `anyway`: though
+    by the looks something stands there."""
+    memory = v._memory(body.ctx)
+    one = named.find(memory, number)
+    if isinstance(one, str):
+        raise Short(f"Not moved: {one}.")
+    at = np.array([a if b is None else b for a, b in zip(one.at, given, strict=True)])
+    if body.arm.closed and np.linalg.norm(body.arm.leaves()[0] - at) <= CLOSED_M:
+        return at  # as a `take` that only weighed leaves it
+    if body.arm.closed:
+        raise Short("Not moved: the hand is closed on something. Set that down first.")
+    if await asyncio.to_thread(_is_gone, memory, one):
+        raise Short(
+            f"Not moved: what grip {number} was on is no longer there. `measure` it where it is "
+            "now."
+        )
+    free = await asyncio.to_thread(Free.of, body)
+    ways, no = await asyncio.to_thread(_ways_in, body, free, at, one.angles, anyway)
+    if ways is None:
+        others = [its for its in memory.grips if its.size is one.size and its.number != number]
+        for its in sorted(others, key=lambda its: -its.share):
+            if (await asyncio.to_thread(_ways_in, body, free, its.at, its.angles))[0] is not None:
+                no += f". Grip {its.number} goes: {call('take', grip=its.number)}"
+                break
+        raise Short(f"Not moved: {no}.")
+    for n, way in enumerate(ways):
+        to = f"grip {number}" if n + 1 == len(ways) else "the start pose"
+        if (stopped := await go_by(body, way)) is not None:
+            raise Short(
+                f"Not taken: on the way to {to} something that no look has shown stopped the hand "
+                f"at {v._numbers(stopped.at)}. Look what that is: {call('observe')}."
+            )
+        body.done.append(f"went to {to}{way.how}")
+    return at
+
+
+def _is_gone(memory: Any, one: named.Named) -> bool:
+    """Whether what a grip was on is no longer there, by what the hand has taken since or by what a
+    camera has seen since."""
+    for taken in memory.taken or ():
+        if taken.grip is None or taken.empty or taken.gap_m is None:
+            continue
+        if np.linalg.norm(taken.grip[0] - one.at) < MOVED_M:
+            stands = taken.stands
+            if stands is None or np.linalg.norm(stands[0] - taken.grip[0]) > CLOSED_M:
+                return True
+    if one.size is None or memory.shown is None or memory.shown.state.t <= one.t:
+        return False
+    off = np.abs((one.size.points - one.at) @ named.hand_of(one.angles))
+    its = one.size.points[(off < [0.02, v.OPEN_MM / 2000, 0.02]).all(axis=1)]
+    cameras = [eye for eye in memory.shown.cameras.values() if v._placed(eye)]
+    return any(earlier.sees_through(camera, its) for camera in cameras)
+
+
+def _ways_in(
+    body: Body, free: Free | None, at: np.ndarray, angles: v.Angles, anyway: bool = False
+) -> tuple[list[v._Way] | None, str]:
+    """The first way there that goes, in one part or by the start pose in two, or None and what
+    keeps the hand from there."""
+    memory, one = v._memory(body.ctx), Grip(at, angles, float(at[2]))
+    both, met = (one, one.half_round()), ["", ""]
+    if not (anyway or memory.touched):  # a touch may have moved what the looks show
+        met = each_stands((memory.shown, *memory.looks), both)
+    if all(met):
+        return None, f"by the looks so far {met[0]}"
+    here, turn, _ = body.arm.leaves()
+    turns = [v.rotation_of(*its.angles) for its, no in zip(both, met, strict=True) if not no]
+    turns.sort(key=lambda its: angle_between(turn, its))
+    for its in turns:
+        ahead = matrix(its)[:, 0]
+        back = float((at - here) @ ahead)
+        beside = float(np.linalg.norm(at - back * ahead - here))
+        on_it = beside < ON_IT_M and 0 <= back <= BACKS_M[0] + ON_IT_M
+        if on_it and angle_between(turn, its) < ON_IT_RAD:
+            return [], ""
+    why = ""
+    for there, before in _froms(body, free):
+        for back in BACKS_M:
+            for its in turns:
+                begins = at - back * matrix(its)[:, 0]
+                try:
+                    pose = begins, its
+                    return [*before, way_to(there, free, pose, v.SPEED_M_S, anyway=anyway)], ""
+                except v._InTheWay as no:
+                    why = why or no.no
+                except v._No as no:
+                    why = why or no.wrong
+    return None, why
+
+
+def _froms(body: Body, free: Free | None) -> Iterator[tuple[Body, list[v._Way]]]:
+    """The arm as it stands, and then as it would stand in the start pose, with the way there."""
+    yield body, []
+    ahead = pad_forward(body.arm.closure)
+    home = kinematics.inverse(base_for_point(v.START_AT, DOWN, ahead), kinematics.START_RAD)
+    if not isinstance(home, kinematics.Solved):
+        return
+    try:
+        way = way_to(body, free, (v.START_AT, DOWN), v.SPEED_M_S)
+    except (v._InTheWay, v._No):
+        return
+    arm = replace(body.arm, at=v.START_AT, turn=DOWN, q=home.q)
+    arm = replace(arm, sent_at=arm.at, sent_turn=arm.turn, q_sent=arm.q)
+    yield replace(body, arm=arm), [way]
+
+
+# ── to a place ───────────────────────────────────────────────────────────────────────────────
+
+
+def held(body: Body) -> placed.Held | None:
+    """What the hand holds, as it was measured before the hand closed on it, or else as the last
+    look before that shows it, if there was none since."""
+    memory = v._memory(body.ctx)
+    if (its := placed.held(memory)) is not None or memory.closed is None or memory.grip is None:
+        return its
+    return know(memory, (memory.shown, *memory.looks), body.arm.gap_mm / 1000)
+
+
+def know(memory: Any, looks: Sequence[Any], gap_m: float) -> placed.Held | None:
+    """Remember what the hand has closed on as these looks show it, all of them from before that,
+    where nobody has measured it."""
+    if memory.closed is None:
+        return None
+    at, turn, _ = memory.closed
+    if (found := between(looks, at, turn, gap_m)) is not None:
+        size = placed.remember(memory, found.thing, float(looks[0].state.t))
+        return placed.Held(size, at, turn)
+    return None
+
+
+def _spot(memory: Any, number: int) -> placed.Spot:
+    spot = placed.find(memory, number)
+    if isinstance(spot, str):
+        raise Short(f"Not moved: {spot}.")
+    return spot
+
+
+async def _both(body: Body, number: int) -> tuple[placed.Spot, placed.Held]:
+    spot = _spot(v._memory(body.ctx), number)
+    if not body.arm.holds:
+        raise Short("Not moved: the hand holds nothing.")
+    if (its := await asyncio.to_thread(held, body)) is None:
+        raise Short(
+            "Not moved: no look shows how what the hand holds sits in it, so nobody knows where "
+            f"the hand has to be for that to stand in place {number}. Name x, y and z instead."
+        )
+    return spot, its
+
+
+def _turned(body: Body) -> tuple[np.ndarray, np.ndarray, v.Angles]:
+    """Where the tool point is, and how the hand is turned or, if it leans for what is heavy, how
+    it is to be turned where it lets go."""
+    here, turn, _ = body.arm.leaves()
+    turn, angles = body.level() or (turn, v._memory(body.ctx).angles)
+    return here, turn, angles or v.angles_of(turn)
+
+
+async def over_place(body: Body, number: int, goes: Any) -> dict[str, float]:
+    """Where `carry` takes the hand for what it holds to hang over a place, turned as it is to
+    stand there, and so high that it passes over all that the looks show in between. `goes` works
+    out the arm's way there, and raises where it has none."""
+    memory, (spot, its) = v._memory(body.ctx), await _both(body, number)
+    free = await asyncio.to_thread(Free.of, body)
+    found, why = await asyncio.to_thread(_over, body, free, spot, its, goes)
+    if found is not None:
+        return found
+    others = [one for one in memory.places if one.t == spot.t and one.number != number]
+    for other in others:
+        if other.used or other.of is not spot.of:
+            continue
+        if (await asyncio.to_thread(_over, body, free, other, its, goes))[0] is not None:
+            why += f". Place {other.number} goes: {call('carry', place=other.number)}"
+            break
+    raise Short(f"Not moved: {why}.")
+
+
+def _over(
+    body: Body, free: Free | None, spot: placed.Spot, its: placed.Held, goes: Any
+) -> tuple[dict[str, float] | None, str]:
+    """The same for one place, or None and what keeps the hand from there: for each way round that
+    the thing goes there, first that for which the hand turns least."""
+    here, turn, like = _turned(body)
+    why = ""
+    for at, angles in placed.goals(its, spot, like):
+        to = np.array([*at[:2], max(float(here[2]), float(at[2]) + OVER_M)])
+        if free is not None:
+            way = free.over([(here, turn), (to, v.rotation_of(*angles))])
+            if isinstance(way, Stands):
+                why = why or f"{way}"
+                continue
+            to[2] = max([to[2], *(float(one[2]) for one, _ in way)])
+        asked = dict(zip(("x", "y", "z"), map(float, to), strict=True))
+        asked |= dict(zip(("yaw", "pitch", "roll"), map(float, angles), strict=True))
+        try:
+            goes(asked)
+        except v._No as no:
+            why = why or no.wrong
+            continue
+        return asked, ""
+    return None, why
+
+
+def unturned(body: Body, number: int) -> np.ndarray | None:
+    """Where the tool point is once what the hand holds stands in a place, turned as it is now, or
+    None where nobody knows."""
+    spot = placed.find(v._memory(body.ctx), number)
+    if isinstance(spot, str) or (its := held(body)) is None:
+        return None
+    _, turn, _ = _turned(body)
+    any_ = placed.goals(its, replace(spot, yaw=None), v.angles_of(turn))
+    return min(any_, key=lambda one: angle_between(turn, v.rotation_of(*one[1])))[0]
+
+
+async def on_place(body: Body, number: int) -> tuple[float, bool]:
+    """How high the tool point is where what the hand holds stands in a place, and whether it fits
+    there. Raises where the hand is not over that place."""
+    spot, its = await _both(body, number)
+    here, turn, like = _turned(body)
+
+    def off(goal: tuple[np.ndarray, v.Angles]) -> tuple[float, float]:
+        askew = math.degrees(angle_between(turn, v.rotation_of(*goal[1])))
+        return float(np.hypot(*(goal[0] - here)[:2])), askew
+
+    goal = min(placed.goals(its, spot, like), key=lambda one: off(one)[0] + off(one)[1] / 1000)
+    beside, askew = off(goal)
+    if beside > BESIDE_M or askew > ASKEW_DEG:
+        by = f"{100 * beside:.0f} cm beside it"
+        by = by if beside > BESIDE_M else f"turned {askew:.0f} degrees off"
+        raise Short(
+            f"Not let go: for place {number} the hand is {by}: {call('carry', place=number)} first."
+        )
+    return float(goal[0][2]), spot.fits
+
+
+def use(memory: Any, number: int) -> None:
+    """Something stands in a place now."""
+    memory.places = tuple(
+        replace(one, used=True) if one.number == number else one for one in memory.places
+    )
+
+
+def next_place(memory: Any) -> int | None:
+    """The place that what the hand holds is to go to, if one was asked for it that is still
+    free: the first of the last answer that gave any."""
+    its = placed.held(memory)
+    some = [one for one in memory.places if one.of is not None and not one.used]
+    some = [one for one in some if its is not None and one.of is its.size]
+    last = max((one.t for one in some), default=0.0)
+    return min((one.number for one in some if one.t == last), default=None)

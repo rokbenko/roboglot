@@ -20,19 +20,23 @@ import asyncio
 import math
 from collections.abc import Sequence
 from contextlib import suppress
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 from pydantic import Field
 
 from roboglot_robolab import verbs as v
-from roboglot_robolab.farend.geometry import matrix
+from roboglot_robolab.farend.geometry import matrix, multiply, turned
+from roboglot_robolab.movements import anew, bring, placed
 from roboglot_robolab.movements.body import (
     FINGER_M,
     LOST,
     THERE,
+    TOUCHED,
     Begin,
     Body,
+    Gone,
     Lay,
     Short,
     call,
@@ -41,14 +45,19 @@ from roboglot_robolab.movements.body import (
     movement,
     rolling,
     straight,
+    tilt,
+    ways_of,
 )
+from roboglot_robolab.movements.held import HALF_M, NEAR_M, Held, between
 from roboglot_robolab.movements.hop import CLOSE_M, EACH_CM
-from roboglot_robolab.movements.over import Between, stands
+from roboglot_robolab.movements.over import ANYWAY, Between, stands
 
 LIFT_M_S = 0.1
-LIFT_CM, LEANS_CM = 3.0, 5.0
+LIFT_CM, LEANS_CM, MOST_CM = 3.0, 5.0, 20.0
 """How far up it goes where nobody says, straight and leaning. Of the latter up to 2.6 cm go to the
-lower finger, which goes down as the hand leans."""
+lower finger, which goes down as the hand leans. Less than the first tells nothing, and more than
+the last is a way for `carry`: a number outside is taken for the nearest of the two. In a test and
+in our practice flights 11 chains of calls were refused whole for one, and nothing of them went."""
 BESIDE_M, WIDE_M = 0.005, 0.2
 """How far over what it stands on the lower side of a thing goes by that sticks out beside the hand
 as that leans, and how wide at the most a thing goes out there: past that the looks have taken
@@ -59,6 +68,14 @@ further. The arm gives way by 1 mm to a newton, so that a kilogram hardly leaves
 things of more than this that others carried in RoboLab's own hand pointing straight down 17% came
 to their end, and in our practice flights 101 of 118 takes that failed were at things of 0.45 kg and
 more. After one that failed the next held in 19 of 98."""
+SHUTS_ON_MM, WEIGHINGS = 3.0, 2
+"""Fingers that have shut on by so much on that lift stood still on nothing as it began, as some do
+until the arm moves. So it has told nothing of the weight yet, and it lifts by so much once more. In
+a test on RoboLab's own simulator they shut on so in 20 of 110 takes. Two of these were at something
+of 1 kg that had not left the ground by then: it was taken for light, and slid out on the way."""
+EVEN_STEPS, GROWS_STEPS = 3, 2
+"""On an even way for so many steps the hand reads what it bears, and what is heavy after all it has
+to read so for so many running."""
 NOD_M, NOD_M_S, STAYS_N = 0.01, 0.05, 3.0
 """How far down it goes again after the lift, how fast, and what push up on the standing hand,
 before or after, says that the thing does not come along. On our practice engine what hung, of 0.05
@@ -84,30 +101,53 @@ TURNED = 0.5
 turned until that lies along them. It was so in 5 of 11 such grips that did not hang free, in our
 practice flights and on our practice engine, and in none of 23 others, which kept two thirds and
 more."""
+LEANT_DEG = 14.0
+"""A hand that leans so far already lifts as it is, whatever lean is named: one of its fingers is
+partly under the thing as it is, and further over it slides off the pads. None of 17 such takes
+held, 12 of them in a test on RoboLab's own simulator."""
+HALF = np.array([0.0, 1.0, 0.0, 0.0])
+"""Half a turn round the fingers, which is the same grip with the two pads changed over."""
+SPARE_M = 0.005
+"""So much sooner than where the arm can go no higher it ends."""
+DEEPER_M = 0.02
+"""How much deeper the looks are asked for something where the pads had nothing between them."""
+PALM_M, STANDS_M = v.PALM_CM / 100, 0.01
+"""How far behind the tool point the palm is. It stands on what reaches as far back as that, give or
+take so much: what goes on past it stands beside it."""
 EARLY_M, BACK_M = 0.05, 0.01
 """A hand that something stops so far before its point, or further, does not close there, and draws
 back by so much. In our practice flights 133 of 193 takes that nothing had stopped brought something
 up, 18 of 48 that were stopped later than that, and none of 14 that were stopped so early: the pads
 had nothing between them there, or something that did not come along."""
+EASES_M = 0.006
+"""And how far it goes down again first. What hangs by then comes along, and what the pads only slid
+up on pushes back (`STAYS_N`). What is heavy may have come down in the hand by some millimetres on
+the way up, so this is less than all of that way."""
 HOPS = (
-    '`hop` {"x": .., "y": ..}, with the tool point where it is to stand. One hop goes '
-    f"{EACH_CM:g} cm at most, so name the places in between, several `hop` in one "
-    "`robot_run_verbs`. Onto or into something hop close, then in one, with "
-    f'"z" and "each_cm" {100 * CLOSE_M:.0f}, over a wall with "over_cm" 3 more than that is high. '
-    "What lies flat and is over 3 cm thick goes up surer by `take` with lean 30."
+    '`hop` {"x": .., "y": ..}, the tool point where it is to stand, '
+    f"{EACH_CM:g} cm on at the most, and look. Onto, into or over something it goes in one, from "
+    f'{100 * CLOSE_M:.0f} cm off or nearer: with "z", "each_cm" {100 * CLOSE_M:.0f} and "over_cm" '
+    "3 more than a wall is high."
 )
-"""How something heavy is set over from where the hand is round it. Where to, the pilot knows. Onto
-something 8 to 16 cm higher, on the hand that our practice flights have and gripped up to 8 mm off
-their balance, hops brought 14 of 24 made things of 0.6 to 1.2 kg that lie flat and are 2.5 to 5 cm
-thick, and a hand that leans by 30 degrees 20. A hop starts with a jerk that pulls 0.9 kg and more 1
-to 4 cm down between the pads, and that meets the edge then. Of things 2 to 3 cm thick hops brought
-16 of 24, and the leaning hand 8: `take` closes straight down and leans as it lifts, and there the
-pads hold too little of what is thin."""
-PUSHED_KG = 1.0
+"""How something heavy is set over from where the hand is round it. Where to, the pilot knows."""
+LEAN_DEG, THICK_M, UNSURE_M = 30.0, 0.03, 0.015
+"""How far a hand leans that is to bear something heavy with one finger partly under it, how thick
+that is at the least, and by how much where it balances may be off, for what no camera sees. Onto
+something 8 to 16 cm higher, on the hand that our practice flights have, such a hand brought 20 of
+24 made things of 0.6 to 1.2 kg that lie flat, with upright sides, 2.5 to 5 cm thick and gripped up
+to 8 mm off their balance, and hops 14: a hop starts with a jerk that pulls 0.9 kg and more 1 to 4
+cm down between the pads, and that meets the edge then. Of things 2 to 3 cm thick it brought 8 of
+24, and hops 16: `take` closes straight down and leans as it lifts, and there the pads hold too
+little of what is thin."""
+DRAWS_M = (0.12, 0.08)
+"""So far, or so far, something that is caught is drawn out along its own line in one go. In a test
+on RoboLab's own simulator what lay under others came 15 and 8 cm on that way, with 4 to 12 N, and
+no lift had brought it out."""
+PUSHED_KG, TALL_M = 1.0, 0.2
 PUSHES = (
-    "If it stands over 20 cm high and the ground on its way is free, `push` is surer: open, go "
-    "behind it with the closed hand, fingertips ahead (pitch 55), 2.5 cm up, and push through its "
-    "middle, by_cm 8. Then look, and aim the next anew."
+    "`push` is surer where the ground on its way is free: open, go behind it with the closed hand, "
+    "fingertips ahead (pitch 55), 2.5 cm up, and push through its middle, by_cm 8. Then look, and "
+    "aim the next anew."
 )
 """From what weight on, as it reads here: less than it is where the pads slid up on it. On our
 practice engine things of 1.1 to 1.6 kg, 20 to 27 cm high, went 15 to 40 cm over a bare table. In
@@ -127,70 +167,120 @@ ENDS = (
 
 
 class Params(v._Params):
+    grip: int | None = Field(None, ge=1)
     x: float | None = None
     y: float | None = None
     z: float | None = None
-    lift_cm: float | None = Field(None, ge=3.0, le=20.0)
+    lift_cm: float | None = Field(None, json_schema_extra={"minimum": LIFT_CM, "maximum": MOST_CM})
     speed: float = Field(0.1, ge=v.SPEED_MIN_M_S, le=0.2)
     lean: float | None = Field(None, ge=0.0, le=45.0)
+    anyway: bool = False
 
 
 CARD = (
-    "Take what is between the fingers at tool point x, y, z: straight in with the open hand as it "
-    "is turned, to there or until stopped, close if under 5 cm short, and lift_cm up (3, leaning "
-    "5). Over 0.6 kg stays where it stood, in the closed hand, for `hop`, unless you name lean: 0 "
-    "for a short lift, 30 if gripped within 1 cm of its balance, in height too. Else done only if "
-    "it hangs free. Says width and weight: look what it is. Not for fixed handles."
+    "Take a thing by a grip that `measure` numbered: the hand goes there by itself, over what "
+    "stands between, straight in, closes, and lifts by lift_cm (3 to 20). Without grip: what is "
+    "between the fingers at tool point x, y, z, as the hand is turned. Over 0.6 kg stays where it "
+    "stood, in the closed hand, and the answer says what fits; lean 0 lifts it all the same. With "
+    "nothing in it the hand opens and draws back. anyway: though a finger lacks room."
 )
 
 
+@dataclass
+class _Grip:
+    """What is known of a grip by its movement."""
+
+    looks: Sequence[Any] = ()
+    """The looks since which nothing was touched, the newest first."""
+    closed: v.Arm | None = None
+    """The arm as the hand had closed."""
+    newtons: float = 0.0
+    """What it weighed."""
+
+
 async def run(body: Body, p: Params) -> str:
-    grips: list[v.Arm] = []
+    grip = _Grip()
     try:
-        said = await _takes(body, p, grips)
+        said = await _takes(body, p, grip)
+    except Gone as gone:
+        raise await _anew(body, grip, gone.how) from None
     except Short as short:
-        raise Short(f"{short}{_again(body, *grips)}") from None
-    memory, at = v._memory(body.ctx), grips[0].at
+        raise Short(f"{short}{_again(body, grip)}") from None
+    memory, at = v._memory(body.ctx), body.arm.at if grip.closed is None else grip.closed.at
     memory.missed = tuple(one for one in memory.missed if np.linalg.norm(one[0] - at) > AGAIN_M)
+    if not body.arm.holds or memory.left is not None:
+        return said
+    if placed.held(memory) is None and grip.looks:  # nobody has measured it, but the looks show it
+        await asyncio.to_thread(bring.know, memory, grip.looks, body.arm.gap_mm / 1000)
+    if (place := bring.next_place(memory)) is not None:
+        said += f" {call('carry', place=place)} brings it there."
     return said
 
 
-def _again(body: Body, grip: v.Arm | None = None) -> str:
-    """That grips like this one have brought nothing up here before, if one has."""
-    if grip is None:
+def _again(body: Body, grip: _Grip) -> str:
+    """That grips like this one have brought nothing up here before, if one has. It is said once."""
+    if (closed := grip.closed) is None:
         return ""
-    memory, shuts = v._memory(body.ctx), matrix(grip.turn)[:, 1]
-    alike = 1
+    grip.closed, alike = None, 1
+    memory, shuts = v._memory(body.ctx), matrix(closed.turn)[:, 1]
     for at, turn in memory.missed:
-        near = float(np.linalg.norm(at - grip.at)) <= AGAIN_M
+        near = float(np.linalg.norm(at - closed.at)) <= AGAIN_M
         turned = abs(float(matrix(turn)[:, 1] @ shuts)) < math.cos(math.radians(AGAIN_DEG))
         alike += near and not turned
-    memory.missed += ((grip.at, grip.turn),)
+    memory.missed += ((closed.at, closed.turn),)
     if alike == 1:
         return ""
     return (
         f" That makes {alike} grips here, within {100 * AGAIN_M:.0f} cm and turned alike, that "
-        "brought nothing up, and one more seldom does: measure anew what is there now, and take "
-        "it across its other sides, with a lean, or by another part."
+        "brought nothing up."
     )
 
 
-async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
-    """The movement. What the arm was as the hand had closed goes into `grips`."""
-    (start, turn, _), memory = body.arm.leaves(), v._memory(body.ctx)
+async def _takes(body: Body, p: Params, grip: _Grip) -> str:
+    """The movement. What is known of the grip goes into `grip`."""
+    memory = v._memory(body.ctx)
+    if body.arm.closed and not body.arm.holds and not body.arm.asks:
+        await _opens(body)
+    if p.grip is not None:
+        of_grip = await bring.to_grip(body, p.grip, (p.x, p.y, p.z), p.anyway)
+        p = p.model_copy(update=dict(zip("xyz", map(float, of_grip), strict=True)))
+    start, turn, _ = body.arm.leaves()
     to = np.array([a if b is None else b for a, b in zip(start, (p.x, p.y, p.z), strict=True)])
     off = float(np.linalg.norm(to - start))
     has = body.arm.holds and off <= HAS_M  # closed on it there already, as a `take` that weighed is
     if body.arm.closed and not has:
-        raise Short("Not moved: the hand is closed. Open it first, where nothing is in its way.")
-    named = memory.angles or v.angles_of(turn)
+        raise Short("Not moved: the hand is closed on something. Set that down first.")
     looks = () if memory.touched else (memory.shown, *memory.looks)  # a touch on the way ends them
     if has and memory.grip is not None:  # which was the closing itself, and it stands as it did
         looks = (memory.shown,)
-    lift_cm = p.lift_cm or (LEANS_CM if p.lean else LIFT_CM)
+    grip.looks = looks
+    if not has and not p.anyway and (no := await asyncio.to_thread(_no_room, looks, to, turn)):
+        raise Short(no)
+    if p.lean and abs(tilt(turn)) >= math.radians(LEANT_DEG):
+        leaned = f"the hand leans {math.degrees(abs(tilt(turn))):.0f} degrees already"
+        body.done.append(f"{leaned}, so lean was left out")
+        p = p.model_copy(update={"lean": 0.0})
+    lift_cm, high = LEANS_CM if p.lean else LIFT_CM, ""
+    if p.lift_cm is not None:
+        lift_cm = min(max(p.lift_cm, LIFT_CM), MOST_CM)
+        high = "" if lift_cm == p.lift_cm else f", as it goes from {LIFT_CM:g} to {MOST_CM:g}"
+        p = p.model_copy(update={"lift_cm": lift_cm})
     leant, out_m, beside = None, 0.0, ""
     if p.lean:
         leant, out_m, lift_cm, beside = await asyncio.to_thread(_leant, body, p, to, lift_cm, looks)
+    elif not has:
+        up_m = lift_cm / 100 + NOD_M
+        try:
+            half = await asyncio.to_thread(_goes_in, body, to, up_m, p.speed, looks)
+        except v._No as no:
+            goes = await asyncio.to_thread(_otherwise, body, p, to, up_m, looks)
+            raise Short(f"Not moved: {no.wrong}.{goes}") from None
+        if half is not None:
+            if await body.way(*half(body.arm.leaves()), speed=p.speed) != THERE:
+                raise Short("Not taken: something kept the hand from turning half round.")
+            body.done.append("turned half round, as only so the arm gets there")
+            turn = body.arm.leaves()[1]
+    named = memory.angles or v.angles_of(turn)
     if off > v.ARRIVED_M and not has and await body.line(to, speed=p.speed) != THERE:
         if v._drifts(body.arm):  # with little hold to the side: it would close beside the thing
             body.turns_on = True
@@ -200,50 +290,216 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
         body.done.append(await _stopped(body, start, to, turn, looks))
     at = body.arm.at
     await body.close()
-    closed = body.arm
-    grips.append(closed)
-    onto = "on" if closed.holds else "to"
-    wide = "something thin" if closed.thin else f"{closed.gap_mm:.0f} mm"
-    body.done.append(f"closed {onto} {wide} at {v._numbers(at)}")
+    closed = grip.closed = body.arm
     memory.level = None
+    if not closed.holds and not closed.asks:
+        body.done.append(f"closed on nothing at {v._numbers(at)}")
+        raise Gone("", "so it did not lift")
+    wide = "something thin" if closed.thin else f"{closed.gap_mm:.0f} mm"
+    body.done.append(f"closed {'on' if closed.holds else 'to'} {wide} at {v._numbers(at)}")
     weighs_first = p.lean is None and closed.holds and body.joint and not _leans(turn)
-    if weighs_first and (heavy := await _weigh(body)) is not None:
+    if weighs_first and (heavy := await _weigh(body, looks, closed)) is not None:
         return heavy
-    rest = lift_cm / 100 + NOD_M - max(0.0, float(body.arm.leaves()[0][2] - closed.leaves()[0][2]))
-    there = await body.lift(rest, speed=LIFT_M_S, turn=leant, out_m=out_m)
+    grip.newtons = _bears_n(body)
+    came = max(0.0, float(body.arm.leaves()[0][2] - closed.leaves()[0][2]))
+    rest = max(0.0, lift_cm / 100 + NOD_M - came)
+    gets = await asyncio.to_thread(_rises, body, rest, body.arm.leaves()) if leant is None else rest
+    if gets < rest:
+        rest, high = gets, ", as far as the arm gets up there"
+        lift_cm = round(100 * (came + rest - NOD_M))
+    if weighs_first:
+        there = await _up(body, rest, looks, closed)
+        if isinstance(there, str):
+            return there
+    else:
+        there = await body.lift(rest, speed=LIFT_M_S, turn=leant, out_m=out_m)
     if leant is not None:
         memory.level = turn, named, leant
-    up = f"{100 * float(body.arm.at[2] - closed.at[2]):.0f} cm"
-    if (why := _empty(body)) is not None:
-        raise Short(f"{why}, {up} further up, took {body.took:.1f} s.")
+    grip.newtons = max(grip.newtons, _bears_n(body))
+    rose = float(body.arm.at[2] - closed.at[2])
+    up = f"{100 * rose:.0f} cm"
+    if closed.holds and not body.arm.holds:  # they were still on their way as it got there
+        raise body.ran_shut(rose, closed.thin)
+    if why := _empty(body):
+        raise Gone("", f"{why}, {up} further up")
     if not there:
         what = f"It does not come along: the hand got no further than {up} up."
-        raise Short(f"{what} {_stays(body, grips)}")
+        raise Short(f"{what} {await _stays(body, grip)}")
     pushed = (await body.still())[2]
     ends = await body.line(body.arm.leaves()[0] - [0.0, 0.0, NOD_M], speed=NOD_M_S)
     pushed = max(pushed, (await body.still())[2] if ends == THERE else body.felt[2])
     if ends == LOST or (closed.holds and not body.arm.holds):  # what is heavy slides on for a while
-        await body.let_off()
-        v._memory(body.ctx).weight = None
-        raise Short(f"It slipped out of the hand after the lift, took {body.took:.1f} s.")
+        raise Gone("", f"it slipped out after the lift, {up} further up")
     if (ends != THERE and not v._drifts(body.arm)) or pushed > STAYS_N:
         up = f"up to {pushed:.0f} N push up on the hand after the lift and 1 cm down again"
         if beside:
             took = f"Open here, clear that first, or lean it less. Took {body.took:.1f} s."
             raise Short(f"It does not hang free: {up}. By the looks so far {beside}. {took}")
         what = f"It does not hang free: {up}."
-        raise Short(f"{what} {_stays(body, grips, pushed)}")
+        raise Short(f"{what} {await _stays(body, grip, pushed)}")
     weighs = body.bears() or ("weighs under 200 g" if body.joint else None)
     took = f"took {body.took:.1f} s"
     leans = f"leaning {p.lean:g} degrees {lower_side(leant)}" if leant is not None else None
-    said = [*body.done, f"lifted {lift_cm:g} cm", leans, v._slipped(closed, body.arm), weighs, took]
+    lifted, slid = f"lifted {lift_cm:g} cm{high}", v._slipped(closed, body.arm)
+    said = [*body.done, lifted, leans, slid, weighs, took]
     stands = ENDS.format(pushed) if pushed > FREE_N else ""
     return v._capital(", ".join(filter(None, said))) + f".{stands}"
 
 
-def _over(newtons: float) -> str:
+async def _opens(body: Body) -> None:
+    """Open a hand that is shut on nothing. That touches nothing, so what the looks have shown goes
+    on counting. After 14 refusals for it the pilot opened the hand each time, and sent the same
+    `take` again."""
+    memory = v._memory(body.ctx)
+    known = memory.looks, memory.touched, memory.grip, memory.hopped
+    await body.open()
+    memory.looks, memory.touched, memory.grip, memory.hopped = known
+    body.done.append("opened the hand, which was shut on nothing")
+
+
+def _no_room(looks: Sequence[Any], to: np.ndarray, turn: np.ndarray) -> str:
+    """What to say, before it goes in, where the looks show that the hand would stand in something
+    there, or nothing. Of 18 takes that went in all the same 17 brought nothing up, and they took 44
+    seconds. Of 43 that brought something this would have kept back one. Where that is the palm, in
+    the thing itself, the hand goes in until it touches it, and closes there (`_stopped`)."""
+    if not (met := stands(looks, to, turn)):
+        return ""
+    held = between(looks, to, turn, v.OPEN_MM / 1000)
+    if held is not None and met.startswith("the palm ") and held.palm_m() >= PALM_M - STANDS_M:
+        return ""
+    there = "" if held is None else held.measured(held.at)
+    room = f" Which grips on it have room: {there}." if there else ""
+    return f"Not moved: by the looks so far {met}. Of 18 such takes 17 failed.{room} {ANYWAY}"
+
+
+def _goes_in(
+    body: Body, to: np.ndarray, up_m: float, speed: float, looks: Sequence[Any]
+) -> Lay | None:
+    """Half a turn, where only turned half round the arm gets into a grip and up again, so far or at
+    least as far as tells something, or None where it does as the hand is turned. Raises, before
+    anything moves, where it does neither."""
+    start, turn, _ = body.arm.leaves()
+    fingers, back = matrix(turn)[:, 0], multiply(turn, HALF)
+    ways: list[tuple[np.ndarray, list[Lay]]] = [(turn, [])]
+    if (
+        float(np.linalg.norm(to - start)) >= PALM_M + v.TIP_M + SPARE_M
+    ):  # it is behind what it takes
+        ways += [(back, [straight(start, back, side * fingers)]) for side in (1.0, -1.0)]
+    refused: v._No | None = None
+    for other, half in ways:
+        try:
+            up = _rises(body, up_m, body.goes_by([*half, straight(to, other)], speed))
+            if up < min(up_m, LIFT_CM / 100 + NOD_M):
+                raise v._No(f"the arm gets in there, but only {100 * up:.0f} cm up again")
+        except v._No as no:
+            refused = refused or no
+            continue
+        if not half:
+            return None
+        if not _sweeps(looks, start, turn, fingers):
+            return half[0]
+    assert refused is not None
+    raise refused
+
+
+def _otherwise(body: Body, p: Params, to: np.ndarray, up_m: float, looks: Sequence[Any]) -> str:
+    """The calls that take it with the hand turned otherwise, by the turn nearest to how it is now
+    from which the arm gets in and up again. Six takes that a joint's limit had kept out of a grip
+    in our flights were gone through once more from the same poses. Three of these it kept out
+    again, and two of the three went with the hand 15 degrees nearer to straight down."""
+    start, turn, _ = body.arm.leaves()
+    goal = v._Goal(to, turn, v._memory(body.ctx).angles or v.angles_of(turn), p.speed)
+    names = "yaw", "pitch", "roll"
+    for changes in v._other_turns(goal, held=False, loaded=False):
+        named = {**dict(zip(names, goal.angles, strict=True)), **changes}
+        other = v.rotation_of(**named)
+        ways = straight(start, other), straight(to, other), straight(to + up_m * v._Z, other)
+        with suppress(v._No):
+            body.goes_by(ways, p.speed)
+            if p.anyway or not _no_room(looks, to, other):
+                turns = {"verb": "move_tool", "params": changes}
+                takes = {"verb": "take", "params": p.model_dump(exclude_unset=True)}
+                steps = [turns, takes, {"verb": "observe"}]
+                return f" It goes with {v._named(changes)}: {call('robot_run_verbs', steps=steps)}."
+    return ""
+
+
+def _sweeps(looks: Sequence[Any], at: np.ndarray, turn: np.ndarray, about: np.ndarray) -> str:
+    """What the open hand would stand in by the looks as it turns half round there, or nothing."""
+    turns = (multiply(turned(about, math.radians(by)), turn) for by in range(30, 181, 30))
+    return next(filter(None, (stands(looks, at, one) for one in turns)), "")
+
+
+def _rises(body: Body, up_m: float, begin: Begin) -> float:
+    """How far straight up the arm gets from there, up to so far."""
+    at, turn, _ = begin
+    up = straight(at + up_m * v._Z, turn)
+    with suppress(v._No):
+        body.goes_by([up], LIFT_M_S, begin)
+        return up_m
+    _, last = body.share((up, LIFT_M_S), begin)
+    return min(up_m, max(0.0, float(last[2] - at[2]) - SPARE_M))
+
+
+async def _anew(body: Body, grip: _Grip, how: str) -> Short:
+    """What is said where nothing hangs in the hand: what the looks so far tell of that grip, and
+    where the thing is by now, with the one call that measures it there. The hand opens and goes
+    back along its fingers for that, so that the next look shows the thing and not the hand.
+
+    In a test on RoboLab's own simulator 85 `take`s moved and brought nothing, 64 left the hand shut
+    where the thing had been, and 20 of the next answers only cleared that up."""
+    closed = grip.closed
+    assert closed is not None
+    at, turn, open_m = closed.at, closed.turn, v.OPEN_MM / 1000
+    gap_m = closed.gap_mm / 1000 if closed.holds and not closed.thin else open_m
+    was = await asyncio.to_thread(between, grip.looks, at, turn, gap_m)
+    why = await asyncio.to_thread(_why, grip, closed, was, open_m)
+    said = f"Nothing hangs in the hand: {', '.join([*body.done, how])}.{why}"
+    body.done.clear()
+    back = await anew.draws_back(body, at)
+    count, seen = _again(body, grip), await anew.look(body)
+    now = None
+    if seen is not None:
+        now = await asyncio.to_thread(anew.find, seen, was, at, turn, gap_m)
+    part = bool(count) or (was is not None and was.leans is not None and not was.upright)
+    goes_on = await asyncio.to_thread(anew.goes_on, body, now, at, part)
+    return Short(f"{said} {back}, took {body.took:.1f} s.{count} {goes_on}")
+
+
+def _why(grip: _Grip, closed: v.Arm, was: Held | None, open_m: float) -> str:
+    """What the looks so far, and the arm, tell of a grip that did not hold: no more than two
+    reasons, with their numbers, or nothing where they know none."""
+    if was is None:
+        if not any(look is not None for look in grip.looks):
+            return ""
+        ahead = DEEPER_M * matrix(closed.turn)[:, 0]
+        if (under := between(grip.looks, closed.at + ahead, closed.turn, open_m)) is not None:
+            past = 1000 * (DEEPER_M - under.had_m)
+            if past > 0:
+                return f" By the looks so far it begins only {past:.0f} mm past that point."
+        return " By the looks so far nothing stood between the pads there."
+    why = []
+    if was.leans is not None and not was.upright:
+        why.append(f"its sides lean in there by {was.leans:.0f} degrees")
+    if off := _off_balance(was):
+        why.append(f"it balances {off}")
+    if (had := 10 * v.SHALLOW_CM) > 1000 * was.had_m:
+        why.append(
+            f"it reached {1000 * max(0.0, was.had_m):.0f} mm back from the tool point there, and "
+            f"under {had:.0f} it often slips out"
+        )
+    if grip.newtons >= HEAVY_KG * v.G_M_S2:
+        why.append(f"it weighs about {grip.newtons / v.G_M_S2:.1f} kg")
+    return f" By the looks so far {', and '.join(why[:2])}." if why else ""
+
+
+def _over(newtons: float, held: Held | None) -> str:
     """How to set over something of so much weight from where the hand is round it."""
-    return f"{HOPS} {PUSHES}" if newtons >= PUSHED_KG * v.G_M_S2 else HOPS
+    if newtons < PUSHED_KG * v.G_M_S2 or (held is not None and held.tall_m < TALL_M):
+        return HOPS
+    if held is None:
+        return f"{HOPS} If it stands over {100 * TALL_M:.0f} cm high, {PUSHES}"
+    return f"{HOPS} It stands {100 * held.tall_m:.0f} cm high, so {PUSHES}"
 
 
 def _leans(turn: np.ndarray) -> bool:
@@ -252,29 +508,177 @@ def _leans(turn: np.ndarray) -> bool:
     return abs(float(matrix(turn)[2, 1])) > v.SLIDE_LEAN
 
 
-async def _weigh(body: Body) -> str | None:
+async def _weigh(body: Body, looks: Sequence[Any], closed: v.Arm) -> str | None:
     """What to say where the hand has closed on something so heavy that it would slide out of a hand
     that does not lean, or None. It stands where it stood then, and the hand is closed on it.
 
     The lift ends with the arm standing where it was sent, its drives holding the weight up. So the
     thing comes down where it was, and the arm lifts on without giving way. What hardly rose, since
-    the pads slid up on it, reads as less than it weighs."""
-    start, memory = body.arm.leaves()[0], v._memory(body.ctx)
-    await body.lift(WEIGHS_M, speed=NOD_M_S)
-    newtons = (body.arm.load_n or 0.0) if memory.weight is None else memory.weight[1]
-    if newtons < HEAVY_KG * v.G_M_S2:
-        return None
-    if await body.line(start, speed=NOD_M_S) == LOST or not body.arm.holds:
+    the pads slid up on it, reads as less than it weighs. And so does what they had not got yet:
+    where they shut on as it rose, it weighs once more, by the same way up again."""
+    memory = v._memory(body.ctx)
+    for _ in range(WEIGHINGS):
+        was, memory.weight = body.arm.gap_mm, None
+        await body.lift(WEIGHS_M, speed=NOD_M_S, began=closed.leaves()[0])
+        if _bears_n(body) >= HEAVY_KG * v.G_M_S2:
+            return await _sets_back(body, looks, closed)
+        if was - body.arm.gap_mm < SHUTS_ON_MM:
+            break
+    return None
+
+
+def _bears_n(body: Body) -> float:
+    """What hangs in the hand, newtons, as far as the arm knows by now."""
+    weight = v._memory(body.ctx).weight
+    return (body.arm.load_n or 0.0) if weight is None else weight[1]
+
+
+async def _up(body: Body, metres: float, looks: Sequence[Any], closed: v.Arm) -> bool | str:
+    """Straight up with what was weighed as light, and whether it got there. Or what to say where it
+    bears down on the hand as heavy after all, for its pads had not got it before, or its far end
+    has come up as well: it goes no further then, and is set back at once."""
+    grows, began, memory = 0, closed.leaves()[0], v._memory(body.ctx)
+
+    def heavy(body: Body) -> bool:
+        nonlocal grows
+        bears = (body.arm.load_n or 0.0) - float(body.felt[2])
+        grows = grows + 1 if body.even >= EVEN_STEPS and bears >= HEAVY_KG * v.G_M_S2 else 0
+        return grows >= GROWS_STEPS
+
+    to, end = body.arm.leaves()[0] + metres * v._Z, TOUCHED
+    for until in (heavy, None):  # what it only seemed to bear on the way ends that once
+        end = await body.line(to, speed=LIFT_M_S, until=until)
+        if end == LOST:
+            last = body.arm.at if body.held_at is None else body.held_at
+            raise body.ran_shut(float(last[2] - began[2]), closed.thin)
+        if -float((await body.still())[2]) > v.LOAD_NEAR_N and body.arm.holds:
+            memory.weight = None
+            await body.lift(0.0, speed=NOD_M_S, began=began)  # which tells the drives of it
+        if body.arm.holds and _bears_n(body) >= HEAVY_KG * v.G_M_S2:
+            up = 100 * float(body.arm.at[2] - began[2])
+            body.done.append(f"set it back from {up:.0f} cm up, where it bore more than at first")
+            return await _sets_back(body, looks, closed)
+        if end != TOUCHED:
+            break
+    up_there = float(to[2] - body.arm.at[2]) <= v.ARRIVED_M
+    return end == THERE or (up_there and v._drifts(body.arm) != 0.0)  # it turns there still
+
+
+async def _sets_back(body: Body, looks: Sequence[Any], closed: v.Arm) -> str:
+    """Put what is too heavy down where it stood, the hand still closed on it, and what to say."""
+    memory, (start, turn, _) = v._memory(body.ctx), closed.leaves()
+    newtons, gap_mm = _bears_n(body), body.arm.gap_mm
+    end = await body.line(body.arm.leaves()[0] - EASES_M * v._Z, speed=NOD_M_S)
+    stays = end != THERE and not v._drifts(body.arm)
+    stays = stays or float((await body.still())[2]) > STAYS_N
+    speed = NOD_M_S if body.arm.at[2] - start[2] < WEIGHS_M else LIFT_M_S
+    end = LOST if end == LOST else await body.line(start, speed=speed)
+    if end == LOST or not body.arm.holds:
         memory.weight = None
-        raise Short(f"It slipped out of the hand as it was weighed, took {body.took:.1f} s.")
+        raise Gone("", f"it slipped out as it was weighed, with about {newtons / v.G_M_S2:.1f} kg")
     memory.left = body.arm.leaves()[:2]
+    if closed.gap_mm - gap_mm >= SHUTS_ON_MM:
+        body.done.append(f"the fingers shut on to {gap_mm:.0f} mm as it rose")
+    held = await asyncio.to_thread(between, looks, start, turn, gap_mm / 1000)
+    what, do = await asyncio.to_thread(_fits, body, looks, held, newtons, stays)
     return (
-        f"{v._capital(', '.join(body.done))}, not lifted: it weighs about "
-        f"{newtons / v.G_M_S2:.1f} kg, if not more, or something holds it down, and on the way it "
-        "would slide out of a hand that does not lean. It is back where it was, in the closed "
-        f"hand. From right here it can be set over by {_over(newtons)} `take` with lean 0 lifts it "
-        f"all the same. Took {body.took:.1f} s."
+        f"{v._capital(', '.join(body.done))}, not lifted: {what}. It is back where it was, in the "
+        f"closed hand. {do} Took {body.took:.1f} s."
     )
+
+
+def _fits(
+    body: Body, looks: Sequence[Any], held: Held | None, newtons: float, stays: bool
+) -> tuple[str, str]:
+    """What the arm read of something too heavy for a hand that does not lean, which is closed on
+    it, and what fits this grip on it. `stays`: it did not come along, but pushed back."""
+    if (known := unfit(body, held, newtons)) is not None:
+        return known
+    kg = f"{newtons / v.G_M_S2:.1f} kg{'' if held is None else held.laden}"
+    what = f"it weighs about {kg}, and on the way it would slide out of a hand that does not lean"
+    if stays:
+        against = "" if held is None else held.against
+        why = f"it is caught: {against}" if against else "something holds it that no look shows"
+        what = f"it reads {kg}, but it did not come along: the pads slid on it, or {why}"
+        if held is not None and (out := _out(body, held)):
+            return what, out
+    elif held is None or held.leans is None:
+        what = f"it weighs about {kg}, if not more, or something holds it down"
+    elif _bears(body, looks, held):
+        lift = call("take", lean=round(LEAN_DEG))
+        return what, (
+            "Its sides stand upright here, where it balances, so a finger partly under it holds "
+            f"it, from right here: {lift}."
+        )
+    if held is not None and held.upright and held.beside is not None:
+        off, other = _off_balance(held), held.other(abs(held.beside[0]))
+        if off and other:
+            return what, f"It balances {off}, so take it there: {other}."
+    over = f"From right here it can be set over by {_over(newtons, held)}"
+    return what, over if stays else f"{over} With lean 0 `take` lifts it all the same."
+
+
+def _off_balance(held: Held) -> str:
+    """How far beside the pads it balances for sure, and which way, or nothing where that is no
+    more than a level hand bears (`HALF_M`), or not known."""
+    if held.beside is None or abs(far := held.beside[0]) <= HALF_M + held.unsure_m:
+        return ""
+    return f"{100 * abs(far):.0f} cm further {ways_of(far * matrix(held.turn)[:2, 2])}"
+
+
+def unfit(body: Body, held: Held | None, newtons: float) -> tuple[str, str] | None:
+    """What keeps a closed hand from bearing something so heavy, however it leans, as far as the
+    looks show that, and what comes next: it is caught, or it gets wider under the pads.
+
+    The advice was one for all of it once: `hop`, or a lean. In our practice flights an LLM named
+    one in 69 of 331 takes, 30 degrees 41 times and 0 28 times, and one of these held: most of what
+    it had there was round, or lay under something."""
+    if held is None:
+        return None
+    kg = f"{newtons / v.G_M_S2:.1f} kg"
+    if caught := held.caught:
+        what = f"it reads {kg}, but that is not its weight: {caught}"
+        return what, _out(body, held) or "What lies on it goes first."
+    if held.leans is None or held.upright:
+        return None
+    what = (
+        f"it weighs about {kg}{held.laden}, and its sides lean in here by {held.leans:.0f} "
+        "degrees: by such sides nothing so heavy has come up, in 20 takes"
+    )
+    if other := held.other():
+        return what, f"Two flat, upright sides hold it, and it has such a part: {other}."
+    return what, f"No look shows such a part of it with two upright sides. Low hops: {HOPS}"
+
+
+def _bears(body: Body, looks: Sequence[Any], held: Held) -> bool:
+    """Whether a hand that leans is to bear what it is closed on: held where it balances, in height
+    too, by what is not round, and thick enough (`LEAN_DEG`). And whether the arm can."""
+    if held.beside is None or held.thing.round_ or held.tall_m < THICK_M or not held.upright:
+        return False
+    if abs(tilt(held.turn)) >= math.radians(LEANT_DEG):
+        return False
+    if max(map(abs, held.beside)) > NEAR_M or held.unsure_m > UNSURE_M:
+        return False
+    with suppress(Short, v._No):
+        lean = Params.model_validate({"lean": LEAN_DEG})
+        _leant(body, lean, body.arm.leaves()[0], LEANS_CM, looks)
+        return True
+    return False
+
+
+def _out(body: Body, held: Held) -> str:
+    """The call that draws what is caught out along its own line, if the hand has an end of
+    something long and the arm can go that way."""
+    here, line = body.arm.leaves()[0], held.line
+    if line is None or abs(float((here[:2] - held.thing.middle) @ held.way)) < HALF_M:
+        return ""
+    for by in DRAWS_M:
+        with suppress(v._No):
+            body.goes(here + by * line)
+            x, y, z = (round(float(a), 3) + 0.0 for a in here + by * line)
+            pull = call("pull", x=x, y=y, z=z, by_cm=round(100 * by))
+            return f"Draw it out along its own line: {pull}."
+    return ""
 
 
 def _leant(
@@ -326,87 +730,83 @@ def _leant(
 async def _stopped(
     body: Body, start: np.ndarray, to: np.ndarray, turn: np.ndarray, looks: Sequence[Any]
 ) -> str:
-    """What is known of what stopped the open hand on its way in. Raises `Short` where that was so
-    early that it does not close: it draws back from it a little."""
+    """What is known of what stopped the open hand on its way in. It closes there if that was the
+    palm on the thing itself, which is as high there by the looks: no hand gets deeper. Raises
+    `Short` where it was something else so early that it does not close: it draws back from it."""
     at, way = body.arm.at, (to - start) / float(np.linalg.norm(to - start))
     early = float(np.linalg.norm(to - at))
+    was = await asyncio.to_thread(between, looks, to, turn, v.OPEN_MM / 1000)
+    if was is not None and abs(was.palm_m() - early - PALM_M) <= STANDS_M:
+        return f"its palm came upon the thing {100 * early:.1f} cm before the point"
     met = await asyncio.to_thread(stands, looks, to, turn)
     if early < EARLY_M:
         said = f"something stopped it {100 * early:.1f} cm before the point"
         return f"{said}, where by the looks so far {met}" if met else said
     hard = f", with {-float(body.felt @ way):.0f} N" if body.joint else ""
-    back = min(BACK_M, float((at - start) @ way))
-    if back > v.ARRIVED_M:
-        with suppress(v._No):
-            await body.line(at - back * way, speed=NOD_M_S)
-    drew = 100 * float((at - body.arm.at) @ way)
-    hard += f", and it drew back {drew:.0f} cm" if drew >= 0.5 else ""
-    what = f"By the looks so far {met}." if met else "Look what stands there."
-    raise Short(
+    said = (
         f"Not closed: something stopped the open hand {100 * early:.1f} cm before the point, at "
-        f"{v._numbers(at)}{hard}. {what} If the palm stands on the thing itself, do not go so far "
-        "in; if a finger does, take another part of it, as `measure` names it: a step aside seldom "
-        f"frees it. Took {body.took:.1f} s."
+        f"{v._numbers(at)}{hard}."
     )
+    what = f"By the looks so far {met}." if met else "No look so far shows what stands there."
+    back = await anew.draws_back(body, at)
+    seen = await anew.look(body)
+    now = None
+    if seen is not None:
+        now = await asyncio.to_thread(anew.find, seen, was, to, turn, v.OPEN_MM / 1000)
+    goes_on = await asyncio.to_thread(anew.goes_on, body, now, to, True)
+    raise Short(f"{said} {what} {back}, took {body.took:.1f} s. {goes_on}")
 
 
-def _empty(body: Body) -> str | None:
-    """Why nothing seems to hang in the hand. Something may pull at a hand that is wholly shut, as
-    what it leans on does, and that is nothing it has taken: something thin the wrist tells."""
-    arm, pulls, apart = body.arm, body.bears(), f"{body.arm.gap_mm:.0f} mm apart"
+def _empty(body: Body) -> str:
+    """Why nothing hangs in the hand, in half a sentence, or nothing where something seems to.
+    Something may pull at a hand that has shut wholly, as what it leans on does, and that is nothing
+    it has taken: something thin the wrist tells."""
+    arm, pulls, apart = body.arm, body.bears(), f"its fingers are {body.arm.gap_mm:.0f} mm apart"
     if arm.holds:
         if pulls or arm.gap_mm <= v.OPEN_MM:
-            return None
-        return (
-            f"Nothing of 200 g or more hangs in the hand: its fingers are {apart}, as wide as open"
-        )
+            return ""
+        return f"{apart}, as wide as open, and nothing of 200 g or more hangs there"
     if pulls:
-        thin = "" if arm.asks else ", and the wrist reads nothing thin there"
-        return f"Nothing is between the fingers: they are {apart}{thin}. {v._capital(pulls)}"
-    return f"Nothing hangs in the hand, or it is light and thin: its fingers are {apart}"
+        thin = "" if arm.asks else ", the wrist reads nothing thin between them"
+        return f"{apart}{thin}, and {pulls}"
+    return apart if arm.asks else f"{apart}, and the wrist reads nothing thin between them"
 
 
-def _stays(body: Body, grips: list[v.Arm], pushed: float = math.inf) -> str:
-    """What to do about something that does not come free, and what may hold it down. In our
-    first practice flights a pilot went on with it in the hand after 14 of 43 such answers: none
-    came free, 10 were lost on the way, and 4 got no further. Something of 0.9 kg that had tipped in
-    8 grips came by the named `hop` to within 3 cm of a place 15 cm on in 6 of them, and up by the
-    same grip once more in none. Something hollow of 1.5 kg did not come there by it, in 2 tries.
-    Where the answer has a call ready to send the grip goes out of `grips`, so that `_again` adds no
-    other advice to it."""
-    closed, took = grips[0], f"Took {body.took:.1f} s."
+async def _stays(body: Body, grip: _Grip, pushed: float = math.inf) -> str:
+    """What to do about something that does not come free, and what holds it down as far as that is
+    known. In our first practice flights a pilot went on with it in the hand after 14 of 43 such
+    answers: none came free, 10 were lost on the way, and 4 got no further. Something of 0.9 kg that
+    had tipped in 8 grips came by the named `hop` to within 3 cm of a place 15 cm on in 6 of them,
+    and up by the same grip once more in none. Something hollow of 1.5 kg did not come there by it,
+    in 2 tries."""
+    closed, looks = grip.closed, grip.looks
+    assert closed is not None
+    count, took = _again(body, grip), f"Took {body.took:.1f} s."
     was, now = closed.gap_mm, body.arm.gap_mm
+    down = call("robot_run_verbs", steps=[{"verb": "set_down"}, {"verb": "observe"}])
     if now < TURNED * was:
         return (
-            "Do not carry it on: it seems to have turned until its wall lies along the pads, "
-            f"{was:.0f} mm apart as they closed and {now:.0f} mm now, and its other side is still "
-            "down. It lies elsewhere once they open: open here, measure it anew, and take it by "
-            f"its wall with the hand leaning as that wall leans. {took}"
+            f"It seems to have turned until its wall lies along the pads, {was:.0f} mm apart as "
+            f"they closed and {now:.0f} mm now, and its other side is still down. {took}{count} "
+            f"So put it down and look, and take it by its wall, the hand leaning as that: {down}."
         )
     weight = v._memory(body.ctx).weight
+    held = await asyncio.to_thread(between, looks, closed.at, closed.turn, was / 1000)
     if weight is not None and weight[1] >= HEAVY_KG * v.G_M_S2:
-        _again(body, grips.pop())
-        return (
-            f"It weighs about {weight[1] / v.G_M_S2:.1f} kg, if not more, or something holds it "
-            "down, and it or an end of it still stands: carried on it would slide out. If nothing "
-            "moved, it is fixed or too heavy, and the fingers slid on it. If its other end is "
-            "still in something, it has to go straight up until that is out, 20 cm in all. Else "
-            "it can be set over from right here, as it is in the hand, by "
-            f"{_over(weight[1])} {took}"
-        )
+        what, do = await asyncio.to_thread(_fits, body, looks, held, weight[1], True)
+        return f"{v._capital(what)}. {took}{count} {do}"
+    if held is not None and held.caught:
+        do = _out(body, held) or f"What lies on it goes first. Put it down and look: {down}."
+        return f"{v._capital(held.caught)}. {took}{count} {do}"
     if pushed < LIGHT_N and (up := _goes_up(body)) is not None:
-        _again(body, grips.pop())
         return (
-            "So little says that only its far end still stands. What is light mostly comes free on "
-            f"the way straight up: {call('move_tool', z=up)}. {took}"
+            f"So little says that only its far end still stands. {took} What is light mostly comes "
+            f"free on the way straight up: {call('move_tool', z=up)}."
         )
-    return (
-        "Do not carry it on. If it is long and its other end is still in something, go straight up "
-        "with it, 20 cm in all, until that is out. Else open here, look, and measure it anew. What "
-        "lies on it or leans against it goes first. If it had tipped, grip it nearer to the side "
-        "that stayed down, which is the heavier one, or something hollow by its wall. If nothing "
-        f"moved, it is fixed or too heavy, and the fingers slid on it. {took}"
-    )
+    what = "An end or a side of it still stands, or it is fixed and the pads slid on it."
+    if held is not None and (off := _off_balance(held)):
+        what = f"It balances {off}, and that side of it still stands."
+    return f"{what} Of 14 that were carried on so none came free. {took}{count} So: {down}."
 
 
 def _goes_up(body: Body) -> float | None:
