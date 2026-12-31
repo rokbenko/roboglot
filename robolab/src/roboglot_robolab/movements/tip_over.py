@@ -112,9 +112,9 @@ DOWN_M_S, SLANTS_M = 0.25, 0.012
 """How fast it comes down there. And so far aslant that way is held against the looks, from one side
 and the other: of what is right under a hand that goes straight down `in_the_way` says nothing."""
 
-RISES_N_S, SLIDES_M, MOST_FEELS_N = 12.0, 0.0025, 25.0
-"""How fast the level push grows, by how much the thing has to give way to have slid or leaned, and
-the push from which on it goes round all the same."""
+RISES_N_S, SLIDES_M, BEGINS, MOST_FEELS_N = 12.0, 0.0025, 0.2, 25.0
+"""How fast the level push grows, by how much the thing has to give way to have slid or leaned, by
+what share of that it begins to, and the push from which on it goes round all the same."""
 SHARE, LEAST_N, HARDER = 0.6, 0.5, 1.25
 """It goes round with this share of what made the thing slide as its level push, and presses towards
 the edge with no less than the second, and no more than so many times that share. By the forces in
@@ -123,22 +123,35 @@ slide up to 0.65 of that push, on any ground, and does not slip off them from 0.
 on, on ground that rubs with 1.0 and more."""
 RUBS = 1.5
 """And no less than so many times what drags on them: they rub with 0.8 there."""
+RESTS_STEPS = 2
+"""For so many steps it presses with that share and stays low, before it goes up. The push falls to
+that from all that made the thing slide, and goes under it as it falls: a hand that went up in the
+same step pulled with 3 N where 1 N pressed, and slipped."""
 SLOW_M_S, FAST_M_S, SLOW_DEG, FAST_DEG = 0.03, 0.12, 6.0, 20.0
 """It begins slowly, where the thing weighs most and slips off soonest, and speeds up from the first
 of these angles to the second."""
+UNFELT, NUMB_M_S = 0.1, 0.05
+"""And no faster than the second where the arm has little hold to that side. From the first share of
+a push on that the hand does not feel (`Body.unfelt`) its readings do not say that nothing leans on
+it."""
 LIGHT_M_S = 0.02
 """And by so much for each newton of that press at the most: what the arm trails by at full speed
 reads as 1 to 2 N, and so much presses it off what is light."""
+OUTRUNS_M = 0.002
+"""A side that is flat is farther from the far edge the higher up on it. So a hand that is farther
+from that by this than where it began goes ahead of the thing, up along its side: it goes slower
+from there on, and waits at twice as much."""
 AHEAD_RAD, SMOOTHS = 0.35, 0.35
 """How far ahead of itself the hand is sent at the most, and how much of a new reading counts for
 what the thing drags with."""
 PAST_DEG, ON_M = 12.0, 0.03
 """It ends so far past where the thing falls by itself, since that trails the hand by up to 7. Where
 no look shows that, so far past the edge: over the edge it goes on level."""
-EASES, EASES_N = 0.15, 0.3
-"""From where the thing falls by itself on, and over the edge, the hand presses with no more than
-this share, and no less than the second. With all of it, what weighs little was drawn on over its
-other side."""
+EASES, EASES_N, TRAILS_DEG = 0.15, 0.3, 7.0
+"""Where the thing falls by itself, and over the edge, the hand presses with no more than this
+share, and no less than the second. With all of it, what weighs little was drawn on over its other
+side. But the thing trails the hand by up to the third: one was let go so at 67 of 69 degrees, and
+fell back. So the press goes down to that over so many degrees more."""
 STANDS_M = 0.015
 """What stands on its side then goes as high as it was wide, give or take this."""
 DRAGS_N, TELLS_N, LEFT_STEPS = 0.8, 3.0, 5
@@ -685,10 +698,14 @@ class _Round:
         self.circle = _Circle(self.start + self.corner, edge, way)
         self.falls = math.inf if side is None else side.falls
         """From how far round on the thing falls by itself, degrees, if a look showed it."""
+        self.lies = side is not None and side.ahead.high < side.wide
         self.top = math.inf if side is None else side.top - SLIPS_M
         """So high the fingertips have slipped off over its top, and not lower."""
         self.push, self.pushes, self.level = 1.0, list[float](), 0.0
         """How hard it pushes level, what was felt of that, and with what it goes round then."""
+        self.rest, self.numb = RESTS_STEPS, False
+        """How long it rests before that, and whether, since the thing was last felt, the hand has
+        been where it does not feel it (`Body.unfelt`): then nobody can tell that it left."""
         self.angle, self.on = 0.0, 0.0
         """How far round it is to be by now, and how far past the edge."""
         self.drag, self.most, self.got, self.felt, self.high = 0.0, 0.0, 0.0, 0.0, -math.inf
@@ -702,23 +719,43 @@ class _Round:
         circle, felt, at = self.circle, body.felt, body.arm.at + self.corner
         radius, angle = circle.of(at)
         if not self.level:
-            self.pushes.append(-float(felt @ self.way))
-            self.firm = float((body.arm.at - self.start) @ self.way) <= SLIDES_M
+            went = float((body.arm.at - self.start) @ self.way)
+            unfelt = body.unfelt(self.way)  # there by what it is sent to push, until it goes on
+            if not unfelt or went <= BEGINS * SLIDES_M:
+                self.pushes.append(-float(felt @ self.way) + unfelt * self.push)
+            self.firm = went <= SLIDES_M
             if self.firm and self.push < MOST_FEELS_N:
                 self.push += RISES_N_S * body.step_s
                 to = self.start + body.yields(self.push * self.way)
                 return Place(to, self.turn, np.zeros(3), np.zeros(3))
             most = max(float(np.median(self.pushes[i : i + 3])) for i in range(len(self.pushes)))
             self.level = max(LEAST_N, SHARE * most)
-            circle.radius, self.angle = radius, angle
+            if self.lies:  # and slid then: so did the edge
+                slides = float(np.clip(went, 0.0, 2 * SLIDES_M))
+                circle.middle = circle.middle + slides * self.way
+        if self.rest:
+            self.rest -= 1
+            to = body.arm.at + body.yields(self.level * self.way)
+            circle.radius, self.angle = circle.of(at)
+            return Place(to, self.turn, np.zeros(3), np.zeros(3))
+        nearer = circle.radius - radius
+        if self.lies and nearer > 0 and self.left < LEFT_STEPS:  # it slides, and so does its edge
+            slides = nearer * max(0.0, math.cos(angle))
+            circle.middle, self.slid = circle.middle + slides * self.way, self.slid + slides
+            radius, angle = circle.of(at)
         over = self.angle >= math.pi / 2
         on = circle.on(math.pi / 2 if over else angle)
         drag = -float(felt @ on)
-        self._takes(at, radius, angle, drag, float(np.linalg.norm(felt)))
+        numb = body.unfelt(on) > UNFELT
+        self._takes(at, radius, angle, drag, float(np.linalg.norm(felt)), numb)
         if self._ended():
             return None
         quick = float(np.clip((self.got - SLOW_DEG) / (FAST_DEG - SLOW_DEG), 0.0, 1.0))
         speed = min(SLOW_M_S + (FAST_M_S - SLOW_M_S) * quick, SLOW_M_S + LIGHT_M_S * self.level)
+        if body.unfelt(self.way) > UNFELT:  # it goes on late there, and is up before that
+            speed = min(speed, NUMB_M_S)
+        if self.lies and angle < math.pi / 4:  # ahead of its side, and so higher up along that
+            speed *= float(np.clip(2.0 - (radius - circle.radius) / OUTRUNS_M, 0.0, 1.0))
         if over:
             self.on += speed * body.step_s
             ahead = float((circle.middle - at) @ self.way) + self.on
@@ -730,30 +767,39 @@ class _Round:
         press = (self.level - drags * math.sin(angle)) / max(0.1, math.cos(angle))
         press = float(np.clip(max(press, RUBS * drags), LEAST_N, HARDER * self.level))
         # and where no look shows from where on it falls, nothing drags on them once it has
-        if over or self.got > self.falls or self.gone:
-            press = max(EASES_N, EASES * self.level)
+        past = 1.0 if over or self.gone else (self.got - self.falls) / TRAILS_DEG
+        if past > 0:
+            press += min(past, 1.0) * (max(EASES_N, EASES * self.level) - press)
         inward = circle.out(math.pi / 2 if over else angle)
         left = _left(self.way)
         beside = float((self.start - body.arm.at) @ left)
         to = at + ahead * on + beside * left + body.yields(drags * on - press * inward)
         return Place(to - self.corner, self.turn, speed * on, np.zeros(3))
 
-    def _takes(self, at: np.ndarray, radius: float, angle: float, drag: float, hard: float) -> None:
-        """Take in what the last step showed."""
+    def _takes(
+        self, at: np.ndarray, radius: float, angle: float, drag: float, hard: float, numb: bool
+    ) -> None:
+        """Take in what the last step showed. Where the arm is numb to the side, less than what the
+        thing dragged with before tells nothing."""
         self.got, self.up = math.degrees(angle - self.circle.first), float(at[2])
         self.slid = max(self.slid, self.circle.radius - radius)
+        self.hard = self.hard + 1 if hard > MOST_N else 0
+        if numb and drag < self.drag:
+            self.numb, self.left = True, 0
+            return
         self.drag += SMOOTHS * (drag - self.drag)
         self.most = max(self.most, self.drag)
         self.left = self.left + 1 if drag < DRAGS_N else 0
-        self.hard = self.hard + 1 if hard > MOST_N else 0
         if not self.left:
-            self.felt, self.high = self.got, self.up
+            self.felt, self.high, self.numb = self.got, self.up, False
 
     def _ended(self) -> bool:
         """Whether it goes no further from there, and why, if that is not where it was to go."""
         if self.slid > SLID_M and not (self.on or self.gone):
-            if self.up < self.top:  # else they slipped off over its top, and went on over that
+            if self.up < self.top:
                 self.ends = f"it slid {100 * self.slid:.0f} cm and did not lift"
+            elif self.got < HALF * self.falls < math.inf and not self.firm:  # and went on over that
+                self.ends = f"the fingertips slipped off over its top at {self.felt:.0f} degrees"
             return True
         if self.hard >= HARD_STEPS:
             self.ends = f"it came to {self.got:.0f} degrees and does not give at {MOST_N:g} N"
@@ -770,7 +816,7 @@ class _Round:
     def stood_back(self) -> bool:
         """Whether the thing left the fingertips too soon to have gone over, by the looks and by
         what the hand felt. Below its top it can only have gone ahead of them."""
-        soon = self.falls < math.inf and self.felt < HALF * self.falls
+        soon = self.falls < math.inf and self.felt < HALF * self.falls and not self.numb
         return soon and self.high > self.top and self.most > TELLS_N
 
 

@@ -7,6 +7,8 @@ import json
 import math
 import re
 from collections.abc import Callable, Sequence
+from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -22,7 +24,7 @@ from roboglot_robolab.farend.geometry import (
     multiply,
     turned,
 )
-from roboglot_robolab.movements import MOVEMENTS, pull
+from roboglot_robolab.movements import MOVEMENTS, pull, tip_over
 from roboglot_robolab.movements.body import Body, Short, movement, straight
 from tests.test_robolab_hop import ready
 from tests.test_robolab_measure import scene
@@ -827,6 +829,163 @@ def test_what_slips_off_the_fingertips_too_soon_stood_back_and_how_far_it_came_i
     )
     assert found is not None and 5 < float(found[1]) < 30, said
     assert "tip_over` {" not in said, "the numbers were right, so none are better"
+
+
+def test_fingertips_that_came_off_over_its_top_tipped_nothing_though_nobody_felt_for_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In a practice flight something stopped the hand on its way to feel for the box, which dragged
+    on it with less than counts. The answer said that the hand went 15 degrees round, and no more:
+    the box lay there as before."""
+
+    async def nobody(*_: Any) -> None:
+        return None
+
+    monkeypatch.setattr(tip_over, "_stands", nobody)
+    monkeypatch.setattr(tip_over, "SLID_M", 0.0102)  # so far they come in here by some 24 degrees
+    fly = looked(thing=FLAT)
+    stands_there(fly, AWAY, high=0.045, drags=2.0, lost=0.05)
+    said = fly.no("tip_over", **OVER, yaw=90)
+    off = r"Not tipped: the fingertips slipped off over its top at (\d+) degrees\. Took "
+    found = re.match(off, said)
+    assert found is not None and 5 < float(found[1]) < 30, said
+
+
+class Round:
+    """The way round the far edge of a flat box 13 cm wide and 5 high that is pushed to the left,
+    and the body that is led along it: where its fingertips are, how far round and how far from
+    that edge, and what they feel. It gives way by a millimetre to a newton."""
+
+    way, step_s = np.array([0.0, 1.0, 0.0]), 1 / 15
+
+    def __init__(self) -> None:
+        turn = verbs.rotation_of(90, 90, 0)
+        self.corner = tip_over._corner(turn, self.way)
+        self.arm: Any = SimpleNamespace(at=np.array([0.5, -0.13, 0.035]) - self.corner)
+        self.arm.leaves = lambda: (self.arm.at, turn, None)
+        self.felt, self.aside = np.zeros(3), 0.0
+        side: Any = SimpleNamespace(
+            falls=69.0, top=0.05, wide=0.13, ahead=SimpleNamespace(high=0.05, ground=0.0)
+        )
+        body: Any = self
+        self.round = tip_over._Round(body, np.array([0.5, 0.0, 0.0]), self.way, side)
+        self.first, self.far = self.round.circle.first, self.round.circle.radius
+
+    def yields(self, push: np.ndarray) -> np.ndarray:
+        return 0.001 * push
+
+    def unfelt(self, way: np.ndarray) -> float:
+        return self.aside * float(way[1]) ** 2
+
+    def slides(self) -> None:
+        """What comes first: it gives way to a level push of 10 N, and the hand rests there."""
+        while not self.round.level:
+            pushes = self.round.push
+            self.felt = -min(pushes, 10.0) * self.way
+            self.arm.at = self.arm.at + (0.003 if pushes > 10 else 0.0) * self.way
+            assert self.goes() is not None
+        while self.round.rest:
+            assert self.goes() is not None
+
+    def goes(self) -> Any:
+        body: Any = self
+        return self.round(body)
+
+    def stands(self, degrees: float, farther: float = 0.0) -> Any:
+        """The next step from so far round, and so much farther from the edge than it began: what it
+        is sent to there."""
+        circle = self.round.circle
+        angle = self.first + math.radians(degrees)
+        at = circle.middle + (circle.radius + farther) * circle.out(angle)
+        self.arm.at = at - self.corner
+        return self.goes()
+
+
+def test_it_goes_round_with_a_share_of_what_made_the_thing_slide_and_so_did_its_edge() -> None:
+    it = Round()
+    it.slides()
+    assert it.round.level == pytest.approx(tip_over.SHARE * 10, rel=0.05)
+    assert it.round.circle.middle[1] == pytest.approx(0.003, abs=1e-6)
+
+
+def test_the_edge_of_what_slides_as_it_comes_up_goes_on_with_it() -> None:
+    """Else the hand goes round a point that the box has left behind it, up along its side and off
+    over its top. In our practice engine the edge of a light one went on by 13 mm so."""
+    it = Round()
+    it.slides()
+    begins, radius = it.round.circle.middle[1], it.round.circle.radius
+    for _ in range(5):
+        assert it.stands(10.0, -0.002) is not None
+    slid = it.round.circle.middle[1] - begins
+    assert slid == pytest.approx(5 * 0.002 * math.cos(it.first + math.radians(10)), rel=0.15)
+    assert it.round.circle.radius == radius and it.round.slid == pytest.approx(slid)
+
+
+@pytest.mark.parametrize(("farther", "share"), [(0.0, 1.0), (0.003, 0.5), (0.005, 0.0)])
+def test_a_hand_that_goes_ahead_of_the_thing_waits_for_it(farther: float, share: float) -> None:
+    """A flat side is farther from the far edge the higher up on it: by that the hand knows."""
+    speeds = []
+    for off in (0.0, farther):
+        it = Round()
+        it.slides()
+        speeds.append(float(np.linalg.norm(it.stands(12.0, off).goes)))
+    assert speeds[1] == pytest.approx(share * speeds[0], abs=0.002) and speeds[0] > 0.04
+
+
+def test_it_presses_less_and_less_once_the_thing_should_fall_by_itself_and_not_at_once() -> None:
+    """The box trails the hand by some degrees. One was let go at 67 of 69 and fell back."""
+    presses = []
+    for degrees in (68.0, 69.0 + tip_over.TRAILS_DEG / 2, 69.0 + tip_over.TRAILS_DEG + 1):
+        it = Round()
+        it.slides()
+        it.felt = np.array([0.0, 0.0, -0.01])
+        to = it.stands(degrees)
+        inward = -it.round.circle.out(it.first + math.radians(degrees))
+        presses.append(1000 * float((to.at - it.arm.at) @ inward))
+    full, half, none = presses
+    assert none == pytest.approx(tip_over.EASES * it.round.level, abs=0.15)
+    assert none < half < full and half == pytest.approx((full + none) / 2, rel=0.35)
+
+
+@pytest.mark.parametrize("numb", [False, True])
+def test_a_thing_that_the_hand_does_not_feel_there_has_not_left_it(numb: bool) -> None:
+    """In our practice engine a box was at 46 degrees and rising as the arm came to where it feels
+    nothing from the side. The hand took that for a box that had stood back, and let it fall."""
+    it = Round()
+    it.slides()
+    it.felt = np.array([0.0, 0.0, -6.0])
+    for degrees in (20.0, 22.0, 24.0, 26.0, 28.0):
+        assert it.stands(degrees) is not None
+    it.felt, it.aside = np.zeros(3), float(numb)
+    went = [it.stands(30.0 + n) for n in range(tip_over.LEFT_STEPS + 1)]
+    assert (went[-1] is None) is not numb
+    assert it.round.stood_back is not numb
+
+
+def test_where_the_hand_feels_no_push_what_it_was_sent_with_counts_until_it_goes_on() -> None:
+    it = Round()
+    it.aside = 1.0
+    sent = []
+    while not it.round.level:
+        sent.append(it.round.push)
+        if it.round.push > 6:  # slides from there on
+            it.arm.at = it.arm.at + 0.001 * it.way
+        assert it.goes() is not None
+    slid = min(push for push in sent if push > 6)
+    assert it.round.level == pytest.approx(tip_over.SHARE * slid, rel=0.3) and sent[-1] > slid + 1
+
+
+@pytest.mark.parametrize("way", ["on", "aside"])
+def test_a_push_to_the_side_is_sent_farther_ahead_where_the_arm_has_little_hold(way: str) -> None:
+    """A third to a half of it comes through there. Away from the robot nothing changes."""
+    q, at, turn = [0.0, 0.05, 0.0, -2.0, 0.0, 2.05, 0.8], np.array([0.45, 0.0, 0.1]), np.zeros(4)
+    arm = verbs.Arm(0.0, at, turn, at, turn, closure=1.0, closed=True, q=np.array(q))
+    push = np.array([1.0, 0.0, 0.0] if way == "on" else [0.0, 1.0, 0.0])
+    ctx: Any = None
+    bodies = [Body(ctx, one, one, True) for one in (arm, replace(arm, loose=True))]
+    held, loose = (float(body.yields(push) @ push) for body in bodies)
+    assert loose == pytest.approx(held if way == "on" else held / 0.4, rel=0.25)
+    assert [round(body.unfelt(push), 3) for body in bodies] == [0.0, float(way == "aside")]
 
 
 def test_what_does_not_give_at_all_is_heavy_or_fixed() -> None:

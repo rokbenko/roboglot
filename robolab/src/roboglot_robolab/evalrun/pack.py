@@ -1433,10 +1433,12 @@ def _settled() -> dict[str, str]:
         "looks for the thing in a picture that it takes by itself.",
         "swing": "To press as hard as the LLM has said the hand leaves its circle, by up to "
         f"{100 * swing.SLACK_M:g} cm towards the line and {100 * swing.WIDER_M:g} cm away from it.",
-        "tip_over": "How hard it pushes and how far round it goes is the code's to find. It pushes "
-        "level, harder and harder, until the thing gives way, goes round the edge that the LLM "
-        "named with a share of that, and ends a little past where the thing falls by itself by the "
-        "cameras' depth. Where the LLM names the way that the thing goes over, the shut hand comes "
+        "tip_over": "How hard it pushes, how fast and how far round it goes is the code's to find. "
+        "It pushes level, harder and harder, until the thing gives way, goes round the edge that "
+        "the LLM named, or has slid on to, with a share of that, and ends a little past where the "
+        "thing falls by itself by the cameras' depth. Where the arm cannot feel that push to the "
+        "side it goes by what it was sent to push with. "
+        "Where the LLM names the way that the thing goes over, the shut hand comes "
         "down behind it first, by one fixed way up, across and down over what that depth has "
         "shown. At the end it feels from above whether what lay flat stands on its side, and goes "
         f"up by {100 * tip_over.UP_M:g} cm. It does not move, by our rule, where that depth shows "

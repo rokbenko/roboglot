@@ -86,6 +86,9 @@ FINGER_M = 0.01
 as the hand leans."""
 NUMB_M = 0.02
 """From how far on an answer says that the arm went to a side where it has little hold to it."""
+HOLDS = 0.4
+"""What share of its push to the side gets through there. By the law of `sideways.py`, sent as far
+ahead as that says, it is between 0.34 and 0.76 of what it is with full hold."""
 OFF_M, OFF_M_S = 0.03, 0.1
 """How far and how fast at the most something is lifted before the arm knows its weight: it comes
 off what it stands on, which pushes too. Of what weighed over 600 g in those recordings 12 of 14
@@ -282,8 +285,19 @@ class Body:
         return np.asarray(np.median(before, axis=0)) if len(before) == FREE_OLD else np.zeros(3)
 
     def yields(self, push: np.ndarray) -> np.ndarray:
-        """How far the tool point gives way to a push, metres."""
-        return np.asarray(self._gives @ push) if self.joint else np.zeros(3)
+        """How far the tool point gives way to a push, metres: farther to the side where the arm has
+        little hold to that (`sideways.py`), so that a push of so many newtons gets through."""
+        if not self.joint:
+            return np.zeros(3)
+        moves, loose = self._moves, [self.arm.loose and n in (0, 2) for n in range(7)]
+        gives = np.where(loose, 1.0 / HOLDS, 1.0) / kinematics.STIFFNESS_NM
+        return np.asarray(moves * gives @ (moves.T @ push))
+
+    def unfelt(self, way: np.ndarray) -> float:
+        """What share of a push along a way of length 1 the hand does not feel: with little hold to
+        the side the part to that side, and else none."""
+        aside = _one(np.cross(v._Z, self.arm.at))
+        return float(way @ aside) ** 2 if self.arm.loose else 0.0
 
     def against(self, way: np.ndarray) -> float:
         """How hard something pushes on the hand against this way, newtons, if the hand may slip to
