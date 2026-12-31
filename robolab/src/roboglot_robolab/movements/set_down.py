@@ -211,6 +211,8 @@ async def put(
     if body.arm.closed and not body.arm.holds:
         raise Short("Not moved: the hand is closed on nothing.")
     wide = body.arm.holds and not body.arm.thin
+    memory = v._memory(body.ctx)
+    taken = memory.taken if memory.touched else ()  # what is known of all else holds after it too
     (start, turn, _), leans = body.arm.leaves(), body.level()
     lowest = start[2] - p.down_cm / 100 if p.z is None else p.z - under
     if lowest >= start[2]:
@@ -284,6 +286,7 @@ async def put(
     spun = multiply(turned(out, math.radians(p.turn)), turn)
     body.goes(stood, spun)  # both before the thing is let go of
     body.goes(stood - back * out, spun)
+    lets_go = body.arm
     await body.open()
     body.done.append(f"opened to {body.arm.gap_mm:z.0f} mm{where}")
     here, _, _ = body.arm.leaves()
@@ -300,6 +303,7 @@ async def put(
         body.done.clear()
         left = f"and about {hung:.1f} kg still hangs on the hand" if hung else "and got no further"
         raise Short(f"{said}, {left}.")
+    v._set_down(body.ctx, taken, lets_go)
     light = f"Nothing of {1000 * BEARS_KG:.0f} g or more hangs on the hand"
     look = "whether it stands" if lays is None else "how it lies"
     return f"{said}, took {body.took:.1f} s. {light}: look {look}."
