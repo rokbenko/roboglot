@@ -117,9 +117,9 @@ class Params(v._Params):
 
 
 CARD = (
-    "Set over what is too heavy to carry, the hand round it, open or closed, in one hop to x, y: "
-    "it closes, goes over_cm, 3 if left out, over the higher place, across, down until it stands, "
-    "and opens. One goes each_cm at most, 8 if left out; for more, several in one "
+    "Set over what is too heavy to carry, by two vertical sides, the hand round it, open or "
+    "closed, in one hop to x, y: it closes, goes over_cm (3) over the higher place, across, down "
+    "until it stands, and opens. One goes each_cm at most (8); for more, several in one "
     "`robot_run_verbs`. z: the tool point there, as now if left out. drop lets go up there. If the "
     "looks show something in the way it stays, unless anyway. In the air it feels nothing: look."
 )
@@ -222,7 +222,7 @@ async def run(body: Body, p: Params) -> str:
 
     def over(z: float) -> str:
         cm = math.ceil(100 * (z - top) + p.over_cm)
-        return f"with over_cm {cm}" if cm <= 25 else "with `take`, lean 30, and `carry`"
+        return f"with over_cm {cm}" if cm <= 25 else "with `carry`, lean 0"
 
     way = [start, np.array([*start[:2], top]), np.array([*to[:2], top]), to][: 3 if p.drop else 4]
     way_there = [(at, turn) for at in way]

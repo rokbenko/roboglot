@@ -713,12 +713,14 @@ def test_what_is_heavy_stays_where_it_stands_until_somebody_names_a_lean() -> No
     said = fly.ok("take", z=0.04)
     assert re.match(
         r"Closed on 36 mm at \(0\.500, -0\.100, 0\.04\d\), not lifted: it weighs about 0\.9 kg, "
-        r"if not more, or something holds it down, .* back where it was, in the closed hand\.",
+        r"if not more, or something holds it down\. It is back where it was, in the closed hand\.",
         said,
     ), said
-    assert 'From right here it can be set over by `hop` {"x": .., "y": ..}, with the tool ' in said
-    assert "One hop goes 8 cm at most, so name the places in between, several `hop` in one " in said
-    assert "`take` with lean 0 lifts it all the same. " in said
+    over = 'From right here it can be set over by `hop` {"x": .., "y": ..}, the tool point where it'
+    assert (
+        f"{over} is to stand, 8 cm on at the most, and look. Onto, into or over something " in said
+    )
+    assert "With lean 0 `take` lifts it all the same. " in said and "lean 30" not in said
     assert fly.arm.grips and fly.arm.point == pytest.approx([0.5, -0.1, 0.04], abs=0.003)
     assert fly.no("take", x=0.6, z=0.04).startswith("Not moved: the hand is closed. Open it first")
     said = fly.ok("take", z=0.04, lean=30)
@@ -728,24 +730,18 @@ def test_what_is_heavy_stays_where_it_stands_until_somebody_names_a_lean() -> No
 
 def test_over_a_kilogram_the_answer_names_the_push_too_for_what_stands_high() -> None:
     """Named after the hop, which is what goes from right here, and only from that weight on."""
-    push = "If it stands over 20 cm high and the ground on its way is free, `push` is surer: "
+    push = "If it stands over 20 cm high, `push` is surer where the ground on its way is free: "
     said = above(kilos=1.4, thing_mm=36, stands=True).ok("take", z=0.04)
     assert ", not lifted: it weighs about 1.4 kg, " in said and push in said, said
-    assert said.index("`hop`") < said.index(push) < said.index("`take` with lean 0 lifts it all ")
+    assert said.index("`hop`") < said.index(push) < said.index("With lean 0 `take` lifts it all ")
     assert "`push`" not in above(kilos=0.9, thing_mm=36, stands=True).ok("take", z=0.04)
 
 
-def test_onto_something_the_answer_names_the_hand_that_leans_for_what_lies_flat() -> None:
-    """One hop jerks what is heavy down in the hand as it starts, and that meets the edge then. The
-    hand is closed on it already, and the next `take` leans it from there."""
+def test_a_hand_that_is_closed_on_what_is_heavy_leans_with_it_from_there() -> None:
     fly = above(kilos=0.9, thing_mm=36, stands=True)
     said = fly.ok("take", z=0.04)
-    flat = (
-        " What lies flat and is over 3 cm thick goes up surer by `take` with lean 30. `take` with "
-    )
-    assert flat in said, said
-    onto = ' Onto or into something hop close, then in one, with "z" and "each_cm" 20, over a wall '
-    assert onto in said, said
+    onto = ' Onto, into or over something it goes in one, from 20 cm off or nearer: with "z", '
+    assert f'{onto}"each_cm" 20 and "over_cm" 3 more than a wall is high. ' in said, said
     assert "leaning 30 degrees" in fly.ok("take", lean=30)
     assert "which `set_down` levels" in fly.ok("carry", y=0.1, z=0.2)
 
@@ -756,7 +752,7 @@ def test_what_does_not_come_free_is_pushed_from_the_same_weight_on(
     assert "`push`" not in stays(0.006).no("take", z=0.04, lean=0)
     monkeypatch.setattr("roboglot_robolab.movements.take.PUSHED_KG", 0.5)  # this arm reads 0.6
     said = stays(0.006).no("take", z=0.04, lean=0)
-    assert "as it is in the hand, by `hop` " in said and "`push` is surer: open, go " in said
+    assert "it can be set over by `hop` " in said and "way is free: open, go behind it" in said
 
 
 def test_a_hand_that_leans_already_lifts_what_is_heavy_as_it_is() -> None:
@@ -990,7 +986,7 @@ PUSHED = r"It does not hang free: up to \d+ N push up on the hand after the lift
     ("rubs", "why", "goes_on"),
     [
         (0.00125, PUSHED, "Do not carry it on. If it is long and its other end is still in "),
-        (0.006, PUSHED, "If nothing moved, it is fixed or too heavy, and the fingers slid on "),
+        (0.006, PUSHED, " kg, but it did not come along: the pads slid on it, or something holds "),
         (
             0.012,
             r"It does not come along: the hand got no further than 4 cm up\.",
@@ -1063,12 +1059,15 @@ def test_the_grip_counts_though_the_answer_names_what_goes_next(
     assert "nearer to the side that stayed down, " in said and "That makes 3 grips here, " in said
 
 
-def test_what_hardly_comes_up_is_heavy_or_held_down_and_the_answer_says_both() -> None:
+def test_what_did_not_come_along_as_it_was_weighed_is_not_told_as_heavy() -> None:
+    """What the arm reads there is how hard it rubs between the pads."""
     fly = Pilot(Stays("joint", thing_mm=16))
     fly.arm.rubs = 0.006
     fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
     said = fly.ok("take", z=0.04)
-    assert re.search(r", not lifted: it weighs about 0\.\d kg, if not more, or something ", said)
+    stays = r", not lifted: it reads 0\.\d kg, but it did not come along: the pads slid on it, or "
+    assert re.search(f"{stays}something holds it that no look shows\\. It is back where it", said)
+    assert "lean" not in said, said
 
 
 def test_what_is_held_by_its_wall_and_turns_with_it_is_told_from_what_is_too_heavy() -> None:
@@ -1701,13 +1700,15 @@ def test_what_would_slide_out_on_the_way_is_not_carried_and_the_answer_names_the
     fly.ok("take", z=0.04, **lean)
     stood = fly.arm.point.copy()
     said = fly.no("carry", x=0.6, y=0.1, z=0.2)
-    assert said.startswith("Not moved: it weighs about 0.9 kg, and that slides out of a hand that ")
+    assert said.startswith(
+        "Not moved: it weighs about 0.9 kg, and in a hand that does not lean 22 "
+    )
     assert ready(said) == [
         {"x": 0.533, "y": -0.033},
         {"x": 0.567, "y": 0.033},
         {"x": 0.6, "y": 0.1},
     ]
-    assert "With lean 0 it goes all the same. Low hops lose less: once it stands, and only" in said
+    assert "Low hops lose less, once it stands and only as far as a wall: `robot_run_" in said
     said = fly.no("carry", z=0.2)
     assert "`hop`" not in said and "With lean 0 it goes all the same." in said, "straight up"
     assert fly.arm.point == pytest.approx(stood, abs=0.002)
