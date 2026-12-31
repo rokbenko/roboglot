@@ -1725,6 +1725,62 @@ def _changes(goal: _Goal) -> Iterator[dict[str, float]]:
         yield {"z": round(float(goal.at[2]) + cm / 100, 2)}
 
 
+@dataclass(frozen=True)
+class _Stop:
+    """What an answer says of what has stopped a move."""
+
+    why: str = ""
+    call: str = ""
+    """With a call ready to send that goes on from there, as the last sentence."""
+    free: bool = False
+    """Whether all of the place was seen and nothing stood there: then it may be the arm itself."""
+
+
+def _stop(
+    ctx: VerbContext, free: Any, was: Arm, arm: Arm, goal: _Goal, work: Work, speed: float | None
+) -> _Stop:
+    """What the looks know of what has stopped the hand on its way to a goal: `was` as it was then,
+    still sent on, and `arm` as it is now. `free`: what they told as it set out, or None where they
+    told nothing any more, since something had been touched. Then the last one still tells most."""
+    from roboglot_robolab.movements.body import Body, call
+    from roboglot_robolab.movements.look_at import shows
+    from roboglot_robolab.movements.over import Free
+
+    if _memory(ctx).shown is None:
+        return _Stop(free=True)
+    body, looks = Body(ctx, arm, arm, work[2]), f" {call('observe')} shows how it is now."
+    if (old := free is None) and (free := Free.last(body)) is None:
+        return _Stop(" Nobody has looked since something was touched here.", looks)
+    stopped, here = free.stopped(was), free.now(arm)
+    said = stopped.said.replace("By the looks", "By the last look") if old else stopped.said
+    if stopped.shown:
+        on = _on_from(here, arm, goal, work, speed)
+        return _Stop(f" {said}", f" {on} goes." if on else "")
+    if stopped.unseen is None:
+        return _Stop(f" {said}", looks, free=True)
+    push = was.sent_at - was.at
+    look = shows(body, here, stopped.unseen, push / max(float(np.linalg.norm(push)), 1e-6))
+    return _Stop(f" {said}", f" {look} shows that place." if look else looks)
+
+
+def _on_from(free: Any, arm: Arm, goal: _Goal, work: Work, speed: float | None) -> str:
+    """A call ready to send that takes a hand which something has stopped on to its goal, or as near
+    to that as it gets, past what the looks show, or nothing."""
+    numbers = dict(zip("xyz", (round(float(a), 3) for a in goal.at), strict=True))
+    if angle_between(arm.turn, goal.turn) > ARRIVED_RAD:
+        turns = zip(("yaw", "pitch", "roll"), goal.angles, strict=True)
+        numbers |= {name: round(angle, 1) for name, angle in turns}
+    again = [MoveToolParams.model_validate({**numbers, "speed": speed})]
+    try:
+        way = _Way(*_worked_out(arm, again, *work))
+        _freely(free, arm, again, way, work, path=True, instead=OTHER_ROUNDS)
+    except _InTheWay as no:
+        return no.call
+    except _No:
+        pass
+    return ""
+
+
 def _rounded(asked: MoveToolParams) -> Waypoint:
     """The same as a waypoint of a path, in the numbers that an answer names."""
     numbers = {name: round(v, 3) for name, v in asked.model_dump(exclude_none=True).items()}
@@ -1852,16 +1908,15 @@ def _runs_on(last: Arm, arm: Arm, goal: _Goal) -> bool:
     return away and _drifts(arm) != 0.0 and abs(arm.turns) > RUNS_ON * abs(last.turns)
 
 
-def _still_turns(arm: Arm) -> str:
-    """What an answer says of it. On our practice engine an arm that went at 0.4 m/s to a place 1 cm
+def _still_turns(arm: Arm, *, weak: bool = True) -> str:
+    """What an answer says of it, and that the arm is `weak` there, unless something else may be
+    what holds it. On our practice engine an arm that went at 0.4 m/s to a place 1 cm
     beside the middle of that ring came to a stand within 2 cm of it, and in the middle 8 mm it ran
     on for up to 55. It mostly stands beside that middle by then, and 1 cm to one side is the middle
     again: of 14 moves from there by 1 cm 5 ran on too, and by 2 cm none."""
     side, fast = "left" if arm.turns > 0 else "right", abs(_drifts(arm))
-    return (
-        f"still turns {side} at {fast:.0f} cm a second. It is weak to the side at this reach, and "
-        "2 cm nearer or farther it holds."
-    )
+    why = " It is weak to the side at this reach, and 2 cm nearer or farther it holds."
+    return f"still turns {side} at {fast:.0f} cm a second.{why if weak else ''}"
 
 
 def _sags(last: Arm, arm: Arm, goal: _Goal, step: float) -> tuple[float, bool]:
@@ -2184,11 +2239,14 @@ async def _move(
                     grip = arm
                 if not there:
                     hung = None if arm.holds else _carries(memory.weight, arm, began.t)
-                    arm = await _let_off(ctx)
+                    was, arm = arm, await _let_off(ctx)
+                    looked = None if any(one.grip for one in goals[:i]) else free
+                    to = told[n], (goal.angles, step, joint), asked[n].speed
+                    stop = await asyncio.to_thread(_stop, ctx, looked, was, arm, *to)
                     said = _not_reached(
-                        told, n, arm, began, done, hung, how, path=path, joint=joint
+                        told, n, arm, began, done, hung, how, stop, path=path, joint=joint
                     )
-                    return await _failed(ctx, f"{said}{_went(way)}")
+                    return await _failed(ctx, f"{said}{_went(way)}{stop.call}")
                 if legs[i].radians >= math.pi - HALF_TURN_RAD:
                     by = f"the hand turned by way of {_facing(legs[i].where(0.5)[1], goal.angles)}"
                     done.append(f"on the way to {i + 1} {by}" if path else by)
@@ -2252,6 +2310,7 @@ def _not_reached(
     done: Sequence[str],
     hung: str | None,
     how: str,
+    stop: _Stop,
     *,
     path: bool,
     joint: bool,
@@ -2266,13 +2325,13 @@ def _not_reached(
         if angle_between(turn, goals[i].turn) > ARRIVED_RAD
         else ""
     )
-    weak = " It is weak to the side at this reach." if arm.loose else ""
+    weak = " It is weak to the side at this reach." if arm.loose and stop.free else ""
     stands, ends = "stopped", f", and holds there.{weak}"
     if _drifts(arm):  # nothing holds it up, and it does not hold itself
-        stands, ends = "is", f", and {_still_turns(arm)}"
+        stands, ends = "is", f", and {_still_turns(arm, weak=stop.free)}"
     return (
         f"{named}, took {arm.t - began.t:.1f} s{how}: the arm {stands} "
-        f"{_apart(arm.at, arm.turn, goals[i])}{ends}{unasked}{bears}"
+        f"{_apart(arm.at, arm.turn, goals[i])}{ends}{stop.why}{unasked}{bears}"
         f"{askew}{'' if joint else _folded(arm)}{_untried(goals, i)}{_before(done)}"
     )
 

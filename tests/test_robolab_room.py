@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 
@@ -16,7 +17,9 @@ pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.wirecodec import Camera
-from roboglot_robolab.movements import placed, room
+from roboglot_robolab.movements import over, placed, room
+from tests import test_robolab_over as hands
+from tests.test_robolab_free_way import shown
 from tests.test_robolab_grips import box, told
 from tests.test_robolab_measure import SHOULDER, scene
 from tests.test_robolab_verbs import Pilot, _loops_closed, pixel
@@ -295,6 +298,76 @@ def test_as_many_places_as_are_needed_go_there_together_side_by_side() -> None:
             assert off[0] >= 0.07 or off[1] >= 0.036, "no two of them touch"
 
 
+# ── what hangs over a place ──────────────────────────────────────────────────────────────────
+
+LOW_EYE = ((-0.1, 0.1, 0.3), (0.6, 0.1, 0.12))
+"""A camera that sees under a board from the front, and what is 45 cm over the table no more."""
+FAR_EYE = ((-0.4, 0.1, 0.45), (0.65, 0.1, 0.3))
+"""One that sees all that the arm needs over a place."""
+
+
+def board(z: float, *, posts: float = 0.0) -> list[Any]:
+    """A board whose lower side is at z, 25 cm wide and 50 cm long, on two posts so high."""
+    legs = [((0.54, y, posts / 2), (0.02, 0.02, posts), 0.0) for y in (-0.14, 0.34) if posts]
+    return [((0.65, 0.1, z + 0.01), (0.25, 0.5, 0.02), 0.0), *legs]
+
+
+def under(*things: Any, eye: Any = LOW_EYE, high: float = 15.0) -> list[room.Place]:
+    """The places on the table round (0.62, 0.1), with what one look says is over them."""
+    seen = hands.look(*things, eyes=[eye])
+    column, row = pixel(seen.cameras["eye0"], (0.62, 0.1, 0.0))
+    p = room.Params(camera="eye0", u=column, v=row, length_cm=10, width_cm=6, height_cm=high)
+    thing = room.meant(nothing_known(), p, np.array([0.62, 0.1, 0.0]))
+    assert isinstance(thing, room.Thing)
+    hand = partial(room.Hand, [seen], thing.ways, (0.0, 90.0, 0.0))
+    found = room.find(seen.cameras, "eye0", column, row, p, thing, hand=hand)
+    assert isinstance(found, room.Found) and found.goes
+    said = room.words(p, thing, found)
+    assert all(f". {one.over}" in said for one in found.places if one.over), said
+    return found.places
+
+
+def test_what_hangs_over_a_place_is_told_with_a_hand_that_gets_in_under_it() -> None:
+    """What is higher than the thing leaves room for that, and none for the wrist and the arm behind
+    a hand that points straight down."""
+    roof = board(0.34)
+    first = under(*roof)[0]
+    assert first.middle == pytest.approx([0.62, 0.1], abs=0.01)
+    told = re.fullmatch(
+        r"Something hangs over it from z 0\.34 on\. Straight down, the tool point at z 0\.13, the "
+        r"hand has no room: its ([a-z ]+) would stand in what is at \((\S+), (\S+), (\S+)\)\. "
+        r"Gripped at pitch (\d+) and set down at yaw (-?\d+) it gets in\.",
+        first.over,
+    )
+    assert told is not None, first.over
+    at = (*first.middle, 0.13)
+    assert hands.room(float(first.yaw), 90, at, roof[0]) < -0.004, "it is as the answer says"
+    leans = hands.room(float(told[6]), float(told[5]), at, roof[0], hands.TABLE)
+    assert float(told[5]) < 90 and leans > -0.005
+
+
+def test_a_board_that_hangs_high_enough_leaves_room_and_a_bare_table_says_nothing() -> None:
+    first = under(*board(0.6), eye=FAR_EYE)[0]
+    assert first.over == (
+        "Something hangs over it from z 0.60 on. Straight down, the tool point at z 0.13, the hand "
+        "has room under that."
+    )
+    low = ((0.62, -0.1, 0.05), (0.1, 0.1, 0.1), 0.0)
+    for things in ((), (low,)):
+        assert [one.over for one in under(*things, eye=FAR_EYE)] == [""] * 3
+
+
+def test_where_no_picture_goes_up_so_far_the_answer_says_from_which_height_on() -> None:
+    """A board over a place that no look had shown met the arm over and over in a practice flight
+    in Isaac Sim, and `room` had said nothing of it."""
+    first = under(*board(0.8, posts=0.8))[0]
+    told = re.fullmatch(r"No look shows what is over z (\S+) there\.", first.over)
+    assert told is not None and 0.2 < float(told[1]) < 0.45, first.over
+    known = over.Over([hands.look(*board(0.8, posts=0.8), eyes=[LOW_EYE])]).known
+    up = np.array([[*first.middle, float(told[1]) + by] for by in (-0.02, 0.02)])
+    assert list(known(up)) == [True, False]
+
+
 # ── the verb ─────────────────────────────────────────────────────────────────────────────────
 
 
@@ -314,6 +387,51 @@ def test_a_pilot_asks_for_room_and_nothing_moves() -> None:
     assert "yaw 30, " in fly.ok(
         "room", camera="top", u=at[0], v=at[1], length_cm=6, width_cm=4, yaw=30
     )
+
+
+def test_a_pilot_gets_the_look_at_what_is_over_a_place_and_then_the_hand_that_gets_in() -> None:
+    fly = shown(*board(0.42), at={"x": 0.4, "y": -0.2, "z": 0.3}, eyes=[LOW_EYE], hand=True)
+    u, w = pixel(fly.arm.cameras["eye0"], (0.62, 0.1, 0.0))
+    asked = {"camera": "eye0", "u": u, "v": w, "length_cm": 10, "width_cm": 6}
+    said = fly.ok("room", **asked)
+    found = re.search(
+        r"\n`look_at` (\{.*\}) shows what is over place (\d+)\. Then ask again\.", said
+    )
+    assert found is not None and "No look shows what is over z 0." in said, said
+    look = json.loads(found[1])
+    fly.ok("look_at", **look)
+    a, b = math.radians(look["yaw"]), math.radians(look["pitch"])
+    way = np.array([math.cos(a) * math.cos(b), math.sin(a) * math.cos(b), -math.sin(b)])
+    at = np.array([look["x"], look["y"], look["z"]])
+    there = tuple(at - look["distance"] * way), tuple(at)
+    fly.arm.cameras = scene(
+        *board(0.42), eyes=[LOW_EYE, there]
+    )  # as the camera on the hand sees it
+    fly.ok("observe")
+    said = fly.ok("room", **asked)
+    line = next(line for line in said.splitlines() if line.startswith(f"Place {found[2]}:"))
+    assert re.search(r"Something hangs over it from z 0\.4\d on\..* it gets in\.", line), said
+
+
+@pytest.mark.parametrize("holds", [True, False])
+def test_what_the_hand_itself_holds_does_not_hang_over_a_place(holds: bool) -> None:
+    """It goes away with the hand. The same thing on something else stays where it is."""
+    high = 0.0 if holds else 0.25
+    fly = shown(
+        ((0.5, 0.1, high + 0.06), (0.05, 0.05, 0.12), 0.0),
+        at={"x": 0.5, "y": 0.1, "z": high + 0.1},
+        eyes=[FAR_EYE],
+        thing_mm=50 if holds else 0,
+    )
+    if holds:
+        fly.ok("gripper", action="close")
+        fly.ok("move_tool", z=0.35)
+        fly.arm.cameras = scene(((0.5, 0.1, 0.31), (0.05, 0.05, 0.12), 0.0), eyes=[FAR_EYE])
+        fly.ok("observe")
+    u, w = pixel(fly.arm.cameras["eye0"], (0.5, 0.1, 0.0))
+    said = fly.ok("room", camera="eye0", u=u, v=w, length_cm=9, width_cm=9, height_cm=12)
+    assert ("Something hangs over it from z 0.25 on." in said) == (not holds), said
+    assert ("the hand has no room" in said) == (not holds), said
 
 
 def test_room_says_what_it_cannot_answer() -> None:

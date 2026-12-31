@@ -131,7 +131,9 @@ def test_what_stands_in_the_way_ends_it_and_the_answer_says_where_the_point_is_n
     fly = pilot(wall=floor(0.3))
     said = fly.no("look_at", **POINT, yaw=0, pitch=60)
     found = re.match(
-        r"Stopped (\d+) cm short of there: the arm goes no further\. In the next", said
+        r"Stopped (\d+) cm short of there: the arm goes no further\. By the looks nothing stands "
+        r"against the hand: what stopped it may be under or beside the arm, .*\. In the next ",
+        said,
     )
     assert found is not None and 5 < int(found[1]) < 20, said
     u, w, _ = g.pixel_of(next_picture(fly), np.array(list(POINT.values())))
