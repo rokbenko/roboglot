@@ -139,7 +139,11 @@ def test_what_slips_out_as_it_is_put_back_is_not_said_to_stand_where_it_stood() 
     fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
     said = fly.no("take", z=0.04)
     assert "It stands where it stood" not in said, said
-    assert said.startswith("It slipped out of the hand as it was weighed"), said
+    assert re.match(
+        r"Nothing hangs in the hand: closed on 36 mm at \(.*\), it slipped out as it was weighed, "
+        r"with about 1\.0 kg\. The hand is open and 10 cm from there, ",
+        said,
+    ), said
 
 
 def test_a_wipe_that_does_not_draw_back_presses_no_more_once_it_is_over() -> None:

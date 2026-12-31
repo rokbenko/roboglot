@@ -96,6 +96,15 @@ class Short(Exception):
     """A movement that ends before it has done what it was asked, with what it says of that."""
 
 
+class Gone(Short):
+    """The same on a lift, where nothing hangs in the hand any more. `how` says it in half a
+    sentence, for a movement that knows more of why."""
+
+    def __init__(self, said: str, how: str) -> None:
+        super().__init__(said)
+        self.how = how
+
+
 def call(verb: str, **params: Any) -> str:
     """A call ready to send, for an answer that names what can go next. In our practice flights the
     small LLM sent its own call once more with the one number that the answer had named in 28 of 30
@@ -399,7 +408,7 @@ class Body:
                 try:
                     leg = self._laid(*lay(begin), speed, begin, ways[done + 1 :] if ahead else ())
                 except v._No:
-                    share, at = self._share(ways[done], begin)
+                    share, at = self.share(ways[done], begin)
                     break
                 at, done = leg.goal.at, done + 1
                 begin = at, leg.goal.turn, leg.q
@@ -409,7 +418,7 @@ class Body:
                 break
         return best, last, looks
 
-    def _share(self, way: Way, begin: Begin) -> tuple[float, np.ndarray]:
+    def share(self, way: Way, begin: Begin) -> tuple[float, np.ndarray]:
         """Which share of a way the arm can go that it cannot go to its end, and to which point."""
         best, at = 0.0, begin[0]
         for times in SLOWER:
@@ -433,10 +442,10 @@ class Body:
             begin = *where(1.0), None
         return np.array(rows).reshape(-1, 7)
 
-    def goes_by(self, lays: Sequence[Lay], speed: float) -> Begin:
-        """The same for ways of any kind, each from where the one before it ends, and how the arm
-        stands at the end of them all."""
-        begin = self.arm.leaves()
+    def goes_by(self, lays: Sequence[Lay], speed: float, begin: Begin | None = None) -> Begin:
+        """The same for ways of any kind, each from where the one before it ends, the first from
+        here or from where it is named, and how the arm stands at the end of them all."""
+        begin = self.arm.leaves() if begin is None else begin
         for lay in lays:
             leg = self._laid(*lay(begin), speed, begin)
             begin = leg.goal.at, leg.goal.turn, leg.q
@@ -783,12 +792,14 @@ class Body:
         turn: np.ndarray | None = None,
         clear: float | None = None,
         out_m: float = 0.0,
+        began: np.ndarray | None = None,
     ) -> bool:
         """Go straight up with what the hand holds, until the arm bears it and knows its weight.
         Where it is to turn to `turn` meanwhile, it does so from `clear` metres on, as `turning`
         does, or first of all, as `rolling` does with something that goes `out_m` beside the tool
-        point. Whether it got there."""
-        start, memory = self.arm.leaves()[0], v._memory(self.ctx)
+        point. Whether it got there. `began`: where the tool point was as a way of several such
+        lifts began, if this is not the first of them."""
+        start, memory = self.arm.leaves()[0] if began is None else began, v._memory(self.ctx)
         leg = await asyncio.to_thread(self._up, metres, speed, turn, clear, out_m)
         self.takes(len(leg.parts) * self.step_s, metres, speed)
         if turn is not None:
@@ -797,21 +808,26 @@ class Body:
         try:
             self.arm, there = await v._go(self.ctx, self.arm, leg)
         except v._Lost as lost:
-            memory.weight, self.sticks = None, False
             await self.let_off()
-            rose = 100 * float(lost.firm.at[2] - start[2])
-            gone = "its fingers ran shut"
-            if lost.firm.thin:
-                gone = "its wrist read nothing thin between the fingers any more"
-            raise Short(
-                f"Nothing hangs in the hand: {gone} {rose:.0f} cm further up, took "
-                f"{self.took:.1f} s. It slipped out, or they had stopped on nothing."
-            ) from None
+            raise self.ran_shut(float(lost.firm.at[2] - start[2]), lost.firm.thin) from None
         self.sticks = self.sticks and v._sticks(memory, self.arm)
         if not there:
             await self.let_off()
         up = float(leg.goal.at[2] - self.arm.at[2]) <= v.ARRIVED_M
         return there or (up and v._drifts(self.arm) != 0.0)  # what still turns there has come up
+
+    def ran_shut(self, rose_m: float, thin: bool) -> Gone:
+        """What is said where a hand had nothing any more so far up on a lift."""
+        v._memory(self.ctx).weight, self.sticks = None, False
+        gone = "its fingers ran shut"
+        if thin:
+            gone = "its wrist read nothing thin between the fingers any more"
+        how = f"{gone} {100 * rose_m:.0f} cm further up"
+        return Gone(
+            f"Nothing hangs in the hand: {how}, took {self.took:.1f} s. It slipped out, or they "
+            "had stopped on nothing.",
+            how,
+        )
 
     def _up(
         self,
