@@ -26,6 +26,7 @@ from roboglot_robolab import verbs as v
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import base_for_point, from_matrix, pad_forward, point_at
 from roboglot_robolab.farend.wirecodec import Camera
+from roboglot_robolab.movements import placed
 from roboglot_robolab.movements.earlier import Earlier, before, same
 from roboglot_robolab.movements.named import name as numbered
 from roboglot_robolab.movements.named import words as told
@@ -2078,6 +2079,7 @@ async def measure(ctx: VerbContext, p: Params) -> VerbResult:
         return VerbResult.fail(f"{here}: {thing}. {left}")
     memory = v._memory(ctx)
     looks = seen, *memory.looks
+    placed.remember(memory, thing, float(seen.state.t))
     if own is not None and own.holds:  # what is measured then is where that is to go
         said = [f"{here}: {words(thing, grips=False)}", left]
     else:

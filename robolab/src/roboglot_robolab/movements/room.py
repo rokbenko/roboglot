@@ -23,7 +23,7 @@ from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import as_pose, pad_forward, point_ahead
 from roboglot_robolab.farend.kinematics import link_points
 from roboglot_robolab.farend.wirecodec import Camera
-from roboglot_robolab.movements import measure
+from roboglot_robolab.movements import measure, placed
 from roboglot_robolab.movements.own import ARM_M
 
 CELL_M, TURN_DEG = 0.004, 5
@@ -102,6 +102,8 @@ class Place:
     nothing where the thing itself has no room, then what ends that, and how high that goes."""
     hand: bool | None
     """Whether the open hand has room, or None where the thing is too wide for it."""
+    number: int = 0
+    """By which `carry` and `set_down` find it."""
 
 
 @dataclass
@@ -445,6 +447,10 @@ async def room(ctx: VerbContext, p: Params) -> VerbResult:
         tip = point_ahead(as_pose(seen.state.tool), pad_forward(seen.state.gripper))
         own = np.vstack((link_points(seen.state.q), tip))
     found = await asyncio.to_thread(find, cameras, camera.name, column, row, p, own)
+    if isinstance(found, Found):
+        its = found.places, found.ground.height, p.yaw is not None, float(seen.state.t)
+        for one, number in zip(found.places, placed.keep(v._memory(ctx), *its), strict=True):
+            one.number = number
     state = await transport.get_state()
     said = [f"{here}: {words(p, found)}", f"{v._capital(v._left(state))}."]
     if (age := state.t - seen.state.t) > v._step_s(ctx) / 2:
@@ -489,7 +495,7 @@ def words(p: Params, found: Found | str) -> str:
             f"Nowhere within {100 * REACH_M:.0f} cm of it is there room for {size} with "
             f"{p.clear_cm:g} cm round it. The best place, ahead being along yaw:"
         )
-    for number, one in enumerate(found.places, 1):
+    for one in found.places:
         x, y = (f"{round(float(a), 3) + 0.0:.3f}" for a in one.middle)
         turn = f"yaw {one.yaw}"
         if found.goes and p.yaw is None and one.turns is None:
@@ -503,7 +509,7 @@ def words(p: Params, found: Found | str) -> str:
         line = f"x {x}, y {y}, {turn}. Free beyond it: {', '.join(beyond)}."
         if one.hand is False:
             line += " No room for the open hand across it."
-        lines.append(f"{number}. {line}" if found.goes else line)
+        lines.append(f"Place {one.number}: {line}")
     much, middle = unseen(found.ground)
     if much >= p.length_cm * (p.width_cm or p.length_cm) / 10000:  # it could go there
         lines.append(

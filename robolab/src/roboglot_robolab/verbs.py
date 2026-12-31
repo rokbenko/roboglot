@@ -723,6 +723,13 @@ class _Memory:
     the last look: all but what it closed on still stands where that look showed it."""
     grips: tuple[Any, ...] = ()
     """The grips that the pilot was told, with their numbers (`movements/named.py`)."""
+    places: tuple[Any, ...] = ()
+    """And the free places (`movements/placed.py`)."""
+    measured: tuple[Any, ...] = ()
+    """The things that were measured, each as it stood then, the newest first."""
+    closed: tuple[np.ndarray, np.ndarray, float] | None = None
+    """Where the hand last closed, the tool point and its turn, and when: what it holds hangs from
+    it as that stood there. None once it has opened."""
     hopped: tuple[tuple[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]] | None = None
     """The same grip once `hop` has set over what the hand closed on there, and where the open hand
     was left round it: from there the next hop knows as much."""
@@ -2173,6 +2180,7 @@ async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
         begun = abs(arm.closure - first.closure) >= GRIP_STILL
         held = arm.t - first.t + half_a_step
         done = still >= GRIP_STILL_STEPS and (begun or held >= GRIP_BEGIN_S)
+        memory.closed = None if opened else (arm.at, arm.turn, arm.t)
         if held >= GRIP_MAX_S or (done and not arm.asks):
             return arm
 

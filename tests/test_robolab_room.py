@@ -68,7 +68,7 @@ def test_a_place_beside_a_thing_is_clear_of_it_by_what_was_asked_and_as_near_as_
 
 def test_three_places_do_not_touch_each_other() -> None:
     _, found, said = ask(scene(), (0.45, 0.0, 0.0), length_cm=10, width_cm=6)
-    assert len(found) == 3 and re.findall(r"^(\d)\. x ", said, re.M) == ["1", "2", "3"]
+    assert len(found) == 3 and len(re.findall(r"^Place \d+: x ", said, re.M)) == 3
     for i, one in enumerate(found):
         for other in found[:i]:
             assert np.linalg.norm(one.middle - other.middle) >= math.hypot(0.1, 0.06)
@@ -229,7 +229,7 @@ def test_a_pilot_asks_for_room_and_nothing_moves() -> None:
     before, at = fly.arm.t, pixel(fly.arm.cameras["top"], (0.45, 0.02, 0.0))
     said = fly.ok("room", camera="top", u=at[0], v=at[1], length_cm=6, width_cm=4)
     assert said.startswith(f"[{at[0]}, {at[1]}]: level at z 0.000. Free for 6 by 4 cm")
-    place = re.search(r"^1\. x (\S+), y (\S+), yaw (-?\d+)", said, re.M)
+    place = re.search(r"^Place 1: x (\S+), y (\S+), yaw (-?\d+)", said, re.M)
     assert place is not None, said
     assert [float(n) for n in place.groups()[:2]] == pytest.approx([0.45, 0.02], abs=0.05)
     assert said.endswith("60.0 of 60 s left.") and fly.arm.t == before and not fly.arm.sent
