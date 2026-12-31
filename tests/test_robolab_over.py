@@ -242,6 +242,27 @@ def test_no_hand_leans_along_what_is_thin_where_a_finger_would_come_down_on_a_ne
     assert "pitch" not in said and "a finger would come down on what stands 22 mm" in said, said
 
 
+def test_no_hand_leans_in_under_a_board_that_slopes() -> None:
+    """The looks show its upper side, and all under that looked free. A level hand was named here,
+    one of its fingers in the board or under it, wherever along the board the grip was."""
+    yaw, slope = math.radians(95), math.radians(28)
+    flat = math.cos(slope)
+    up = np.array([math.cos(yaw) * flat, math.sin(yaw) * flat, math.sin(slope)])
+    middle = np.array([0.55, 0.02, 0.12])
+    eyes = ((-0.05, 0.45, 0.65), (0.5, 0.0, 0.05)), ((-0.1, 0.1, 0.45), (0.6, 0.0, 0.15))
+    seen = look((tuple(middle), (0.43, 0.13, 0.018), 95.0, 28.0), eyes=eyes)
+    for along in (-0.12, 0.0, 0.12):
+        spot = middle + along * up
+        top = float(spot[2]) + 0.009 / flat
+        beside = measure.Beside(0.003, top)  # no finger has room from straight above
+        grip = measure.Grip(yaw, 0.021, spot[:2], spot[:2], top, top - 0.02, beside, beside)
+        none = np.empty((0, 3))
+        thing = measure.Thing(none, [], middle=spot[:2], top=top, stands=None, grips=[grip])
+        thing.length = thing.width = 0.021
+        assert over.whole_hand([seen], thing) == [] and grip.free == 2
+        assert thing.leant is None, thing.leant
+
+
 def test_what_is_higher_or_has_no_clear_length_is_named_straight_down_as_before() -> None:
     for thing in (lying(0.02), lying(0.007, long=0.06, wide=0.058)):
         assert thing.leant is None and thing.grips and all(grip.goes for grip in thing.grips)

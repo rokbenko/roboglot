@@ -47,6 +47,11 @@ SEEN = 0.8
 """Where the looks saw less than so much of the place for a finger of a leaning hand, nobody knows
 whether it has room. So it was, in 25 made scenes, for 10 of the 11 fingers that would have stood in
 something by over 4 mm, and for 9 of the 39 others."""
+COVER_M = 0.05
+"""Of something solid the looks show its upper side alone, and all under that looks free. So a hand
+that leans has no room where more than a fifth of a finger, or of another part of it, would be
+hidden with such a side right over it, no farther up than this. On a board that leaned by 28 degrees
+that was a level hand with one finger in the board or under it, at 9 of 9 places."""
 NEAR_BY_M, FAR_BY_M = (0.01, -0.01, 0.02, -0.02), (0.03, -0.03, 0.04, -0.04, 0.05, -0.05)
 """So far ahead of a grip straight down, and behind it, another one is looked for where all of the
 hand has room. The near ones come before a hand that leans: 2 cm beside where it balances a thing
@@ -197,6 +202,16 @@ class Over:
         its = [part == f"{side} {s.FINGERS}" for part in self.hand.parts]
         return bool((self.known(self._comes([grip])[:, its]).mean(axis=1) >= SEEN).all())
 
+    def goes_under(self, grip: Grip) -> bool:
+        """Whether a part of the hand, at a grip or on its last way there, would be right under an
+        upper side that the looks show, where none of them shows that there is room."""
+        at = self._comes([grip])
+        up = np.arange(s.CELL_M, COVER_M + 1e-9, s.CELL_M)[:, None, None, None] * v._Z
+        far, _ = s.nearest(self.points, (at + up).reshape(-1, 3), 0.1)
+        under = (far.reshape(len(up), *at.shape[:2]) < APART_M).any(axis=0) & ~self.known(at)
+        parts = np.array(self.hand.parts)
+        return any(under[:, parts == part].mean() > 1 - SEEN for part in set(self.hand.parts))
+
     def arm_meets(self, grip: Grip) -> Meets | str | None:
         """What the arm behind the hand meets there, or why it cannot hold the hand so."""
         ahead = pad_forward(0.0)
@@ -327,7 +342,7 @@ def _instead(over: Over, thing: Any, stuck: Sequence[tuple[Any, Grip]]) -> None:
                 if over.meets([to])[0] is not None:
                     continue
                 one = real
-            if over.arm_meets(to) is not None:
+            if over.arm_meets(to) is not None or (leans and over.goes_under(to)):
                 continue
             if math.cos(math.radians(to.angles[0]) - one.yaw) < 0:
                 one = _turned(one, replace(to, angles=(to.angles[0], 90.0, 0.0)))
