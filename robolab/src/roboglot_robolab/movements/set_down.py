@@ -40,7 +40,9 @@ from roboglot_robolab.movements.body import (
     touch,
 )
 
-DOWN_M_S, DOWN_CM = 0.05, 10.0
+DOWN_M_S, DOWN_CM, MOST_CM = 0.05, 10.0, 40.0
+"""How fast it goes down where nobody knows how far, how far where nobody says, and at the most,
+whatever is named."""
 NEAR_M, NEAR_M_S = 0.03, 0.2
 """Where the height is known at which it will stand, the hand is this quick until so far over it."""
 UNDER_M, OVER_M, HIGH_M = 0.04, 0.01, 0.05
@@ -72,7 +74,7 @@ SPARE_M = 0.005
 
 class Params(v._Params):
     z: float | None = None
-    down_cm: float = Field(DOWN_CM, ge=0.5, le=40.0)
+    down_cm: float = Field(DOWN_CM, ge=0.5, json_schema_extra={"maximum": MOST_CM})
     back_cm: float = Field(8.0, ge=1.0, le=30.0)
     turn: float = Field(0.0, ge=-90.0, le=90.0)
 
@@ -212,7 +214,7 @@ async def put(
         raise Short("Not moved: the hand is closed on nothing.")
     wide = body.arm.holds and not body.arm.thin
     (start, turn, _), leans = body.arm.leaves(), body.level()
-    lowest = start[2] - p.down_cm / 100 if p.z is None else p.z - under
+    lowest = start[2] - min(p.down_cm, MOST_CM) / 100 if p.z is None else p.z - under
     if lowest >= start[2]:
         raise Short("Not moved: the tool point is more than 4 cm under this z.")
     end, now, ways = THERE, turn, list[Way]()
@@ -255,7 +257,8 @@ async def put(
     if end == LOST:
         raise Short(f"What the hand held is gone, {went:z.0f} cm further down.")
     if end == THERE:
-        no_lower = ", and the arm gets no lower there" if lowest > whole else ""
+        no_lower = ", the most at once" if p.z is None and p.down_cm > MOST_CM else ""
+        no_lower = ", and the arm gets no lower there" if lowest > whole else no_lower
         raise Short(
             f"Not let go: it felt no touch on {went:z.0f} cm down{no_lower}. Something thin may "
             "have slid up between the fingers, so look where its lower end is."

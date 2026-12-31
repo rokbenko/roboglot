@@ -45,6 +45,7 @@ from roboglot_robolab.movements.body import (
     Body,
     Lay,
     Short,
+    call,
     half_round,
     leaning,
     lower_side,
@@ -62,7 +63,10 @@ from roboglot_robolab.movements.hop import ready
 from roboglot_robolab.movements.over import ANYWAY, Pose, in_the_way
 from roboglot_robolab.movements.take import HEAVY_KG, unfit
 
-SPEED_M_S = 0.2
+SPEED_M_S, MOST_M_S, DOWN_M_S = 0.2, 0.5, 0.1
+"""How fast it goes where nobody says, at the most, whatever is named, and on the way down at its
+end, where something may stand. In our practice flights 3 chains of calls were refused whole for a
+speed over that, and nothing of them went."""
 TOUCHES_N = 2.0
 """From how much push against its way a carry has touched something. On our practice engine it met
 26 things at 20 cm/s of which it had not been told, 24 of 0.05 to 1 kg and 2 thin boards. From 5 N
@@ -110,22 +114,22 @@ class Params(v._Params):
     yaw: float | None = Field(None, ge=-360, le=360)
     pitch: float | None = Field(None, ge=-90, le=180)
     roll: float | None = Field(None, ge=-180, le=180)
-    speed: float = Field(SPEED_M_S, ge=0.05, le=0.5)
+    speed: float = Field(SPEED_M_S, ge=0.05, json_schema_extra={"maximum": MOST_M_S})
     lean: float | None = Field(None, ge=0.0, le=45.0)
     anyway: bool = False
 
 
 CARD = (
-    "Carry what the hand holds: straight up to z, then to x, y, turning to yaw, pitch, roll; what "
-    "you leave out stays. It stops at the first touch. What is light gives way unfelt, as does the "
-    "low end of what is long: choose z to clear all, and look after. If the looks show something "
-    "in the way it stays, unless anyway. speed: 0.2; faster, its first 5 cm feel nothing. lean: as "
-    "`take` leaned if left out. Over 0.6 kg `hop` loses less; lean 0 goes too."
+    "Carry what the hand holds: straight up to z, then to x, y, turning to yaw, pitch, roll, a "
+    "lower z last; what you leave out stays. It stops at the first touch. What is light gives way "
+    "unfelt, as does the low end of what is long: choose z to clear all, and look after. If the "
+    "looks show something in the way it stays, unless anyway. speed: 0.2; faster, its first 5 cm "
+    "feel nothing. lean: as `take` leaned if left out. Over 0.6 kg `hop` loses less."
 )
 
 
 class _Part(NamedTuple):
-    """One part of the way: up, or across."""
+    """One part of the way: up, across, or down."""
 
     name: str
     at: np.ndarray
@@ -277,10 +281,14 @@ async def run(body: Body, p: Params) -> str:
     if not (named := p.lean is not None):
         lean = 0.0 if body.level() is None else abs(tilt(body.arm.leaves()[1]))
         p = p.model_copy(update={"lean": float(round(math.degrees(lean)))})
-    goal = _goal(body, p)
+    p, quick = p.model_copy(update={"speed": min(p.speed, MOST_M_S)}), p.speed > MOST_M_S
+    goal, lower = _goal(body, p), None
     if goal.at[2] < here[2] - v.ARRIVED_M:
-        raise Short("Not moved: z is under the tool point, and this goes up and across.")
-    if not _far(goal.at - here):
+        # Across as high as it is, and down there. It was refused once, 27 times in a test and in
+        # our practice flights, and the next call named the height that the hand had 24 times.
+        lower, p = goal.at, p.model_copy(update={"z": float(here[2])})
+        goal = _goal(body, p)
+    if lower is None and not _far(goal.at - here):
         raise Short("Not moved: the tool point is there already. `move_tool` turns the hand there.")
     try:  # in a thread, so that a heartbeat need not wait for the sums
         parts = await asyncio.to_thread(_planned, body, p)
@@ -300,6 +308,9 @@ async def run(body: Body, p: Params) -> str:
         raise Short(f"Not moved: {met}{hops} {ANYWAY}")
     body.shown = met
     first, last = (lower_side(part.turn) for part in parts)
+    if lower is not None:
+        down = straight(lower, parts[-1].turn), straight(lower, goal.turn)
+        parts.append(_Part("down", lower, parts[-1].turn, *down))
     leans = f"leaning {p.lean:g} degrees {first}{'' if last == first else f' and then {last}'}"
     held = body.arm.holds
     askew = " What the hand holds may sit askew in it now." if held else ""
@@ -322,7 +333,8 @@ async def run(body: Body, p: Params) -> str:
         meets = _Meets(left, TOUCHES_N) if _far(left) else None
         where, metres, radians = lay(body.arm.leaves())
         if end == THERE:
-            end = await body.way(where, metres, radians, speed=p.speed, until=meets)
+            speed = min(p.speed, DOWN_M_S) if name == "down" else p.speed
+            end = await body.way(where, metres, radians, speed=speed, until=meets)
             # where the last part only turns the hand it stays that of the one before, or none: the
             # least of the two counts, so it can only take back what the bound alone would tell
             usual = body.usual()[:2] if meets else usual
@@ -337,9 +349,12 @@ async def run(body: Body, p: Params) -> str:
                 body.done += [went, f"the hand turned{by}"] if by else [went]
             elif name == "across":
                 body.done.append(f"turned there{by}, where nothing is felt")
+            began = level((here, began, None))[0](1.0)[1]
             continue
         if end == TOUCHED:
             why = f"Stopped at the first touch, {went}, at {v._numbers(body.arm.at)}: {meets}."
+            if name == "down" and held:
+                askew = f" If that is what it is to stand on: {call('set_down')}."
         else:
             newtons = body.against(at - here) if far else 0.0
             met = f": {_met(body.arm.at - at, newtons)}" if newtons >= STANDS_N else ""
@@ -376,7 +391,8 @@ async def run(body: Body, p: Params) -> str:
         body.done.append(f"{leans}, which `set_down` levels")
     empty = "" if held else f"the hand is {'closed on nothing' if body.arm.closed else 'open'}"
     felt = ["felt no touch"] if body.joint else []  # in `abs_ik` it would feel none
-    said = ", ".join([*body.done, f"took {body.took:.1f} s", *felt])
+    fast = [f"at speed {MOST_M_S:g}, the most"] if quick else []
+    said = ", ".join([*body.done, *fast, f"took {body.took:.1f} s", *felt])
     return f"{'; '.join(filter(None, [v._capital(said), body.bears() or empty]))}."
 
 

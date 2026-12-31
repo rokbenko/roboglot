@@ -408,7 +408,7 @@ class Body:
                 try:
                     leg = self._laid(*lay(begin), speed, begin, ways[done + 1 :] if ahead else ())
                 except v._No:
-                    share, at = self._share(ways[done], begin)
+                    share, at = self.share(ways[done], begin)
                     break
                 at, done = leg.goal.at, done + 1
                 begin = at, leg.goal.turn, leg.q
@@ -418,7 +418,7 @@ class Body:
                 break
         return best, last, looks
 
-    def _share(self, way: Way, begin: Begin) -> tuple[float, np.ndarray]:
+    def share(self, way: Way, begin: Begin) -> tuple[float, np.ndarray]:
         """Which share of a way the arm can go that it cannot go to its end, and to which point."""
         best, at = 0.0, begin[0]
         for times in SLOWER:
@@ -442,10 +442,10 @@ class Body:
             begin = *where(1.0), None
         return np.array(rows).reshape(-1, 7)
 
-    def goes_by(self, lays: Sequence[Lay], speed: float) -> Begin:
-        """The same for ways of any kind, each from where the one before it ends, and how the arm
-        stands at the end of them all."""
-        begin = self.arm.leaves()
+    def goes_by(self, lays: Sequence[Lay], speed: float, begin: Begin | None = None) -> Begin:
+        """The same for ways of any kind, each from where the one before it ends, the first from
+        here or from where it is named, and how the arm stands at the end of them all."""
+        begin = self.arm.leaves() if begin is None else begin
         for lay in lays:
             leg = self._laid(*lay(begin), speed, begin)
             begin = leg.goal.at, leg.goal.turn, leg.q

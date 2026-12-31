@@ -722,7 +722,7 @@ def test_what_is_heavy_stays_where_it_stands_until_somebody_names_a_lean() -> No
     )
     assert "With lean 0 `take` lifts it all the same. " in said and "lean 30" not in said
     assert fly.arm.grips and fly.arm.point == pytest.approx([0.5, -0.1, 0.04], abs=0.003)
-    assert fly.no("take", x=0.6, z=0.04).startswith("Not moved: the hand is closed. Open it first")
+    assert fly.no("take", x=0.6, z=0.04).startswith("Not moved: the hand is closed on something.")
     said = fly.ok("take", z=0.04, lean=30)
     assert "lifted 5 cm, leaning 30 degrees" in said and "carries about 0.9 kg" in said
     assert "grips here" not in said
@@ -799,7 +799,7 @@ def test_a_hand_that_is_stopped_before_its_point_closes_there_and_says_so() -> N
     said = fly.ok("take", z=0.04)
     assert said.startswith("Something stopped it 3.5 cm before the point, closed on 36 mm at (")
     assert "lifted 3 cm, carries about 0.4 kg" in said
-    assert fly.no("take", z=0.04).startswith("Not moved: the hand is closed. Open it first")
+    assert fly.no("take", z=0.04).startswith("Not moved: the hand is closed on something.")
 
 
 @pytest.mark.parametrize(
@@ -848,23 +848,15 @@ def test_a_hand_that_is_stopped_long_before_its_point_does_not_close(
     assert fly.arm.point == pytest.approx(back, abs=0.004), "it had gone on pressing"
 
 
-def test_where_it_was_stopped_early_it_closes_once_it_is_sent_no_further() -> None:
-    """Something tall stops the palm, for a point that is too deep between the fingers. The looks
-    know that it was that, so the answer writes the take out that ends right there."""
+def test_a_hand_whose_palm_comes_upon_the_thing_closes_there_however_early_that_is() -> None:
+    """For a point that is too deep between the fingers. The looks know that the thing reaches up to
+    the palm there, and deeper no hand gets."""
     fly = above(kilos=0.4, thing_mm=36, wall=floor(0.095))
     fly.arm.cameras = scene(((0.5, -0.1, 0.068), (0.08, 0.036, 0.136), 0.0), eyes=(FRONT, ABOVE))
     fly.ok("observe")
-    said = fly.no("take", z=0.04)
-    assert re.match(
-        r"Not closed: something stopped the open hand 5\.5 cm before the point, at \(0\.500, "
-        r"-0\.100, 0\.095\), with \d+ N\. It was the palm, on the thing itself, which reaches 4 cm "
-        r"back from there\. So take it right there: `take` \{",
-        said,
-    ), said
-    [params] = map(json.loads, re.findall(r"`take` (\{[^}]*\})", said))
-    assert params == {"x": 0.5, "y": -0.1, "z": 0.095}
-    assert fly.arm.point == pytest.approx([0.5, -0.1, 0.105], abs=0.003)
-    assert "lifted 3 cm, carries about 0.4 kg" in fly.ok("take", **params)
+    said = fly.ok("take", z=0.04)
+    start = "Its palm came upon the thing 5.5 cm before the point, closed on 36 mm at (0.500, "
+    assert said.startswith(start) and "lifted 3 cm, carries about 0.4 kg" in said, said
 
 
 @pytest.mark.parametrize(
@@ -890,7 +882,7 @@ def test_what_stopped_early_or_late_is_told_where_a_look_knew_of_it(
         if touched:
             fly.ok("gripper", action="close")
             fly.ok("gripper", action="open")
-        said, knows = fly("take", z=0.04).summary, looked and not touched
+        said, knows = fly("take", z=0.04, anyway=True).summary, looked and not touched
         told = re.match(said_so.format(stands + r"up to z 0\.(?:19|20)\d"), said)
         assert (told is not None) is knows and ("by the looks" in said.lower()) is knows, said
 
@@ -2054,7 +2046,6 @@ def test_a_carry_that_goes_nowhere_or_cannot_be_gone_moves_nothing() -> None:
     fly = holding(0.3)
     fly.ok("move_tool", z=0.2)
     sent = len(fly.arm.sent)
-    assert fly.no("carry", z=0.1).startswith("Not moved: z is under the tool point")
     assert fly.no("carry").startswith("Not moved: the tool point is there already.")
     assert fly.no("carry", x=1.2, z=0.3).startswith("Not moved: ")
     assert len(fly.arm.sent) == sent
