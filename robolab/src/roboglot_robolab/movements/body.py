@@ -96,6 +96,15 @@ class Short(Exception):
     """A movement that ends before it has done what it was asked, with what it says of that."""
 
 
+class Gone(Short):
+    """The same on a lift, where nothing hangs in the hand any more. `how` says it in half a
+    sentence, for a movement that knows more of why."""
+
+    def __init__(self, said: str, how: str) -> None:
+        super().__init__(said)
+        self.how = how
+
+
 def call(verb: str, **params: Any) -> str:
     """A call ready to send, for an answer that names what can go next. In our practice flights the
     small LLM sent its own call once more with the one number that the answer had named in 28 of 30
@@ -807,15 +816,17 @@ class Body:
         up = float(leg.goal.at[2] - self.arm.at[2]) <= v.ARRIVED_M
         return there or (up and v._drifts(self.arm) != 0.0)  # what still turns there has come up
 
-    def ran_shut(self, rose_m: float, thin: bool) -> Short:
+    def ran_shut(self, rose_m: float, thin: bool) -> Gone:
         """What is said where a hand had nothing any more so far up on a lift."""
         v._memory(self.ctx).weight, self.sticks = None, False
         gone = "its fingers ran shut"
         if thin:
             gone = "its wrist read nothing thin between the fingers any more"
-        return Short(
-            f"Nothing hangs in the hand: {gone} {100 * rose_m:.0f} cm further up, took "
-            f"{self.took:.1f} s. It slipped out, or they had stopped on nothing."
+        how = f"{gone} {100 * rose_m:.0f} cm further up"
+        return Gone(
+            f"Nothing hangs in the hand: {how}, took {self.took:.1f} s. It slipped out, or they "
+            "had stopped on nothing.",
+            how,
         )
 
     def _up(

@@ -29,6 +29,8 @@ PAD_M, BACK_M, AHEAD_M, OFF_M = 0.011, 0.03, 0.012, 0.01
 """Half the width of a finger, how far behind the tool point and ahead of it the pads have something
 between them, and by how much more than they are apart the thing may have stood to a side before
 they drew it or the hand to the middle."""
+PALM_M = 0.04, 0.02
+"""Half of what the palm covers, along the line on which the pads close and along their width."""
 TRIED = 4
 """How many places between the pads are asked for what stands there, the one nearest to their middle
 first."""
@@ -132,6 +134,21 @@ def _seen(camera: Camera, points: np.ndarray) -> tuple[np.ndarray, np.ndarray, n
     return u, w, np.nan_to_num(ahead)
 
 
+def pixel(
+    cameras: Mapping[str, Camera], points: np.ndarray, within_m: float = SEEN_M
+) -> tuple[str, int, int] | None:
+    """The camera, the column and the row that show the first of these points that any shows, or
+    None: what is nearer hides it, or it is outside."""
+    for name, camera in cameras.items():
+        high, wide = camera.depth.shape
+        for u, w, deep in zip(*_seen(camera, points), strict=True):
+            if not (deep > 0 and 0 <= u <= wide - 1 and 0 <= w <= high - 1):
+                continue
+            if abs(float(camera.depth[round(w), round(u)]) - deep) <= within_m:
+                return name, round(float(u)), round(float(w))
+    return None
+
+
 def _points(camera: Camera, columns: np.ndarray, rows: np.ndarray) -> np.ndarray:
     """What these pixels show, in the robot's frame: nothing is nan."""
     deep, k = camera.depth[rows, columns].astype(np.float64), camera.k
@@ -207,6 +224,21 @@ class Held:
         on, _, along = (self.balances - self.at) @ matrix(self.turn)
         return float(along), float(on)
 
+    @cached_property
+    def had_m(self) -> float:
+        """How far it reaches back between the pads from the tool point, along the fingers. Under 0
+        it begins past that."""
+        return self._reaches(self.gap_m / 2 + OFF_M, PAD_M)
+
+    def palm_m(self) -> float:
+        """The same for what is before the palm."""
+        return self._reaches(*PALM_M)
+
+    def _reaches(self, across_m: float, along_m: float) -> float:
+        off = (np.asarray(self.thing.points) - self.at) @ matrix(self.turn)
+        its = (np.abs(off[:, 1]) <= across_m) & (np.abs(off[:, 2]) <= along_m)
+        return -float(off[its, 0].min()) if its.any() else -math.inf
+
     @property
     def line(self) -> np.ndarray | None:
         """The way on which it goes out by the end that the pads have: along its length, away from
@@ -280,22 +312,19 @@ class Held:
                 if all(one is not None and one < LEANS_DEG for one in sides):
                     places.append((_far(place, goal), np.array([*place, top])))
         for far, place in sorted(places, key=lambda one: one[0]):
-            if far < within and (said := self._measured(place)):
+            if far < within and (said := self.measured(place)):
                 return said
         return ""
 
-    def _measured(self, place: np.ndarray) -> str:
-        """The `measure` of its top there, if a camera of the last look shows that."""
+    def measured(self, place: np.ndarray) -> str:
+        """The `measure` of what is nearest to a place on it, if a camera of the last look shows
+        that."""
         points = np.asarray(self.thing.points)
         near = np.argsort(np.linalg.norm(points - place, axis=1))[:TRIED]
-        for name, camera in self.cameras.items():
-            high, wide = camera.depth.shape
-            for u, w, deep in zip(*_seen(camera, points[near]), strict=True):
-                if not (deep > 0 and 0 <= u <= wide - 1 and 0 <= w <= high - 1):
-                    continue
-                if abs(float(camera.depth[round(w), round(u)]) - deep) <= SEEN_M:
-                    return call("measure", camera=name, u=round(float(u)), v=round(float(w)))
-        return ""
+        if (shown := pixel(self.cameras, points[near])) is None:
+            return ""
+        camera, column, row = shown
+        return call("measure", camera=camera, u=column, v=row)
 
 
 ALIKE_RAD = math.radians(20.0)
