@@ -1685,6 +1685,7 @@ def test_a_push_gives_up_at_what_was_named_and_says_how_far_it_came() -> None:
     assert re.match(r"Stopped at most_n: touched at \(.*\), went 0\.\d cm on from there ", said), (
         said
     )
+    assert " It does not move at 20 N, so it weighs over 1 kg or is fixed. " in said
     stood = fly.arm.point.copy()
     fly.ok("wait", seconds=1)
     assert fly.arm.point == pytest.approx(stood, abs=0.003), "it had gone on pressing"
@@ -1827,14 +1828,85 @@ def test_a_push_leaves_alone_what_would_fall_over_the_end_of_the_ground_unless_a
     sent = len(fly.arm.sent)
     said = fly.no("push", y=-0.3, by_cm=14)
     found = re.match(
-        r"Not moved: it would push the thing 14 cm on, and after (\d+) cm the ground ends, so it "
-        r"would fall\. With anyway true it goes there even so\.",
+        r"Not moved: by the looks it would push the thing 14 cm on, and after (\d+) cm the ground "
+        r"ends, so it would fall\. This keeps it on: `push` (\{.*?\})\. With anyway true it goes ",
         said,
     )
     assert found is not None and 5 <= int(found[1]) <= 8, said
     assert len(fly.arm.sent) == sent
     told = f"By the looks before, after {found[1]} cm the ground ends: look what became of it."
     assert told in fly.ok("push", y=-0.3, by_cm=14, anyway=True)
+    keeps = json.loads(found[2])
+    assert keeps == {"y": -0.3, "by_cm": pytest.approx(int(found[1]) + 2, abs=1)}
+    assert low_beside(ends_after(6, 0.1), up=0.1).ok("push", **keeps).startswith("Touched at (")
+
+
+def test_what_is_open_counts_with_its_far_wall_and_not_only_with_the_near_one() -> None:
+    """A look shows no more of it as one than its nearest wall. In our practice flights such a thing
+    was pushed 15 cm over the end of the table without a word."""
+
+    def walls(high: float) -> list[Any]:
+        """20 cm deep, from y -0.02 on, and open above."""
+        sides = [((x, -0.12, high + 0.04), (0.01, 0.2, 0.08), 0.0) for x in (0.4, 0.6)]
+        return [*sides, ((0.5, -0.215, high + 0.04), (0.2, 0.01, 0.08), 0.0)]
+
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.08, z=0.15)
+    near, ground = ((0.5, -0.025, 0.14), (0.2, 0.01, 0.08), 0.0), ends_after(18, 0.1)
+    fly.arm.cameras = scene(near, *walls(0.1), ground, eyes=(FRONT, ABOVE))
+    fly.arm.wall = Slides(-0.02, 6)
+    fly.ok("observe")
+    said = fly.no("push", y=-0.4, by_cm=20)
+    found = re.match(
+        r"Not moved: by the looks it would push the thing 20 cm on, and after (\d+) cm the ground "
+        r"ends, so it would fall\. This keeps it on: ",
+        said,
+    )
+    assert found is not None and 7 <= int(found[1]) <= 9, said
+    assert fly.ok("push", y=-0.4, by_cm=5).startswith("Touched at (")
+
+
+@pytest.mark.parametrize(("z", "behind"), [(0.13, False), (0.097, True)])
+def test_fingertips_that_would_pass_over_the_thing_are_sent_down_first(
+    z: float, behind: bool
+) -> None:
+    """They rub over its top then, and a push of 1 or 2 N reads as if something light went along.
+    What stands higher behind it is not its top."""
+    fly = low_beside(*([((0.5, -0.27, 0.1), (0.2, 0.04, 0.2), 0.0)] if behind else []))
+    fly.arm.wall = lambda point: point
+    fly.ok("move_tool", z=z)
+    fly.ok("observe")
+    said = fly.no("push", y=-0.3, by_cm=8)
+    found = re.match(
+        r"Not moved: by the looks the fingertips would pass over it, at z (.*?), and its top is at "
+        r"0\.0[78]\d\. First down: `move_tool` (\{.*?\}), then push level\. With anyway true ",
+        said,
+    )
+    assert found is not None, said
+    assert float(found[1]) == pytest.approx(z - verbs.TIP_M, abs=0.003)
+    fly.ok("move_tool", **json.loads(found[2]))
+    fly.arm.wall = Slides(-0.02, 6)
+    fly.ok("observe")
+    assert fly.ok("push", y=-0.3, by_cm=8).startswith("Touched at (")
+    assert point_in(fly.ok("wait", seconds=0.1))[2] == pytest.approx(0.044, abs=0.004)
+
+
+def test_a_push_past_all_that_stands_there_does_not_set_out() -> None:
+    """In our practice flights 27 pushes felt no touch, and took 34 s of the longest flight."""
+    fly = low_beside()
+    fly.arm.wall = lambda point: point
+    fly.ok("move_tool", x=0.35, y=0.08)
+    fly.ok("observe")
+    sent = len(fly.arm.sent)
+    said = fly.no("push", y=-0.3, by_cm=8)
+    assert re.match(
+        r"Not moved: by the looks nothing stands on that way, and the nearest thing is 1[01] cm to "
+        r"its (left|right), at \(0\.4[56]\d, -0\.\d+, 0\.\d+\)\. With anyway true it goes as ",
+        said,
+    ), said
+    assert " to its left, " in said and len(fly.arm.sent) == sent
+    said = fly.no("push", y=-0.3, by_cm=8, anyway=True)
+    assert said.startswith("Felt no touch on 38 cm") and "It went anyway, though by the " in said
 
 
 def test_a_push_goes_where_less_than_half_of_the_thing_comes_over_the_end() -> None:
