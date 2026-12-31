@@ -158,7 +158,7 @@ def test_a_leaning_hand_is_told_for_which_of_its_own_fingers_no_camera_sees_room
         assert stuck([look(LOW, roof, *things, eyes=eyes)], thing)
         yaw, pitch, _, at = leant(thing)
         assert thing.leant is not None and abs(yaw) < 1, "its right side is that of the lower y"
-        words = measure._hold_words(thing.leant, "", lambda m: f"{1000 * m:.0f}")
+        words = measure._hold_words(thing.leant, "")
         return words, room(yaw, pitch, at, *things) if things else math.inf
 
     words, free = said(behind, eyes=[left])

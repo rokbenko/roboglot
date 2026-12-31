@@ -5,14 +5,20 @@ Geometry alone, as in `measure`. The surface is cut into cells. One is free wher
 surface itself, nothing stands or hangs over it up to the height asked for, and it hangs together
 with the pixel, so that the floor of a box does not go on outside its walls. A place is free where
 every cell under the thing and round it is. What no camera sees is never offered. Of what hangs over
-a place only the sides are known that a camera sees."""
+a place only the sides are known that a camera sees.
+
+The size need not be told: it is that of what the hand holds or of what was measured. A pixel on a
+wall or a rim stands for the floor inside that, and one on nothing level for the surface beside it.
+An open LLM asked for a place 252 times in 99 flights, our practice and a test on RoboLab's own
+simulator. In 57 its pixel was on nothing level, and in 71 nothing within 30 cm of it had room."""
 
 from __future__ import annotations
 
 import asyncio
 import math
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -20,23 +26,24 @@ from pydantic import Field
 
 from roboglot.verbs.registry import VerbContext, VerbResult
 from roboglot_robolab import verbs as v
-from roboglot_robolab.farend.geometry import as_pose, pad_forward, point_ahead
+from roboglot_robolab.farend.geometry import as_pose, pad_forward, point_ahead, point_at
 from roboglot_robolab.farend.kinematics import link_points
 from roboglot_robolab.farend.wirecodec import Camera
-from roboglot_robolab.movements import measure
-from roboglot_robolab.movements.own import ARM_M
+from roboglot_robolab.movements import measure, named, placed
+from roboglot_robolab.movements.over import Grip, Over
+from roboglot_robolab.movements.own import ARM_M, Own
 
 CELL_M, TURN_DEG = 0.004, 5
 """How fine the surface is cut, and the turns of the thing that are tried."""
-REACH_M, FAR_M = 0.3, 0.1
-"""How far from the pixel's point a place is looked for, and how far beyond a thing in it what ends
-its room."""
+REACH_M, WHOLE_M, OUT_M, FAR_M = 0.3, 0.8, 0.8, 0.1
+"""How far from the pixel's point a place is looked for, how far where there is none so near, how
+far from the robot's base at the most, which is where the arm still holds a hand that points
+straight down, and how far beyond a thing in it what ends its room."""
 LEVEL_M = 0.003
 """What is no more than so far off the height of the surface is a part of it."""
-MANY, NEARER_M, TIGHT_M = 3, 0.02, 0.01
-"""So many places at the most. One where the open hand has no room is worth a word beside others if
-it is nearer to the pixel by so much. And so near to each other are the cells of which the best is
-the middle where the thing goes nowhere."""
+TOLD, MANY, NEARER_M = 3, 8, 0.02
+"""So many places where nobody says how many are needed, and at the most. One where the open hand
+has no room is worth a word beside others if it is nearer to the pixel by so much."""
 OPEN_M, FINGER_M, THICK_M = 0.085, 0.0425, 0.03
 """The open hand from above: how far its pads are apart, how far each finger reaches outwards beyond
 that, and how thick it is the other way. Its tips are taken to come within `OVER_M` of the surface,
@@ -48,8 +55,23 @@ the arm, which is as thick as `own.ARM_M` has it."""
 FLAT_M = 0.02
 """A camera no higher than this over a surface does not tell what lies on it."""
 LOOKS_PX, PATCH_M = 4, 0.02
-"""Where the pixel shows nothing level the nearest surface that is gets named, out of every such
+"""Where the pixel shows nothing level the nearest surface that is gets taken, out of every such
 pixel of the picture each way. It has to be level for so far round there, so that it is no ledge."""
+LEDGE_CELLS, WITHIN_M, LOWER_M, LARGE = 7, 0.01, 0.005, 0.5
+"""A level surface on which no square of so many cells each way has room is the top of a wall or a
+rim. The floor inside of what that belongs to lies so far within its outline and so much lower than
+its top, and of several levels in there those count that are so large beside the largest: the floor,
+and not what lies on it."""
+SIDES, ROUND_IT, OF_IT = 8, 6, 400
+"""And by so many of its points it goes up on so many of the sides of a place that is inside."""
+WALLS, WALL, ENDS_M, WALL_M = 3, 0.6, 0.015, 0.01
+"""From so many sides on with a wall it is the inside of something. A side has one where from so
+near before its end, up to `FAR_M` beyond, something at least so high stands along so much of it."""
+ASKED, LESS, OVER, TOO_LARGE = range(4)
+SPARE_M = 0.003
+"""How a thing goes to a place: with as much free round it as was asked for; with less, where so
+much too little is no more than how finely the surface is cut; sticking out over the edge of what
+it is to stand on, and of nothing else; or not at all."""
 FREE, HIGH, EDGE, UNSEEN, APART = range(5)
 """What a cell is: free; under something; where the surface has ended; what no camera sees; or as
 high and free, but not hanging together with the pixel."""
@@ -68,6 +90,8 @@ class Ground:
     """How high what stands or hangs over each cell goes, none being minus infinity."""
     closed: np.ndarray
     """Where an open finger has no room, or nobody sees whether it has."""
+    cell: float = CELL_M
+    """How large the cells are."""
 
     def far(self) -> np.ndarray:
         """How far each cell is from the pixel's point."""
@@ -102,38 +126,46 @@ class Place:
     nothing where the thing itself has no room, then what ends that, and how high that goes."""
     hand: bool | None
     """Whether the open hand has room, or None where the thing is too wide for it."""
+    number: int = 0
+    """By which `carry` and `set_down` find it."""
+    grips: tuple[int, ...] = ()
+    """By which grips on the thing the hand has room there."""
 
 
 @dataclass
 class Found:
     ground: Ground
     places: list[Place]
-    goes: bool
-    """Whether the thing goes there with as much round it as was asked for. If not, the one place
-    is where the least is missing."""
+    how: int
+    """How the thing goes there. If not as it was asked for there is one place, where the least is
+    missing."""
+    since: str
+    """Which surface it is, where the pixel was not on it."""
+    yaw: float | None
+    """Which way the length was to run, or None where any would do."""
+    hidden: np.ndarray | None = None
+    """Where it might go if the surface goes on where no camera sees: the corners round it."""
+
+    @property
+    def goes(self) -> bool:
+        return self.how != TOO_LARGE
 
 
 def survey(
     cameras: Mapping[str, Camera],
-    name: str,
-    column: int,
-    row: int,
+    clouds: Mapping[str, np.ndarray],
+    point: np.ndarray,
     high: float,
     half: float,
     own: np.ndarray | None,
+    cell: float = CELL_M,
 ) -> Ground | str:
-    """The surface at a pixel of a camera, so far to each side, or why there is none. `high` is how
-    much has to be free over it. `own` are the points the arm runs through, up to its tool
-    point."""
-    clouds = {one: _cloud(camera) for one, camera in cameras.items()}
-    camera, cloud = cameras[name], clouds[name]
-    point = cloud[row, column].astype(float)
-    if (height := _level(camera, cloud, column, row)) is None:
-        return f"the surface there is not level, {_beside(name, camera, cloud, point, own)}"
-    if camera.pose[2, 3] <= height + FLAT_M:
-        return "the surface there is as high as this camera, which does not see it from above"
-    n = math.ceil(half / CELL_M)
-    steps = CELL_M * np.arange(-n, n + 1)
+    """The level surface at a point, so far to each side, or why none is free there. `clouds` are
+    the points that each camera shows. `high` is how much has to be free over it. `own` are the
+    points the arm runs through, up to its tool point."""
+    height = float(point[2])
+    n = math.ceil(half / cell)
+    steps = cell * np.arange(-n, n + 1)
     cells = np.full((len(steps), len(steps), 3), height)
     cells[..., 0], cells[..., 1] = point[0] + steps[:, None], point[1] + steps
     level, below, low, closed = (np.zeros(cells.shape[:2], dtype=bool) for _ in range(4))
@@ -151,7 +183,7 @@ def survey(
                 below |= inside & ~(cloud[r, c, 2] >= height - LEVEL_M)
         with np.errstate(invalid="ignore"):
             over = cloud[cloud[..., 2] > height + LEVEL_M]
-        i, j = (np.rint((over[:, a] - point[a]) / CELL_M).astype(int) + n for a in (0, 1))
+        i, j = (np.rint((over[:, a] - point[a]) / cell).astype(int) + n for a in (0, 1))
         ok = (i >= 0) & (j >= 0) & (i < len(steps)) & (j < len(steps))
         ok[ok] = ~_is_own(over[ok], own)
         i, j, z = i[ok], j[ok], over[ok, 2]
@@ -169,7 +201,41 @@ def survey(
         return f"something stands or hangs over it there, up to z {float(top[n, n]):.3f}"
     ours = label == label[at]
     kind = np.select([low, ours, level, below], [HIGH, FREE, APART, EDGE], UNSEEN)
-    return Ground(height, point[:2], steps, kind, top, closed | (kind == UNSEEN))
+    return Ground(height, point[:2], steps, kind, top, closed | (kind == UNSEEN), cell)
+
+
+def surface(
+    cameras: Mapping[str, Camera],
+    clouds: Mapping[str, np.ndarray],
+    name: str,
+    column: int,
+    row: int,
+    own: np.ndarray | None,
+    arm: Own | None,
+) -> tuple[np.ndarray, str] | str:
+    """The level surface that a pixel is on, as a point of it: or the floor inside of what the
+    pixel is on, or else the nearest that is level, and then which that is, in words. Or why there
+    is none."""
+    camera, cloud = cameras[name], clouds[name]
+    point, since = cloud[row, column].astype(float), ""
+    level = _level(camera, cloud, column, row)
+    if level is not None:
+        point[2] = level
+    if level is None or _is_ledge(cameras, clouds, point, own):
+        flat = _flat(camera, cloud, own)
+        its = _inside(cameras, name, column, row, cloud, flat, arm)
+        if its is not None and (level is None or its[2] < level - LOWER_M):
+            point, since = its, "The pixel is on a wall or a rim: this is the floor inside. "
+        elif level is None:
+            if (its := _beside(camera, cloud, point, flat)) is None:
+                most = 100 * REACH_M
+                return f"nothing is level there or within {most:.0f} cm of it in this picture"
+            far = 100 * float(np.linalg.norm(its - point))
+            since = f"The pixel is on nothing level: this is the surface {far:.0f} cm beside it. "
+            point = its
+    if camera.pose[2, 3] <= point[2] + FLAT_M:
+        return "the surface there is as high as this camera, which does not see it from above"
+    return point, since
 
 
 def _round(camera: Camera, cloud: np.ndarray, column: int, row: int, far: float) -> np.ndarray:
@@ -187,21 +253,41 @@ def _level(camera: Camera, cloud: np.ndarray, column: int, row: int) -> float | 
     return height if (np.abs(z - height) < 0.0008).mean() >= 0.6 else None
 
 
-def _beside(
-    name: str, camera: Camera, cloud: np.ndarray, point: np.ndarray, own: np.ndarray | None
-) -> str:
-    """Where in the same picture the nearest surface is that is level, in words."""
+def _is_ledge(
+    cameras: Mapping[str, Camera],
+    clouds: Mapping[str, np.ndarray],
+    point: np.ndarray,
+    own: np.ndarray | None,
+) -> bool:
+    """Whether the level surface at a point is as narrow there as a wall or a rim."""
+    ground = survey(cameras, clouds, point, OVER_M, LEDGE_CELLS * CELL_M, own)
+    if isinstance(ground, str):
+        return False
+    squares = np.lib.stride_tricks.sliding_window_view(
+        ground.kind == FREE, (LEDGE_CELLS, LEDGE_CELLS)
+    )
+    return not squares.all(axis=(2, 3)).any()
+
+
+def _flat(camera: Camera, cloud: np.ndarray, own: np.ndarray | None) -> np.ndarray:
+    """Which of every few pixels of a picture may show something level from above, by what is seen
+    a centimetre further down in it."""
     some = cloud[::LOOKS_PX, ::LOOKS_PX]
-    off = np.linalg.norm(np.nan_to_num(some, nan=math.inf) - point, axis=-1)
-    # what slopes is left out at once, by what is seen a centimetre further down the picture
     down = max(
         1, round(0.01 * float(camera.k[0, 0]) / float(np.nanmedian(camera.depth)) / LOOKS_PX)
     )
     with np.errstate(invalid="ignore"):
         slopes = np.abs(some - np.roll(some, down, axis=0))[..., 2] > LEVEL_M
-    with np.errstate(invalid="ignore"):
-        high = ~(some[..., 2] < camera.pose[2, 3] - FLAT_M)
-    off[slopes | high | _is_own(some.reshape(-1, 3), own).reshape(off.shape)] = math.inf
+        low = some[..., 2] < camera.pose[2, 3] - FLAT_M
+    return np.asarray(low & ~slopes & ~_is_own(some.reshape(-1, 3), own).reshape(low.shape))
+
+
+def _beside(
+    camera: Camera, cloud: np.ndarray, point: np.ndarray, flat: np.ndarray
+) -> np.ndarray | None:
+    """The nearest point to one that is on something level, of those that may be."""
+    some = cloud[::LOOKS_PX, ::LOOKS_PX]
+    off = np.where(flat, np.linalg.norm(np.nan_to_num(some, nan=math.inf) - point, axis=-1), np.inf)
     for k in np.argsort(off, axis=None):
         i, j = np.unravel_index(int(k), off.shape)
         if off[i, j] > REACH_M:
@@ -210,9 +296,49 @@ def _beside(
         if (height := _level(camera, cloud, column, row)) is None:
             continue
         if (np.abs(_round(camera, cloud, column, row, PATCH_M) - height) < LEVEL_M).mean() > 0.9:
-            at = f"[{column}, {row}] of {name}"
-            return f"but {100 * off[i, j]:.0f} cm from it one is, at {at}, z {height + 0.0:.3f}"
-    return f"nor is any within {100 * REACH_M:.0f} cm of it in this picture"
+            return np.array([*map(float, some[i, j, :2]), height])
+    return None
+
+
+def _inside(
+    cameras: Mapping[str, Camera],
+    name: str,
+    column: int,
+    row: int,
+    cloud: np.ndarray,
+    flat: np.ndarray,
+    arm: Own | None,
+) -> np.ndarray | None:
+    """The point of the floor inside of what a pixel is on that is nearest to the pixel, if that
+    has one: of all levels inside its outline a large one."""
+    camera, some = cameras[name], cloud[::LOOKS_PX, ::LOOKS_PX]
+    with np.errstate(all="ignore"):
+        thing = measure.grow(cameras, name, column, row, arm)
+    if not isinstance(thing, measure.Thing):
+        return None
+    c, s = math.cos(thing.yaw), math.sin(thing.yaw)
+    off = some[..., :2] - thing.middle
+    with np.errstate(invalid="ignore"):
+        its = flat & (some[..., 2] < thing.top - LOWER_M)
+        its &= np.abs(off @ [c, s]) < thing.length / 2 - WITHIN_M
+        its &= np.abs(off @ [-s, c]) < thing.width / 2 - WITHIN_M
+    walls = thing.points[:: len(thing.points) // OF_IT + 1]
+    off = walls[:, :2] - some[its][:, None, :2]
+    ways = np.floor(np.arctan2(off[..., 1], off[..., 0]) * SIDES / math.tau).astype(int) % SIDES
+    up = walls[:, 2] > some[its][:, None, 2] + LOWER_M
+    its[its] = sum(((ways == k) & up).any(axis=1) for k in range(SIDES)) >= ROUND_IT
+    if not its.any():
+        return None
+    # how much of a level surface a pixel shows: more the farther it is, and the flatter it is seen
+    sees = some - camera.pose[:3, 3]
+    far = np.linalg.norm(sees, axis=-1)
+    size = far**3 / np.abs(sees[..., 2])
+    levels = np.rint(some[..., 2][its] / LEVEL_M).astype(int)
+    levels -= levels.min()
+    # with those beside it, for one that lies between two levels
+    much = np.convolve(np.bincount(levels, weights=size[its]), np.ones(3), mode="same")
+    its[its] = much[levels] >= LARGE * much.max()
+    return _beside(camera, cloud, cloud[row, column].astype(float), its)
 
 
 def _cloud(camera: Camera) -> np.ndarray:
@@ -241,9 +367,12 @@ class Search:
     """Where a shape goes on a surface, for all its places and turns at once: under a shape that is
     centred on a cell lie so many bad ones, which is one product of two spectra."""
 
-    def __init__(self, ground: Ground, shape: Shape, yaws: Sequence[int]) -> None:
+    def __init__(
+        self, ground: Ground, shape: Shape, yaws: Sequence[int], reach: float = REACH_M
+    ) -> None:
         self.ground, self.shape, self.yaws = ground, shape, yaws
-        self.near = ground.far() <= REACH_M
+        x, y = (ground.point[a] + ground.steps for a in (0, 1))
+        self.near = (ground.far() <= reach) & (np.hypot(x[:, None], y) <= OUT_M)
         self.size = next(n for n in range(len(ground.steps), 2000) if 2**20 * 3**12 * 5**8 % n == 0)
         """So many cells each way are transformed, a number with small factors, which is fast."""
         self.taken, self.closed = self._waves(ground.kind != FREE), self._waves(ground.closed)
@@ -261,18 +390,22 @@ class Search:
         c, s, a = math.cos(math.radians(yaw)), math.sin(math.radians(yaw)), self.ground.steps
         return a[:, None] * c + a * s, a * c - a[:, None] * s
 
-    def things(self, more: float) -> np.ndarray:
-        """For each turn the cells where the thing goes with so much round it."""
+    def things(self, more: float, of: np.ndarray | None = None) -> np.ndarray:
+        """For each turn the cells where the thing goes with so much round it, or for each of
+        these turns alone."""
         if self.shape.width is None:
             radius = max(0.0, self.shape.length / 2 + more)
             one = self._goes(self.taken, self.ground.far() <= radius)
             return np.repeat(one[None], len(self.yaws), axis=0)
-        out, sizes = [], (self.shape.length, self.shape.width)
-        long, wide = (max(CELL_M / 2, size / 2 + more) for size in sizes)
-        for yaw in self.yaws:
-            along, across = self._turned(yaw)
-            out.append(self._goes(self.taken, (np.abs(along) <= long) & (np.abs(across) <= wide)))
-        return np.stack(out)
+        out = np.zeros((len(self.yaws), *self.near.shape), dtype=bool)
+        sizes = self.shape.length, self.shape.width
+        long, wide = (max(self.ground.cell / 2, size / 2 + more) for size in sizes)
+        for k, yaw in enumerate(self.yaws):
+            if of is None or of[k]:
+                along, across = self._turned(yaw)
+                under = (np.abs(along) <= long) & (np.abs(across) <= wide)
+                out[k] = self._goes(self.taken, under)
+        return out
 
     def hands(self) -> np.ndarray:
         """And those where the open hand has room that closes across it."""
@@ -284,43 +417,99 @@ class Search:
         return np.stack(out)
 
 
+def _yaws(yaw: float | None) -> Sequence[int]:
+    return range(-90 + TURN_DEG, 91, TURN_DEG) if yaw is None else [round(yaw)]
+
+
+def nearly(ground: Ground, shape: Shape, yaw: float | None, clear: float) -> list[Place]:
+    """Where the least is missing for a thing that goes nowhere with so much round it: one place,
+    or none where nothing of it is within the arm's reach."""
+    search, cell = Search(ground, shape, _yaws(yaw)), ground.cell
+    # by how much it is too large, in cells: the best place is where that is least
+    fits, not_ = -math.ceil(shape.length / 2 / cell), math.ceil(clear / cell)
+    best = search.things(fits * cell)
+    while not_ - fits > 1 and best.any():
+        # what goes with more round it goes with less, turned the same way
+        its = np.asarray(best.any(axis=(1, 2)))
+        some = search.things(cell * (middle := (fits + not_) // 2), its)
+        fits, not_, best = (middle, not_, some) if some.any() else (fits, middle, best)
+    if not best.any():
+        return []
+    # which few cells go last is a matter of how they are cut, so those count that go nearly as well
+    best = search.things(cell * (fits - 1), np.asarray(best.any(axis=(1, 2))))
+    return [_place(search, best, ground.far(), cell * (fits - 1), None, tight=True)]
+
+
 def places(
-    ground: Ground, shape: Shape, yaw: float | None, clear: float
-) -> tuple[list[Place], float]:
-    """Up to `MANY` places, those first where the open hand has room, and of these the nearest; the
-    last is one without that if it is nearer. And how much is free round each: if that is less than
-    was asked for there is one place, the best."""
-    yaws = range(-90 + TURN_DEG, 91, TURN_DEG) if yaw is None else [round(yaw)]
-    search, off = Search(ground, shape, yaws), ground.far()
-    goes = search.things(clear)
-    if not goes.any():
-        # by how much it is too large, in cells: the best place is where that is least
-        fits, not_ = -math.ceil(shape.length / 2 / CELL_M), math.ceil(clear / CELL_M)
-        best = search.things(fits * CELL_M)
-        while not_ - fits > 1:
-            some = search.things(CELL_M * (middle := (fits + not_) // 2))
-            fits, not_, best = (middle, not_, some) if some.any() else (fits, middle, best)
-        return [_place(search, best, off, fits * CELL_M, None, tight=True)], fits * CELL_M
+    ground: Ground,
+    shape: Shape,
+    yaw: float | None,
+    clear: float,
+    many: int = TOLD,
+    reach: float = REACH_M,
+) -> list[Place]:
+    """Up to so many places with so much free round each, those first where the open hand has room,
+    and of these the nearest; the last is one without that if it is nearer."""
+    search = Search(ground, shape, yaws := _yaws(yaw), reach)
+    if not (goes := search.things(clear)).any():
+        return []
     if shape.across > OPEN_M:
-        return _apart(search, goes, clear, None), clear
-    out = _apart(search, goes & search.hands(), clear, True)
-    others = _apart(search, goes, clear, False)
-    if out:
+        return _apart(search, goes, clear, None, many)
+    hands = search.hands()
+    out = _apart(search, goes & hands, clear, True, many)
+    others = _apart(search, goes, clear, False, many)
+    if len(out) == many or len(out) >= len(others):
         far = [float(np.hypot(*(one.middle - ground.point))) for one in (out[0], others[0])]
         others = others[:1] if far[1] < far[0] - NEARER_M else []
-    return [*out[: MANY - len(others)], *others], clear
+        return [*out[: many - len(others)], *others]
+    # more go there if they need no room for the hand, and all of these go there together
+    for one in others:
+        i, j = (
+            int(np.abs(ground.steps + ground.point[a] - one.middle[a]).argmin()) for a in (0, 1)
+        )
+        one.hand = bool(hands[list(yaws).index(one.yaw), i, j])
+    return sorted(others, key=lambda one: not one.hand)
 
 
-def _apart(search: Search, goes: np.ndarray, clear: float, hand: bool | None) -> list[Place]:
-    """The nearest places, so far apart that things on all of them would not touch."""
+def _apart(
+    search: Search, goes: np.ndarray, clear: float, hand: bool | None, many: int = TOLD
+) -> list[Place]:
+    """The nearest places, so far apart that things on all of them would not touch: whichever way
+    they lie, or if fewer go so than are needed all the same way, side by side."""
     ground = search.ground
     out: list[Place] = []
     left = np.where(goes.any(axis=0), ground.far(), math.inf)
-    while len(out) < MANY and np.isfinite(left).any():
+    while len(out) < many and np.isfinite(left).any():
         out.append(one := _place(search, goes, left, clear, hand))
         x, y = (ground.steps + ground.point[a] - one.middle[a] for a in (0, 1))
         left[np.hypot(x[:, None], y) < 2 * search.shape.half + clear] = math.inf
-    return out
+    if not out or len(out) == many or search.shape.width is None:
+        return out
+    turns = [(one.yaw + quarter + 89) % 180 - 89 for one in out[:1] for quarter in (0, 90)]
+    rows = [_rows(search, goes, clear, hand, many, yaw) for yaw in turns if yaw in search.yaws]
+    best = max(rows, key=len, default=[])
+    return best if len(best) > len(out) else out
+
+
+def _rows(
+    search: Search, goes: np.ndarray, clear: float, hand: bool | None, many: int, yaw: int
+) -> list[Place]:
+    """Places for things that all lie one way, row by row, the nearest of them first."""
+    ground, shape, k = search.ground, search.shape, list(search.yaws).index(yaw)
+    assert shape.width is not None
+    along, across = search._turned(yaw)
+    out, left = list[Place](), goes[k].copy()
+    # the cells of a row are as far across as the first of it, but for how finely they are cut
+    order = np.rint(across / ground.cell) * 10**4 + along / ground.cell
+    while left.any() and len(out) < MANY:
+        i, j = np.unravel_index(int(np.argmin(np.where(left, order, math.inf))), left.shape)
+        where = ground.point + ground.steps[[i, j]]
+        rooms = _rooms(ground, shape, where, yaw, clear)
+        out.append(Place(where, yaw, (yaw, yaw), rooms, hand))
+        a, b = np.abs(along - along[i, j]), np.abs(across - across[i, j])
+        left &= (a >= shape.length + clear) | (b >= shape.width + clear)
+    out.sort(key=lambda one: float(np.hypot(*(one.middle - ground.point))))
+    return out[:many]
 
 
 def _place(
@@ -331,14 +520,21 @@ def _place(
     hand: bool | None,
     tight: bool = False,
 ) -> Place:
-    """The nearest place, turned as in the middle of the turns that go there."""
-    ground, all_ = search.ground, goes.any(axis=0)
+    """The nearest place, turned as in the middle of the turns that go there. `tight`: where the
+    least is missing, and of all that hang together there the middle one."""
+    ground, all_ = search.ground, np.asarray(goes.any(axis=0))
+    if tight:
+        all_ = np.asarray(goes[int(np.argmax(goes.sum(axis=(1, 2))))])
     i, j = np.unravel_index(int(np.argmin(np.where(all_, far, math.inf))), far.shape)
     where = ground.point + ground.steps[[i, j]]
-    if tight:  # the middle of those that go as well right beside it
-        x, y = (ground.steps - ground.steps[k] for k in (i, j))
-        a, b = np.nonzero(all_ & (np.hypot(x[:, None], y) <= TIGHT_M))
-        where = ground.point + np.array([ground.steps[a].mean(), ground.steps[b].mean()])
+    if tight:
+        every = np.ones(all_.shape, dtype=bool)
+        label = measure._patches(all_, every, every)
+        a, b = np.nonzero(all_ & (label == label[i, j]))
+        middle = np.array([ground.steps[a].mean(), ground.steps[b].mean()])
+        off = np.hypot(ground.steps[a] - middle[0], ground.steps[b] - middle[1])
+        i, j = a[n := int(np.argmin(off))], b[n]
+        where = ground.point + (middle if off[n] < ground.cell else ground.steps[[i, j]])
     some, yaws, turns = goes[:, i, j], search.yaws, None
     yaw = yaws[0] if len(yaws) == 1 else 0
     if not some.all():
@@ -365,7 +561,7 @@ def _rooms(
     ):
         c, s = math.cos(math.radians(yaw + turn)), math.sin(math.radians(yaw + turn))
         along, across = x[:, None] * c + y * s, y * c - x[:, None] * s
-        lane = (along > 0) & (np.abs(across) <= max(CELL_M, wide / 2 + min(more, 0.0)))
+        lane = (along > 0) & (np.abs(across) <= max(ground.cell, wide / 2 + min(more, 0.0)))
         if shape.width is None:
             along, lane = off, along >= off * math.sqrt(0.5)
         lane &= along <= reach / 2 + FAR_M
@@ -378,28 +574,62 @@ def _rooms(
         kinds = set(ground.kind[there].tolist())
         kind = next(one for one in (HIGH, EDGE, UNSEEN, APART) if one in kinds)
         top = float(ground.top[there & (ground.kind == HIGH)].max()) if kind == HIGH else 0.0
-        out.append((first - CELL_M / 2 - reach / 2, kind, top))
+        out.append((first - ground.cell / 2 - reach / 2, kind, top))
     return out
 
 
-def unseen(ground: Ground) -> tuple[float, np.ndarray]:
-    """How much beside the surface that is seen no camera sees, m2, and the middle of the largest
-    piece of it."""
-    hidden = (ground.kind == UNSEEN) & ~np.isfinite(ground.top) & (ground.far() <= REACH_M)
-    every = np.ones(hidden.shape, dtype=bool)
-    label, free = measure._patches(hidden, every, every), ground.kind == FREE
-    beside = np.zeros(hidden.shape, dtype=bool)
-    beside[1:] |= free[:-1]
-    beside[:-1] |= free[1:]
-    beside[:, 1:] |= free[:, :-1]
-    beside[:, :-1] |= free[:, 1:]
-    many = np.bincount(label[hidden & beside], minlength=1)
-    size = np.bincount(label[hidden], minlength=len(many))[: len(many)] * (many > 0)
-    if not size.any():
-        return 0.0, ground.point
-    i, j = np.nonzero(label == int(np.argmax(size)))
-    middle = ground.point + np.array([ground.steps[i].mean(), ground.steps[j].mean()])
-    return float(size.sum()) * CELL_M**2, middle
+@dataclass
+class Inside:
+    """The inside of something with walls."""
+
+    length: float
+    width: float
+    yaw: int
+    """Which way its length runs, degrees."""
+    top: float
+    """How high its walls go."""
+    opens: int | None
+    """Towards which yaw it is open, if to one side it is."""
+
+
+def inside(ground: Ground) -> Inside | None:
+    """The box round the surface, if on three sides of that and more walls end it."""
+    i, j = np.nonzero(ground.kind == FREE)
+    free = np.column_stack((ground.steps[i], ground.steps[j]))
+    i, j = np.nonzero((ground.kind == HIGH) & (ground.top > ground.height + WALL_M))
+    high, tops = np.column_stack((ground.steps[i], ground.steps[j])), ground.top[i, j]
+    boxes = []
+    for yaw in range(0, 90, TURN_DEG):
+        c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+        its = free @ np.array([[c, -s], [s, c]])
+        low, up = np.percentile(its, [1, 99], axis=0)
+        boxes.append((float(np.prod(up - low)), yaw, low, up))
+    _, yaw, low, up = min(boxes, key=lambda one: one[0])
+    c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+    beside, walls, sizes = high @ np.array([[c, -s], [s, c]]), dict[int, float](), up - low
+    for turn, axis, side in ((0, 0, up), (180, 0, low), (90, 1, up), (-90, 1, low)):
+        sign, other = 1 if turn in (0, 90) else -1, 1 - axis
+        beyond = sign * (beside[:, axis] - side[axis])
+        its = (beyond > -ENDS_M) & (beyond < FAR_M)
+        its &= (beside[:, other] > low[other]) & (beside[:, other] < up[other])
+        cells = np.unique(np.rint(beside[its, other] / ground.cell))
+        if len(cells) * ground.cell > WALL * (up[other] - low[other]):
+            walls[turn] = float(np.percentile(tops[its], 90))  # a camera sees less of its foot
+            # what is between the floor that is seen and the wall is hidden by a wall, or it is
+            # under something: it is inside as well
+            sizes[axis] += max(0.0, float(np.percentile(beyond[its], 10)) - ground.cell)
+    if len(walls) < WALLS:
+        return None
+    opens = next((turn for turn in (0, 180, 90, -90) if turn not in walls), None)
+    sizes += ground.cell
+    quarter = 0 if sizes[0] >= sizes[1] else 90
+    return Inside(
+        float(sizes.max()),
+        float(sizes.min()),
+        (yaw + quarter + 89) % 180 - 89,
+        max(walls.values()),
+        None if opens is None else (yaw + opens + 179) % 360 - 179,
+    )
 
 
 # ── the verb ─────────────────────────────────────────────────────────────────────────────────
@@ -409,20 +639,115 @@ class Params(v._Params):
     camera: str
     u: float
     v: float
-    length_cm: float = Field(gt=0, le=60)
+    grip: int | None = Field(None, ge=1)
+    length_cm: float | None = Field(None, gt=0, le=60)
     width_cm: float | None = Field(None, gt=0, le=60)
-    height_cm: float = Field(15.0, gt=0, le=60)
+    height_cm: float | None = Field(None, gt=0, le=60)
     yaw: float | None = Field(None, ge=-360, le=360)
     clear_cm: float = Field(1.0, ge=0, le=10)
+    many: int = Field(TOLD, ge=1, le=MANY)
 
 
 CARD = (
-    "Where a thing of length_cm by width_cm (left out: round) can be put down on the level surface "
-    "under one pixel of the last look, inside walls too: up to three places near it, first those "
-    "with room for the open hand, how far each is free on all sides, or what is missing. Takes no "
-    "time. x, y: its middle. yaw: its length and the hand that closes across it, any unless given. "
-    "height_cm (15): what hangs lower is in the way. clear_cm (1): free all round."
+    "Where on the level surface under one pixel, or inside what it is on, a thing can be put down, "
+    "as places with numbers for `carry` and `set_down`, nearest first, those with room for the "
+    "hand before others. Takes no time. The thing: what the hand holds, or that of a grip, or else "
+    "what was measured last; or length_cm, width_cm (left out: round), height_cm (15). yaw: its "
+    "length, any if left out. clear_cm (1): free all round. many (3): so many places, 8 at most."
 )
+HIGH_CM, ALIKE_M = 15.0, 0.01
+"""How much has to be free over a place where nobody knows how high the thing is. And a size no
+farther off than this from that of something measured is taken for a name of that."""
+
+
+@dataclass
+class Thing:
+    """What is to be put down."""
+
+    shape: Shape
+    high: float
+    said: str
+    """Which one that is, in words."""
+    ways: dict[int, placed.Held] = field(default_factory=dict)
+    """How the hand would have it by each grip on it, by their numbers and the best first, or how
+    it has it now, which is number 0."""
+    size: placed.Size | None = None
+    """The same as it was measured, if it was."""
+
+
+def meant(memory: Any, p: Params, point: np.ndarray) -> Thing | str:
+    """What the call is about: that of the grip that it names, or what the hand holds, or what was
+    measured last and is not what the pixel is on. Where it names a size, these count if they are
+    of that size. Or what to say where nobody knows."""
+    told = None
+    if p.length_cm is not None:
+        told = Shape(p.length_cm / 100, None if p.width_cm is None else p.width_cm / 100)
+    size, ways, own = None, dict[int, placed.Held](), placed.held(memory)
+    if p.grip is not None:
+        if isinstance(one := named.find(memory, p.grip), str):
+            return one
+        size = one.size
+        ways = _ways(size, [one])
+    elif own is not None and _is_so_large(own.size, told):
+        size, ways = own.size, {0: own}
+    elif told is None and memory.closed is not None and not memory.bare:
+        return "what the hand holds was not measured before: name length_cm and width_cm"
+    else:
+        its = (one for one in memory.measured if not one.over(point) and _is_so_large(one, told))
+        size = next(its, None)
+        ways = _ways(size, [one for one in memory.grips if one.size is size])
+    if size is None:
+        if told is None:
+            return "name length_cm and width_cm, or `measure` first what is to go there"
+        high = HIGH_CM if p.height_cm is None else p.height_cm
+        return Thing(told, high / 100, _size(told))
+    shape = told or Shape(size.length, None if size.round_ else size.width)
+    high = size.high if p.height_cm is None else p.height_cm / 100
+    x, y = (f"{round(float(a), 3) + 0.0:.3f}" for a in size.middle)
+    which = "what the hand holds" if 0 in ways else f"what is at ({x}, {y})"
+    return Thing(shape, high, f"{which}, {_size(shape)} and {100 * high:.0f} high", ways, size)
+
+
+def _is_so_large(size: placed.Size, told: Shape | None) -> bool:
+    if told is None:
+        return True
+    sides = sorted((told.length, told.across), reverse=True)
+    return bool(np.abs(np.subtract(sides, (size.length, size.width))).max() < ALIKE_M)
+
+
+def _ways(size: placed.Size | None, grips: Sequence[named.Named]) -> dict[int, placed.Held]:
+    if size is None:
+        return {}
+    best = sorted(grips, key=lambda one: -one.share)
+    return {one.number: placed.Held(size, one.at, v.rotation_of(*one.angles)) for one in best}
+
+
+def _size(shape: Shape) -> str:
+    if shape.width is None:
+        return f"{round(100 * shape.length, 1):g} cm round"
+    return f"{round(100 * shape.length, 1):g} by {round(100 * shape.width, 1):g} cm"
+
+
+class Hand:
+    """The open hand and the arm as they will be over a thing in its place, held against the
+    looks."""
+
+    def __init__(self, looks: Sequence[Any], ways: dict[int, placed.Held], like: v.Angles) -> None:
+        self.over, self.ways, self.like = Over(looks), ways, like
+
+    def has_room(self, one: Place, height: float, any_: bool) -> tuple[int, ...] | None:
+        """By which grips both have room there, or None where the arm gets there by none."""
+        yaw = None if any_ and one.turns is None else float(one.yaw)
+        spot, out, gets = placed.Spot(0, one.middle, height, yaw, 0.0), [], False
+        for number, held in self.ways.items():
+            for at, angles in placed.goals(held, spot, self.like):
+                way = Grip(at, angles, float(at[2]))
+                behind = self.over.arm_meets(way)
+                gets = gets or not isinstance(behind, str)
+                if behind is None and self.over.meets([way])[0] is None:
+                    out.append(number)
+                    break
+        return tuple(out) if gets else None
 
 
 async def room(ctx: VerbContext, p: Params) -> VerbResult:
@@ -440,16 +765,33 @@ async def room(ctx: VerbContext, p: Params) -> VerbResult:
     if not (np.isfinite(camera.depth[row, column]) and camera.depth[row, column] > 0):
         return VerbResult.fail(f"{here}: nothing within the camera's range.")
     cameras = {name: one for name, one in seen.cameras.items() if v._placed(one)}
-    own = None
+    memory, own, hand = v._memory(ctx), None, None
+    thing = meant(memory, p, point_at(camera, column, row, float(camera.depth[row, column])))
+    if isinstance(thing, str):
+        return VerbResult.fail(f"{v._capital(thing)}.")
     if seen.state.readable:
-        tip = point_ahead(as_pose(seen.state.tool), pad_forward(seen.state.gripper))
+        tool = as_pose(seen.state.tool)
+        tip = point_ahead(tool, pad_forward(seen.state.gripper))
         own = np.vstack((link_points(seen.state.q), tip))
-    found = await asyncio.to_thread(find, cameras, camera.name, column, row, p, own)
+        if thing.ways:
+            like = v.angles_of(tool[3:], memory.angles)
+            hand = partial(Hand, (seen, *memory.looks), thing.ways, like)
+    of = (cameras, camera.name, column, row, p, thing)
+    found = await asyncio.to_thread(find, *of, own, Own.of(seen), hand)
+    if isinstance(found, Found):
+        its = found.places, found.ground.height, found.yaw is not None, float(seen.state.t)
+        numbers = placed.keep(memory, *its, of=thing.size, fits=found.goes)
+        for one, number in zip(found.places, numbers, strict=True):
+            one.number = number
     state = await transport.get_state()
-    said = [f"{here}: {words(p, found)}", f"{v._capital(v._left(state))}."]
+    look = ""
+    if isinstance(found, Found) and found.hidden is not None and seen.state.readable:
+        look = named.look_down((seen, *memory.looks), found.hidden)
+    said = [f"{here}: {words(p, thing, found, look)}", f"{v._capital(v._left(state))}."]
     if (age := state.t - seen.state.t) > v._step_s(ctx) / 2:
         said.insert(0, f"The picture is {age:.1f} s old: what moved since is no longer there.")
-    return VerbResult(ok=not isinstance(found, str) and found.goes, summary="\n".join(said))
+    goes = isinstance(found, Found) and found.goes
+    return VerbResult(ok=goes, summary="\n".join(said))
 
 
 def find(
@@ -458,58 +800,135 @@ def find(
     column: int,
     row: int,
     p: Params,
+    thing: Thing,
     own: np.ndarray | None = None,
+    arm: Own | None = None,
+    hand: Callable[[], Hand] | None = None,
 ) -> Found | str:
-    """What a call asks for, or why there is no surface to ask of."""
-    shape = Shape(p.length_cm / 100, None if p.width_cm is None else p.width_cm / 100)
-    clear = p.clear_cm / 100
+    """Where that thing goes, or why there is no surface to ask of. It is looked for near the pixel
+    first, and on all of the surface only where it does not go there. Where it does not go turned
+    as was asked for, it is asked how it does turned otherwise."""
+    clouds = {one: _cloud(camera) for one, camera in cameras.items()}
+    at = surface(cameras, clouds, name, column, row, own, arm)
+    if isinstance(at, str):
+        return at
+    (point, since), shape, clear = at, thing.shape, p.clear_cm / 100
     beside = max(shape.half + clear * math.sqrt(2), OPEN_M / 2 + FINGER_M + THICK_M)
-    half = REACH_M + beside + CELL_M
-    ground = survey(cameras, name, column, row, p.height_cm / 100 + clear, half, own)
-    if isinstance(ground, str):
-        return ground
-    some, free = places(ground, shape, p.yaw, clear)
-    return Found(ground, some, free >= clear)
+    grounds: list[Ground] = []
+    for reach, cell in ((REACH_M, CELL_M), (WHOLE_M, 2 * CELL_M)):
+        box = thing.high + clear, reach + beside + cell, own, cell
+        if isinstance(ground := survey(cameras, clouds, point, *box), str):
+            if grounds:
+                break
+            return f"{since}{v._capital(ground)}" if since else ground
+        grounds.append(ground)
+    best: Found | None = None
+    for yaw in dict.fromkeys((p.yaw, None)):
+        for ground, reach in zip(grounds, (REACH_M, WHOLE_M), strict=False):
+            some = places(ground, shape, yaw, clear, MANY if hand else p.many, reach)
+            if some:
+                best = Found(ground, some, ASKED, since, yaw)
+                break
+        else:
+            some = nearly(grounds[0], shape, yaw, clear)
+            its = Found(grounds[0], some, _how(some), since, yaw)
+            best = its if best is None or its.how < best.how else best
+        if best.how <= LESS:
+            break
+    assert best is not None
+    if hand is not None and best.places:
+        best.places = _handed(best.places, hand(), float(point[2]), best.yaw is None, p.many)
+    if best.how == TOO_LARGE:
+        best.hidden = _hidden(grounds[0], shape, p.yaw, clear)
+    return best
 
 
-def words(p: Params, found: Found | str) -> str:
-    """Places in a few lines: metres for places, centimetres for what is free, degrees for turns."""
+def _how(some: Sequence[Place]) -> int:
+    """How a thing goes to the one place where the least is missing."""
+    if not some:
+        return TOO_LARGE
+    short = [kind for free, kind, _ in some[0].rooms if free < -SPARE_M]
+    return LESS if not short else OVER if set(short) == {EDGE} else TOO_LARGE
+
+
+def _hidden(near: Ground, shape: Shape, yaw: float | None, clear: float) -> np.ndarray | None:
+    """Where a thing might go if the surface goes on where no camera sees: a wall hides the floor
+    behind it, and nobody sees what is out of the pictures."""
+    may = replace(near, kind=np.where(near.kind == UNSEEN, FREE, near.kind))
+    search = Search(may, shape, _yaws(yaw))
+    if not (goes := search.things(clear)).any():
+        return None
+    middle = _place(search, goes, may.far(), clear, None).middle
+    around = shape.half * np.array([(1, 1), (1, -1), (-1, -1), (-1, 1)])
+    return np.column_stack((middle + around, np.full(4, near.height)))
+
+
+def _handed(some: Sequence[Place], hand: Hand, height: float, any_: bool, many: int) -> list[Place]:
+    """As many of these places as were asked for, those first where the hand has room as it holds
+    the thing, and those last where the arm does not get it to."""
+    have, others = list[Place](), list[Place]()
+    for one in some:
+        by = hand.has_room(one, height, any_)
+        one.hand, one.grips = bool(by) if by is not None else None, by or ()
+        (have if by else others).append(one)
+        if len(have) == many:
+            break
+    others.sort(key=lambda one: one.hand is None)
+    return [*have, *others][:many]
+
+
+def words(p: Params, thing: Thing, found: Found | str, look: str = "") -> str:
+    """Places in a few lines: metres for places, centimetres for what is free, degrees for turns.
+    `look` is the call that looks at where it might go besides (`Found.hidden`)."""
     if isinstance(found, str):
         return f"{found}."
-    size = f"{p.length_cm:g} cm round"
-    if p.width_cm is not None:
-        size = f"{p.length_cm:g} by {p.width_cm:g} cm"
-    lines = [f"level at z {round(found.ground.height, 3) + 0.0:.3f}. "]
-    if found.goes:
+    lines = [f"{found.since}Level at z {round(found.ground.height, 3) + 0.0:.3f}."]
+    if not found.since:
+        lines[0] = lines[0].replace("Level", "level")
+    if (its := inside(found.ground)) is not None:
+        opens = "" if its.opens is None else f", open towards yaw {its.opens}"
         lines[0] += (
-            f"Free for {size} with {p.clear_cm:g} cm round it, best first. Ahead is along yaw."
+            f" Inside walls up to z {its.top:.3f}{opens}: {100 * its.length:.0f} by "
+            f"{100 * its.width:.0f} cm, its length along yaw {its.yaw}."
         )
-    else:
-        lines[0] += (
-            f"Nowhere within {100 * REACH_M:.0f} cm of it is there room for {size} with "
-            f"{p.clear_cm:g} cm round it. The best place, ahead being along yaw:"
-        )
-    for number, one in enumerate(found.places, 1):
+    if not found.places:
+        return f"{lines[0]} Nothing of it is within the arm's reach."
+    if found.yaw != p.yaw:
+        lines[0] += f" Not with yaw {p.yaw:g}, but turned otherwise."
+    lines[0] += {
+        ASKED: f" Free for {thing.said}, with {p.clear_cm:g} cm round it:",
+        LESS: f" Free for {thing.said}, but with less than {p.clear_cm:g} cm round it:",
+        OVER: f" There {thing.said}, sticks out over the edge, ahead being along yaw:",
+        TOO_LARGE: f" It has no room for {thing.said}, with {p.clear_cm:g} cm round it. "
+        "The best place, ahead being along yaw:",
+    }[found.how]
+    for one in found.places:
         x, y = (f"{round(float(a), 3) + 0.0:.3f}" for a in one.middle)
         turn = f"yaw {one.yaw}"
-        if found.goes and p.yaw is None and one.turns is None:
-            turn += " or any other"
-        elif found.goes and one.turns is not None and one.turns[0] != one.turns[1]:
+        if found.how <= LESS and found.yaw is None and one.turns is None:
+            turn = "any yaw"
+        elif found.how <= LESS and one.turns is not None and one.turns[0] != one.turns[1]:
             turn += f" ({one.turns[0]} to {one.turns[1]} go)"
-        beyond = [
-            f"{side} {_reach(*room)}"
-            for side, room in zip(("ahead", "behind", "left", "right"), one.rooms, strict=True)
-        ]
-        line = f"x {x}, y {y}, {turn}. Free beyond it: {', '.join(beyond)}."
-        if one.hand is False:
-            line += " No room for the open hand across it."
-        lines.append(f"{number}. {line}" if found.goes else line)
-    much, middle = unseen(found.ground)
-    if much >= p.length_cm * (p.width_cm or p.length_cm) / 10000:  # it could go there
-        lines.append(
-            f"No camera sees {10000 * much:.0f} cm2 beside that, most of it round "
-            f"({float(middle[0]):.3f}, {float(middle[1]):.3f})."
-        )
+        if found.how <= LESS:
+            free, kind, top = min(one.rooms, key=lambda room: room[0])
+            all_ = " free all round" * (kind == FREE)
+            ends = f"{_reach(max(free, 0.0), kind, top)}{all_}"
+        else:
+            sides = zip(("ahead", "behind", "left", "right"), one.rooms, strict=True)
+            ends = "free beyond it: " + ", ".join(f"{side} {_reach(*room)}" for side, room in sides)
+        line = f"Place {one.number}: x {x}, y {y}, {turn}, {ends}"
+        whose = " by its grips" if any(thing.ways) else ""
+        if any(one.grips):
+            line += f", for grip {' or '.join(map(str, one.grips))}"
+        elif one.hand is False:
+            line += f". No room for the open hand{whose}"
+        elif one.hand is None and thing.ways:
+            line += f". The arm does not get there{whose or ' as it holds it'}"
+        lines.append(f"{line}.")
+    if found.hidden is not None:
+        x, y = (f"{round(float(a), 3) + 0.0:.3f}" for a in found.hidden.mean(axis=0)[:2])
+        again = f" Look there from above, and ask again: {look}." if look else ""
+        lines.append(f"It may go round ({x}, {y}), where no camera has seen the surface.{again}")
     return "\n".join(lines)
 
 
@@ -522,6 +941,8 @@ def _reach(free: float, kind: int, top: float) -> str:
         UNSEEN: "what nobody sees",
         APART: "another surface",
     }[kind]
+    if free < 0 and kind == EDGE:
+        return f"{-100 * free:.1f} cm out over the edge"
     if free < 0:
         return f"{-100 * free:.1f} cm too little, to {ends}"
     return f"{100 * free:.1f} cm to {ends}"

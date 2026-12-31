@@ -9,34 +9,43 @@ It is started as `claude -p` is (`pilot.Recipe`) and says what it does in the sa
 
 **The loop.** It starts the robot's server, gives the LLM the four tools of `pilot.OFFERED`, asks,
 plays the calls of the answer one after another in the LLM's order, hands back what each said, and
-asks again. An answer without a call is the pilot's last word. Nothing else is decided here: no call
-is left out or made up, what is wrong with one is told to the LLM and not mended, and nothing in it
-is changed but the unit of its pixels, where the LLM points in thousandths (`pointing.py`). Each
-answer is paid for, so a session gets no more than `--most-answers` of them, over all its processes.
+asks again. An answer without a call is the pilot's last word. Once the robot's server says that the
+episode is over (`stream.says_over`), nothing the pilot could say would count any more, so it is not
+asked. Nothing else is decided here: no call is left out or made up, what is wrong with one is told
+to the LLM and not mended, and nothing in it is changed but the unit of its pixels, where the LLM
+points in thousandths (`pointing.py`). Each answer is paid for, so a session gets no more than
+`--most-answers` of them, over all its processes.
 
-**What the LLM is given to read.** The words that the robot's server has for every pilot, then our
-prompt, so that ours are the later ones where the two differ, and last what `--points-in` has it
-count a pixel in. Then the task's instruction, and after
-that its own answers and what the tools said. Each picture stands under the caption that the server
-gave it, and `--pictures-in` says where: in the `answers` of the tools, or in a `message` of a
-user's after them, for a service that takes none in a tool's answer. Nemotron's template drops what
-the LLM thought before the last message of a user, so with that one it loses its thinking at every
-look, and with the pictures in the answers it keeps all of it. Once a request would hold more than
-`--pictures`, the oldest go, down to half of that at once: a service reads from its cache up to the
-first thing that changed. One that takes fewer says so in its refusal, and is asked again with as
-many as it takes. With `--picture-quality` each is saved again as JPEG of that quality, in the size
-that it has, since a service that is busy may turn a request down for its bytes.
+**What the LLM is given to read.** The words that the robot's server has for every pilot, without
+what this one has not got (`NOT_HERE`), then our prompt, so that ours are the later ones where the
+two differ, and last what `--points-in` has it count a pixel in. Then the task's instruction, and
+after that its own answers and what the tools said. Each picture stands under the caption that the
+server gave it, and `--pictures-in` says where: in the `answers` of the tools, or in a `message` of
+a user's after them, for a service that takes none in a tool's answer. Nemotron's template drops
+what the LLM thought before the last message of a user, so with that one it loses its thinking at
+every look, and with the pictures in the answers it keeps all of it. Once a request would hold more
+than `--pictures`, the oldest go, down to half of that at once: a service reads from its cache up to
+the first thing that changed. One that takes fewer says so in its refusal, and is asked again with
+as many as it takes. With `--picture-quality` each is saved again as JPEG of that quality, in the
+size that it has, since a service that is busy may turn a request down for its bytes.
 
 It may do so above all where it has to read them all anew: after the oldest went, or once its cache
-has let them go. So after `FULL_TRIES` such refusals of one request all pictures go but those of the
-last look, and the LLM goes on without the older ones. Where that look was a close-up alone, the
-last one at the whole stays too: the robot does not show that again before something has moved.
+has let them go. So after `FULL_TRIES` such refusals of one request every other try has no pictures
+but those of the last look, and where the service answers one of these, the LLM goes on without the
+older ones. Where that look was a close-up alone, the last one at the whole stays too: the robot
+does not show that again before something has moved.
 
-**What is asked for again.** A service that is busy or gone, after a while, and the runner is told
-that this waits (`system/api_retry`). An answer that was cut off at `--longest-answer`, after a
-word to the LLM that it was (`THINK_LESS`), and without one an answer that has no
-word and no call in it, or whose words have a call among them that the service did not read as one:
-none of these is anybody's last word. The third such in a row ends the session.
+**What is asked for again.** Whatever a service that is busy or gone gave no answer to, for as long
+as `--wait` says. The robot's server, the pilot's verdict in it and its last look stay as they are
+meanwhile, and the runner is told of every wait (`system/api_retry`). A service that has answered
+before (`--served`) is asked again too where it knows the key, the account or the LLM no more: an
+answer ago they were right. A request that nothing comes of in its time (`CONNECT_S`, `ANSWER_S`)
+goes out again at once where it is the first time, and then has more time.
+
+An answer that was cut off at `--longest-answer` is asked for again after a word to the LLM that it
+was (`THINK_LESS`), and without one an answer that has no word and no call in it, or whose words
+have a call among them that the service did not read as one: none of these is anybody's last word.
+The third such in a row ends the session.
 
 **Going on after a break.** Every line of the conversation is in `DIR/conversation.jsonl` before the
 next thing happens, so `--resume ID` goes on from all of it in a new process. A call that nobody
@@ -69,6 +78,7 @@ import urllib.request
 from collections import Counter
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -89,29 +99,44 @@ from .pilot import (
     is_key,
 )
 from .pointing import UNITS, Pointing
-from .stream import PICTURE_FORMATS, is_ours
+from .stream import HEARD_OVER, PICTURE_FORMATS, is_ours, says_over
 
 KEY = SIGN_IN_NAMES[list(BILLINGS).index("nebius")]
 """The variable that holds the key, and the name by which the opening event says where it was."""
 
-ANSWER_S = 600.0
-"""How long the service may take for one answer. The runner takes a session that has said nothing
-for 900 seconds for one that lost its connection."""
+CONNECT_S = 20.0
+"""How long it may take to connect to the service. Two of the 828 requests of 30 December 2026 hung
+as they did that, for all of the ten minutes that an answer had then, and each was answered within
+6 seconds as it was sent once more."""
+ANSWER_S = (240.0, 480.0, 600.0)
+"""And how long the service for an answer, by how often it has let the same request hang before.
+None of 2,525 answers of Kimi's took more than 41 seconds, and none of 883 of Nemotron's more than
+136, those among them that were cut off at the most tokens there may be (29 to 31 December 2026).
+The runner takes a session that has said nothing for 900 seconds for one that lost its
+connection."""
 RETRIES_S = (1.0, 2.0, 5.0, 10.0, 20.0, 40.0, 60.0)
-"""How long to wait before each new try where the service is busy or gone. After the last of them
-the session ends, and the runner starts it again once it has waited longer."""
+"""How long to wait before each new try where the service is busy or gone. After the last of them it
+is asked every so often as that one says, until `--wait` is over, and then the session ends. On 29
+December 2026 Nebius turned one request of Kimi's down for 44 minutes on end. A session that ended
+meanwhile had a new robot's server when it went on, which had no verdict and had shown nothing: in 9
+of 9 such cases it refused the pilot's next call."""
+WRONG_TRIES = 2
+"""How often a request goes out again that the service will not have, and that it did not find too
+long or too full of pictures. The same words will hardly be right later, and a service in trouble
+may say so all the same."""
 FULL_TRIES = 5
-"""After so many refusals of one request by a service that is full, the pictures from before the
-last look at the whole are not sent any more. On 29 December 2026 Nebius turned Kimi's request with
-48 pictures down 15 times in ten minutes, and when it was asked beside that, it took the same one
-with the last two at once."""
+"""After so many refusals of one request by a service that is full, every other try is without the
+pictures from before the last look at the whole. On 29 December 2026 Nebius turned Kimi's request
+with 48 pictures down 15 times in ten minutes, and when it was asked beside that, it took the same
+one with the last two at once. They are gone for good only once it has taken one without them: of
+ten requests that lost theirs before that, seven were turned down without them too."""
 CLOSE_UP = "camera close_up:"
 """The caption of a picture that shows a part of another one, as the robot's server writes it."""
 LONGEST_WAIT_S = 600.0
 """The most that a service may ask for between two tries."""
 WAITED_OUT = ("rate_limit", "overloaded", "server_error", "unknown")
-"""The errors that are asked again after, in the words of Claude Code's `error` field. `unknown` is
-here a connection that brought no answer."""
+"""The errors that are asked again after also where the service has not answered yet, in the words
+of Claude Code's `error` field. `unknown` is here a connection that brought no answer."""
 STATUS = {
     **dict.fromkeys((301, 302, 303, 307, 308), "model_not_found"),
     401: "authentication_failed",
@@ -140,6 +165,31 @@ makes the answer's calls of these, and leaves in its text what it cannot read as
 WRITTEN_OUT = re.compile("|".join(map(re.escape, WRITTEN)), re.IGNORECASE)
 ASSESS = "robot_assess_task"
 """The tool that repeats what the LLM wrote, its spots among it, and tells none of its own."""
+NOT_HERE = tuple(
+    re.compile(words.replace(" ", r"\s+"), re.DOTALL)
+    for words in (
+        # in what the server says of itself
+        r"Call robot_list_verbs first: .+? nothing else\. ",
+        r", and loading a \.glot .+? new verdict",
+        r"Prefer composite verbs .+? velocities\. ",
+        r"Load a \.glot file .+? your instructions\. ",
+        # and in what it says of a verdict
+        r" in its robot_list row",
+        r", and only the verbs robot_list_verbs .+? run",
+        r", and read `could` .+? needs",
+        r"Ask the person .+? answer again\. ",
+        r" Fill in `needs` .+? names the need\.",
+    )
+)
+"""What Roboglot's server tells every client, and what is not so for this pilot: that there are more
+tools (`pilot.KEPT_BACK`), task files, other verbs and other robots, and somebody to ask. It is left
+out of what the LLM reads. Of 99 practice flights of Kimi's 93 began with thoughts on
+`robot_list_verbs`, which they were told to call first, and it was sent as a verb twice (29 to 31
+December 2026)."""
+NOT_ASKED = ("limits_consulted", "estimates", "needs")
+"""And the fields of a verdict that are there for those. In the same flights 69 of 129 verdicts had
+`needs` filled in, though our prompt says to leave it out, and 20 were turned down, each for the
+form of its `estimates`, which nobody had told the LLM. Nothing moves until it has given another."""
 POOR_IN_A_ROW = 3
 """The answer that ends the session, where none before it in a row was whole either."""
 
@@ -167,16 +217,67 @@ class Trouble(Exception):
     """The service gave no answer. `error` is Claude Code's word for the kind of it."""
 
     def __init__(
-        self, error: str, words: str, status: int | None = None, after_s: float = 0.0
+        self,
+        error: str,
+        words: str,
+        status: int | None = None,
+        after_s: float = 0.0,
+        *,
+        hung: bool = False,
     ) -> None:
         super().__init__(words)
         self.error, self.words, self.status, self.after_s = error, words, status, after_s
+        self.hung = hung
+        """Whether it is that nothing came in the time there is for it."""
         self.took_s = 0.0
         """How long the request took that came to this. It is no time of the LLM's."""
 
 
 class ServerGone(Exception):
     """The robot's server answers no more."""
+
+
+@dataclass
+class Tries:
+    """What has come of one request until now, and whether it goes out again."""
+
+    most_s: float
+    """For how long it does."""
+    served: bool
+    """Whether the service has answered before."""
+    count: int = 0
+    waits: int = 0
+    hung: int = 0
+    """How often nothing came of it in its time."""
+    full: int = 0
+    """How often the service said that it is full."""
+    wrong: int = 0
+    since: float = field(default_factory=time.monotonic)
+
+    @property
+    def light(self) -> bool:
+        """Whether it goes out with the pictures of the last look alone."""
+        return self.full >= FULL_TRIES and (self.full - FULL_TRIES) % 2 == 0
+
+    def wait_s(self, e: Trouble) -> float | None:
+        """How long to wait before it goes out again after this, or None where it does not."""
+        self.count += 1
+        self.hung += e.hung
+        # at 503 it may be gone instead, and then no request is too large for it
+        self.full += e.error == "overloaded" and e.status != 503
+        if e.hung and self.hung == 1:
+            return 0.0  # one alone says nothing of the service
+        if e.error == "invalid_request":
+            self.wrong += 1
+            if self.wrong > WRONG_TRIES:
+                return None
+        elif e.error not in WAITED_OUT and not self.served:
+            return None
+        if self.waits >= len(RETRIES_S) and time.monotonic() - self.since >= self.most_s:
+            return None
+        wait_s = RETRIES_S[min(self.waits, len(RETRIES_S) - 1)]
+        self.waits += 1
+        return max(wait_s, e.after_s)
 
 
 # ── the service ───────────────────────────────────────────────────────────────────────────────
@@ -225,6 +326,47 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
         return None
 
 
+@contextlib.contextmanager
+def _soon(connection: http.client.HTTPConnection) -> Iterator[None]:
+    """Gives connecting a time of its own. After it the answer's holds, which the connection was
+    made with."""
+    answer_s, connection.timeout = connection.timeout, CONNECT_S
+    try:
+        yield
+    finally:
+        connection.timeout = answer_s
+    connection.sock.settimeout(answer_s)
+
+
+class _Plain(http.client.HTTPConnection):
+    def connect(self) -> None:
+        with _soon(self):
+            super().connect()
+
+
+class _Sealed(http.client.HTTPSConnection):
+    """It agrees on its keys within that time too."""
+
+    def connect(self) -> None:
+        with _soon(self):
+            super().connect()
+
+
+class _Http(urllib.request.HTTPHandler):
+    def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(_Plain, req)
+
+
+class _Https(urllib.request.HTTPSHandler):
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(_Sealed, req)  # which checks the certificate, unless told otherwise
+
+
+def _answer_s(hung: int) -> float:
+    """How long the answer to a request may take that has hung so often before."""
+    return ANSWER_S[min(hung, len(ANSWER_S) - 1)]
+
+
 class Service:
     """The LLM's side. Each request holds the whole conversation, and there is one at a time."""
 
@@ -240,24 +382,27 @@ class Service:
         self._always = dict(always)
         near = urllib.parse.urlsplit(api).hostname in HERE
         self._opener = urllib.request.build_opener(
-            _NoRedirects, *([urllib.request.ProxyHandler({})] if near else [])
+            _NoRedirects, _Http, _Https, *([urllib.request.ProxyHandler({})] if near else [])
         )
 
-    def ask(self, messages: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-        """The body of the service's answer, or `Trouble`."""
+    def ask(self, messages: Sequence[Mapping[str, Any]], *, hung: int = 0) -> dict[str, Any]:
+        """The body of the service's answer, or `Trouble`. `hung` is how often the same request has
+        come to nothing in its time."""
         body = json.dumps({**self._always, "messages": messages}).encode("ascii")
         request = urllib.request.Request(self._url, data=body, headers=self._headers, method="POST")
         try:
-            with self._opener.open(request, timeout=ANSWER_S) as response:
+            with self._opener.open(request, timeout=_answer_s(hung)) as response:
                 said = response.read()
         except urllib.error.HTTPError as e:
             raise _refused(e) from None
         except (OSError, http.client.HTTPException) as e:
-            if isinstance(getattr(e, "reason", e), ssl.SSLCertVerificationError):
+            why = getattr(e, "reason", e)
+            if isinstance(why, ssl.SSLCertVerificationError):
                 # nothing that passes by itself, and no key goes to somebody who is not known
                 raise Trouble("authentication_failed", f"HTTPS: {_words_of(e)}") from None
             # an address that is wrong and a service that is gone look the same from here
-            raise Trouble("unknown", f"connection error: {_words_of(e)}") from None
+            late = isinstance(why, TimeoutError)
+            raise Trouble("unknown", f"connection error: {_words_of(e)}", hung=late) from None
         try:
             answer = json.loads(said)
         except (ValueError, RecursionError):
@@ -269,6 +414,19 @@ class Service:
             status = _status_in(answer)
             raise Trouble(_kind_of(status or 500), told, status)
         return answer
+
+
+async def in_its_time(
+    service: Service, messages: Sequence[Mapping[str, Any]], hung: int
+) -> dict[str, Any]:
+    """What the service answers to one request, or `Trouble`. A socket's own time is for each of its
+    reads and not for all of them, and the look-up of a name has none, so there is an end to the
+    whole here too."""
+    most_s = _answer_s(hung) + 3 * CONNECT_S
+    with anyio.move_on_after(most_s):
+        ask = partial(service.ask, messages, hung=hung)
+        return await anyio.to_thread.run_sync(ask, abandon_on_cancel=True)
+    raise Trouble("unknown", f"connection error: no whole answer in {most_s:g} s", hung=True)
 
 
 def _words_of(e: BaseException) -> str:
@@ -475,7 +633,7 @@ class Conversation:
                 looks[-1] += [picture["caption"] for picture in line["pictures"]]
         return looks
 
-    def _let_go(self, gone: int) -> int:
+    def let_go(self, gone: int) -> int:
         """Lets the oldest pictures go until so many have, and answers how many went just now."""
         now = max(gone - self.gone, 0)
         if now:
@@ -495,25 +653,28 @@ class Conversation:
                 if left and look and left + look > most // 2:
                     break
                 left += look
-            self._let_go(total - min(left, most))
+            self.let_go(total - min(left, most))
         return total - self.gone
 
-    def keep_last_look(self) -> int:
-        """Lets the pictures go that are older than the last look at the whole, and answers how many
-        those were. After that look there can only be close-ups."""
+    def older(self) -> int:
+        """How many pictures came before the last look at the whole. After that look there can only
+        be close-ups."""
         looks = self._looks()
         while looks and all(caption == CLOSE_UP for caption in looks[-1]):
             looks.pop()
-        return self._let_go(sum(len(look) for look in looks[:-1]))
+        return sum(len(look) for look in looks[:-1])
 
-    def messages(self, system: str, *, in_answers: bool = False) -> list[dict[str, Any]]:
+    def messages(
+        self, system: str, *, in_answers: bool = False, gone: int | None = None
+    ) -> list[dict[str, Any]]:
         """The conversation as the API takes it. What follows on an answer is first what each of its
         calls said, and then their pictures, with whatever else the LLM is told. With `in_answers`
-        the pictures are in what the call said that took them."""
+        the pictures are in what the call said that took them. `gone` is how many of the oldest are
+        left out this time, where those are more than are gone for good."""
         told: list[dict[str, Any]] = [{"role": "system", "content": system}]
         shown: list[dict[str, Any]] = []
         """The pictures of the calls whose answers are being told."""
-        gone = self.gone
+        gone = self.gone if gone is None else gone
         for line in self.lines:
             if line["kind"] == "answer":
                 _tell(told, shown)
@@ -691,14 +852,24 @@ async def connected(server: Mapping[str, Any]) -> AsyncIterator[Robot]:
         yield Robot(client, (about.instructions or "").strip(), tools)
 
 
+def as_here(said: str) -> str:
+    """What the robot's server says of itself or of a tool, without what is not so here."""
+    for words in NOT_HERE:
+        said = words.sub("", said)
+    return said.strip()
+
+
 def as_function(tool: Any) -> dict[str, Any]:
-    """A tool as this kind of API is told of one."""
+    """A tool as this kind of API is told of one, and as it is for this pilot."""
+    takes = dict(tool.input_schema)
+    if fields := takes.get("properties"):
+        takes["properties"] = {name: fields[name] for name in fields if name not in NOT_ASKED}
     return {
         "type": "function",
         "function": {
             "name": tool.name,
-            "description": tool.description or "",
-            "parameters": tool.input_schema,
+            "description": as_here(tool.description or ""),
+            "parameters": takes,
         },
     }
 
@@ -790,7 +961,8 @@ class Pilot:
         )
 
     def _system(self, robot: Robot) -> str:
-        parts = robot.instructions, str(self.asked.system_prompt).strip(), self.pointing.words
+        ours = str(self.asked.system_prompt).strip()
+        parts = as_here(robot.instructions), ours, self.pointing.words
         return "\n\n".join(part for part in parts if part)
 
     def _open(self, status: str, tools: Sequence[str]) -> None:
@@ -842,8 +1014,11 @@ class Pilot:
                     self._say("system", subtype="told", words=THINK_LESS)
                 continue
             poor.clear()
-            for call in answer.calls:
-                await self._play(robot, call)
+            # each call is answered, those too that come after the episode's end
+            over = [await self._play(robot, call) for call in answer.calls]
+            if any(over):
+                self._end("the robot's server said that the episode is over", reason=HEARD_OVER)
+                return True
             if not answer.calls:
                 declined = answer.ended == "content_filter"
                 self._end(answer.text, stopped="refusal" if declined else "end_turn")
@@ -851,14 +1026,19 @@ class Pilot:
 
     async def _answer(self, service: Service, system: str) -> Answer:
         """The LLM's next answer, once the service has one, kept and said."""
-        tries = full = 0
+        tries = Tries(self.asked.wait, self.asked.served or self.kept.answers > 0)
+        in_answers = self.asked.pictures_in == "answers"
         while True:
             sent = self.kept.make_room(self.most)
-            in_answers = self.asked.pictures_in == "answers"
-            messages = self.kept.messages(system, in_answers=in_answers)
+            gone = self.kept.older() if tries.light else 0
+            if light := gone > self.kept.gone:
+                sent -= gone - self.kept.gone
+            messages = self.kept.messages(
+                system, in_answers=in_answers, gone=gone if light else None
+            )
             asked = time.monotonic()
             try:
-                body = await anyio.to_thread.run_sync(service.ask, messages, abandon_on_cancel=True)
+                body = await in_its_time(service, messages, tries.hung)
                 break
             except Trouble as e:
                 # the key goes before the words are cut: nobody knows a part of it again
@@ -866,15 +1046,13 @@ class Pilot:
                 e.took_s = time.monotonic() - asked
                 if self._takes_fewer(e, sent):
                     continue
-                if e.error not in WAITED_OUT or tries >= len(RETRIES_S):
+                wait_s = tries.wait_s(e)
+                if wait_s is None:
                     raise
-                wait_s = max(RETRIES_S[tries], e.after_s)
-                tries += 1
                 self._say(
                     "system",
                     subtype="api_retry",
-                    attempt=tries,
-                    max_retries=len(RETRIES_S),
+                    attempt=tries.count,
                     retry_delay_ms=round(wait_s * 1000),
                     failed_after_ms=round(e.took_s * 1000),
                     error_status=e.status,
@@ -882,10 +1060,8 @@ class Pilot:
                     words=e.words,
                 )
                 await anyio.sleep(wait_s)
-                # at 503 it may be gone instead, and then no request is too large for it
-                full += e.error == "overloaded" and e.status != 503
-                if full == FULL_TRIES and (went := self.kept.keep_last_look()):
-                    self._say("system", subtype="last_look_alone", pictures=went)
+        if light:
+            self._say("system", subtype="last_look_alone", pictures=self.kept.let_go(gone))
         answer = answer_of(body, 1 + self.kept.answers, self.kept.calls)
         calls = () if answer.poor else answer.calls
         if answer.poor:
@@ -922,9 +1098,11 @@ class Pilot:
         self._say("system", subtype="fewer_pictures", most=most, words=e.words)
         return True
 
-    async def _play(self, robot: Robot, call: Call) -> None:
-        """One call of an answer's, and what came of it, in the LLM's own way to point."""
+    async def _play(self, robot: Robot, call: Call) -> bool:
+        """One call of an answer's, and what came of it, in the LLM's own way to point. Whether it
+        came to the episode's end, or came after it."""
         blocks, failed = await robot.call(replace(call, asked=self.pointing.to_robot(call.asked)))
+        over = says_over(call.name, blocks)
         for source in (one["source"] for one in blocks if one["type"] == "image"):
             source["media_type"], source["data"] = saved_at(
                 self.asked.picture_quality, source["media_type"], source["data"]
@@ -946,6 +1124,7 @@ class Pilot:
             "is_error": failed,
         }
         self._say("user", message={"role": "user", "content": [result]}, parent_tool_use_id=None)
+        return over
 
     # ── what it says ─────────────────────────────────────────────────────────────────────────
 
@@ -1082,6 +1261,18 @@ def parser() -> argparse.ArgumentParser:
     which.add_argument("--session-id", metavar="ID", help="begin a session of this name")
     which.add_argument("--resume", metavar="ID", help="go on with the one in --folder")
     asked.add_argument("--folder", type=Path, required=True, help="where the conversation is kept")
+    asked.add_argument(
+        "--wait",
+        type=float,
+        default=0.0,
+        metavar="S",
+        help="how long one request goes out again to a service that is busy or gone",
+    )
+    asked.add_argument(
+        "--served",
+        action="store_true",
+        help="the service has answered in this run before, so its refusals pass",
+    )
     asked.add_argument("--llm", required=True, metavar="NAME")
     asked.add_argument("--effort", required=True, choices=EFFORTS)
     asked.add_argument("--system-prompt", required=True, metavar="TEXT")

@@ -136,13 +136,15 @@ class Flown:
         moves: Sequence[Sequence[int]] = ((1, 14), (15,)),
         grounded: Sequence[str] = (),
         waits: Sequence[tuple[str, float]] = (),
+        inside: Sequence[tuple[str, float]] = (),
         row_lost: bool = False,
         score: float | None = 0.5,
         **told: Any,
     ) -> None:
         """One episode, from its session's start to its row. `moves` are the control steps of each
         part of each, `grounded` why earlier sessions could not act, `waits` why and for how long
-        this one was broken off, and `told` what its record adds up to besides."""
+        this one was broken off, `inside` the same of what it waited by itself, and `told` what its
+        record adds up to besides."""
         if task not in self.rows:
             self.begin(task)
         at, env = {"task": task, "run": run}, f"{task}Env"
@@ -153,6 +155,10 @@ class Flown:
         self.say("begin", **begin, session=f"{task}-{run}")
         for reason, seconds in waits:
             self.say("wait", **at, why=reason, for_s=seconds)
+            self.now += seconds - 1
+            self.say("resume", **at)
+        for reason, seconds in inside:
+            self.say("wait", **at, why=reason, inside=True, since=self.now)
             self.now += seconds - 1
             self.say("resume", **at)
         self.logs[task] += played(moves, run + 1)
