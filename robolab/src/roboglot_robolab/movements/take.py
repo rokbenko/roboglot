@@ -31,6 +31,7 @@ from roboglot_robolab.movements.body import (
     FINGER_M,
     LOST,
     THERE,
+    TOUCHED,
     Begin,
     Body,
     Lay,
@@ -61,6 +62,14 @@ further. The arm gives way by 1 mm to a newton, so that a kilogram hardly leaves
 things of more than this that others carried in RoboLab's own hand pointing straight down 17% came
 to their end, and in our practice flights 101 of 118 takes that failed were at things of 0.45 kg and
 more. After one that failed the next held in 19 of 98."""
+SHUTS_ON_MM, WEIGHINGS = 3.0, 2
+"""Fingers that have shut on by so much on that lift stood still on nothing as it began, as some do
+until the arm moves. So it has told nothing of the weight yet, and it lifts by so much once more. In
+a test on RoboLab's own simulator they shut on so in 20 of 110 takes. Two of these were at something
+of 1 kg that had not left the ground by then: it was taken for light, and slid out on the way."""
+EVEN_STEPS, GROWS_STEPS = 3, 2
+"""On an even way for so many steps the hand reads what it bears, and what is heavy after all it has
+to read so for so many running."""
 NOD_M, NOD_M_S, STAYS_N = 0.01, 0.05, 3.0
 """How far down it goes again after the lift, how fast, and what push up on the standing hand,
 before or after, says that the thing does not come along. On our practice engine what hung, of 0.05
@@ -222,7 +231,12 @@ async def _takes(body: Body, p: Params, grips: list[v.Arm]) -> str:
     if weighs_first and (heavy := await _weigh(body, looks)) is not None:
         return heavy
     rest = lift_cm / 100 + NOD_M - max(0.0, float(body.arm.leaves()[0][2] - closed.leaves()[0][2]))
-    there = await body.lift(rest, speed=LIFT_M_S, turn=leant, out_m=out_m)
+    if weighs_first:
+        there = await _up(body, max(0.0, rest), looks, closed)
+        if isinstance(there, str):
+            return there
+    else:
+        there = await body.lift(rest, speed=LIFT_M_S, turn=leant, out_m=out_m)
     if leant is not None:
         memory.level = turn, named, leant
     up = f"{100 * float(body.arm.at[2] - closed.at[2]):.0f} cm"
@@ -274,22 +288,72 @@ async def _weigh(body: Body, looks: Sequence[Any]) -> str | None:
 
     The lift ends with the arm standing where it was sent, its drives holding the weight up. So the
     thing comes down where it was, and the arm lifts on without giving way. What hardly rose, since
-    the pads slid up on it, reads as less than it weighs."""
-    (start, turn, _), memory = body.arm.leaves(), v._memory(body.ctx)
-    gap_m = body.arm.gap_mm / 1000
-    await body.lift(WEIGHS_M, speed=NOD_M_S)
-    newtons = (body.arm.load_n or 0.0) if memory.weight is None else memory.weight[1]
-    if newtons < HEAVY_KG * v.G_M_S2:
-        return None
+    the pads slid up on it, reads as less than it weighs. And so does what they had not got yet:
+    where they shut on as it rose, it weighs once more, by the same way up again."""
+    closed, memory = body.arm, v._memory(body.ctx)
+    for _ in range(WEIGHINGS):
+        was, memory.weight = body.arm.gap_mm, None
+        await body.lift(WEIGHS_M, speed=NOD_M_S, began=closed.leaves()[0])
+        if _bears_n(body) >= HEAVY_KG * v.G_M_S2:
+            return await _sets_back(body, looks, closed)
+        if was - body.arm.gap_mm < SHUTS_ON_MM:
+            break
+    return None
+
+
+def _bears_n(body: Body) -> float:
+    """What hangs in the hand, newtons, as far as the arm knows by now."""
+    weight = v._memory(body.ctx).weight
+    return (body.arm.load_n or 0.0) if weight is None else weight[1]
+
+
+async def _up(body: Body, metres: float, looks: Sequence[Any], closed: v.Arm) -> bool | str:
+    """Straight up with what was weighed as light, and whether it got there. Or what to say where it
+    bears down on the hand as heavy after all, for its pads had not got it before, or its far end
+    has come up as well: it goes no further then, and is set back at once."""
+    grows, began, memory = 0, closed.leaves()[0], v._memory(body.ctx)
+
+    def heavy(body: Body) -> bool:
+        nonlocal grows
+        bears = (body.arm.load_n or 0.0) - float(body.felt[2])
+        grows = grows + 1 if body.even >= EVEN_STEPS and bears >= HEAVY_KG * v.G_M_S2 else 0
+        return grows >= GROWS_STEPS
+
+    to, end = body.arm.leaves()[0] + metres * v._Z, TOUCHED
+    for until in (heavy, None):  # what it only seemed to bear on the way ends that once
+        end = await body.line(to, speed=LIFT_M_S, until=until)
+        if end == LOST:
+            last = body.arm.at if body.held_at is None else body.held_at
+            raise body.ran_shut(float(last[2] - began[2]), closed.thin)
+        if -float((await body.still())[2]) > v.LOAD_NEAR_N and body.arm.holds:
+            memory.weight = None
+            await body.lift(0.0, speed=NOD_M_S, began=began)  # which tells the drives of it
+        if body.arm.holds and _bears_n(body) >= HEAVY_KG * v.G_M_S2:
+            up = 100 * float(body.arm.at[2] - began[2])
+            body.done.append(f"set it back from {up:.0f} cm up, where it bore more than at first")
+            return await _sets_back(body, looks, closed)
+        if end != TOUCHED:
+            break
+    up_there = float(to[2] - body.arm.at[2]) <= v.ARRIVED_M
+    return end == THERE or (up_there and v._drifts(body.arm) != 0.0)  # it turns there still
+
+
+async def _sets_back(body: Body, looks: Sequence[Any], closed: v.Arm) -> str:
+    """Put what is too heavy down where it stood, the hand still closed on it, and what to say."""
+    memory, (start, turn, _) = v._memory(body.ctx), closed.leaves()
+    newtons, gap_mm = _bears_n(body), body.arm.gap_mm
     end = await body.line(body.arm.leaves()[0] - EASES_M * v._Z, speed=NOD_M_S)
     stays = end != THERE and not v._drifts(body.arm)
     stays = stays or float((await body.still())[2]) > STAYS_N
-    end = LOST if end == LOST else await body.line(start, speed=NOD_M_S)
+    speed = NOD_M_S if body.arm.at[2] - start[2] < WEIGHS_M else LIFT_M_S
+    end = LOST if end == LOST else await body.line(start, speed=speed)
     if end == LOST or not body.arm.holds:
         memory.weight = None
         raise Short(f"It slipped out of the hand as it was weighed, took {body.took:.1f} s.")
     memory.left = body.arm.leaves()[:2]
-    held = await asyncio.to_thread(between, looks, start, turn, gap_m)
+    if closed.gap_mm - gap_mm >= SHUTS_ON_MM:
+        body.done.append(f"the fingers shut on to {gap_mm:.0f} mm as it rose")
+    held = await asyncio.to_thread(between, looks, start, turn, gap_mm / 1000)
     what, do = await asyncio.to_thread(_fits, body, looks, held, newtons, stays)
     return (
         f"{v._capital(', '.join(body.done))}, not lifted: {what}. It is back where it was, in the "

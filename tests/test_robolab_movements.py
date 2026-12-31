@@ -960,6 +960,77 @@ def test_what_slips_out_after_the_lift_was_not_taken(monkeypatch: pytest.MonkeyP
     assert "hangs" not in fly.ok("wait", seconds=1) and fly.arm.load_n == 0
 
 
+class Sticks(SolvedArm):
+    """One whose fingers stand still on nothing until the hand has gone up a little, as some do in
+    RoboLab's own hand. By the end of a short lift they have shut on it, and not lifted it yet."""
+
+    firm, low = (38.0, 0.9), math.inf
+
+    def _step(self, target: np.ndarray) -> None:
+        super()._step(target)
+        self.low = min(self.low, float(self.point[2])) if self.closed else math.inf
+        if self.point[2] > self.low + 0.008:
+            self.thing_mm = self.firm[0]
+        if self.point[2] > self.low + 0.018:
+            self.kilos = self.firm[1]
+
+
+@pytest.mark.parametrize(
+    ("kilos", "came"),
+    [
+        (
+            0.9,
+            r"the fingers shut on to 38 mm as it rose, not lifted: it weighs about 0\.9 kg, .* It "
+            r"is back where it was, in the closed hand",
+        ),
+        (
+            0.3,
+            r"lifted 3 cm, on the way the gap went from 52 to 38 mm, carries about 0\.3 kg, took",
+        ),
+    ],
+)
+def test_fingers_that_shut_on_as_they_weighed_weigh_once_more(kilos: float, came: str) -> None:
+    """The first time they had not got it yet, so something of 1 kg was taken for light."""
+    fly = Pilot(Sticks("joint", thing_mm=52))
+    fly.arm.firm = 38.0, kilos
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
+    said = fly.ok("take", z=0.04)
+    assert re.match(rf"Closed on 52 mm at \(0\.500, -0\.100, 0\.04\d\), {came}", said), said
+    assert fly.arm.point[2] == pytest.approx(0.04 if kilos > 0.6 else 0.07, abs=0.004)
+
+
+def test_what_is_firm_in_the_hand_is_weighed_by_one_short_lift() -> None:
+    fly, heights = above(kilos=0.9, thing_mm=36, stands=True), list[float]()
+
+    async def beside() -> None:
+        heights.append(float(fly.arm.point[2]) if fly.arm.closed else 0.0)
+
+    fly.arm.beside = beside
+    fly.ok("take", z=0.04)
+    assert 0.05 < max(heights) < 0.06
+
+
+@pytest.mark.parametrize(("over", "lift_cm"), [(0.03, None), (0.05, 15)])
+def test_what_turns_out_heavy_on_the_way_up_is_set_back_at_once(
+    over: float, lift_cm: float | None
+) -> None:
+    """It was weighed as light, since a part of it stood on the ground still, say."""
+    fly = Pilot(Loses("joint", kilos=0.3, thing_mm=36))
+    fly.arm.above, fly.arm.left = 0.04 + over, (0.9, 36.0)
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
+    heights: list[float] = []
+
+    async def beside() -> None:
+        heights.append(float(fly.arm.point[2]) if fly.arm.closed else 0.0)
+
+    fly.arm.beside = beside
+    said = fly.ok("take", z=0.04, lift_cm=lift_cm)
+    back = r"set it back from [4-9] cm up, where it bore more than at first, not lifted: it weighs"
+    assert re.search(rf", {back} about 0\.9 kg, ", said), said
+    assert max(heights) < 0.04 + over + 0.05, "it went on up with it"
+    assert fly.arm.point == pytest.approx([0.5, -0.1, 0.04], abs=0.004) and fly.arm.grips
+
+
 class Stays(SolvedArm):
     """Shut, its fingers slide up and down on something that stays where it is, and that takes some
     force each way: so many newtons as millimetres here."""
