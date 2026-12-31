@@ -1201,9 +1201,9 @@ def _policy(
             f"Other: depth of {_listed(names)}",
         ]
     eyes = "an RGB-D camera" if len(names) == 1 else f"{_word(len(names))} RGB-D cameras"
-    moved = "straight end-effector moves and the gripper"
+    moved = "end-effector moves and the gripper"
     if _movements(frozen):
-        moved = "straight end-effector moves, the gripper and a library of small movements in code"
+        moved = "end-effector moves, the gripper and a library of small movements in code"
     return {
         "name": _fill(
             SUBMITTER,
@@ -1271,11 +1271,14 @@ def _slides() -> str:
     )
 
 
-HOME = (
-    "One way of a plain move is not a straight line, and it is our code's: to the pose the arm "
-    "started at, where no straight line leads there, every joint turns back to where it began."
+WAYS = (
+    "Two ways of a plain move are not a straight line, and both are our code's. Where the cameras' "
+    "depth has shown something in the line of an empty hand, that goes over it by one fixed way. "
+    "And to the pose the arm started at, where no straight line leads there, every joint turns "
+    "back to where it began."
 )
-"""`verbs.py` has it so that no arm is stuck where only refusals are left (`_by_joints`)."""
+"""`verbs.py` has the first so that the hand shifts nothing on its way (`_freely`), and the second
+so that no arm is stuck where only refusals are left (`_by_joints`)."""
 
 STILL = (
     "Some things still fall into their place when an episode begins. So our server first has the "
@@ -1319,7 +1322,12 @@ def _settled() -> dict[str, str]:
         "room": f"It names up to {_word(room.MANY)} places near the LLM's pixel, and the LLM takes "
         "one or none.",
         "look_at": "It has the picture the right way up or turned by half, whichever turns the "
-        "hand less, or the other where the arm has no way to that, and says which.",
+        "hand less, or the other where the arm has no way to that or something stands there, and "
+        "says which. It gets there as a plain move does, so an empty hand goes over what the "
+        "cameras' depth has shown in its line, by the same fixed way. Where that is not free "
+        f"either nothing moves, {UNLESS} to go there even so. Then, and where the arm has no way, "
+        "the answer names the nearest other yaw, pitch or distance that goes, if one is found, or "
+        "the way by the pose the arm started at. The LLM may send that or not.",
         PLANNER: "It has a path planner in it: the LLM names the pose, and a search over what the "
         "cameras' depth has shown lays the way there for the empty hand and the arm. If it finds "
         "none, nothing moves.",
@@ -1400,7 +1408,9 @@ def _nearest(frozen: Mapping[str, Any]) -> str:
     if goes := [said for name, said in near.items() if name in ours]:
         lead = "Near to one of these comes" if again else "What comes nearest to one of these is"
         told.append(f"{lead} {', and '.join(goes)}.")
-    if held := [f"`{name}`" for name in ours if UNLESS in settled.get(name, "")]:
+    keeps = [name for name in ("move_tool", "move_tool_path") if name in frozen["verbs"]]
+    keeps += [name for name in ours if UNLESS in settled.get(name, "")]
+    if held := [f"`{name}`" for name in keeps]:
         told.append(
             f"And where it is likely to go wrong a rule of ours keeps {_listed(held)} from what "
             "was asked for, until the LLM says in the call to do it even so."
@@ -1686,14 +1696,47 @@ def _moving(frozen: Mapping[str, Any]) -> str:
         f"{verbs.HOLDING_M_S:g} with something in the hand, where it gives none, and open or "
         f"close, one to {_word(verbs.MAX_WAYPOINTS)} of them in a row. Our code lays the straight "
         f"line to each out in control steps{follow}\n\n"
-        "Such a move avoids no obstacle, and nothing changes the pose that was asked for. "
-        f"{HOME} A move counts as reached by measurement alone: within {stops} where the arm "
+        f"Nothing changes the pose that was asked for. {WAYS}\n\n"
+        f"{_over()}\n\n"
+        f"A move counts as reached by measurement alone: within {stops} where the arm "
         f"stops, {arrived} It ends early where the arm stops making progress, and where what the "
         "hand held is gone. The answer says which of the two and where, or how far short it "
         f"stopped, and the arm holds there{turns}.{_path_ends()} Nothing retries.{carries}\n\n"
         f"Opening and closing take until the fingers have stopped, {verbs.GRIP_MAX_S:g} s at most. "
         "The arm holds still as they open. As they close it draws the hand back by as much as they "
         "swing the pads forward, so that the tool point stays where the LLM put it."
+    )
+
+
+def _over() -> str:
+    """What becomes of a plain move in whose way the looks show something, and what is named to the
+    LLM where nothing comes of it."""
+    from roboglot_robolab import verbs
+    from roboglot_robolab.movements import over
+
+    turns = " or ".join((", ".join(map(str, verbs.OTHER_ROUND[:-1])), str(verbs.OTHER_ROUND[-1])))
+    first, last = (f"{100 * min(over.ASIDE_M):g}", f"{100 * max(over.ASIDE_M):g}")
+    return (
+        "Before it sets out our code holds the hand, what hangs in it and the arm against what the "
+        "cameras' depth has shown since the arm last met something. Where an empty hand that is "
+        "sent to one pose would meet something on the straight line, or pass less than "
+        f"{100 * over.CLEAR_M:g} cm over it, it goes to the same pose by one other way, which is "
+        "the same for every task: straight up, level across, where it turns as well, and straight "
+        f"down, so high that it passes {100 * over.CLEAR_M:g} cm over what is shown. The answer "
+        "says so, and over what. There is no search for a way. Where that one is not free either, "
+        "or the arm cannot follow it, the hand goes straight if it passes by "
+        f"{1000 * over.CLOSE_M:g} mm or more, and else nothing moves. Nor does anything move where "
+        "the hand or the arm would stand in something at the end, or where a hand that holds "
+        "something would meet it on the way. A path of several poses is never changed: where "
+        f"something stands in it nothing moves. All this holds {UNLESS} to go there even so. Then "
+        "the hand goes as it was told, and the answer says what stands there. And it does not hold "
+        "for the way to the pose the arm started at.\n\n"
+        "Where nothing moves the answer says what stands there, and may name one other call, which "
+        "the LLM may send or not. It is the first that goes by the same checks out of a fixed few: "
+        f"the same pose with the hand turned by {turns} degrees about its own fingers, or up to "
+        f"{verbs.HIGHER_CM} cm higher; a path over what stands there, which may first go {first} "
+        f"to {last} cm back along the fingers or towards the robot, or come in along the fingers "
+        "over as much at its end; or the path that was asked for, with the way over put in."
     )
 
 
@@ -2128,8 +2171,9 @@ def _boxes(
         f"entries' episodes on the same tasks have shaped {_listed(shaped)}, as the notes say. A "
         f"person has to know: was any change in the log of {PROTOCOL} made for one of them?"
         f"{_told_of_robolab(experiment, events)}",
-        "The LLM chose every target, and our code laid out the way there: a straight line, or home "
-        f"by the joints{ways}, as What's new tells. For the first second of an episode the arm was "
+        "The LLM chose every target, and our code laid out the way there: a straight line, one "
+        "fixed way over what the cameras' depth has shown in that, or home by the joints"
+        f"{ways}, as What's new tells. For the first second of an episode the arm was "
         "held still, which no LLM asked for. The runner commands the arm nothing. Where a session "
         "ended with its episode still running, the arm was held to what it was told last, up to "
         "RoboLab's own limit."
@@ -2321,12 +2365,13 @@ def _its_tools(frozen: Mapping[str, Any]) -> list[str]:
         f"time. {_listed(move)} play control steps. `stop` ends one that is running.",
         "What the tools do by themselves. For the first second of an episode the arm is held "
         "still. Nothing moves before the LLM has given a verdict on the task. A call outside the "
-        "task contract's limits, or a line that the arm cannot follow, is refused before the "
-        f"start, with the reason. No {plain} picks a target, corrects one or "
+        "task contract's limits, a line that the arm cannot follow, or a way in which the "
+        "cameras' depth has shown something, is refused before the start, with the reason, but for "
+        f"what What's new tells of the last. No {plain} picks a target, corrects one or "
         f"tries anything twice.{rules} A chain of verbs in one call plays them in the order the "
         "LLM wrote, ends at the first that is refused or not done, and leaves out every move after "
         "it. Where the last of them is `observe`, that look is taken all the same. "
-        f"{HOME} Between two calls the arm is told nothing. Once a session has ended, the arm is "
+        f"{WAYS} Between two calls the arm is told nothing. Once a session has ended, the arm is "
         "held to what it was told last, up to RoboLab's own limit.",
     ]
 

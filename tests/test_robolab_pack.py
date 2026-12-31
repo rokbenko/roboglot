@@ -28,7 +28,7 @@ from roboglot_robolab.evalrun.figures import wilson
 from roboglot_robolab.evalrun.ledger import HOW
 from roboglot_robolab.evalrun.pilot import KEPT_BACK, OFFERED
 from roboglot_robolab.evalrun.rows import NAME
-from roboglot_robolab.movements import MOVEMENTS
+from roboglot_robolab.movements import MOVEMENTS, over
 
 LLM = "claude-opus-5-6"
 ROBOGLOT, ROBOLAB, CODE = "a" * 40, "b" * 40, "2" * 64
@@ -668,10 +668,36 @@ def test_the_way_of_control_is_the_one_that_was_flown(
     for of in weight:
         for name, told in zip(("whats_new", "whats_new", "lm_context"), weight[of], strict=True):
             assert (told in answers[name]) is (of == space), (of, name)
-    for told in ("Such a move avoids no obstacle", "Our code sends none again that was refused"):
+    for told in ("There is no search for a way.", "Our code sends none again that was refused"):
         assert told in new
-    # the one way that no LLM chose is told where the straight ones are, and once
+    # the two ways that no LLM chose are told where the straight ones are, and once
+    assert new.count("that goes over it by one fixed way") == 1
     assert new.count("every joint turns back to where it began") == 1
+
+
+def test_the_other_way_of_a_plain_move_is_told_as_the_code_has_it(scored: SimpleNamespace) -> None:
+    """No LLM asks for it, and a refusal that names another call is a rule of ours too. So its
+    numbers are the code's own, and so is what it is not used for."""
+    new = scored.told["answers"]["whats_new"]
+    for words in (
+        f"would meet something on the straight line, or pass less than {100 * over.CLEAR_M:g} cm "
+        "over it, it goes to the same pose by one other way, which is the same for every task: "
+        "straight up, level across, where it turns as well, and straight down, so high that it "
+        f"passes {100 * over.CLEAR_M:g} cm over what is shown.",
+        f"the hand goes straight if it passes by {1000 * over.CLOSE_M:g} mm or more, and else "
+        "nothing moves.",
+        "A path of several poses is never changed: where something stands in it nothing moves.",
+        f"All this holds {pack.UNLESS} to go there even so.",
+        "may name one other call, which the LLM may send or not.",
+    ):
+        assert words in new, words
+    few = new.split("out of a fixed few: ", 1)[1].split("\n", 1)[0]
+    for number in (*verbs.OTHER_ROUND, verbs.HIGHER_CM, *(100 * by for by in over.ASIDE_M[::2])):
+        assert re.search(rf"\b{number:g}\b", few), number
+    [box] = [one for one in scored.told["boxes"] if one["box"].startswith("No scripted")]
+    ways = "a straight line, one fixed way over what the cameras' depth has shown in that, or home"
+    assert ways in box["what_there_is"]
+    assert pack.WAYS in told_of(scored.told, "What the tools do by themselves.")
 
 
 def test_what_the_arm_is_sent_beside_the_line_is_told(scored: SimpleNamespace) -> None:
@@ -781,7 +807,7 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
         assert words in settled[name]
     # and each that asks the looks before it sets out says so
     own = Path(roboglot_robolab.__file__).parent / "movements"
-    asks = re.compile(r"to_thread\(in_the_way|Ahead\.of\(|def ways\(")
+    asks = re.compile(r"to_thread\((?:in_the_way|Free\.of)|Ahead\.of\(|def ways\(")
     asking = {path.stem for path in own.glob("*.py") if asks.search(path.read_text("utf-8"))}
     assert asking == {name for name, said in settled.items() if "the cameras' depth" in said}
     # and each whose answer has a call ready to send
@@ -789,7 +815,7 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
     offers = {path.stem for path in own.glob("*.py") if sends.search(path.read_text("utf-8"))}
     offers -= {"body"}
     told = {name for name, said in settled.items() if re.search(r"answer (?:may )?names?", said)}
-    assert offers == told == {"take", "carry", "set_down", "lay_down", "hop"}
+    assert offers == told == {"look_at", "take", "carry", "set_down", "lay_down", "hop"}
     # only of what the contract allows
     few = pack._whats_new(settings(verbs=["observe", "take", "press", "stop"]))
     assert few.count("SETTLED BY OUR CODE: ") == 1 and settled["take"] in few
@@ -850,7 +876,8 @@ def test_what_comes_nearest_to_a_scripted_action_is_told_by_the_contract(tmp_pat
     )
     heavy = "`take`, which puts back what weighs 0.6 kg or more unless the LLM has said how far"
     opens = "`hop`, which opens the hand again where it sees something in its way once it has"
-    keeps = "a rule of ours keeps `take`, `carry`, `hop`, `tip_over` and `push` from what was asked"
+    keeps = "a rule of ours keeps `move_tool`, `move_tool_path`, `look_at`, `take`, `carry`, "
+    keeps += "`hop`, `tip_over` and `push` from what was asked"
     for number, allows in enumerate((scored, whole, ["observe", "twist", "stop"], ["press"])):
         told = pack.pack(
             Flown(tmp_path / f"run{number}", tasks=TASKS[:1], episodes=1, verbs=allows).land(),
