@@ -172,7 +172,7 @@ def test_what_lies_on_it_goes_first_and_what_balances_beside_the_hand_is_set_dow
     assert " Something lies on it, up to z 0.0" in said and "goes first. Put it down and " in said
     beside = (0.58, -0.1, 0.03), (0.3, 0.016, 0.06), 0.0
     said = looked(stays(0.00125), beside).no("take", z=0.04, lean=0)
-    assert " It balances 8 cm further forward, and that side of it still stands. Of 14 " in said, (
+    assert " It balances 8 cm further forward, and that side of it still stands. Took " in said, (
         said
     )
     assert said.count("`") == 2 and '`robot_run_verbs` {"steps": [{"verb": "set_down"}, ' in said

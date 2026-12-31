@@ -378,11 +378,11 @@ async def _takes(body: Body, p: Params, grip: _Grip) -> str:
 async def _pushes(body: Body, closed: v.Arm) -> tuple[float, bool]:
     """How hard something pushes up on what the hand has lifted, newtons, as it stands and as it
     goes a little down again, and whether that says that it does not come along."""
+    up = 100 * float(body.arm.at[2] - closed.at[2])
     pushed = float((await body.still())[2])
     ends = await body.line(body.arm.leaves()[0] - [0.0, 0.0, NOD_M], speed=NOD_M_S)
     pushed = max(pushed, float((await body.still() if ends == THERE else body.felt)[2]))
     if ends == LOST or (closed.holds and await body.tells() == LOST):  # it slides on for a while
-        up = 100 * float(body.arm.at[2] - closed.at[2]) + 100 * NOD_M
         raise Gone("", f"it slipped out after the lift, {up:.0f} cm further up")
     return pushed, (ends != THERE and not v._drifts(body.arm)) or pushed > STAYS_N
 
