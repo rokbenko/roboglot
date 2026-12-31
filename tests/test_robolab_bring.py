@@ -409,6 +409,25 @@ def test_what_is_to_be_looked_at_from_above_first_is_not_taken_before() -> None:
     assert chain(asks(fly))[0] == ("take", {"grip": kept[0].number})
 
 
+@pytest.mark.parametrize("hand", [True, False])
+def test_what_is_over_a_place_is_looked_at_before_a_thing_is_brought_there(hand: bool) -> None:
+    """Where the arm has to go up higher than any picture shows, that look is the one call that is
+    ready. With no camera on the hand nothing can look there, and the thing goes there as it is."""
+    fly = flies(BLOCK, hand=hand)
+    measures(fly)
+    brings = ["take", "carry", "set_down", "observe"]
+    assert [verb for verb, _ in chain(asks(fly))] == brings
+    fly.arm.cameras = scene(BLOCK, eyes=[((-0.1, 0.2, 0.3), (0.5, 0.2, 0.0))])
+    fly.ok("wait", seconds=0.5)
+    fly.ok("observe")
+    memory(fly).looks = ()  # as after something else was touched
+    said = asks(fly)
+    assert "No look shows what is over z 0." in said, said
+    assert [verb for verb, _ in chain(said)] == ([] if hand else brings), said
+    if hand:
+        fly.ok("look_at", **ready(said, "look_at"))
+
+
 def test_what_goes_far_over_its_place_is_not_brought_there_and_what_lies_on_its_rim_is() -> None:
     long = (0.47, -0.2, 0.01), (0.36, 0.03, 0.02), 0.0
     fly = flies(long)

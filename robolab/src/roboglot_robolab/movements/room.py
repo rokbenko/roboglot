@@ -155,6 +155,8 @@ class Place:
     """What hangs over it, and how a hand gets in under that, in words (`Hand.hangs`)."""
     unseen: np.ndarray | None = None
     """The middle of the height over it that is outside of all pictures."""
+    first_look: bool = False
+    """Whether the answer ends in the look at that, and not in the calls that bring it there."""
 
 
 @dataclass
@@ -902,9 +904,10 @@ async def room(ctx: VerbContext, p: Params) -> VerbResult:
     look = above = ""
     if isinstance(found, Found) and found.hidden is not None and seen.state.readable:
         look = named.look_down((seen, *memory.looks), found.hidden)
-    for one in found.places if isinstance(found, Found) and body is not None else ():
+    for one in found.places[:1] if isinstance(found, Found) and body is not None else ():
         if one.unseen is not None and body is not None:
             above = await asyncio.to_thread(look_at.showing, body, one.unseen)
+            one.first_look = bool(above)
             above += f" shows what is over place {one.number}. Then ask again." if above else ""
             break
     said = [f"{here}: {words(p, thing, found, look)}", *([above] if above else [])]
@@ -1061,9 +1064,13 @@ def words(p: Params, thing: Thing, found: Found | str, look: str = "") -> str:
 
 def _brings(thing: Thing, one: Place) -> str:
     """The calls that bring the thing to a place, if the hand has room there by a grip that it can
-    go to at once, and the thing does not lie too far beyond it."""
+    go to at once, the thing does not lie too far beyond it, and no look goes first."""
     by = next((number for number in one.grips if number in thing.sure), None)
-    if by is None or min(free for free, *_ in one.rooms) < -LEANS * thing.shape.length:
+    if (
+        by is None
+        or one.first_look
+        or min(free for free, *_ in one.rooms) < -LEANS * thing.shape.length
+    ):
         return ""
     steps = [("take", {"grip": by})] if by else []
     steps += [(verb, {"place": one.number}) for verb in ("carry", "set_down")]
