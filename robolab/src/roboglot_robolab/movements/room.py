@@ -30,6 +30,7 @@ from roboglot_robolab.farend.geometry import as_pose, pad_forward, point_ahead, 
 from roboglot_robolab.farend.kinematics import link_points
 from roboglot_robolab.farend.wirecodec import Camera
 from roboglot_robolab.movements import measure, named, placed
+from roboglot_robolab.movements.body import call
 from roboglot_robolab.movements.over import Grip, Over
 from roboglot_robolab.movements.own import ARM_M, Own
 
@@ -649,15 +650,18 @@ class Params(v._Params):
 
 
 CARD = (
-    "Where on the level surface under one pixel, or inside what it is on, a thing can be put down, "
-    "as places with numbers for `carry` and `set_down`, nearest first, those with room for the "
-    "hand before others. Takes no time. The thing: what the hand holds, or that of a grip, or else "
-    "what was measured last; or length_cm, width_cm (left out: round), height_cm (15). yaw: its "
-    "length, any if left out. clear_cm (1): free all round. many (3): so many places, 8 at most."
+    "Where on the level surface under one pixel, or inside what it is on, a thing goes, as places "
+    "with numbers for `carry` and `set_down`, nearest first, those with room for the hand before "
+    "others. Takes no time. The thing: what the hand holds, or that of a grip, or else what was "
+    "measured last; or length_cm, width_cm (left out: round), height_cm (15). yaw: its length, any "
+    "if left out. clear_cm (1): free all round. many (3): so many places, 8 at most."
 )
 HIGH_CM, ALIKE_M = 15.0, 0.01
 """How much has to be free over a place where nobody knows how high the thing is. And a size no
 farther off than this from that of something measured is taken for a name of that."""
+LEANS = 0.3
+"""Where it has no room, so much of its length may be missing on a side for the answer to bring it
+there all the same: it lies on a rim then, or on what is there already."""
 
 
 @dataclass
@@ -673,6 +677,8 @@ class Thing:
     it has it now, which is number 0."""
     size: placed.Size | None = None
     """The same as it was measured, if it was."""
+    sure: tuple[int, ...] = ()
+    """The numbers of the `ways` that need no look from above before (`named.Named.look`)."""
 
 
 def meant(memory: Any, p: Params, point: np.ndarray) -> Thing | str:
@@ -682,12 +688,12 @@ def meant(memory: Any, p: Params, point: np.ndarray) -> Thing | str:
     told = None
     if p.length_cm is not None:
         told = Shape(p.length_cm / 100, None if p.width_cm is None else p.width_cm / 100)
-    size, ways, own = None, dict[int, placed.Held](), placed.held(memory)
+    size, own, some = None, placed.held(memory), list[named.Named]()
+    ways = dict[int, placed.Held]()
     if p.grip is not None:
         if isinstance(one := named.find(memory, p.grip), str):
             return one
-        size = one.size
-        ways = _ways(size, [one])
+        size, some = one.size, [one]
     elif own is not None and _is_so_large(own.size, told):
         size, ways = own.size, {0: own}
     elif told is None and memory.closed is not None and not memory.bare:
@@ -695,7 +701,8 @@ def meant(memory: Any, p: Params, point: np.ndarray) -> Thing | str:
     else:
         its = (one for one in memory.measured if not one.over(point) and _is_so_large(one, told))
         size = next(its, None)
-        ways = _ways(size, [one for one in memory.grips if one.size is size])
+        some = [one for one in memory.grips if one.size is size]
+    ways |= _ways(size, some)
     if size is None:
         if told is None:
             return "name length_cm and width_cm, or `measure` first what is to go there"
@@ -705,7 +712,9 @@ def meant(memory: Any, p: Params, point: np.ndarray) -> Thing | str:
     high = size.high if p.height_cm is None else p.height_cm / 100
     x, y = (f"{round(float(a), 3) + 0.0:.3f}" for a in size.middle)
     which = "what the hand holds" if 0 in ways else f"what is at ({x}, {y})"
-    return Thing(shape, high, f"{which}, {_size(shape)} and {100 * high:.0f} high", ways, size)
+    said = f"{which}, {_size(shape)} and {100 * high:.0f} high"
+    seen = {one.number for one in some if not one.look} | {0}
+    return Thing(shape, high, said, ways, size, tuple(n for n in ways if n in seen))
 
 
 def _is_so_large(size: placed.Size, told: Shape | None) -> bool:
@@ -929,7 +938,21 @@ def words(p: Params, thing: Thing, found: Found | str, look: str = "") -> str:
         x, y = (f"{round(float(a), 3) + 0.0:.3f}" for a in found.hidden.mean(axis=0)[:2])
         again = f" Look there from above, and ask again: {look}." if look else ""
         lines.append(f"It may go round ({x}, {y}), where no camera has seen the surface.{again}")
+    elif brings := _brings(thing, found.places[0]):
+        lines.append(f"{brings} brings it there.")
     return "\n".join(lines)
+
+
+def _brings(thing: Thing, one: Place) -> str:
+    """The calls that bring the thing to a place, if the hand has room there by a grip that it can
+    go to at once, and the thing does not lie too far beyond it."""
+    by = next((number for number in one.grips if number in thing.sure), None)
+    if by is None or min(free for free, *_ in one.rooms) < -LEANS * thing.shape.length:
+        return ""
+    steps = [("take", {"grip": by})] if by else []
+    steps += [(verb, {"place": one.number}) for verb in ("carry", "set_down")]
+    chain: list[dict[str, Any]] = [{"verb": verb, "params": params} for verb, params in steps]
+    return call("robot_run_verbs", steps=[*chain, {"verb": "observe"}])
 
 
 def _reach(free: float, kind: int, top: float) -> str:

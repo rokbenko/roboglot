@@ -144,6 +144,8 @@ ON_M = 0.015
 """What meets a thing no farther under its top than this and goes up from there stands on it."""
 NEXT_M = 0.01
 """What is no farther off than this may touch it, or be a part of it."""
+ADDS_M = 0.01
+"""By how much larger a thing has to be with what begins right beside it for that to be told."""
 SEEN_M = 0.005
 """What is hidden beyond an edge for less than this is not worth a word."""
 LEVEL_DEG, TILTS_DEG = 1.5, 3.0
@@ -2357,6 +2359,16 @@ def _ways_in(thing: Thing, yaw: int, back: bool) -> list[str]:
     return lines
 
 
+def _adds(thing: Thing) -> bool:
+    """Whether it is any larger with what begins right beside it: if not, that is a side of it which
+    another camera sees. In 111 of 486 answers of our flights it was."""
+    assert thing.both is not None
+    long, wide, _, top, low = thing.both
+    foot = thing.low if thing.stands is None else thing.stands
+    more = (long - thing.length, wide - thing.width, top - thing.top, foot - low)
+    return max(map(float, more)) > ADDS_M
+
+
 def words(thing: Thing, grips: bool = True) -> str:
     """A thing in a few lines: sizes in millimetres, places in metres, yaws in degrees. With the
     grips that were found here by the rules above, or without, where the pilot is told better ones
@@ -2419,7 +2431,7 @@ def words(thing: Thing, grips: bool = True) -> str:
         lines.append(f"Seen in {thing.looks} looks.")
     if thing.moved:
         lines.append("Something has moved here since an earlier look, which does not count.")
-    if thing.meets is not None and thing.both is not None:
+    if thing.meets is not None and thing.both is not None and _adds(thing):
         long, wide, middle, top, low = thing.both
         lines.append(
             f"At {v._numbers(thing.meets)} something begins right beside it, another thing or more "

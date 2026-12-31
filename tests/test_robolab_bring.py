@@ -1,0 +1,427 @@
+"""A numbered grip and a numbered place, flown: the way there, what keeps the hand from it, and the
+call to send next with which each answer ends."""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from dataclasses import replace
+from typing import Any
+
+import numpy as np
+import pytest
+
+pytest.importorskip("roboglot_robolab")
+
+from roboglot_robolab import verbs as v
+from roboglot_robolab.farend import geometry as g
+from roboglot_robolab.movements import named, placed
+from tests.test_robolab_grips import memory
+from tests.test_robolab_measure import scene
+from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, floor, pixel
+
+__all__ = ["_loops_closed"]
+
+EYES = ((0.5, 0.0, 1.2), (0.5, 0.01, 0.0)), ((1.2, -0.5, 0.8), (0.45, 0.0, 0.05))
+"""One camera straight over the table, and one that sees the sides of what stands there."""
+BLOCK = (0.5, -0.2, 0.03), (0.12, 0.036, 0.06), 0.0
+"""What the hand takes in these flights, 4 cm wide."""
+FREE = (0.5, 0.2, 0.0)
+"""A point of the table with nothing round it."""
+
+
+def flies(*things: Any, **arm: Any) -> Pilot:
+    """The open hand in the start pose, after a look at these."""
+    fly = Pilot(SolvedArm("joint", **{"kilos": 0.3, "thing_mm": 36, "stands": True, **arm}))
+    return looks(fly, *things)
+
+
+def looks(fly: Pilot, *things: Any) -> Pilot:
+    fly.arm.cameras = scene(*things, eyes=EYES)
+    fly.ok("wait", seconds=0.5)  # nothing comes to stand there without some time
+    fly.ok("observe")
+    return fly
+
+
+def measures(fly: Pilot, point: Any = (0.5, -0.2, 0.06)) -> list[named.Named]:
+    """The grips that the pilot is told of the thing at a point."""
+    u, w = pixel(fly.arm.cameras["eye0"], point)
+    said = fly.ok("measure", camera="eye0", u=u, v=w)
+    numbers = [int(one) for one in re.findall(r"^Grip (\d+), ", said, re.M)]
+    return [one for one in memory(fly).grips if one.number in numbers]
+
+
+def asks(fly: Pilot, point: Any = FREE, **given: Any) -> str:
+    """What `room` says of the surface at a point."""
+    u, w = pixel(fly.arm.cameras["eye0"], point)
+    return fly("room", camera="eye0", u=u, v=w, **given).summary
+
+
+def rooms(fly: Pilot, point: Any = FREE, **given: Any) -> list[placed.Spot]:
+    """The places that the pilot is told round a point."""
+    said = asks(fly, point, **given)
+    numbers = [int(one) for one in re.findall(r"^Place (\d+): ", said, re.M)]
+    return [one for one in memory(fly).places if one.number in numbers]
+
+
+def ready(said: str, verb: str) -> dict[str, Any]:
+    """The one call of a verb that an answer has ready to send."""
+    calls = re.findall(rf"`{verb}` (\{{[^}}]*\}})", said)
+    assert len(calls) == 1, said
+    return dict(json.loads(calls[0]))
+
+
+def chain(said: str) -> list[tuple[str, dict[str, Any]]]:
+    """The calls that an answer has ready to send in one chain, or none."""
+    _, begins, rest = said.partition("`robot_run_verbs` ")
+    steps = json.JSONDecoder().raw_decode(rest)[0]["steps"] if begins else []
+    return [(one["verb"], one.get("params", {})) for one in steps]
+
+
+def path(fly: Pilot) -> list[np.ndarray]:
+    """Where the tool point is after each step from here on."""
+    seen: list[np.ndarray] = []
+    step = fly.arm._step
+
+    def watched(target: np.ndarray) -> None:
+        step(target)
+        seen.append(fly.arm.point.copy())
+
+    fly.arm._step = watched  # type: ignore[method-assign]
+    return seen
+
+
+def askew(fly: Pilot, angles: Any) -> float:
+    """How many degrees the hand is turned off these angles."""
+    return math.degrees(g.angle_between(fly.arm.tool[3:], v.rotation_of(*angles)))
+
+
+def taken(*things: Any, **arm: Any) -> Pilot:
+    """The block in the hand, 3 cm up."""
+    fly = flies(BLOCK, *things, **arm)
+    fly.ok("take", grip=measures(fly)[0].number)
+    return fly
+
+
+# ── to a grip ────────────────────────────────────────────────────────────────────────────────
+
+
+def test_a_grip_is_gone_to_by_its_number_from_wherever_the_hand_is() -> None:
+    fly = flies(BLOCK)
+    one = measures(fly)[0]
+    before = path(fly)
+    said = fly.ok("take", grip=one.number)
+    assert re.match(rf"Went to grip {one.number}.*, closed on 36 mm at \(", said), said
+    assert "lifted 3 cm" in said and fly.arm.grips
+    assert fly.arm.point == pytest.approx(one.at + np.array([0, 0, 0.03]), abs=0.006)
+    # it came straight in along the fingers, over the last 10 cm at the least
+    low = [at for at in before if at[2] < one.begins[2] - 0.005]
+    assert max(np.hypot(*(at - one.at)[:2]) for at in low) < 0.006
+
+
+def test_a_number_that_nobody_was_told_moves_nothing() -> None:
+    fly = flies(BLOCK)
+    some, sent = measures(fly), len(fly.arm.sent)
+    said = fly.no("take", grip=some[-1].number + 5)
+    last = max(one.number for one in some)
+    assert f"there is no grip {some[-1].number + 5}: `measure` names them, the last was" in said
+    assert said.startswith("Not moved: ") and str(last) in said and len(fly.arm.sent) == sent
+
+
+def test_what_the_pilot_names_besides_goes_before_what_the_grip_says() -> None:
+    fly = flies(BLOCK)
+    one = measures(fly)[0]
+    fly.ok("take", grip=one.number, z=0.045, lift_cm=5)
+    assert fly.arm.point == pytest.approx([*one.at[:2], 0.095], abs=0.006)
+
+
+def test_a_hand_that_is_closed_on_something_takes_nothing_else() -> None:
+    fly = taken()
+    u, w = pixel(fly.arm.cameras["eye0"], (0.5, -0.2, 0.06))
+    sent = len(fly.arm.sent)
+    said = fly.no("take", grip=1)
+    assert "Set that down first" in said and len(fly.arm.sent) == sent
+    assert fly.arm.grips and u and w
+
+
+def test_a_hand_that_is_there_already_goes_straight_in() -> None:
+    fly = flies(BLOCK)
+    one = measures(fly)[0]
+    fly.ok("move_tool", **dict(zip("xyz", one.begins.tolist(), strict=True)), yaw=one.angles[0])
+    before = path(fly)
+    said = fly.ok("take", grip=one.number)
+    assert not said.startswith("Went to")
+    assert max(at[2] for at in before[:5]) <= one.begins[2] + 0.002
+
+
+def test_the_hand_goes_to_a_grip_the_way_round_that_turns_it_least() -> None:
+    fly = flies(BLOCK)
+    one = measures(fly)[0]
+    turned = v._wrapped(math.radians(one.angles[0] + 180.0))
+    fly.ok("move_tool", x=0.5, y=0.0, z=0.3, yaw=turned)
+    fly.ok("take", grip=one.number)
+    assert askew(fly, (turned, 90.0, 0.0)) < 3
+
+
+def test_the_hand_goes_over_what_stands_between() -> None:
+    wall = (0.5, -0.08, 0.14), (0.5, 0.03, 0.28), 0.0
+    fly = flies(BLOCK, wall)
+    one = measures(fly)[0]
+    before = path(fly)
+    fly.ok("take", grip=one.number)
+    over = [at[2] for at in before if abs(at[1] + 0.08) < 0.05]
+    assert over and min(over) > 0.28 + 0.03
+    assert fly.arm.grips
+
+
+def test_where_nothing_goes_to_a_grip_the_answer_says_what_is_in_the_way_and_names_another() -> (
+    None
+):
+    fly = flies(BLOCK)
+    some = measures(fly)
+    # since then something came to stand right over the first of them
+    first = some[0]
+    x, y, _ = first.at
+    roof = (float(x), float(y), 0.2), (0.05, 0.05, 0.02), 0.0
+    looks(fly, BLOCK, roof)
+    sent = len(fly.arm.sent)
+    said = fly.no("take", grip=first.number)
+    assert re.match(r"Not moved: by the looks so far .* would stand in what is .*z 0\.21", said), (
+        said
+    )
+    assert len(fly.arm.sent) == sent
+    others = [one for one in some if one.number != first.number]
+    for call in re.findall(r"`take` (\{[^}]*\})", said):
+        assert json.loads(call)["grip"] in {one.number for one in others}
+
+
+def test_what_has_been_taken_away_is_not_looked_for_where_it_was() -> None:
+    fly = taken()
+    spot = rooms(fly)[0]
+    fly.ok("carry", place=spot.number)
+    fly.ok("set_down", place=spot.number)
+    sent = len(fly.arm.sent)
+    said = fly.no("take", grip=1)
+    assert "what grip 1 was on is no longer there" in said and len(fly.arm.sent) == sent
+
+
+def test_what_a_later_look_no_longer_shows_there_is_gone_too() -> None:
+    fly = flies(BLOCK)
+    one = measures(fly)[0]
+    looks(fly)
+    assert "is no longer there" in fly.no("take", grip=one.number)
+    # and one that shows it there still does not take it for gone
+    looks(fly, BLOCK)
+    fly.ok("take", grip=one.number)
+
+
+def test_after_it_has_taken_what_has_a_place_the_answer_has_that_ready() -> None:
+    fly = flies(BLOCK)
+    one = measures(fly)[0]
+    spot = rooms(fly)[0]
+    said = fly.ok("take", grip=one.number)
+    assert ready(said, "carry") == {"place": spot.number}
+
+
+# ── to a place ───────────────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("yaw", [0.0, 60.0, -90.0])
+def test_a_thing_is_carried_over_its_place_and_stands_there_turned_as_it_goes(yaw: float) -> None:
+    fly = taken()
+    spot = rooms(fly, yaw=yaw)[0]
+    said = fly.ok("carry", place=spot.number)
+    assert ready(said, "set_down") == {"place": spot.number}
+    its = placed.held(memory(fly))
+    assert its is not None
+    goals = placed.goals(its, spot, (yaw, 90.0, 0.0))
+    goal = min(goals, key=lambda one: askew(fly, one[1]))
+    assert askew(fly, goal[1]) < 3
+    assert fly.arm.point[:2] == pytest.approx(goal[0][:2], abs=0.006)
+    assert fly.arm.point[2] > goal[0][2] + 0.04
+    said = fly.ok("set_down", place=spot.number)
+    assert not fly.arm.closed
+    after = placed.find(memory(fly), spot.number)
+    assert isinstance(after, placed.Spot) and after.used
+
+
+def test_it_is_carried_over_what_stands_between_and_not_through_it() -> None:
+    wall = (0.5, 0.0, 0.1), (0.5, 0.03, 0.2), 0.0
+    fly = taken(wall)
+    spot = rooms(fly)[0]
+    before = path(fly)
+    fly.ok("carry", place=spot.number)
+    its = placed.held(memory(fly))
+    assert its is not None
+    under = float(its.at[2])  # so far under the tool point is its lower side
+    over = [at[2] - under for at in before if abs(at[1]) < 0.03]
+    assert over and min(over) > 0.2
+
+
+def test_a_number_that_the_pilot_names_goes_before_that_of_the_place() -> None:
+    fly = taken()
+    spot = rooms(fly)[0]
+    fly.ok("carry", place=spot.number, z=0.3)
+    assert fly.arm.point[2] == pytest.approx(0.3, abs=0.006)
+
+
+def test_what_nobody_has_measured_is_known_from_the_look_before_the_hand_closed() -> None:
+    fly = flies(BLOCK)
+    fly.ok("move_tool", x=0.5, y=-0.2, z=0.13, yaw=0)
+    fly.ok("take", z=0.03)
+    its = placed.held(memory(fly))
+    assert its is not None and its.size.length == pytest.approx(0.12, abs=0.012)
+    spot = rooms(fly)[0]
+    fly.ok("carry", place=spot.number)
+    fly.ok("set_down", place=spot.number)
+    assert not fly.arm.closed
+
+
+def test_a_hand_that_holds_nothing_carries_nothing_and_an_unknown_place_is_none() -> None:
+    fly = flies(BLOCK)
+    measures(fly)
+    spot = rooms(fly)[0]
+    assert "holds nothing" in fly.no("carry", place=spot.number)
+    fly = taken()
+    assert "there is no place 7: `room` names them" in fly.no("carry", place=7)
+
+
+def test_what_is_too_heavy_to_carry_is_hopped_to_its_place() -> None:
+    fly = flies(BLOCK, kilos=0.9)
+    fly.ok("take", grip=measures(fly)[0].number, lean=0)
+    near = rooms(fly, (0.5, -0.05, 0.0))[0]
+    said = fly("carry", place=near.number).summary
+    assert said.startswith("Not moved: it weighs about 0.9 kg"), said
+    hop = ready(said, "hop")
+    assert hop["x"] == pytest.approx(near.middle[0], abs=0.02)
+    assert hop["y"] < -0.05  # as far on the way there as it goes at once
+
+
+# ── and down there ───────────────────────────────────────────────────────────────────────────
+
+
+def test_a_hand_that_is_not_over_the_place_lets_go_of_nothing_and_says_what_brings_it_there() -> (
+    None
+):
+    fly = taken()
+    spot = rooms(fly, yaw=90)[0]
+    sent = len(fly.arm.sent)
+    said = fly.no("set_down", place=spot.number)
+    assert re.match(rf"Not let go: for place {spot.number} the hand is \d+ cm beside it: ", said)
+    assert ready(said, "carry") == {"place": spot.number} and len(fly.arm.sent) == sent
+    fly.ok("carry", place=spot.number)
+    fly.ok("move_tool", yaw=float(np.degrees(0.0)) + 40)
+    assert "degrees off" in fly.no("set_down", place=spot.number)
+
+
+def test_what_is_too_light_to_be_felt_stands_by_what_was_measured() -> None:
+    fly = taken(kilos=0.02, stands=False)
+    spot = rooms(fly)[0]
+    fly.ok("carry", place=spot.number)
+    said = fly.ok("set_down", place=spot.number)
+    assert "it felt no touch, but stands by what was measured" in said
+    assert not fly.arm.closed
+
+
+def test_where_it_has_no_room_it_is_let_go_of_where_it_was_stopped() -> None:
+    fly = taken()
+    spot = rooms(fly)[0]
+    memory(fly).places = tuple(
+        replace(one, fits=False) if one.number == spot.number else one for one in memory(fly).places
+    )
+    fly.ok("carry", place=spot.number)
+    its = placed.held(memory(fly))
+    assert its is not None
+    fly.arm.wall = floor(float(its.at[2]) + 0.07)
+    said = fly.ok("set_down", place=spot.number)
+    assert not fly.arm.closed and "7 cm over that z" in said
+
+
+def test_what_stops_it_far_over_a_place_where_it_has_room_is_told_and_it_is_kept() -> None:
+    fly = taken()
+    spot = rooms(fly)[0]
+    fly.ok("carry", place=spot.number)
+    its = placed.held(memory(fly))
+    assert its is not None
+    fly.arm.wall = floor(float(its.at[2]) + 0.07)
+    said = fly.no("set_down", place=spot.number)
+    assert said.startswith("Not let go: something stopped it from below") and fly.arm.closed
+
+
+def test_a_place_where_something_stands_by_now_is_not_named_again() -> None:
+    fly = flies(BLOCK)
+    one = measures(fly)[0]
+    first = rooms(fly, many=3)
+    said = fly.ok("take", grip=one.number)
+    assert ready(said, "carry") == {"place": first[0].number}
+    fly.ok("carry", place=first[0].number)
+    fly.ok("set_down", place=first[0].number)
+    left = [one for one in memory(fly).places if not one.used]
+    assert [one.number for one in left] == [one.number for one in first[1:]]
+
+
+# ── all of it in one chain ───────────────────────────────────────────────────────────────────
+
+
+def test_the_calls_that_a_free_place_comes_with_bring_the_thing_there_as_they_are_written() -> None:
+    fly = flies(BLOCK)
+    one = measures(fly)[0]
+    steps = chain(asks(fly))
+    spot = memory(fly).places[0]
+    assert [verb for verb, _ in steps] == ["take", "carry", "set_down", "observe"]
+    assert steps[0][1] == {"grip": one.number}
+    assert steps[1][1] == steps[2][1] == {"place": spot.number}
+    for verb, params in steps:
+        fly.ok(verb, **params)
+    assert not fly.arm.closed
+    its = memory(fly).taken[-1] if memory(fly).taken else None
+    assert its is not None and its.stands is not None
+    assert its.stands[0][:2] == pytest.approx(spot.middle, abs=0.02)
+
+
+def test_what_the_hand_has_by_then_is_only_carried_there_and_set_down() -> None:
+    steps = chain(asks(taken()))
+    assert [verb for verb, _ in steps] == ["carry", "set_down", "observe"]
+
+
+def test_nothing_is_brought_where_the_hand_has_no_room_or_nobody_knows_what_it_is() -> None:
+    fly = flies(BLOCK)
+    assert chain(asks(fly, length_cm=12, width_cm=4)) == []  # nobody has measured such a thing
+    measures(fly)
+    assert chain(asks(fly))
+    # between two walls the thing has room, but the open hand has none by any of its grips
+    walls = [((0.5, 0.2 + y, 0.06), (0.4, 0.02, 0.12), 0.0) for y in (-0.05, 0.05)]
+    ends = [((0.5 + x, 0.2, 0.06), (0.02, 0.12, 0.12), 0.0) for x in (-0.1, 0.1)]
+    looks(fly, BLOCK, *walls, *ends)
+    measures(fly)
+    said = asks(fly)
+    assert "No room for the open hand by its grips" in said and chain(said) == [], said
+
+
+def test_what_is_to_be_looked_at_from_above_first_is_not_taken_before() -> None:
+    fly = flies(BLOCK)
+    measures(fly)
+    kept = memory(fly).grips
+    memory(fly).grips = tuple(replace(one, look="`look_at` {}") for one in kept)
+    assert chain(asks(fly)) == []
+    memory(fly).grips = (kept[0], *(replace(one, look="`look_at` {}") for one in kept[1:]))
+    assert chain(asks(fly))[0] == ("take", {"grip": kept[0].number})
+
+
+def test_what_goes_far_over_its_place_is_not_brought_there_and_what_lies_on_its_rim_is() -> None:
+    long = (0.47, -0.2, 0.01), (0.36, 0.03, 0.02), 0.0
+    fly = flies(long)
+
+    def on(size: float) -> tuple[str, list[tuple[str, dict[str, Any]]]]:
+        """On something flat and so large, which it is longer than."""
+        looks(fly, long, ((0.5, 0.2, 0.01), (size, size, 0.02), 0.0))
+        measures(fly, (0.47, -0.2, 0.02))
+        said = asks(fly, (0.5, 0.2, 0.02))
+        return said, chain(said)
+
+    said, steps = on(0.16)
+    assert "level at z 0.020." in said and "sticks out over the edge" in said, said
+    assert [verb for verb, _ in steps] == ["take", "carry", "set_down", "observe"]
+    said, steps = on(0.1)
+    assert "level at z 0.020." in said and steps == [], said

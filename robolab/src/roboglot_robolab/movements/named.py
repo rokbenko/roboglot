@@ -60,6 +60,8 @@ class Named:
     """How far under the tool point the thing stands."""
     size: Any = None
     """The thing that it is on, as it was measured (`placed.Size`)."""
+    look: str = ""
+    """The call that looks from above before that (`_looks_first`), if one is needed."""
 
     @property
     def share(self) -> float:
@@ -150,6 +152,7 @@ def name(memory: Any, looks: Sequence[Any], thing: Any, size: Any = None) -> lis
         )
         begins, t = to.at - BEGINS_M * hand_of(to.angles)[:, 0], float(looks[0].state.t)
         its = Named(number, to.at, to.angles, begins, one, t, float(to.at[2] - ground), size)
+        its = replace(its, look=_looks_first(its, looks, thing))
         memory.grips = (*(old for old in memory.grips if old.number != number), its)
         out.append(its)
     return out
@@ -184,6 +187,15 @@ def _goes_on(thing: Any) -> bool:
     known."""
     ends = [min(side.hidden, SOUGHT_M) for side in thing.sides[:2]]
     return max(ends, default=0.0) > GOES_ON_M and thing.length + sum(ends) > g.LONG_M
+
+
+def _looks_first(one: Named, looks: Sequence[Any], thing: Any) -> str:
+    """The call that looks from above before a grip is gone to, where the looks so far do not show
+    whether its fingers have room, or all of a long thing. Or nothing where they do."""
+    blind = one.share < GOOD and g.worst(one.rated.marks)["unseen"] < -COUNTS
+    if not (blind or _goes_on(thing)):
+        return ""
+    return _from_above([one for one in looks if one.state.readable], thing)
 
 
 def _from_above(looks: Sequence[Any], thing: Any) -> str:
@@ -241,9 +253,7 @@ def words(some: Sequence[Named], looks: Sequence[Any], thing: Any) -> list[str]:
             f"{f': {reason}' if reason and not good else ''}."
         )
     first = some[0]
-    blind = first.share < GOOD and g.worst(first.rated.marks)["unseen"] < -COUNTS
-    look = _from_above([one for one in looks if one.state.readable], thing)
-    if look and (part or blind):
+    if look := _looks_first(first, looks, thing):
         since = "An end of it may be hidden, so where it balances is not known. " if part else ""
         out.append(f"{since}Look from above before that, and `measure` again: {look}.")
     else:

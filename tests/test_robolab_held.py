@@ -135,7 +135,7 @@ def test_a_part_with_two_upright_sides_is_named_where_a_look_shows_one() -> None
     camera = fly.arm.last_look.cameras[call["camera"]]
     x, y, _ = point_at(camera, call["u"], call["v"], float(camera.depth[call["v"], call["u"]]))
     assert 0.555 < x < 0.6 and y == pytest.approx(-0.1, abs=0.02), "with both halves of the pads"
-    assert "the pads close on" in fly.ok("measure", **call)
+    assert " between the pads at " in fly.ok("measure", **call)
 
 
 def test_what_lies_on_it_is_told_and_its_weight_is_not_taken_for_true() -> None:

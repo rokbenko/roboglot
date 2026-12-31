@@ -86,7 +86,9 @@ class Spot:
     of: Size | None = None
     """What was to go there, if that was measured."""
     fits: bool = True
-    """Whether that goes there with as much round it as was asked for."""
+    """Whether that has room there. Where it has not it leans or lies on what is round the place."""
+    used: bool = False
+    """Whether the hand has set something down there since."""
 
 
 def remember(memory: Any, thing: Any, t: float) -> Size:

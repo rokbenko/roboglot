@@ -28,7 +28,7 @@ from pydantic import Field
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import matrix, multiply, turned
-from roboglot_robolab.movements import anew
+from roboglot_robolab.movements import anew, bring, placed
 from roboglot_robolab.movements.body import (
     FINGER_M,
     LOST,
@@ -167,6 +167,7 @@ ENDS = (
 
 
 class Params(v._Params):
+    grip: int | None = Field(None, ge=1)
     x: float | None = None
     y: float | None = None
     z: float | None = None
@@ -177,11 +178,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "Take what is between the fingers at tool point x, y, z: straight in as the hand is turned, to"
-    " there or until stopped, close if under 5 cm short, lift_cm up (3 to 20). Over 0.6 kg stays "
-    "where it stood, in the closed hand, and the answer says what fits; lean 0 lifts it all the "
-    "same, 30 only by flat, vertical sides where it balances. With nothing in it the hand opens "
-    "and draws back. If a finger would stand in something it stays, unless anyway."
+    "Take a thing by a grip that `measure` numbered: the hand goes there by itself, over what "
+    "stands between, straight in, closes, and lifts by lift_cm (3 to 20). Without grip: what is "
+    "between the fingers at tool point x, y, z, as the hand is turned. Over 0.6 kg stays where it "
+    "stood, in the closed hand, and the answer says what fits; lean 0 lifts it all the same. With "
+    "nothing in it the hand opens and draws back. anyway: though a finger lacks room."
 )
 
 
@@ -207,6 +208,12 @@ async def run(body: Body, p: Params) -> str:
         raise Short(f"{short}{_again(body, grip)}") from None
     memory, at = v._memory(body.ctx), body.arm.at if grip.closed is None else grip.closed.at
     memory.missed = tuple(one for one in memory.missed if np.linalg.norm(one[0] - at) > AGAIN_M)
+    if not body.arm.holds or memory.left is not None:
+        return said
+    if placed.held(memory) is None and grip.looks:  # nobody has measured it, but the looks show it
+        await asyncio.to_thread(bring.know, memory, grip.looks, body.arm.gap_mm / 1000)
+    if (place := bring.next_place(memory)) is not None:
+        said += f" {call('carry', place=place)} brings it there."
     return said
 
 
@@ -234,6 +241,9 @@ async def _takes(body: Body, p: Params, grip: _Grip) -> str:
     memory = v._memory(body.ctx)
     if body.arm.closed and not body.arm.holds and not body.arm.asks:
         await _opens(body)
+    if p.grip is not None:
+        of_grip = await bring.to_grip(body, p.grip, (p.x, p.y, p.z), p.anyway)
+        p = p.model_copy(update=dict(zip("xyz", map(float, of_grip), strict=True)))
     start, turn, _ = body.arm.leaves()
     to = np.array([a if b is None else b for a, b in zip(start, (p.x, p.y, p.z), strict=True)])
     off = float(np.linalg.norm(to - start))

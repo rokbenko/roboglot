@@ -339,10 +339,20 @@ def _instead(over: Over, thing: Any, stuck: Sequence[tuple[Any, Grip]]) -> None:
 def stands(looks: Sequence[Any], at: np.ndarray, turn: np.ndarray) -> str:
     """What all of the hand, or the arm behind it, would stand in at a grip by these looks, for a
     hand that something has stopped on its way there; nothing where they show nothing."""
-    grip = Grip(at, v.angles_of(turn), float(at[2]))
+    return each_stands(looks, [Grip(at, v.angles_of(turn), float(at[2]))])[0]
+
+
+def each_stands(looks: Sequence[Any], grips: Sequence[Grip]) -> list[str]:
+    """The same for each of some grips."""
     looks = [seen for seen in looks if seen is not None and seen.state.readable]
-    meets = _stands(Over(looks), grip) if looks else None
-    return _words(grip, meets) if isinstance(meets, Meets) else ""
+    if not looks:
+        return [""] * len(grips)
+    over = Over(looks)
+    met = [_stands(over, grip) for grip in grips]
+    return [
+        _words(grip, one) if isinstance(one, Meets) else ""
+        for grip, one in zip(grips, met, strict=True)
+    ]
 
 
 class Between:
