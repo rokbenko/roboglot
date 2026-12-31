@@ -17,7 +17,7 @@ pytest.importorskip("roboglot_robolab")
 from roboglot_robolab import verbs
 from roboglot_robolab.farend import geometry as g
 from roboglot_robolab.farend import kinematics, play, tabletop
-from roboglot_robolab.movements import space
+from roboglot_robolab.movements import over, space
 from roboglot_robolab.transport import Seen
 from tests.test_robolab_measure import Box, scene
 from tests.test_robolab_over import SIDES, WALL, room
@@ -207,6 +207,25 @@ def test_a_hand_that_holds_something_is_sent_nowhere_else_and_told_what_goes() -
     other = named(said, "move_tool_path")
     fly.ok("move_tool_path", **other)
     assert max(point["z"] for point in other["waypoints"]) - 0.12 > 0.3
+
+
+def test_the_arm_is_held_against_what_may_be_of_the_thing_in_the_hand_as_well() -> None:
+    """What hangs together with that is for sure of nothing else, so the hand is not held against
+    it. How high it goes is told all the same."""
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.5, y=0.25, z=0.3)
+    at, turn, here = fly.arm.point.copy(), verbs.rotation_of(0.0, 90.0, 0.0), fly.arm.q
+    fly.ok("move_tool", y=-0.25)
+    there = fly.arm.q
+    arm = verbs.Arm(
+        t=0.0, at=at, turn=turn, sent_at=at, sent_turn=turn, closure=0.0, closed=False, q=here
+    )
+    none, sure = np.empty((0, 3)), np.array([[0.9, 0.5, 0.0]])
+    in_it = space.skin(there)[-1, :3]
+    load = over._Load(sure, arm, none, [], np.vstack((sure, in_it)), np.empty(0))
+    met = over.Free(load, arm).arm_meets([(0, there)])
+    assert met is not None and met.part == "arm"
+    assert met.top == in_it[2]
 
 
 @pytest.mark.parametrize("opened", ["set_down", "gripper"])

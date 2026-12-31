@@ -524,10 +524,11 @@ class _Load:
             self.since = np.where(under, np.minimum(self.since, was[:, 2]), self.since)
         self.since[self.hand :] += hidden  # and what hides that hides the foot of others too
 
-    def top(self, point: np.ndarray) -> float:
-        """How high what is at this point goes."""
-        beside = np.linalg.norm(self.points[:, :2] - point[:2], axis=1) < COLUMN_M
-        return float(self.points[beside, 2].max())
+    def top(self, point: np.ndarray, of: np.ndarray | None = None) -> float:
+        """How high what is at this point goes, of the points for sure of something else or of
+        these, one of which it is."""
+        of = self.points if of is None else of
+        return float(of[np.linalg.norm(of[:, :2] - point[:2], axis=1) < COLUMN_M, 2].max())
 
     def came_along(self, point: np.ndarray, i: int) -> bool:
         """Whether what is at this point goes on down to where a point of the load began: then it
@@ -747,7 +748,8 @@ class Free:
             into, which = arm_in(self.beside, q)
             if into > worst:
                 point = self.beside[which]
-                worst, met = into, Stands(point, self.load.top(point), -into, leg, "arm")
+                top = self.load.top(point, self.beside)
+                worst, met = into, Stands(point, top, -into, leg, "arm")
         return met
 
     def over(self, way: Sequence[Pose]) -> list[Pose] | Stands:
