@@ -19,7 +19,14 @@ from roboglot_robolab.farend import geometry as g
 from roboglot_robolab.movements import named, placed
 from tests.test_robolab_grips import memory
 from tests.test_robolab_measure import scene
-from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, floor, pixel
+from tests.test_robolab_verbs import (
+    HAND_CAMERA,
+    Pilot,
+    SolvedArm,
+    _loops_closed,
+    floor,
+    pixel,
+)
 
 __all__ = ["_loops_closed"]
 
@@ -31,14 +38,14 @@ FREE = (0.5, 0.2, 0.0)
 """A point of the table with nothing round it."""
 
 
-def flies(*things: Any, **arm: Any) -> Pilot:
+def flies(*things: Any, eyes: Any = EYES, **arm: Any) -> Pilot:
     """The open hand in the start pose, after a look at these."""
     fly = Pilot(SolvedArm("joint", **{"kilos": 0.3, "thing_mm": 36, "stands": True, **arm}))
-    return looks(fly, *things)
+    return looks(fly, *things, eyes=eyes)
 
 
-def looks(fly: Pilot, *things: Any) -> Pilot:
-    fly.arm.cameras = scene(*things, eyes=EYES)
+def looks(fly: Pilot, *things: Any, eyes: Any = EYES) -> Pilot:
+    fly.arm.cameras = scene(*things, eyes=eyes)
     fly.ok("wait", seconds=0.5)  # nothing comes to stand there without some time
     fly.ok("observe")
     return fly
@@ -259,6 +266,37 @@ def test_it_is_carried_over_what_stands_between_and_not_through_it() -> None:
     assert over and min(over) > 0.2
 
 
+@pytest.mark.parametrize("high", [0.026, 0.032, 0.035, 0.038])
+def test_a_wall_between_is_gone_over_however_high_it_is(high: float) -> None:
+    """A way that was over it by just so much as is told stayed as high as it was, and was refused
+    for the centimetre that it was to have besides: at 3 of these 4 heights."""
+    fly = taken(((0.5, 0.0, high / 2), (0.3, 0.03, high), 0.0))
+    fly.ok("carry", place=rooms(fly)[0].number)
+
+
+def test_it_ends_over_the_walls_round_its_place() -> None:
+    """A fork was not carried over a bowl whose rim was 5 cm higher than the floor in it."""
+    walls = [((0.5, 0.2 + y, 0.06), (0.2, 0.01, 0.12), 0.0) for y in (-0.05, 0.05)]
+    walls += [((0.5 + x, 0.2, 0.06), (0.01, 0.11, 0.12), 0.0) for x in (-0.1, 0.1)]
+    fly = taken(*walls)
+    spot = rooms(fly)[0]
+    assert spot.height == pytest.approx(0.0, abs=0.002)
+    fly.ok("carry", place=spot.number)
+    its = placed.held(memory(fly))
+    assert its is not None and fly.arm.point[2] - float(its.at[2]) > 0.12
+    fly.ok("set_down", place=spot.number)
+
+
+def test_it_does_not_set_out_for_a_place_where_the_arm_gets_no_way_down() -> None:
+    """One thing hung over its place so in our practice flights, and could not be set down there."""
+    fly = taken()
+    spot = rooms(fly, (0.24, 0.06, 0.0))[0]
+    before = path(fly)
+    said = fly.no("carry", place=spot.number)
+    assert "Not moved: over that place the arm does not get straight down to z 0.04." in said, said
+    assert not before
+
+
 def test_a_number_that_the_pilot_names_goes_before_that_of_the_place() -> None:
     fly = taken()
     spot = rooms(fly)[0]
@@ -397,6 +435,20 @@ def test_nothing_is_brought_where_the_hand_has_no_room_or_nobody_knows_what_it_i
     measures(fly)
     said = asks(fly)
     assert "No room for the open hand by its grips" in said and chain(said) == [], said
+
+
+def test_nothing_is_brought_beside_what_may_be_open_before_somebody_has_looked_into_it() -> None:
+    sides = [((0.5, 0.2 + y, 0.075), (0.2, 0.01, 0.15), 0.0) for y in (-0.075, 0.075)]
+    ends = [((0.5 + x, 0.2, 0.075), (0.01, 0.14, 0.15), 0.0) for x in (-0.095, 0.095)]
+    fly = flies(BLOCK, *sides, *ends, eyes=EYES[1:])
+    fly.ok("move_tool", x=0.35, y=-0.3, z=0.25)
+    pose = g.pose_matrix(fly.arm.tool) @ HAND_CAMERA
+    on_hand = tuple(pose[:3, 3]), tuple(pose[:3, 3] + pose[:3, 2])
+    looks(fly, BLOCK, *sides, *ends, eyes=(EYES[1], on_hand))
+    measures(fly)
+    said = asks(fly, (0.5, 0.12, 0.1))
+    assert "no picture shows a floor in it" in said and chain(said) == [], said
+    assert ready(said, "look_at")
 
 
 def test_what_is_to_be_looked_at_from_above_first_is_not_taken_before() -> None:

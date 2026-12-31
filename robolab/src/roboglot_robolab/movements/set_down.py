@@ -23,6 +23,7 @@ import numpy as np
 from pydantic import Field
 
 from roboglot_robolab import verbs as v
+from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import matrix, multiply, turned
 from roboglot_robolab.movements import bring
 from roboglot_robolab.movements.body import (
@@ -32,6 +33,7 @@ from roboglot_robolab.movements.body import (
     THERE,
     TOUCH_N,
     TOUCHED,
+    Begin,
     Body,
     Short,
     Way,
@@ -70,8 +72,12 @@ as a hand may turn, and in each step the hand goes along by this share of what t
 the push from that side, counted from so many newtons on: a hand that turns in free air reads up to
 1.8 N there. On our practice engine a thing whose edge did not slide stayed as it stood and rolled
 out of the hand that turned."""
-CLEAR_M, CLEAR_M_S, OUT_M_S = 0.03, 0.08, 0.25
-"""The fingers leave what stands between them slowly for so far, so as not to draw it along."""
+CLEAR_M, CLEAR_M_S, OUT_M_S, BACK_M = 0.03, 0.08, 0.25, 0.08
+"""The fingers leave what stands between them slowly for so far, so as not to draw it along, and
+then come back so far in all where nobody says."""
+EDGE_RAD = math.radians(1.5)
+"""So near its limit a joint may not come on a way that is only laid out: once it is there the arm
+stands a millimetre beside that, and by as little a way back out had run into the limit."""
 SPARE_M = 0.005
 """So much sooner than where the arm can go no lower the hand stops looking for the ground."""
 
@@ -80,7 +86,7 @@ class Params(v._Params):
     place: int | None = Field(None, ge=1)
     z: float | None = None
     down_cm: float = Field(DOWN_CM, ge=0.5, json_schema_extra={"maximum": MOST_CM})
-    back_cm: float = Field(8.0, ge=1.0, le=30.0)
+    back_cm: float = Field(100 * BACK_M, ge=1.0, le=30.0)
     turn: float = Field(0.0, ge=-90.0, le=90.0)
 
 
@@ -195,15 +201,23 @@ def _instead(body: Body, z: float, back: float) -> Iterator[str]:
         for changes in asks:
             ask = v.MoveToolParams.model_validate(here | changes)
             [there] = v._goals(body.arm, [ask], goal.angles, level)
-            down, out = np.array([*there.at[:2], z]), matrix(there.turn)[:, 0]
-            ways = [(there.at, NEAR_M_S), (down, NEAR_M_S), *_out(down, out, back)]
             with contextlib.suppress(v._No):
-                begin = body.arm.leaves()
-                for at, speed in ways:
-                    leg = body._laid(*straight(at, there.turn)(begin), speed, begin)
-                    begin = at, there.turn, leg.q
+                begin = body.goes_by([straight(there.at, there.turn)], NEAR_M_S)
+                goes_in(body, begin, z, there.turn, back)
                 yield said.format(v._named(changes))
                 break
+
+
+def goes_in(body: Body, begin: Begin, z: float, turn: np.ndarray, back: float = BACK_M) -> None:
+    """Raises `v._No` where the arm does not get straight down from there to so high with the hand
+    turned so, or from there not so far back out, or only with a joint all but at its limit."""
+    at, out = np.array([*begin[0][:2], z]), matrix(turn)[:, 0]
+    for to, speed in [(at, NEAR_M_S), *_out(at, out, back)]:
+        begin = body.goes_by([straight(to, turn)], speed, begin)
+        if begin[2] is not None:
+            low, high = kinematics.LIMITS_RAD.T
+            if min(float((begin[2] - low).min()), float((high - begin[2]).min())) < EDGE_RAD:
+                raise v._No("a joint comes to its limit there")
 
 
 def _out(at: np.ndarray, out: np.ndarray, back: float) -> list[tuple[np.ndarray, float]]:

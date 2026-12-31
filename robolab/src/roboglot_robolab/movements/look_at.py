@@ -43,6 +43,9 @@ FROM = (0, 45, -45, 90, -90, 180), (30, 0, 60, -30, -60), (0.3, 0.45, 0.6), (0.0
 """From where a place is looked at that no look has shown (`shows`): so many degrees round from the
 way that leads out to it from the base, so many down, and so far off from a point so far under it,
 since a hand that cannot rise there has it in the upper part of its picture."""
+INTO = (0, 45, -45, 90, -90, 180), (90, 70), (0.3, 0.45, 0.6), (0.0,)
+"""And from where something is looked into that may be open: from straight above, if that goes,
+before any that is slanted, which a wall of it may hide the inside from."""
 
 
 class Params(v._Params):
@@ -221,16 +224,19 @@ async def standing(ctx: VerbContext) -> Body | None:
     return Body(ctx, arm, arm, arm.q is not None and joint)
 
 
-def showing(body: Body, place: np.ndarray) -> str:
+def showing(body: Body, place: np.ndarray, *, into: bool = False) -> str:
     """What `shows` says of a place where nothing has stopped the hand."""
     free = Free.of(body) or Free.last(body)
-    return "" if free is None else shows(body, free, place, np.zeros(3))
+    return "" if free is None else shows(body, free, place, np.zeros(3), into=into)
 
 
-def shows(body: Body, free: Free, place: np.ndarray, push: np.ndarray) -> str:
+def shows(
+    body: Body, free: Free, place: np.ndarray, push: np.ndarray, *, into: bool = False
+) -> str:
     """A call ready to send that shows a place which no look has: a look from here, if the camera on
     the hand sees it now, or else the nearest view of it to which the hand gets straight from here,
-    and not on into what it was to be `push`ed through. Or nothing."""
+    and not on into what it was to be `push`ed through. Or nothing. `into`: whether it may be inside
+    of something, for a view by `INTO`."""
     try:
         camera, on_hand = _hands_camera(v._memory(body.ctx).shown)
     except Short:
@@ -247,10 +253,10 @@ def shows(body: Body, free: Free, place: np.ndarray, push: np.ndarray) -> str:
     now = pose_matrix(base_for_point(arm.at, arm.turn, ahead)) @ on_hand
     hand, line = s.Hand.of(arm.closure), np.linspace(now[:3, 3], place, 40)[2:]
     own = np.column_stack((hand.stands(arm.at[None], matrix(arm.turn)[None])[0], hand.radii))
-    if sees(now) and not s.near_any(line, own).any():
+    if not into and sees(now) and not s.near_any(line, own).any():
         return call("observe")
     out, asks = math.degrees(math.atan2(place[1], place[0])), list[Params]()
-    for by, pitch, far, under in product(*FROM):
+    for by, pitch, far, under in product(*(INTO if into else FROM)):
         aim = dict(zip("xyz", (round(float(a), 2) for a in place - under * v._Z), strict=True))
         yaw = round(v._wrapped(math.radians(out + by)))
         asks.append(Params.model_validate({**aim, "yaw": yaw, "pitch": pitch, "distance": far}))
@@ -261,8 +267,12 @@ def shows(body: Body, free: Free, place: np.ndarray, push: np.ndarray) -> str:
     hands = np.array([base_for_point(view.at, view.turn, ahead) for _, view in seen])
     holds = kinematics._which_hold(np.array([matrix(hand[3:]) for hand in hands]), hands[:, :3])
     some = [one for one, ok in zip(seen, holds, strict=True) if ok]
+
+    def first(one: tuple[Params, View]) -> tuple[float, float]:
+        return -one[0].pitch * into, float(np.linalg.norm(one[1].at - arm.at))
+
     tried = 0
-    for asked, view in sorted(some, key=lambda one: float(np.linalg.norm(one[1].at - arm.at))):
+    for asked, view in sorted(some, key=first):
         if free.stands_in((view.at, view.turn)) is not None or not sees(view.camera):
             continue
         with contextlib.suppress(v._No, v._InTheWay):

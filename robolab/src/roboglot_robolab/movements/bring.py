@@ -213,7 +213,7 @@ def _turned(body: Body) -> tuple[np.ndarray, np.ndarray, v.Angles]:
 async def over_place(body: Body, number: int, goes: Any) -> dict[str, float]:
     """Where `carry` takes the hand for what it holds to hang over a place, turned as it is to
     stand there, and so high that it passes over all that the looks show in between. `goes` works
-    out the arm's way there, and raises where it has none."""
+    out the arm's way there and from there down to a height, and raises where it has none."""
     memory, (spot, its) = v._memory(body.ctx), await _both(body, number)
     free = await asyncio.to_thread(Free.of, body)
     found, why = await asyncio.to_thread(_over, body, free, spot, its, goes)
@@ -239,15 +239,15 @@ def _over(
     for at, angles in placed.goals(its, spot, like):
         to = np.array([*at[:2], max(float(here[2]), float(at[2]) + OVER_M)])
         if free is not None:
-            way = free.over([(here, turn), (to, v.rotation_of(*angles))])
+            way = free.over([(here, turn), (to, v.rotation_of(*angles))], stays=True)
             if isinstance(way, Stands):
                 why = why or f"{way}"
                 continue
-            to[2] = max([to[2], *(float(one[2]) for one, _ in way)])
+            to = way[-1][0]
         asked = dict(zip(("x", "y", "z"), map(float, to), strict=True))
         asked |= dict(zip(("yaw", "pitch", "roll"), map(float, angles), strict=True))
         try:
-            goes(asked)
+            goes(asked, float(at[2]))
         except v._No as no:
             why = why or no.wrong
             continue

@@ -115,7 +115,9 @@ def test_a_finger_that_would_stand_in_something_is_told_before_the_hand_goes_in(
     ), said
     assert len(fly.arm.sent) == sent
     [call] = named(said, "measure")
-    across = r"With the hand at yaw -?(89|90|91) the pads close on 6\d mm at "
+    across = (
+        r"Grip 1, good: 6\d mm between the pads at \(0\.50\d, -0\.\d+, 0\.0\d+\), yaw (8|9|10)\d"
+    )
     assert re.search(across, fly.ok("measure", **call)), "by its other two sides there is room"
     assert "Closed on 36 mm at (" in fly.ok("take", z=0.02, anyway=True)
 

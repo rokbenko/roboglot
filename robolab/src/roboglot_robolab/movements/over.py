@@ -637,7 +637,7 @@ class Stands:
     part: str
 
     def __str__(self) -> str:
-        where = f"what stands at ({self.at[0]:.2f}, {self.at[1]:.2f})"
+        where = f"what stands at ({self.at[0]:z.2f}, {self.at[1]:z.2f})"
         if self.part == "arm":
             return f"the arm behind the hand would stand in {where}, {self.top:.2f} m high"
         cm = math.floor(100 * self.clear + 0.5)
@@ -891,21 +891,24 @@ class Free:
                 worst, met = into, Stands(point, top, -into, leg, "arm")
         return met
 
-    def over(self, way: Sequence[Pose]) -> list[Pose] | Stands:
+    def over(self, way: Sequence[Pose], *, stays: bool = False) -> list[Pose] | Stands:
         """The one other way from the first of these poses to the last: straight up, level across,
         turning there, and straight down, so high that the lowest of the hand passes by `CLEAR_M`
-        over what the looks show. Or what stands in that way too."""
+        over what the looks show. Or what stands in that way too. `stays`: it ends so high over the
+        last of them, and does not go down there."""
         (at, begins), (to, ends) = way[0], way[-1]
         z = float(max(at[2], to[2]))
         for more in range(ROUNDS, 0, -1):
             up, across = (np.array([*one[:2], z]) for one in (at, to))
-            goes = [(at, begins), (up, begins), (across, ends), (to, ends)]
+            goes = [(at, begins), (up, begins), (across, ends), (across if stays else to, ends)]
             if (met := self.meets(goes, WAY_M)) is None:
                 rises, _, sinks = (float(np.linalg.norm(b[0] - a[0])) for a, b in pairwise(goes))
                 return goes[rises < v.CREEP_M : 3 if sinks < v.CREEP_M else 4]
-            if met.leg != 1 or more == 1:
+            if not met.leg or (met.leg == 2 and not stays) or more == 1:
                 return met
-            z = math.ceil(100 * (z + CLEAR_M - met.clear) - 1e-6) / 100
+            # it is to stay `WAY_M` farther off than that, so a way that is over it by just as
+            # much goes higher too, and not round and round as high as it is
+            z = max(z + WAY_M, math.ceil(100 * (z + CLEAR_M - met.clear) - 1e-6) / 100)
         raise AssertionError("it has come to an end above")
 
     def others(self, way: Sequence[Pose]) -> Iterator[list[Pose]]:

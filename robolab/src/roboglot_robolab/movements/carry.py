@@ -62,6 +62,7 @@ from roboglot_robolab.movements.held import between
 from roboglot_robolab.movements.hop import Params as Hop
 from roboglot_robolab.movements.hop import ready
 from roboglot_robolab.movements.over import ANYWAY, Pose, in_the_way
+from roboglot_robolab.movements.set_down import goes_in
 from roboglot_robolab.movements.take import HEAVY_KG, unfit
 
 SPEED_M_S, MOST_M_S, DOWN_M_S = 0.2, 0.5, 0.1
@@ -198,6 +199,19 @@ def _planned(body: Body, p: Params) -> list[_Part]:
     raise refused
 
 
+def _gets_down(body: Body, p: Params, z: float) -> None:
+    """Raises `v._No` where the arm has no way to where the call takes the hand, or none straight
+    down from there to so high, and back out: how it is folded by then decides that, and not the
+    place alone. Of the first 7 numbered places that our practice flights reached, 1 could not be
+    gone down to."""
+    parts = _planned(body, p)
+    begin = body.goes_by([part.lay for part in parts], min(p.speed, MOST_M_S))
+    try:
+        goes_in(body, begin, z, _goal(body, p).turn)
+    except v._No:
+        raise v._No(f"over that place the arm does not get straight down to z {z:.2f}") from None
+
+
 def _slides(body: Body, way: Sequence[Pose], speed: float) -> float:
     """How far what the hand holds may have come down in it by the end of this way, if it is heavy.
     A hand that leans may hold it, but not for sure: of 0.9 kg one box came down by 1 mm and another
@@ -288,8 +302,8 @@ async def run(body: Body, p: Params) -> str:
         p = p.model_copy(update={"lean": float(round(math.degrees(lean)))})
     if p.place is not None:
 
-        def goes(asked: dict[str, float]) -> None:
-            _planned(body, p.model_copy(update=asked))
+        def goes(asked: dict[str, float], z: float) -> None:
+            _gets_down(body, p.model_copy(update=asked), z)
 
         asked = await bring.over_place(body, p.place, goes)
         p = p.model_copy(update=asked | p.model_dump(include={*asked}, exclude_none=True))

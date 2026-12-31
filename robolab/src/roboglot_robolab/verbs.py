@@ -1604,7 +1604,7 @@ def _freely(
         met = found.met
         assert met is not None
         by = max(float(at[2]) for at, _ in found.way)
-        over = f"over what stands at ({met.at[0]:.2f}, {met.at[1]:.2f}), z {met.top:.2f}"
+        over = f"over what stands at ({met.at[0]:z.2f}, {met.at[1]:z.2f}), z {met.top:.2f}"
         return replace(other, how=f", not straight: {over}, by z {by:.2f}")
     if not found.no:
         return way

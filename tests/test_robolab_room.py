@@ -32,6 +32,10 @@ WALLS = [((0.5, y, 0.03), (0.2, 0.01, 0.06), 0.0) for y in (-0.075, 0.075)]
 WALLS += [((x, 0.0, 0.03), (0.01, 0.14, 0.06), 0.0) for x in (0.405, 0.595)]
 FLOOR = ((0.5, 0.0, 0.003), (0.2, 0.16, 0.006), 0.0)
 """A low box without a lid: inside its walls the floor is 18 by 14 cm, 6 mm over the table."""
+DEEP = [((x, y, 0.075), (a, b, 0.15), turn) for (x, y, _), (a, b, _), turn in WALLS]
+"""The same walls, 15 cm high."""
+ASIDE = ((0.5, 1.1, 0.45), (0.5, 0.05, 0.05))
+"""A camera that sees one side of that, and nothing of its floor."""
 
 
 def ask(
@@ -50,6 +54,14 @@ def ask(
 
 def nothing_known() -> Any:
     return SimpleNamespace(measured=(), grips=(), places=(), closed=None, bare=False)
+
+
+def hand_eye(look: dict[str, float]) -> tuple[Any, Any]:
+    """The camera on the hand, once a `look_at` like this one has been flown."""
+    a, b = math.radians(look["yaw"]), math.radians(look["pitch"])
+    way = np.array([math.cos(a) * math.cos(b), math.sin(a) * math.cos(b), -math.sin(b)])
+    at = np.array([look["x"], look["y"], look["z"]])
+    return tuple(at - look["distance"] * way), tuple(at)
 
 
 def corners(place: room.Place, length: float, width: float, more: float = 0.0) -> np.ndarray:
@@ -259,6 +271,48 @@ def test_a_pixel_on_a_wall_or_a_rim_stands_for_the_floor_inside(at: Any) -> None
     assert found and (np.abs(found[0].middle - [0.5, 0.0]) < [0.09, 0.07]).all()
 
 
+def test_the_floor_inside_may_be_in_another_picture_than_the_pixel() -> None:
+    """In the first flights that asked for it, 3 of 3 answers told the table round a bowl as the
+    floor inside: the picture that the pixel is in shows a wall of it and no floor."""
+    cameras = scene(FLOOR, *DEEP, eyes=(ASIDE, ABOVE))
+    _, found, said = ask(cameras, (0.5, 0.08, 0.1), length_cm=5, width_cm=3)
+    assert said.startswith(
+        "The pixel is on a wall or a rim: this is the floor inside. Level at z 0.006. "
+        "Inside walls up to z 0.150: 18 by 14 cm"
+    ), said
+    assert found and (np.abs(found[0].middle - [0.5, 0.0]) < [0.09, 0.07]).all()
+
+
+def test_what_a_thing_stands_on_is_no_floor_inside_and_the_answer_says_to_look_into_it() -> None:
+    _, found, said = ask(scene(FLOOR, *DEEP, eyes=[ASIDE]), (0.5, 0.08, 0.1), length_cm=5)
+    assert re.match(
+        r"The pixel is on the side of something: this is the surface \d+ cm beside it\. "
+        r"Level at z 0\.000\.",
+        said,
+    ), said
+    assert found and "no picture shows a floor in it" in said
+    low = ((0.5, 0.0, 0.01), (0.2, 0.15, 0.02), 0.0)
+    slim = ((0.5, 0.0, 0.075), (0.2, 0.04, 0.15), 0.0)
+    for one, at in ((low, (0.5, 0.075, 0.01)), (slim, (0.5, 0.02, 0.1))):  # neither is open
+        said = ask(scene(one, eyes=[ASIDE]), at, length_cm=5)[2]
+        assert "may be open" not in said, said
+
+
+def test_a_pilot_gets_the_look_into_what_may_be_open_and_then_the_floor_inside() -> None:
+    fly = shown(FLOOR, *DEEP, at={"x": 0.4, "y": -0.3, "z": 0.3}, eyes=[ASIDE], hand=True)
+    u, w = pixel(fly.arm.cameras["eye0"], (0.5, 0.08, 0.1))
+    asked = {"camera": "eye0", "u": u, "v": w, "length_cm": 5, "width_cm": 3}
+    said = fly.ok("room", **asked)
+    found = re.search(r" look into it and ask again there: `look_at` (\{.*\})\.", said)
+    assert found is not None, said
+    look = json.loads(found[1])
+    assert look["pitch"] == 90, "a wall of it may hide the floor from the side"
+    fly.ok("look_at", **look)
+    fly.arm.hand, fly.arm.cameras = False, scene(FLOOR, *DEEP, eyes=[ASIDE, hand_eye(look)])
+    fly.ok("observe")
+    assert "this is the floor inside. Level at z 0.006. Inside walls" in fly.ok("room", **asked)
+
+
 def test_the_inside_of_what_is_open_to_one_side_says_to_which() -> None:
     cameras = scene(FLOOR, *WALLS[:3], eyes=(ABOVE, SHOULDER))
     said = ask(cameras, (0.5, 0.0, 0.006), length_cm=5, width_cm=3)[2]
@@ -400,13 +454,7 @@ def test_a_pilot_gets_the_look_at_what_is_over_a_place_and_then_the_hand_that_ge
     assert found is not None and "No look shows what is over z 0." in said, said
     look = json.loads(found[1])
     fly.ok("look_at", **look)
-    a, b = math.radians(look["yaw"]), math.radians(look["pitch"])
-    way = np.array([math.cos(a) * math.cos(b), math.sin(a) * math.cos(b), -math.sin(b)])
-    at = np.array([look["x"], look["y"], look["z"]])
-    there = tuple(at - look["distance"] * way), tuple(at)
-    fly.arm.cameras = scene(
-        *board(0.42), eyes=[LOW_EYE, there]
-    )  # as the camera on the hand sees it
+    fly.arm.cameras = scene(*board(0.42), eyes=[LOW_EYE, hand_eye(look)])
     fly.ok("observe")
     said = fly.ok("room", **asked)
     line = next(line for line in said.splitlines() if line.startswith(f"Place {found[2]}:"))

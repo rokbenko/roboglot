@@ -70,6 +70,14 @@ its top, and of several levels in there those count that are so large beside the
 and not what lies on it."""
 SIDES, ROUND_IT, OF_IT = 8, 6, 400
 """And by so many of its points it goes up on so many of the sides of a place that is inside."""
+BEYOND_M, GOES_ON_M2, FLOORS = 0.02, 0.0006, 3
+"""A level that goes on so far outside of its outline, and with so much there, is what it stands on
+and no floor in it. So many levels in there are tried, the largest first. Of the first three
+flights with this, three times the table round a bowl was told as the floor inside: a picture from
+the side shows a wall of it, and none of its floor."""
+HOLLOW_M, DEEP_M, LID = 0.08, 0.03, 0.6
+"""What is so large each way and so high may be open and have a floor inside, unless something is
+seen over its middle so far up between its foot and its top."""
 WALLS, WALL, ENDS_M, WALL_M = 3, 0.6, 0.015, 0.01
 """From so many sides on with a wall it is the inside of something. A side has one where from so
 near before its end, up to `FAR_M` beyond, something at least so high stands along so much of it."""
@@ -170,6 +178,9 @@ class Found:
     """Which way the length was to run, or None where any would do."""
     hidden: np.ndarray | None = None
     """Where it might go if the surface goes on where no camera sees: the corners round it."""
+    aside: np.ndarray | None = None
+    """The middle of what the pixel is on, near its foot, where that may be open and no picture
+    shows a floor inside: the surface is the one beside it then."""
 
     @property
     def goes(self) -> bool:
@@ -237,30 +248,30 @@ def surface(
     row: int,
     own: np.ndarray | None,
     arm: Own | None,
-) -> tuple[np.ndarray, str] | str:
+) -> tuple[np.ndarray, str, np.ndarray | None] | str:
     """The level surface that a pixel is on, as a point of it: or the floor inside of what the
-    pixel is on, or else the nearest that is level, and then which that is, in words. Or why there
-    is none."""
-    camera, cloud = cameras[name], clouds[name]
+    pixel is on, or else the nearest that is level, and then which that is, in words, and
+    `Found.aside`. Or why there is none."""
+    camera, cloud, aside = cameras[name], clouds[name], None
     point, since = cloud[row, column].astype(float), ""
     level = _level(camera, cloud, column, row)
     if level is not None:
         point[2] = level
     if level is None or _is_ledge(cameras, clouds, point, own):
-        flat = _flat(camera, cloud, own)
-        its = _inside(cameras, name, column, row, cloud, flat, arm)
+        its, aside = _inside(cameras, clouds, name, column, row, own, arm)
         if its is not None and (level is None or its[2] < level - LOWER_M):
             point, since = its, "The pixel is on a wall or a rim: this is the floor inside. "
         elif level is None:
-            if (its := _beside(camera, cloud, point, flat)) is None:
+            if (its := _beside(camera, cloud, point, _flat(camera, cloud, own))) is None:
                 most = 100 * REACH_M
                 return f"nothing is level there or within {most:.0f} cm of it in this picture"
             far = 100 * float(np.linalg.norm(its - point))
-            since = f"The pixel is on nothing level: this is the surface {far:.0f} cm beside it. "
+            on = "nothing level" if aside is None else "the side of something"
+            since = f"The pixel is on {on}: this is the surface {far:.0f} cm beside it. "
             point = its
     if camera.pose[2, 3] <= point[2] + FLAT_M:
         return "the surface there is as high as this camera, which does not see it from above"
-    return point, since
+    return point, since, aside
 
 
 def _round(camera: Camera, cloud: np.ndarray, column: int, row: int, far: float) -> np.ndarray:
@@ -327,20 +338,47 @@ def _beside(
 
 def _inside(
     cameras: Mapping[str, Camera],
+    clouds: Mapping[str, np.ndarray],
     name: str,
     column: int,
     row: int,
-    cloud: np.ndarray,
-    flat: np.ndarray,
+    own: np.ndarray | None,
     arm: Own | None,
-) -> np.ndarray | None:
-    """The point of the floor inside of what a pixel is on that is nearest to the pixel, if that
-    has one: of all levels inside its outline a large one."""
-    camera, some = cameras[name], cloud[::LOOKS_PX, ::LOOKS_PX]
+) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """The point of the floor inside of what a pixel is on that is nearest to the pixel, if any
+    picture shows one, that with the pixel before the others. Or else `Found.aside`."""
     with np.errstate(all="ignore"):
         thing = measure.grow(cameras, name, column, row, arm)
     if not isinstance(thing, measure.Thing):
-        return None
+        return None, None
+    at = clouds[name][row, column].astype(float)
+    for one in sorted(cameras, key=lambda one: one != name):
+        if (point := _floor(cameras, clouds, one, thing, at, own)) is not None:
+            return point, None
+    foot = thing.low if thing.stands is None else thing.stands
+    high = thing.top - foot
+    if min(thing.length, thing.width) < HOLLOW_M or high < DEEP_M:
+        return None, None
+    c, s = math.cos(thing.yaw), math.sin(thing.yaw)
+    lid = thing.points[thing.points[:, 2] > foot + LID * high, :2] - thing.middle
+    over = np.abs(lid @ np.array([[c, -s], [s, c]])) < np.array([thing.length, thing.width]) / 4
+    if over.all(axis=1).any():
+        return None, None
+    return None, np.array([*thing.middle, foot + OVER_M])
+
+
+def _floor(
+    cameras: Mapping[str, Camera],
+    clouds: Mapping[str, np.ndarray],
+    name: str,
+    thing: measure.Thing,
+    at: np.ndarray,
+    own: np.ndarray | None,
+) -> np.ndarray | None:
+    """The point of the floor inside of a thing that is nearest to another one, by what this camera
+    shows: of all levels inside its outline a large one that does not go on outside of that."""
+    camera, cloud = cameras[name], clouds[name]
+    some, flat = cloud[::LOOKS_PX, ::LOOKS_PX], _flat(camera, cloud, own)
     c, s = math.cos(thing.yaw), math.sin(thing.yaw)
     off = some[..., :2] - thing.middle
     with np.errstate(invalid="ignore"):
@@ -358,12 +396,42 @@ def _inside(
     sees = some - camera.pose[:3, 3]
     far = np.linalg.norm(sees, axis=-1)
     size = far**3 / np.abs(sees[..., 2])
-    levels = np.rint(some[..., 2][its] / LEVEL_M).astype(int)
-    levels -= levels.min()
-    # with those beside it, for one that lies between two levels
-    much = np.convolve(np.bincount(levels, weights=size[its]), np.ones(3), mode="same")
-    its[its] = much[levels] >= LARGE * much.max()
-    return _beside(camera, cloud, cloud[row, column].astype(float), its)
+    levels = np.rint(np.where(its, some[..., 2], 0.0) / LEVEL_M).astype(int)
+    levels -= levels[its].min()
+    for _ in range(FLOORS):
+        # with those beside it, for one that lies between two levels
+        much = np.convolve(np.bincount(levels[its], weights=size[its]), np.ones(3), mode="same")
+        large = its.copy()
+        large[its] = much[levels[its]] >= LARGE * much.max()
+        if (point := _beside(camera, cloud, at, large)) is None:
+            return None
+        if not _goes_on(cameras, clouds, point, thing, own):
+            return point
+        its &= np.abs(some[..., 2] - point[2]) > LEVEL_M
+        if not its.any():
+            return None
+    return None
+
+
+def _goes_on(
+    cameras: Mapping[str, Camera],
+    clouds: Mapping[str, np.ndarray],
+    point: np.ndarray,
+    thing: measure.Thing,
+    own: np.ndarray | None,
+) -> bool:
+    """Whether the level surface at a point goes on outside of a thing's outline."""
+    half = math.hypot(thing.length, thing.width) + BEYOND_M
+    high = max(OVER_M, thing.top - float(point[2]))
+    ground = survey(cameras, clouds, point, high, half, own, 2 * CELL_M)
+    if isinstance(ground, str):
+        return False
+    i, j = np.nonzero(ground.kind == FREE)
+    off = np.column_stack((ground.steps[i], ground.steps[j])) + point[:2] - thing.middle
+    c, s = math.cos(thing.yaw), math.sin(thing.yaw)
+    out = np.abs(off @ [c, s]) > thing.length / 2 + BEYOND_M
+    out |= np.abs(off @ [-s, c]) > thing.width / 2 + BEYOND_M
+    return bool(out.sum() * ground.cell**2 > GOES_ON_M2)
 
 
 def _cloud(camera: Camera) -> np.ndarray:
@@ -899,7 +967,7 @@ async def room(ctx: VerbContext, p: Params) -> VerbResult:
         for one, number in zip(found.places, numbers, strict=True):
             one.number = number
     state = await transport.get_state()
-    look = above = ""
+    look = above = into = ""
     if isinstance(found, Found) and found.hidden is not None and seen.state.readable:
         look = named.look_down((seen, *memory.looks), found.hidden)
     for one in found.places if isinstance(found, Found) and body is not None else ():
@@ -907,7 +975,9 @@ async def room(ctx: VerbContext, p: Params) -> VerbResult:
             above = await asyncio.to_thread(look_at.showing, body, one.unseen)
             above += f" shows what is over place {one.number}. Then ask again." if above else ""
             break
-    said = [f"{here}: {words(p, thing, found, look)}", *([above] if above else [])]
+    if isinstance(found, Found) and found.aside is not None and body is not None:
+        above, into = "", await asyncio.to_thread(look_at.showing, body, found.aside, into=True)
+    said = [f"{here}: {words(p, thing, found, look, into)}", *([above] if above else [])]
     said.append(f"{v._capital(v._left(state))}.")
     if (age := state.t - seen.state.t) > v._step_s(ctx) / 2:
         said.insert(0, f"The picture is {age:.1f} s old: what moved since is no longer there.")
@@ -933,7 +1003,7 @@ def find(
     at = surface(cameras, clouds, name, column, row, own, arm)
     if isinstance(at, str):
         return at
-    (point, since), shape, clear = at, thing.shape, p.clear_cm / 100
+    (point, since, aside), shape, clear = at, thing.shape, p.clear_cm / 100
     beside = max(shape.half + clear * math.sqrt(2), OPEN_M / 2 + FINGER_M + THICK_M)
     grounds: list[Ground] = []
     for reach, cell in ((REACH_M, CELL_M), (WHOLE_M, 2 * CELL_M)):
@@ -965,6 +1035,7 @@ def find(
             by.hangs(one, thing, float(point[2]), any_ and one.turns is None)
     if best.how == TOO_LARGE:
         best.hidden = _hidden(grounds[0], shape, p.yaw, clear)
+    best.aside = aside
     return best
 
 
@@ -1002,9 +1073,10 @@ def _handed(some: Sequence[Place], hand: Hand, height: float, any_: bool, many: 
     return [*have, *others][:many]
 
 
-def words(p: Params, thing: Thing, found: Found | str, look: str = "") -> str:
+def words(p: Params, thing: Thing, found: Found | str, look: str = "", into: str = "") -> str:
     """Places in a few lines: metres for places, centimetres for what is free, degrees for turns.
-    `look` is the call that looks at where it might go besides (`Found.hidden`)."""
+    `look` is the call that looks at where it might go besides (`Found.hidden`), and `into` that
+    which looks into what the pixel is on (`Found.aside`)."""
     if isinstance(found, str):
         return f"{found}."
     lines = [f"{found.since}Level at z {round(found.ground.height, 3) + 0.0:.3f}."]
@@ -1050,7 +1122,12 @@ def words(p: Params, thing: Thing, found: Found | str, look: str = "") -> str:
         elif one.hand is None and thing.ways:
             line += f". The arm does not get there{whose or ' as it holds it'}"
         lines.append(f"{line}.{one.over and ' '}{one.over}")
-    if found.hidden is not None:
+    if found.aside is not None:
+        lines.append(
+            "What the pixel is on may be open, and no picture shows a floor in it. If it is to go "
+            f"in there, look into it and ask again there{into and ': '}{into}."
+        )
+    elif found.hidden is not None:
         x, y = (f"{round(float(a), 3) + 0.0:.3f}" for a in found.hidden.mean(axis=0)[:2])
         again = f" Look there from above, and ask again: {look}." if look else ""
         lines.append(f"It may go round ({x}, {y}), where no camera has seen the surface.{again}")
