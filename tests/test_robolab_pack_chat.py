@@ -206,7 +206,8 @@ def test_no_word_of_claude_is_told_of_a_run_it_had_no_part_in(nemotron: SimpleNa
                 "sent from then on. It is told that a pixel is counted in thousandths of its "
                 "picture's width and height. Our loop makes those into pixels for Roboglot's "
                 "server, and the pixels in what that says into thousandths.",
-                "An answer without a call ends its turn.",
+                "An answer without a call ends its turn. So does the word of Roboglot's server "
+                "that the episode is over: no request goes out after that. An answer that was ",
                 "cut off at 16,384 tokens, was empty, or had a call written into its text that the "
                 "service did not read as one (it begins with `<tool_call>`, `<function=` or "
                 "`<|open|>`), is dropped and asked for again, after a cut with a message that says "

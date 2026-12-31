@@ -70,6 +70,8 @@ from roboglot_robolab.evalrun.runner import (
 )
 from roboglot_robolab.evalrun.stream import Expected, Record, ending_of
 from roboglot_robolab.farend.wirecodec import Status, encode, receive
+from tests.robolab_fake_claude import ENDED as OUR_ENDED
+from tests.robolab_fake_claude import OVER as OUR_OVER
 from tests.robolab_fake_claude import VERSION, Events, calls, png
 
 FAKE = Path(__file__).with_name("robolab_fake_claude.py")
@@ -640,6 +642,7 @@ def test_a_step_of_a_chain_that_ran_is_a_call_of_its_verb(tmp_path: Path) -> Non
     # what the episode's end ended did not end early, and the arm's verbs say both in these words
     assert figures.cut_short(said["chains"]) == 2
     assert DURING.startswith(stream.OVER) and EPISODE_OVER.startswith(stream.OVER)
+    assert (DURING, EPISODE_OVER) == (OUR_ENDED, OUR_OVER), "the stand-in says the same"
     assert said["acted"] == [[100.0, 140.0], [140.0, 160.0], [160.0, 180.0], [180.0, 200.0]]
     record.forget()
     assert [record.totals()[name] for name in ("verbs", "chains", "acted")] == [{}, [], []]
@@ -1770,7 +1773,8 @@ class SimSession:
     `act` that takes N looks, `mute N`, which is one that nothing is said in, `cut N`, which is an
     outage with a move in the air for N more looks that ends the episode, `hang N`, which is a
     request of our own loop's that brings nothing for N looks and is then sent again, and a stop by
-    itself after the last.
+    itself after the last. `heard` ends its turn as our own loop does where a tool has said that the
+    episode is over.
 
     Where it is sent on, its process waits once a turn has ended. After `leave` it does not, and
     before `deaf` it goes as it is told more. `down` has the turn that begins there open without the
@@ -1932,12 +1936,14 @@ class SimSession:
             self.end(what)
 
     def end(self, what: str) -> None:
-        self.code = 0 if what in ("stop", "leave", "refuse") else 1
+        self.code = 0 if what in ("stop", "leave", "refuse", "heard") else 1
         self.idle = self.sent_on and what not in ("leave", "crash")
         if not self.idle:
             self.go(self.code)
         if what in ("stop", "leave"):
             self.feed(self.events.result("Done."))
+        elif what == "heard":
+            self.feed(self.events.result("It is over.", terminal_reason=stream.HEARD_OVER))
         elif what == "refuse":
             self.feed(self.events.result("I can't.", is_error=True, stop_reason="refusal"))
         elif what == "limit":
@@ -2354,6 +2360,53 @@ def test_nothing_but_a_pilot_that_stops_is_sent_on(
     assert (flight.how, flown.told[1:], flight.told["sent_on"]) == (how, told, 0)
     if what == "refuse":
         assert flight.why == "the LLM declined to answer: I can't."
+
+
+@pytest.mark.parametrize("session", [frozen()["session"], SENT_ON], ids=["as scored", "sent on"])
+def test_that_an_episode_is_over_is_for_the_far_end_to_say(
+    sims: Callable[..., Sim], session: dict[str, Any]
+) -> None:
+    """Our own loop ends once a tool says so. Where the far end says that the episode runs, the
+    pilot has not stopped, and its session goes on: that would be an error of ours, and it is to
+    cost no episode."""
+    sim = sims(episodes=1, steps=30, plans=[[None, "act", "win", "heard"]], session=session)
+    assert sim.fly() == DONE
+    flight = sim.flight(0)
+    assert (flight.how, flight.why, flight.success) == ("episode_over", stream.HEARD_OVER, True)
+    assert (sim.sessions[0].told, flight.waits) == (["Do it."], [])
+    plan = [None, "act", "heard", "act", "win", "heard"]
+    sim = sims(episodes=1, steps=30, plans=[plan], session=session)
+    assert sim.fly() == DONE
+    sim.check()
+    flight = sim.flight(0)
+    assert (flight.how, flight.success, flight.steps, flight.tries) == ("episode_over", True, 3, 1)
+    again = told_on(29 / 15) if session["send_on"] else pilot.RESUME_PROMPT
+    assert sim.sessions[0].told == ["Do it.", again]
+    whys = [wait["why"] for wait in flight.waits]
+    assert len(whys) == (0 if session["send_on"] else 1)
+    assert all(why.endswith("and the far end says that it runs") for why in whys)
+
+
+def test_a_turn_is_held_to_what_the_far_end_says_after_its_end(
+    sims: Callable[..., Sim], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last move came, was played and won right after the far end had said that the robot stands
+    and waits. Our own loop ends its turn at once then, and by that older word its pilot would be
+    told that the episode is still running."""
+    plain = SimEngine.status
+
+    def status(engine: SimEngine) -> Status:
+        said = plain(engine)
+        while engine.sim.sessions and engine.sim.sessions[-1].plan[:1] in (["win"], ["heard"]):
+            engine.advance()
+        return said
+
+    monkeypatch.setattr(SimEngine, "status", status)
+    sim = sims(episodes=1, steps=30, plans=[[None, "act", "win", "heard"]], session=SENT_ON)
+    assert sim.fly() == DONE
+    flight = sim.flight(0)
+    assert (flight.how, flight.why, flight.success) == ("episode_over", stream.HEARD_OVER, True)
+    assert (sim.sessions[0].told, flight.told["sent_on"]) == (["Do it."], 0)
 
 
 def test_a_turn_is_not_judged_by_the_one_before(sims: Callable[..., Sim]) -> None:

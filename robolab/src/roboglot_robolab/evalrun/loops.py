@@ -259,10 +259,11 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         f"nothing is changed in what it asked for{unit}: arguments that are no JSON come back to "
         "it as an error, and are left out of its own call in what it is sent from then on."
         f"{counted} An answer "
-        f"without a call ends its turn. One that was {cut_off}, was empty, or had a call "
-        f"written into its text that the service did not read as one ({marks}), is dropped and "
-        "asked for again, after a cut with a message that says so and has the LLM think less, and "
-        f"{POOR_IN_A_ROW} such in a row end the session. A "
+        "without a call ends its turn. So does the word of Roboglot's server that the episode is "
+        f"over: no request goes out after that. An answer that was {cut_off}, was empty, or had a "
+        f"call written into its text that the service did not read as one ({marks}), is dropped "
+        "and asked for again, after a cut with a message that says so and has the LLM think less, "
+        f"and {POOR_IN_A_ROW} such in a row end the session. A "
         "request that meets a rate limit, or a service that is busy or gone, is sent again after "
         f"a wait.{capped}",
         shows=f"{again}, in {where}, each under the caption that Roboglot's server gave it",

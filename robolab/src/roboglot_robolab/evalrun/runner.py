@@ -65,7 +65,16 @@ from .keeper import HOLD
 from .ledger import CLOSED, ENDED, FLYING, OPEN, Flight, Key, Ledger, LedgerError, stamp
 from .pilot import SENT_IN_A_ROW, Air, Session
 from .rows import Row, RowError, mend, row_of, rows, sync
-from .stream import Ending, Record, clean, ending_of, is_ours, objections, server_failed
+from .stream import (
+    HEARD_OVER,
+    Ending,
+    Record,
+    clean,
+    ending_of,
+    is_ours,
+    objections,
+    server_failed,
+)
 
 SESSION_TRIES = 3
 """How often an episode's session is started where the earlier ones could not act. The robot's
@@ -1154,6 +1163,11 @@ class _Flying:
             if ending is not None:
                 self._hear()
                 return self._judge(ending)
+            # A whole turn may come in while the far end is asked. It counts as ended once its
+            # opening has been checked, which is the next round's first thing. The opening came in
+            # before the end did, so the end is asked for first. And the far end is asked after
+            # that: its word from before the turn's last move is no word on where that move led.
+            stopped = self.session.waits and self.record.init is checked
             self._look()
             now = time.monotonic()
             if self.over:
@@ -1184,10 +1198,6 @@ class _Flying:
                 self.active_s = max(0.0, self.active_s - quiet_s)
                 self.waited_s += quiet_s
                 return Ending("outside", "the session fell silent")
-            # A whole turn may come in while the far end is asked. It counts as ended once its
-            # opening has been checked, which is the next round's first thing. The opening came in
-            # before the end did, so the end is asked for first.
-            stopped = self.session.waits and self.record.init is checked
             if stopped and (self.over or (self.heard and self.status.waiting)):
                 if self._goes_on(ending_of(self.record)):
                     self.session.say(self._told_on())
@@ -1243,6 +1253,11 @@ class _Flying:
         """What a session that ended by itself means for its episode."""
         if self.over:
             return Landed("episode_over", ending.why)
+        if ending.kind == "done" and ending.why == HEARD_OVER:
+            # The far end knows, and by its word the episode runs. Then something was misread on the
+            # way, and that is no pilot that stopped: its session goes on where it was.
+            why = "it was told that the episode is over, and the far end says that it runs"
+            ending = Ending("outside", why, sure=False)
         if self.record.unheard:
             ending = Ending("done", "its process left without a word to what it was told")
         if self._goes_on(ending):

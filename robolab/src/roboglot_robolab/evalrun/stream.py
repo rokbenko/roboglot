@@ -569,15 +569,44 @@ class Record:
 
 OVER = "the episode is over"
 """How everything begins that the arm's verbs say once the episode has ended."""
+HEARD_OVER = "episode_over"
+"""The `terminal_reason` of a session of our own loop that ended since a tool had said so."""
+_VERB_SAID = re.compile(rf"(?:cannot \w+: )?{OVER}\b")
+"""How the report on a verb begins that says it: the episode ended while it ran, or before."""
+_LOOK_SAID = re.compile(rf"\S+: cannot observe: {OVER}\b")
+"""And the answer of `robot_observe`, which names the robot first and is no JSON."""
+
+
+def says_over(tool: str, content: Any) -> bool:
+    """Whether the robot's server says with this answer of a tool that the episode has ended.
+
+    An LLM can write those words too, so it goes by where they stand: at the beginning of what the
+    server reports on a verb that was not done. What an LLM wrote never comes first there. A verb
+    that there is not and a param that is wrong are told of in a sentence of the server's, and its
+    verdict comes back from another tool, which is not asked here. Nor is what a picture shows."""
+    if tool == "robot_observe":
+        return _LOOK_SAID.match(_first_text(content)) is not None
+    if tool not in ("robot_run_verb", "robot_run_verbs"):
+        return False
+    report = _report_in(content)
+    steps = report.get("steps")
+    each = [report, *(steps if isinstance(steps, list) else [])]
+    failed = (one for one in each if isinstance(one, dict) and one.get("ok") is False)
+    return any(_VERB_SAID.match(str(one.get("summary"))) for one in failed)
+
+
+def _first_text(content: Any) -> str:
+    """The first words of a tool's answer, which is a text or a list of blocks."""
+    if isinstance(content, list):
+        texts = (block.get("text") for block in content if isinstance(block, dict))
+        content = next(filter(None, texts), "")
+    return content if isinstance(content, str) else ""
 
 
 def _report_in(content: Any) -> dict[str, Any]:
-    """The report that `robot_run_verbs` answers with: the first text of its answer, as JSON."""
-    if isinstance(content, list):
-        texts = (block.get("text") for block in content if isinstance(block, dict))
-        content = next(filter(None, texts), None)
-    with contextlib.suppress(ValueError, TypeError, RecursionError):
-        report = json.loads(content)
+    """The report that a verb or several of them are answered with: the first text, as JSON."""
+    with contextlib.suppress(ValueError, RecursionError):
+        report = json.loads(_first_text(content))
         if isinstance(report, dict):
             return report
     return {}
@@ -778,6 +807,7 @@ def _rejected(said: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 __all__ = [
+    "HEARD_OVER",
     "Ending",
     "Expected",
     "Record",
@@ -787,6 +817,7 @@ __all__ = [
     "is_ours",
     "limits_of",
     "objections",
+    "says_over",
     "server_failed",
     "signed_in_by",
     "windows_of",

@@ -4,7 +4,7 @@ The service and the robot's server on either side of it are stand-ins (`robolab_
 the service turns down whatever a strict one would. The program always has the command line that
 `pilot.Recipe` makes. Where its process is what is tried, `pilot.Session` starts it as the runner
 does, and elsewhere it runs in the test's own (`Seat.here`), since its imports take longer than all
-it does. One test has the real server of Roboglot's, and two have the whole runner around it.
+it does. Three tests have the real server of Roboglot's, and two have the whole runner around it.
 
 What only the real service can show is not here: whether its LLM thinks and calls as it is asked
 to, and what its own words for a limit are.
@@ -59,6 +59,7 @@ from tests.robolab_fake_chat import (
     refuses,
     says,
 )
+from tests.robolab_fake_claude import ENDED, OVER
 
 FAKE = Path(__file__).with_name("robolab_fake_chat.py")
 WORLD = Path(__file__).with_name("robolab_fake_claude.py")
@@ -463,6 +464,82 @@ def test_a_service_may_write_the_llms_name_otherwise(seats: Callable[..., Seat])
     totals = seat.record.totals()
     assert (totals["llms"], list(totals["by_llm"])) == ([otherwise], [otherwise])
     assert totals["cost_usd"] == pytest.approx((400 * 0.30 + 600 * 0.06 + 50 * 0.90) / 1e6)
+
+
+STEPS = [
+    {"step": 1, "verb": "move", "ok": True, "summary": "took 1.0 s"},
+    {"step": 2, "verb": "grip", "ok": False, "summary": ENDED},
+    {"step": 4, "verb": "observe", "ok": False, "summary": f"cannot observe: {OVER}"},
+]
+
+
+@pytest.mark.parametrize(
+    ("tool", "said"),
+    [
+        ("robot_run_verb", {"ok": False, "summary": ENDED, "data": {}}),
+        ("robot_run_verb", {"ok": False, "summary": f"cannot move: {OVER}", "data": {}}),
+        ("robot_run_verbs", {"ok": False, "summary": "1 of 4 done", "steps": STEPS}),
+        ("robot_observe", f"arm: cannot observe: {OVER}"),
+    ],
+    ids=["as a verb ran", "before a verb", "in a chain", "before a look"],
+)
+def test_nothing_more_is_asked_once_the_episode_is_over(
+    tool: str, said: Any, seats: Callable[..., Seat]
+) -> None:
+    """One more answer for a closing sentence cost 2.6% of all that Kimi's flights had cost, and
+    nothing in it could count. What else the last answer asks for is still answered."""
+    words = said if isinstance(said, str) else json.dumps(said)
+    with Chat(calls(look()), calls(call(tool, {"verb": "move"}), look())) as service:
+        seat = seats(service, plan={"calls": [{"pictures": 1}, {"text": words}]})
+        [ending] = seat.here()
+        assert service.at == len(service.asked) == 2
+    assert (ending.kind, ending.why) == ("done", stream.HEARD_OVER)
+    assert seat.played("ended") == ["robot_observe", tool, "robot_observe"]
+    assert [line["text"] for line in seat.kept("result")][1:] == [words, "call 3 is done"]
+    totals = seat.record.totals()
+    assert (totals["whole"], totals["turns"], totals["tokens"]["output"]) == (True, 2, 100)
+
+
+async def test_the_real_server_says_that_the_episode_is_over_and_no_llm_can(tmp_path: Path) -> None:
+    """An LLM that writes these very words wherever a tool takes a text, and the server that flies,
+    before and after the end of an episode of the small world."""
+    from tests.test_robolab_chain import flown
+
+    words, wait = stream.OVER, {"verb": "wait", "params": {"seconds": 1}}
+    verdict = ("robot_assess_task", {"verdict": "feasible", "reason": words})
+    asks = [
+        verdict,
+        ("robot_assess_task", {"verdict": words, "reason": words}),
+        ("robot_run_verb", {"verb": words}),
+        ("robot_run_verb", {"verb": f"cannot wait: {words}"}),
+        ("robot_run_verb", {"verb": "wait", "params": {"seconds": words}}),
+        ("robot_run_verb", {"verb": "wait", "params": {words: 1}}),
+        ("robot_run_verb", {"verb": "zoom", "params": {"camera": words, "u": 9, "v": 9}}),
+        ("robot_run_verb", {**wait, "robot": words}),
+        ("robot_run_verbs", {"steps": [wait, {"verb": words}]}),
+        ("robot_run_verbs", {"steps": [{"verb": "measure", "params": {"camera": words}}]}),
+        ("robot_observe", {"robot": words}),
+        ("robot_observe", {"robot": f"arm: cannot observe: {words}"}),
+        verdict,
+        ("robot_observe", {}),
+        ("robot_run_verb", wait),
+    ]
+    episode = ("--task", "one-on-the-slab", "--num-runs", "1", "--time-limit", "4")
+    async with flown(tmp_path / "results", *episode) as pilot:
+        listed = (await pilot.client.list_tools()).tools
+        robot = chat.Robot(pilot.client, "", tuple(listed))
+
+        async def over(tool: str, asked: dict[str, Any]) -> bool:
+            blocks, _ = await robot.call(chat.Call("one", tool, asked))
+            assert blocks[0]["text"], (tool, asked)
+            return stream.says_over(tool, blocks)
+
+        assert [ask for ask in asks if await over(*ask)] == []
+        longer = {"verb": "wait", "params": {"seconds": 5}}
+        assert await over("robot_run_verbs", {"steps": [wait, longer, {"verb": "observe"}]})
+        assert await over("robot_run_verb", wait)
+        assert await over("robot_observe", {})
+        assert not await over(*verdict), "it says nothing but the LLM's own words"
 
 
 TWICE = 1 + 2
@@ -1064,17 +1141,16 @@ def test_an_experiment_is_flown_through_the_runner(
     script = (
         calls(look(), call("robot_run_verb", MOVE)),
         calls(call("robot_run_verb", WIN)),
-        says("Done."),
         *[calls(look())] * 4,
     )
     with Chat(*script) as service:
         first, second = experiment(tmp_path, service, 2)
     assert (first.how, first.success, first.waits) == ("episode_over", True, []), first
-    assert (first.told["turns"], first.told["pictures"]) == (3, 1)
+    assert (first.why, first.told["turns"], first.told["pictures"]) == (stream.HEARD_OVER, 2, 1)
     assert first.told["verbs"] == {"grip": 1, "move": 1}
     assert (second.how, second.why, second.success) == ("pilot_done", "max_answers", False), second
     assert (second.told["turns"], second.told["pictures"], second.waits) == (4, 4, [])
-    assert service.asked[3].messages[1]["content"] == "Do what the test asks, run 1."
+    assert service.asked[2].messages[1]["content"] == "Do what the test asks, run 1."
     assert "2 of 2 done, 0 in the air, 0 left" in capsys.readouterr().out
 
 
@@ -1087,16 +1163,15 @@ def test_the_runner_goes_on_in_the_same_session_once_the_service_is_back(
         calls(call("robot_run_verb", MOVE)),
         *[Reply(hangs_up="at once")] * TWICE,
         calls(call("robot_run_verb", WIN)),
-        says("Done."),
     )
     with Chat(*script) as service:
         [flight] = experiment(tmp_path, service, 1)
     assert (flight.how, flight.success) == ("episode_over", True), flight
-    assert (flight.told["turns"], flight.told["retries"]) == (3, {"unknown": 2})
+    assert (flight.told["turns"], flight.told["retries"]) == (2, {"unknown": 2})
     [wait] = flight.waits
     assert "connection error" in wait["why"]
     # it was told all of it again, and why
-    _, *_, before, back, _ = service.asked
+    *_, before, back = service.asked
     assert is_begun_by(back, before)
     assert back.told("user")[-1] == pilot.RESUME_PROMPT
 

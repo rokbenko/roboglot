@@ -9,10 +9,12 @@ It is started as `claude -p` is (`pilot.Recipe`) and says what it does in the sa
 
 **The loop.** It starts the robot's server, gives the LLM the four tools of `pilot.OFFERED`, asks,
 plays the calls of the answer one after another in the LLM's order, hands back what each said, and
-asks again. An answer without a call is the pilot's last word. Nothing else is decided here: no call
-is left out or made up, what is wrong with one is told to the LLM and not mended, and nothing in it
-is changed but the unit of its pixels, where the LLM points in thousandths (`pointing.py`). Each
-answer is paid for, so a session gets no more than `--most-answers` of them, over all its processes.
+asks again. An answer without a call is the pilot's last word. Once the robot's server says that the
+episode is over (`stream.says_over`), nothing the pilot could say would count any more, so it is not
+asked. Nothing else is decided here: no call is left out or made up, what is wrong with one is told
+to the LLM and not mended, and nothing in it is changed but the unit of its pixels, where the LLM
+points in thousandths (`pointing.py`). Each answer is paid for, so a session gets no more than
+`--most-answers` of them, over all its processes.
 
 **What the LLM is given to read.** The words that the robot's server has for every pilot, then our
 prompt, so that ours are the later ones where the two differ, and last what `--points-in` has it
@@ -89,7 +91,7 @@ from .pilot import (
     is_key,
 )
 from .pointing import UNITS, Pointing
-from .stream import PICTURE_FORMATS, is_ours
+from .stream import HEARD_OVER, PICTURE_FORMATS, is_ours, says_over
 
 KEY = SIGN_IN_NAMES[list(BILLINGS).index("nebius")]
 """The variable that holds the key, and the name by which the opening event says where it was."""
@@ -842,8 +844,11 @@ class Pilot:
                     self._say("system", subtype="told", words=THINK_LESS)
                 continue
             poor.clear()
-            for call in answer.calls:
-                await self._play(robot, call)
+            # each call is answered, those too that come after the episode's end
+            over = [await self._play(robot, call) for call in answer.calls]
+            if any(over):
+                self._end("the robot's server said that the episode is over", reason=HEARD_OVER)
+                return True
             if not answer.calls:
                 declined = answer.ended == "content_filter"
                 self._end(answer.text, stopped="refusal" if declined else "end_turn")
@@ -922,9 +927,11 @@ class Pilot:
         self._say("system", subtype="fewer_pictures", most=most, words=e.words)
         return True
 
-    async def _play(self, robot: Robot, call: Call) -> None:
-        """One call of an answer's, and what came of it, in the LLM's own way to point."""
+    async def _play(self, robot: Robot, call: Call) -> bool:
+        """One call of an answer's, and what came of it, in the LLM's own way to point. Whether it
+        came to the episode's end, or came after it."""
         blocks, failed = await robot.call(replace(call, asked=self.pointing.to_robot(call.asked)))
+        over = says_over(call.name, blocks)
         for source in (one["source"] for one in blocks if one["type"] == "image"):
             source["media_type"], source["data"] = saved_at(
                 self.asked.picture_quality, source["media_type"], source["data"]
@@ -946,6 +953,7 @@ class Pilot:
             "is_error": failed,
         }
         self._say("user", message={"role": "user", "content": [result]}, parent_tool_use_id=None)
+        return over
 
     # ── what it says ─────────────────────────────────────────────────────────────────────────
 
