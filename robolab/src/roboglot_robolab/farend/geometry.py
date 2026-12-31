@@ -243,6 +243,11 @@ class Window:
         """The pixel of the camera's own picture that the close-up's pixel (u, v) shows."""
         return (u + 0.5) / self.scale - 0.5 + self.left, (v + 0.5) / self.scale - 0.5 + self.top
 
+    def shown(self, u: float, v: float) -> tuple[float, float]:
+        """The close-up's pixel that shows the pixel (u, v) of the camera's own picture. The
+        inverse of `source`."""
+        return (u - self.left + 0.5) * self.scale - 0.5, (v - self.top + 0.5) * self.scale - 0.5
+
 
 __all__ = [
     "DOWN",

@@ -71,7 +71,8 @@ def corners(place: room.Place, length: float, width: float, more: float = 0.0) -
     return np.asarray(place.middle + ends @ np.array([[c, s], [-s, c]]))
 
 
-def test_a_place_beside_a_thing_is_clear_of_it_by_what_was_asked_and_as_near_as_that_goes() -> None:
+def test_a_place_beside_a_thing_is_as_near_as_goes_with_more_free_round_it_than_was_asked() -> None:
+    """2 cm, as far as there is so much: with less many a thing met something on its way down."""
     cameras = scene(((0.5, 0.0, 0.03), (0.12, 0.05, 0.06), 0.0))
     ok, found, said = ask(cameras, (0.5, 0.05, 0.0), length_cm=12, width_cm=5, yaw=0)
     assert ok and said.startswith("level at z 0.000. Free for 12 by 5 cm, with 1 cm round it:")
@@ -79,18 +80,63 @@ def test_a_place_beside_a_thing_is_clear_of_it_by_what_was_asked_and_as_near_as_
     # the open hand reaches 8.5 cm to each side, and without it half of each and what is between
     assert first.middle == pytest.approx([0.5, 0.11], abs=0.006) and first.hand is True
     near = found[-1]
-    assert near.middle == pytest.approx([0.5, 0.06], abs=0.005) and near.hand is False
-    assert corners(near, 0.12, 0.05, 0.01)[:, 1].min() >= 0.025 - 0.002
+    assert near.middle == pytest.approx([0.5, 0.07], abs=0.005) and near.hand is False
+    assert corners(near, 0.12, 0.05, 0.02)[:, 1].min() >= 0.025 - 0.002
     right = near.rooms[3]
-    assert right[0] == pytest.approx(0.01, abs=0.005) and right[1] == room.HIGH
+    assert right[0] == pytest.approx(0.02, abs=0.005) and right[1] == room.HIGH
     assert right[2] == pytest.approx(0.06, abs=0.001)
-    assert re.search(r"yaw 0, [01]\.\d cm to something up to z 0\.060\. No room for the open", said)
+    assert re.search(r"yaw 0, [12]\.\d cm to something up to z 0\.060\. No room for the open", said)
+    # what is asked for with more goes as near as that
+    far = ask(cameras, (0.5, 0.05, 0.0), length_cm=12, width_cm=5, yaw=0, clear_cm=3)[1][-1]
+    assert far.middle == pytest.approx([0.5, 0.08], abs=0.005)
     # and where nothing is near, at the pixel itself
     far = ask(cameras, (0.35, 0.2, 0.0), length_cm=12, width_cm=5)[1][0]
     assert far.middle == pytest.approx([0.35, 0.2], abs=0.003) and far.turns is None
     assert far.hand is True
     said = ask(cameras, (0.35, 0.2, 0.0), length_cm=12, width_cm=5)[2]
     assert re.search(r"x 0\.35\d, y 0\.20\d, any yaw, 10 cm and more free all round\.", said), said
+
+
+def between(gap: float) -> dict[str, Any]:
+    """Two long things 6 cm high along x, so far apart, on both sides of y 0."""
+    side = 0.02 + gap / 2
+    return scene(*(((0.5, y, 0.03), (0.3, 0.04, 0.06), 0.0) for y in (-side, side)), eyes=[ABOVE])
+
+
+def nearest(places: list[room.Place], point: Any) -> room.Place:
+    """Where the open hand has room it comes before others that are nearer."""
+    return min(places, key=lambda one: float(np.linalg.norm(one.middle - np.array(point[:2]))))
+
+
+def test_between_two_things_it_goes_to_the_middle_where_that_is_near() -> None:
+    """Only 5 mm were asked for, and 4 mm was what there was beside a wall that leaned in."""
+    for gap, clear in ((0.1, 0.02), (0.09, 0.015), (0.08, 0.01)):
+        said = {"length_cm": 5, "width_cm": 5, "yaw": 0, "clear_cm": 0.5}
+        at = (0.5, gap / 2 - 0.01, 0.0)
+        one = nearest(ask(between(gap), at, **said)[1], at)
+        assert min(one.rooms[2][0], one.rooms[3][0]) >= clear - 0.004, one
+        assert abs(one.middle[1]) < 0.006 and abs(one.middle[0] - 0.5) < 0.045
+
+
+def test_no_place_is_given_up_for_more_room_round_another() -> None:
+    """Three that are asked for between two things go there side by side, as close as it takes."""
+    cameras = scene(
+        *(((0.5, y, 0.03), (0.36, 0.04, 0.06), 0.0) for y in (-0.06, 0.06)),
+        *(((x, 0.0, 0.03), (0.02, 0.16, 0.06), 0.0) for x in (0.4, 0.6)),
+        eyes=[ABOVE],
+    )
+    said = {"length_cm": 4.5, "width_cm": 4.5, "yaw": 0, "clear_cm": 0.5}
+    both = ask(cameras, (0.5, 0.0, 0.0), **said, many=3)[1]
+    assert len(both) == 3
+    (one,) = ask(cameras, (0.43, 0.0, 0.0), **said, many=1)[1]
+    assert one.rooms[1][0] >= 0.014, "alone it keeps off the wall"
+
+
+def test_a_place_right_at_the_pixel_stays_near_it() -> None:
+    cameras = scene(((0.5, 0.0, 0.03), (0.12, 0.05, 0.06), 0.0))
+    at = (0.5, 0.025 + 0.01 + 0.025 + 0.004, 0.0)  # 1.4 cm of room, and that goes
+    one = nearest(ask(cameras, at, length_cm=5, width_cm=5, yaw=0)[1], at)
+    assert np.linalg.norm(one.middle - np.array(at[:2])) <= 0.016
 
 
 def test_three_places_do_not_touch_each_other() -> None:
@@ -155,6 +201,73 @@ def test_the_top_of_another_ends_at_its_edge() -> None:
     assert "There 20 by 8 cm, sticks out over the edge, ahead being along yaw:" in said
     ends = re.search(r"ahead (\S+) cm out over the edge, behind (\S+) cm out over the edge", said)
     assert ends is not None and [float(n) for n in ends.groups()] == pytest.approx([3, 3], abs=1.2)
+
+
+def size_and_middle(said: str, start: str) -> tuple[list[float], list[float], list[float]]:
+    """How large it says that the surface is, and its yaw, where its middle is, and its pixel."""
+    found = re.search(
+        start + r": (\d+) by (\d+) cm, its length along yaw (-?\d+), its middle at "
+        r"\((\S+), (\S+)\)(?:, \[(\d+), (\d+)\])?\.",
+        said,
+    )
+    assert found is not None, said
+    some = [float(n) for n in found.groups() if n is not None]
+    return some[:3], some[3:5], some[5:]
+
+
+@pytest.mark.parametrize("on", [(), (((0.46, 0.05, 0.13), (0.06, 0.06, 0.06), 0.0),)])
+def test_of_a_surface_whose_edges_are_all_seen_it_tells_the_size_and_the_middle(on: Any) -> None:
+    """A pilot that was to put something in the middle of a table took a spot 16 cm beside that."""
+    cameras = scene(((0.5, 0.0, 0.05), (0.4, 0.26, 0.1), 20.0), *on, eyes=(ABOVE, SHOULDER))
+    said = ask(cameras, (0.55, 0.0, 0.1), length_cm=5, width_cm=5)[2]
+    sizes, middle, _ = size_and_middle(said, r"level at z 0\.100\. All of it")
+    assert sizes == pytest.approx([40, 26, 20], abs=1.5) and middle == pytest.approx(
+        [0.5, 0], abs=5e-3
+    )
+    # not where the picture ends before it does, nor where something hides one of its ends
+    assert "All of it" not in ask(scene(eyes=(ABOVE,)), (0.5, 0.0, 0.0), length_cm=5)[2]
+    wall = ((0.5, 0.0, 0.15), (0.03, 0.4, 0.3), 20.0)
+    halves = scene(((0.5, 0.0, 0.05), (0.4, 0.26, 0.1), 20.0), wall, eyes=(ABOVE, SHOULDER))
+    assert "All of it" not in ask(halves, (0.6, 0.03, 0.1), length_cm=5)[2]
+
+
+def test_the_middle_of_a_table_that_is_larger_than_what_is_near_the_pixel_is_told() -> None:
+    table = ((0.55, 0.0, 0.05), (0.7, 0.9, 0.1), 0.0)
+    cameras = scene(
+        table, eyes=(((0.05, -0.6, 1.2), (0.55, 0.0, 0.0)), ((1.2, 0.7, 1.2), (0.55, 0, 0)))
+    )
+    said = ask(cameras, (0.35, 0.25, 0.1), length_cm=5, width_cm=5)[2]
+    sizes, middle, _ = size_and_middle(said, "All of it")
+    assert sizes == pytest.approx([90, 70, 90], abs=2) and middle == pytest.approx(
+        [0.55, 0], abs=0.01
+    )
+
+
+def test_the_inside_of_something_has_its_middle_too() -> None:
+    cameras = scene(FLOOR, *WALLS, eyes=(ABOVE, SHOULDER))
+    said = ask(cameras, (0.46, 0.03, 0.006), length_cm=5, width_cm=5)[2]
+    sizes, middle, _ = size_and_middle(said, r"Inside walls up to z 0\.0\d\d")
+    assert sizes == pytest.approx([18, 14, 0], abs=1.1) and middle == pytest.approx(
+        [0.5, 0], abs=5e-3
+    )
+
+
+def test_what_is_seen_out_of_reach_may_go_on_nearer_to_the_arm_and_the_answer_says_where() -> None:
+    """A shelf of which the picture showed the far end alone was "not within the arm's reach", and
+    the pilot took a bin for the shelf."""
+    shelf = ((0.75, -0.5, 0.05), (0.7, 0.2, 0.1), 0.0)
+    far = ((1.3, -0.6, 0.35), (1.08, -0.5, 0.1))
+    _, found, said = ask(scene(shelf, eyes=(far,)), (1.05, -0.5, 0.1), length_cm=6, width_cm=6)
+    assert not found and "Nothing of what is seen of it is within the arm's reach." in said, said
+    round_ = re.search(r"It may go round \((\S+), (\S+)\), where no camera has seen the surf", said)
+    assert round_ is not None and math.hypot(*map(float, round_.groups())) <= room.OUT_M + 0.01
+    # and the plain words where it is seen to end before that, or where no hand gets down to it
+    stand = ((1.05, -0.5, 0.05), (0.2, 0.2, 0.1), 0.0)
+    all_ = (far, ((0.4, -0.5, 0.9), (0.95, -0.5, 0.0)))
+    said = ask(scene(stand, eyes=all_), (1.05, -0.5, 0.1), length_cm=6, width_cm=6)[2]
+    assert "Nothing of it is within the arm's reach." in said and "It may go round" not in said, (
+        said
+    )
 
 
 def test_a_surface_as_high_beside_it_is_another_and_not_one_that_nobody_sees() -> None:
@@ -266,7 +379,8 @@ def test_a_pixel_on_a_wall_or_a_rim_stands_for_the_floor_inside(at: Any) -> None
     _, found, said = ask(cameras, at, length_cm=5, width_cm=3)
     assert said.startswith("The pixel is on a wall or a rim: this is the floor inside. ")
     assert (
-        "Level at z 0.006. Inside walls up to z 0.060: 18 by 14 cm, its length along yaw 0." in said
+        "Level at z 0.006. Inside walls up to z 0.060: 18 by 14 cm, its length along yaw 0, "
+        in said
     )
     assert found and (np.abs(found[0].middle - [0.5, 0.0]) < [0.09, 0.07]).all()
 
@@ -503,7 +617,7 @@ def test_what_the_hand_itself_holds_does_not_hang_over_a_place(holds: bool) -> N
         fly.ok("observe")
     u, w = pixel(fly.arm.cameras["eye0"], (0.5, 0.1, 0.0))
     said = fly.ok("room", camera="eye0", u=u, v=w, length_cm=9, width_cm=9, height_cm=12)
-    assert ("Something hangs over it from z 0.25 on." in said) == (not holds), said
+    assert ("in what is at (0.4" in said) == (not holds), said
     assert ("the hand has no room" in said) == (not holds), said
 
 
@@ -514,7 +628,7 @@ def test_room_says_what_it_cannot_answer() -> None:
     assert "outside the picture" in fly.no("room", camera="top", u=400, v=1, length_cm=5)
     top = pixel(fly.arm.cameras["top"], (0.5, 0.1, 0.05))
     said = fly.ok("room", camera="top", u=top[0], v=top[1], length_cm=12, width_cm=8)
-    assert "level at z 0.050. There 12 by 8 cm, sticks out over the edge" in said
+    assert "level at z 0.050. All of it: " in said and "[159, 90]. There 12 by 8 cm, sticks" in said
     assert "Name length_cm and width_cm, or `measure` first what is to go there." in fly.no(
         "room", camera="top", u=top[0], v=top[1]
     )
