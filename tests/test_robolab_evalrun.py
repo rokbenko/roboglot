@@ -850,7 +850,7 @@ def test_the_prompt_brings_what_is_heavy_up_onto_something_in_a_hand_that_leans(
     though, in the flights and in 16 of 24 tries, and got up by hops in 17."""
     up = cli.default_prompt().partition("Onto something higher")[2].partition("\n")[0]
     flat, _, other = up.partition(" What is thinner, or stands tall, ")
-    calls = ("over 3 cm thick `take` with lean 30", "`carry` it", "`set_down` with z")
+    calls = ("over 3 cm thick `take` with lean 30", "`carry` it", "`set_down`")
     places = [flat.find(one) for one in calls]
     assert -1 < places[0] < places[1] < places[2] and "each_cm" not in flat, flat
     assert "then up in one, with each_cm 20" in other, other
@@ -883,9 +883,20 @@ def test_the_prompt_has_a_pilot_go_round_until_the_episode_is_over() -> None:
 
 
 def test_the_prompt_puts_what_is_too_wide_first_only_where_the_order_is_open() -> None:
-    """Where a pilot may choose which things to take at all, "the choice" named the hardest."""
+    """Where a pilot may choose which things to take at all, "the choice" named the hardest. Such a
+    thing goes in once that lies on its side, and what is in there by then falls out."""
     said = cli.default_prompt()
-    assert "Where the order is yours, begin with what is too wide for the hand, since" in said
+    first = "Where the order is yours, begin with what is too wide for the hand on every side, "
+    assert f"{first}while what it goes into is still empty." in said
+
+
+def test_the_chain_that_the_prompt_shows_is_the_one_that_room_writes_out() -> None:
+    said = cli.PROMPT.read_text("utf-8")
+    shown = said.partition("The chain with which `room` ends, for example `robot_run_verbs(steps=")
+    steps = json.JSONDecoder().raw_decode(shown[2])[0]
+    assert [one["verb"] for one in steps] == ["take", "carry", "set_down", "observe"]
+    assert [set(one.get("params", {})) for one in steps] == [{"grip"}, {"place"}, {"place"}, set()]
+    assert steps[1]["params"] == steps[2]["params"]
 
 
 def test_the_prompt_has_the_cards_of_what_the_contract_allows(tmp_path: Path) -> None:

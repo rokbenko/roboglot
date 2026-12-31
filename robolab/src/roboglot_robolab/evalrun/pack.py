@@ -1306,7 +1306,9 @@ def _settled() -> dict[str, str]:
     movement's name. A strict reader of the form has to find it there. So what its card does not
     tell the LLM, or not in so many words, has its sentence here."""
     from roboglot_robolab.movements import (
+        bring,
         hop,
+        named,
         pull,
         push,
         room,
@@ -1317,10 +1319,16 @@ def _settled() -> dict[str, str]:
     )
 
     return {
-        "measure": "It names up to two ways to grip what is under the LLM's pixel, by nothing but "
-        "its shape and the room for the hand and the arm, and the LLM takes one or none.",
-        "room": f"It names up to {_word(room.MANY)} places near the LLM's pixel, and the LLM takes "
-        "one or none.",
+        "measure": f"It names up to {_word(named.TOLD)} ways to grip what is under the LLM's "
+        "pixel, each by a number and the best first, by nothing but its shape and the room for the "
+        "hand and the arm. How good each is follows from a formula that we fitted to closings of "
+        "our practice flights. The LLM takes one or none.",
+        "room": f"It names up to {_word(room.MANY)} places on the surface at the LLM's pixel, or "
+        "on the floor inside what that shows, each by a number. It looks for the thing that the "
+        "hand holds or that was measured last, unless the LLM names a grip or a size, and names "
+        "those places first where the hand has room by a grip that `measure` had named. The answer "
+        "ends in the calls that take the thing, carry it to the first of them and set it down, "
+        "and the LLM sends these or not.",
         "look_at": "It has the picture the right way up or turned by half, whichever turns the "
         "hand less, or the other where the arm has no way to that or something stands there, and "
         "says which. It gets there as a plain move does, so an empty hand goes over what the "
@@ -1331,7 +1339,13 @@ def _settled() -> dict[str, str]:
         PLANNER: "It has a path planner in it: the LLM names the pose, and a search over what the "
         "cameras' depth has shown lays the way there for the empty hand and the arm. If it finds "
         "none, nothing moves.",
-        "take": f"It weighs what it has gripped. From {take.HEAVY_KG:g} kg on it puts it back and "
+        "take": "Where the LLM names the number of a grip, the open hand goes there first: to "
+        f"{100 * bring.BACKS_M[0]:g} cm before it, or to {100 * bring.BACKS_M[1]:g}, with either "
+        "of its fingers on either side, straight or by the fixed way of a plain move over what the "
+        "cameras' depth has shown, or by the pose the arm started at. Of these it takes the first "
+        "that goes, worked out before anything moves. If none does, or what the grip was on is "
+        "no longer there, nothing moves, and the answer says why. "
+        f"It weighs what it has gripped. From {take.HEAVY_KG:g} kg on it puts it back and "
         f"stays closed on it, by our rule, {UNLESS} how far the hand is to lean. The LLM is told "
         "the weight and decides what comes next. Where the LLM asks for a lean, it leans the hand "
         "to the side where there is room, before it lifts or on the way up, and lifts as far as "
@@ -1340,7 +1354,11 @@ def _settled() -> dict[str, str]:
         f"stops the open hand {100 * take.EARLY_M:g} cm or more before the point, it draws back by "
         f"up to {100 * take.BACK_M:g} cm and ends without closing. Where something is too heavy, "
         "or an end of it still stands, the answer may name a call that can come next.",
-        "carry": "It leans the hand, where the LLM asks for that, over the finger with which the "
+        "carry": "Where the LLM names the number of a place, the code reckons where the hand has "
+        "to be for what it holds to hang over the middle of that place, turned as it goes there, "
+        "and how high it goes over what the cameras' depth has shown. Of the ways round that the "
+        "thing goes there it takes the first for which the arm has a way, that of the least turn "
+        "first. It leans the hand, where the LLM asks for that, over the finger with which the "
         f"arm has a way. With {take.HEAVY_KG:g} kg or more in a hand that does not lean it does "
         f"not set out, by our rule, {UNLESS} how far to lean, which may be not at all, and the "
         "answer names the short hops that lead there, which the LLM may call or not. Nor does it "
@@ -1348,7 +1366,12 @@ def _settled() -> dict[str, str]:
         f"{UNLESS} to go there even so, and the answer says from which height on it would go over "
         "that, if the arm gets so high. It takes something so heavy to have slid down in the hand "
         "by then, at the rate that we reckoned.",
-        "set_down": "It turns a hand that leans level before it opens. Where something stops that "
+        "set_down": "Where the LLM names the number of a place, it goes down to the height at "
+        "which the thing stood when it was measured, over that place, and lets go of it there "
+        "although nothing was felt. Where the answer had said before that the thing has no room "
+        "there, it lets go wherever something stops it. If the hand is not over that place, "
+        "nothing moves. "
+        "It turns a hand that leans level before it opens. Where something stops that "
         "turn it ends there, the hand still closed, and the answer may name the two calls that can "
         "go on from there.",
         "lay_down": "To which side the thing leans it tells by the push on the hand, and goes "
