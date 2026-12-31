@@ -16,18 +16,18 @@ to the LLM and not mended, and nothing in it is changed but the unit of its pixe
 points in thousandths (`pointing.py`). Each answer is paid for, so a session gets no more than
 `--most-answers` of them, over all its processes.
 
-**What the LLM is given to read.** The words that the robot's server has for every pilot, then our
-prompt, so that ours are the later ones where the two differ, and last what `--points-in` has it
-count a pixel in. Then the task's instruction, and after
-that its own answers and what the tools said. Each picture stands under the caption that the server
-gave it, and `--pictures-in` says where: in the `answers` of the tools, or in a `message` of a
-user's after them, for a service that takes none in a tool's answer. Nemotron's template drops what
-the LLM thought before the last message of a user, so with that one it loses its thinking at every
-look, and with the pictures in the answers it keeps all of it. Once a request would hold more than
-`--pictures`, the oldest go, down to half of that at once: a service reads from its cache up to the
-first thing that changed. One that takes fewer says so in its refusal, and is asked again with as
-many as it takes. With `--picture-quality` each is saved again as JPEG of that quality, in the size
-that it has, since a service that is busy may turn a request down for its bytes.
+**What the LLM is given to read.** The words that the robot's server has for every pilot, without
+what this one has not got (`NOT_HERE`), then our prompt, so that ours are the later ones where the
+two differ, and last what `--points-in` has it count a pixel in. Then the task's instruction, and
+after that its own answers and what the tools said. Each picture stands under the caption that the
+server gave it, and `--pictures-in` says where: in the `answers` of the tools, or in a `message` of
+a user's after them, for a service that takes none in a tool's answer. Nemotron's template drops
+what the LLM thought before the last message of a user, so with that one it loses its thinking at
+every look, and with the pictures in the answers it keeps all of it. Once a request would hold more
+than `--pictures`, the oldest go, down to half of that at once: a service reads from its cache up to
+the first thing that changed. One that takes fewer says so in its refusal, and is asked again with
+as many as it takes. With `--picture-quality` each is saved again as JPEG of that quality, in the
+size that it has, since a service that is busy may turn a request down for its bytes.
 
 It may do so above all where it has to read them all anew: after the oldest went, or once its cache
 has let them go. So after `FULL_TRIES` such refusals of one request every other try has no pictures
@@ -165,6 +165,31 @@ makes the answer's calls of these, and leaves in its text what it cannot read as
 WRITTEN_OUT = re.compile("|".join(map(re.escape, WRITTEN)), re.IGNORECASE)
 ASSESS = "robot_assess_task"
 """The tool that repeats what the LLM wrote, its spots among it, and tells none of its own."""
+NOT_HERE = tuple(
+    re.compile(words.replace(" ", r"\s+"), re.DOTALL)
+    for words in (
+        # in what the server says of itself
+        r"Call robot_list_verbs first: .+? nothing else\. ",
+        r", and loading a \.glot .+? new verdict",
+        r"Prefer composite verbs .+? velocities\. ",
+        r"Load a \.glot file .+? your instructions\. ",
+        # and in what it says of a verdict
+        r" in its robot_list row",
+        r", and only the verbs robot_list_verbs .+? run",
+        r", and read `could` .+? needs",
+        r"Ask the person .+? answer again\. ",
+        r" Fill in `needs` .+? names the need\.",
+    )
+)
+"""What Roboglot's server tells every client, and what is not so for this pilot: that there are more
+tools (`pilot.KEPT_BACK`), task files, other verbs and other robots, and somebody to ask. It is left
+out of what the LLM reads. Of 99 practice flights of Kimi's 93 began with thoughts on
+`robot_list_verbs`, which they were told to call first, and it was sent as a verb twice (29 to 31
+December 2026)."""
+NOT_ASKED = ("limits_consulted", "estimates", "needs")
+"""And the fields of a verdict that are there for those. In the same flights 69 of 129 verdicts had
+`needs` filled in, though our prompt says to leave it out, and 20 were turned down, each for the
+form of its `estimates`, which nobody had told the LLM. Nothing moves until it has given another."""
 POOR_IN_A_ROW = 3
 """The answer that ends the session, where none before it in a row was whole either."""
 
@@ -827,14 +852,24 @@ async def connected(server: Mapping[str, Any]) -> AsyncIterator[Robot]:
         yield Robot(client, (about.instructions or "").strip(), tools)
 
 
+def as_here(said: str) -> str:
+    """What the robot's server says of itself or of a tool, without what is not so here."""
+    for words in NOT_HERE:
+        said = words.sub("", said)
+    return said.strip()
+
+
 def as_function(tool: Any) -> dict[str, Any]:
-    """A tool as this kind of API is told of one."""
+    """A tool as this kind of API is told of one, and as it is for this pilot."""
+    takes = dict(tool.input_schema)
+    if fields := takes.get("properties"):
+        takes["properties"] = {name: fields[name] for name in fields if name not in NOT_ASKED}
     return {
         "type": "function",
         "function": {
             "name": tool.name,
-            "description": tool.description or "",
-            "parameters": tool.input_schema,
+            "description": as_here(tool.description or ""),
+            "parameters": takes,
         },
     }
 
@@ -926,7 +961,8 @@ class Pilot:
         )
 
     def _system(self, robot: Robot) -> str:
-        parts = robot.instructions, str(self.asked.system_prompt).strip(), self.pointing.words
+        ours = str(self.asked.system_prompt).strip()
+        parts = as_here(robot.instructions), ours, self.pointing.words
         return "\n\n".join(part for part in parts if part)
 
     def _open(self, status: str, tools: Sequence[str]) -> None:

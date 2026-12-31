@@ -37,6 +37,8 @@ from typing import Any
 import pytest
 from PIL import Image, ImageColor
 
+from roboglot.mcp_server import build_team_server
+from roboglot_robolab import describe, make
 from roboglot_robolab.evalrun import chat, cli, llms, pilot, probe, runner, stream
 from roboglot_robolab.evalrun import ledger as ledgers
 from roboglot_robolab.evalrun.pointing import UNITS, USUAL, WORDS
@@ -900,9 +902,15 @@ def test_the_real_server_is_flown_with(seats: Callable[..., Seat]) -> None:
     first, second, _ = service.asked
     [system] = first.told("system")
     assert system.endswith(f"\n\n{PROMPT}\n\n{WORDS}") and len(system) > 700
-    for tool in first.body["tools"]:
-        about = tool["function"]
+    tools = {tool["function"]["name"]: tool["function"] for tool in first.body["tools"]}
+    for about in tools.values():
         assert about["description"] and about["parameters"]["type"] == "object", about
+    # nothing it reads speaks of what it has not got, and the rest is all there
+    read = json.dumps([system, first.body["tools"]])
+    absent = (*pilot.KEPT_BACK, ".glot", "composite", "`could`", "`needs`", "chatting with")
+    assert not [word for word in absent if word in read], read
+    assert "This body: " in system and "Before the first verb that moves the body" in system
+    assert set(tools[chat.ASSESS]["parameters"]["properties"]) == {"verdict", "reason", "robot"}
     results = [event["message"]["content"][0] for event in seat.events("user")]
     assert [result["is_error"] for result in results] == [False] * 5, results
     _, *shown = [part for part in second.told("tool")[-1] if part["type"] == "text"]
@@ -911,6 +919,19 @@ def test_the_real_server_is_flown_with(seats: Callable[..., Seat]) -> None:
     assert all("camera" in caption for caption in captions), captions
     *_, last = seat.kept("result")
     assert [picture["caption"] for picture in last["pictures"]] == [chat.CLOSE_UP] != captions
+
+
+async def test_what_is_left_out_of_the_servers_words_is_in_them() -> None:
+    """Each of it once. So whoever changes those words hears of it here: there may be less to leave
+    out then, or something else."""
+    serving, _team = build_team_server(
+        {"robot": make("mock")}, manifests={"robot": describe("mock")}, memory=False, log=False
+    )
+    tools = {tool.name: tool for tool in await serving.list_tools()}
+    said = [serving.instructions or "", *(tools[name].description or "" for name in pilot.OFFERED)]
+    found = [sum(len(words.findall(one)) for one in said) for words in chat.NOT_HERE]
+    assert found == [1] * len(chat.NOT_HERE), found
+    assert set(chat.NOT_ASKED) < set(tools[chat.ASSESS].input_schema["properties"])
 
 
 def test_the_real_server_finds_the_same_thing_under_a_spot_in_thousandths(

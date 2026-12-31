@@ -199,7 +199,10 @@ def test_no_word_of_claude_is_told_of_a_run_it_had_no_part_in(nemotron: SimpleNa
                 "an agent loop of our own, `evalrun/chat.py`, open source with the rest of ",
                 "one session an episode. Its system prompt is what Roboglot's server says of "
                 "itself to every pilot, and then ours, and last what a pixel is counted in "
-                "(`WORDS` in `evalrun/pointing.py`).",
+                "(`WORDS` in `evalrun/pointing.py`). Our loop leaves out of the server's words on "
+                "itself and on its tools whatever this pilot has not got: the other tools, task "
+                "files, other robots and somebody to ask, and the three fields of a verdict that "
+                "are for those (`NOT_HERE` and `NOT_ASKED` in `evalrun/chat.py`).",
                 "Its only tools are four of the ten of Roboglot 0.37.0, over MCP. The calls of "
                 "one answer are played one after another in the LLM's order, and nothing is "
                 "changed in what it asked for but the unit of its pixels: arguments that are no "

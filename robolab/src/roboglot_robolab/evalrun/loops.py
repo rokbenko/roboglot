@@ -257,7 +257,10 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         "its session",
         harness="Custom: an agent loop of our own, `evalrun/chat.py`, open source with the rest of "
         "Roboglot, one session an episode. Its system prompt is what Roboglot's server says of "
-        f"itself to every pilot, and then ours{last}.",
+        f"itself to every pilot, and then ours{last}. Our loop leaves out of the server's words on "
+        "itself and on its tools whatever this pilot has not got: the other tools, task files, "
+        "other robots and somebody to ask, and the three fields of a verdict that are for those "
+        "(`NOT_HERE` and `NOT_ASKED` in `evalrun/chat.py`).",
         plays=" The calls of one answer are played one after another in the LLM's order, and "
         f"nothing is changed in what it asked for{unit}: arguments that are no JSON come back to "
         "it as an error, and are left out of its own call in what it is sent from then on."
@@ -279,8 +282,9 @@ def _ours(frozen: Mapping[str, Any]) -> Loop:
         "for its conversation. Our loop reads and keeps nothing else, so nothing carries over from "
         "one episode to the next.",
         set_up="The system prompt is what Roboglot's server says of itself to every pilot "
-        f"(`INSTRUCTIONS` in `roboglot/mcp_server.py`), and then ours{last}. The flags of our "
-        "loop: {flags}. It has no other settings.",
+        "(`INSTRUCTIONS` in `roboglot/mcp_server.py`), without what this one has not got "
+        f"(`NOT_HERE` in `evalrun/chat.py`), and then ours{last}. The flags of our loop: "
+        "{flags}. It has no other settings.",
         full=f"Nothing is ever summed up, and our loop takes no text out.{{held}} {pictures} A "
         "request that the service turns down for its pictures or its length goes again with as "
         "many of them as it names, or with half as many, and there are never more from then "
