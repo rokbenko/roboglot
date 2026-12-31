@@ -14,6 +14,7 @@ import asyncio
 import math
 from collections import deque
 from functools import partial
+from typing import Any
 
 import numpy as np
 from pydantic import Field
@@ -76,8 +77,7 @@ async def run(body: Body, p: Params) -> str:
                 "With anyway true it goes there even so."
             )
         body.shown = why
-    lets_go = call("set_down", **p.model_dump(exclude={"z", "anyway"}, exclude_unset=True))
-    lays = partial(_round, lets_go=lets_go)
+    lays = partial(_round, given=p.model_dump(exclude={"z", "anyway"}, exclude_unset=True))
     downs = set_down.Params.model_validate(p.model_dump(exclude={"anyway"}))
     return await set_down.put(body, downs, lays)
 
@@ -117,7 +117,7 @@ def _uneven(body: Body) -> str:
     )
 
 
-async def _round(body: Body, start: np.ndarray, z: float, *, lets_go: str) -> None:
+async def _round(body: Body, start: np.ndarray, z: float, *, given: dict[str, Any]) -> None:
     """Go down round the end that has touched, and draw the thing back to its place.
 
     Which way the thing leans, the push says that comes up along it: first of a hand that presses
@@ -125,7 +125,8 @@ async def _round(body: Body, start: np.ndarray, z: float, *, lets_go: str) -> No
     comes no lower. Drawn back to under where the hand came from, it comes to lie as if it had hung
     level. What pushes straight up no more than 5 cm over the height that is given, stands or lies
     already, and is left as it is. What ends higher than that is not let go of, as `set_down` has
-    it: it does not turn between the fingers and still stands, or something else is under it."""
+    it: it does not turn between the fingers and still stands, or something else is under it.
+    `given`: how the call was to let go of it, for the one that does so there."""
     met, turn, _ = body.arm.leaves()
     up, shuts = np.array([0.0, 0.0, 1.0]), matrix(turn)[:, 1]
     leans = _one(np.cross(up, shuts))
@@ -181,6 +182,7 @@ async def _round(body: Body, start: np.ndarray, z: float, *, lets_go: str) -> No
             why = (
                 f"The end that touched slides along with the hand, which went {aside:.0f} cm aside"
             )
+        lets_go = call("set_down", z=round(float(lies[2]), 3), **given)
         raise Short(
             f"Not let go: the hand came no lower than {v._numbers(lies)}, still {100 * over:.0f} "
             f"cm over that z. {why}: look. {lets_go} lets go of it there, and what stands tips "

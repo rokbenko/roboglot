@@ -107,7 +107,11 @@ def test_what_does_not_come_to_lie_is_not_let_go(under: float) -> None:
     told = r"^Not let go: .* no lower than \(.+?, .+?, (.+?)\), still (\d+) cm over that z\. "
     assert (ends := re.search(told, said)) and abs(height - low) < 0.01, said
     assert abs(float(ends[1]) - height) < 0.004 and int(ends[2]) == round(100 * under)
-    assert ' look. `set_down` {"back_cm": 6.0} lets go of it there, ' in said
+    # with its height, since without one it may be kept there as well
+    [z] = re.findall(
+        r' look\. `set_down` \{"z": (.+?), "back_cm": 6\.0\} lets go of it there, ', said
+    )
+    assert abs(float(z) - height) < 0.001
     assert "gripper closed at 36 mm" in said and "opened" not in said
     assert " cm down, opened to 85 mm, drew back 6 cm, " in fly.ok("set_down", back_cm=6)
 

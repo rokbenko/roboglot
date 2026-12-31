@@ -803,14 +803,24 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
         ("take", "stops the open hand 5 cm or more before the point, it draws back by up to 1 cm"),
         ("take", "the open hand goes there first: to 10 cm before it, or to 6, with either"),
         ("take", "If none does, or what the grip was on is no longer there, nothing moves"),
+        ("take", "leans by 14 degrees or more already, and a lift outside 3 to 20 cm it takes for"),
+        ("take", "Where the fingers shut on by 3 mm or more as it weighs, it weighs once more"),
+        ("take", "opens, draws back along the fingers by up to 10 cm and ends. For its answer the"),
+        ("measure", "it names instead the call that brings it up on its side"),
         ("room", "names up to three places"),
         ("room", "and more only where the LLM asks for them, up to eight"),
+        ("room", "leaning by the least of a small fixed set of leans that goes"),
         ("carry", "the code reckons where the hand has to be for what it holds to hang over the"),
+        ("carry", "also from there straight down and back out, that of the least turn first. If"),
+        ("carry", "A speed over 0.5 m/s it takes for that. At its end the code takes a picture by"),
         ("set_down", "over that place, and lets go of it there although nothing was felt"),
+        ("set_down", "over 5 cm above that height, or above the one that the LLM named, it does"),
         ("stand_up", "it gives way upwards, by up to 4 cm"),
         ("hop", "or than 8 cm where it says nothing of that, nothing moves"),
         ("hop", "lowers what hangs there until that stands, by up to 10 cm, unless the LLM has"),
+        ("hop", "or 1.7 cm or more over its height, counts as failed, so that a chain of calls"),
         ("swing", "by up to 2 cm towards the line and 3 cm away from it"),
+        ("tip_over", "How hard it pushes and how far round it goes is the code's to find."),
         ("tip_over", "and the answer names the call that goes by what they show, the other way"),
         (
             "push",
@@ -897,7 +907,7 @@ def test_what_comes_nearest_to_a_scripted_action_is_told_by_the_contract(tmp_pat
     heavy = "`take`, which puts back what weighs 0.6 kg or more unless the LLM has said how far"
     opens = "`hop`, which opens the hand again where it sees something in its way once it has"
     keeps = "a rule of ours keeps `move_tool`, `move_tool_path`, `look_at`, `take`, `carry`, "
-    keeps += "`lay_down`, `hop`, `tip_over` and `push` from what was asked"
+    keeps += "`set_down`, `lay_down`, `hop`, `tip_over` and `push` from what was asked"
     for number, allows in enumerate((scored, whole, ["observe", "twist", "stop"], ["press"])):
         told = pack.pack(
             Flown(tmp_path / f"run{number}", tasks=TASKS[:1], episodes=1, verbs=allows).land(),

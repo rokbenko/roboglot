@@ -81,9 +81,12 @@ async def to_grip(
     for n, way in enumerate(ways):
         to = f"grip {number}" if n + 1 == len(ways) else "the start pose"
         if (stopped := await go_by(body, way)) is not None:
+            shows = "No look had shown anything there."
+            if free is not None:  # which may show it after all, right beside the way
+                shows = (await asyncio.to_thread(free.stopped, stopped)).said
             raise Short(
-                f"Not taken: on the way to {to} something that no look has shown stopped the hand "
-                f"at {v._numbers(stopped.at)}. Look what that is: {call('observe')}."
+                f"Not taken: something stopped the hand on the way to {to}, at "
+                f"{v._numbers(stopped.at)}. {shows} {call('observe')} shows how it is now."
             )
         body.done.append(f"went to {to}{way.how}")
     return at
@@ -92,7 +95,8 @@ async def to_grip(
 def _is_gone(memory: Any, one: named.Named) -> bool:
     """Whether what a grip was on is no longer there, by what the hand has taken since or by what a
     camera has seen since."""
-    for taken in memory.taken or ():
+    # a look since then shows what there is, such as what lay under that
+    for taken in (memory.taken or ()) if memory.touched else ():
         if taken.grip is None or taken.empty or taken.gap_m is None:
             continue
         if np.linalg.norm(taken.grip[0] - one.at) < MOVED_M:

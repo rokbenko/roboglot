@@ -81,9 +81,9 @@ SIDES, ROUND_IT, OF_IT = 8, 6, 400
 """And by so many of its points it goes up on so many of the sides of a place that is inside."""
 BEYOND_M, GOES_ON_M2, FLOORS = 0.02, 0.0006, 3
 """A level that goes on so far outside of its outline, and with so much there, is what it stands on
-and no floor in it. So many levels in there are tried, the largest first. Of the first three
-flights with this, three times the table round a bowl was told as the floor inside: a picture from
-the side shows a wall of it, and none of its floor."""
+and no floor in it. So many levels in there are tried, the largest first. In the first flights that
+asked for it, 3 of 3 answers told the table round something hollow as the floor inside: a picture
+from the side shows a wall of it, and none of its floor."""
 HOLLOW_M, DEEP_M, LID = 0.08, 0.03, 0.6
 """What is so large each way and so high may be open and have a floor inside, unless something is
 seen over its middle so far up between its foot and its top."""

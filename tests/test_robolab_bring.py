@@ -203,6 +203,16 @@ def test_where_nothing_goes_to_a_grip_the_answer_says_what_is_in_the_way_and_nam
         assert json.loads(call)["grip"] in {one.number for one in others}
 
 
+def test_what_stops_the_hand_on_its_way_to_a_grip_is_told_by_the_looks() -> None:
+    fly = flies(BLOCK)
+    one = measures(fly)[0]
+    fly.arm.wall = lambda at: np.array([at[0], max(at[1], -0.1), at[2]])
+    said = fly.no("take", grip=one.number)
+    told = rf"^Not taken: something stopped the hand on the way to grip {one.number}, at \(.+?\)\. "
+    assert re.search(told + r"By the looks nothing stands .*`observe`", said), said
+    assert "closed" not in said and not fly.arm.grips
+
+
 def test_what_has_been_taken_away_is_not_looked_for_where_it_was() -> None:
     fly = taken()
     spot = rooms(fly)[0]
@@ -211,6 +221,19 @@ def test_what_has_been_taken_away_is_not_looked_for_where_it_was() -> None:
     sent = len(fly.arm.sent)
     said = fly.no("take", grip=1)
     assert "what grip 1 was on is no longer there" in said and len(fly.arm.sent) == sent
+
+
+def test_what_lay_under_the_thing_that_was_taken_is_there_once_a_look_has_shown_it() -> None:
+    """It lies right where the other was gripped, and was told as gone as often as it was named."""
+    size = (0.12, 0.036, 0.025)
+    lower, upper = ((0.5, -0.2, 0.0125), size, 0.0), ((0.5, -0.2, 0.0375), size, 0.0)
+    fly = flies(lower, upper)
+    fly.ok("take", grip=measures(fly, (0.5, -0.2, 0.05))[0].number)
+    fly.ok("carry", x=0.5, y=0.2, z=0.2)
+    fly.ok("set_down", down_cm=20)
+    fly.ok("move_tool", x=0.36, y=0.0, z=0.342)
+    looks(fly, lower, ((0.5, 0.2, 0.0125), size, 0.0))
+    fly.ok("take", grip=measures(fly, (0.5, -0.2, 0.025))[0].number)
 
 
 def test_what_a_later_look_no_longer_shows_there_is_gone_too() -> None:
@@ -275,7 +298,7 @@ def test_a_wall_between_is_gone_over_however_high_it_is(high: float) -> None:
 
 
 def test_it_ends_over_the_walls_round_its_place() -> None:
-    """A fork was not carried over a bowl whose rim was 5 cm higher than the floor in it."""
+    """What was held flat was not carried over a place with a rim of 5 cm round it."""
     walls = [((0.5, 0.2 + y, 0.06), (0.2, 0.01, 0.12), 0.0) for y in (-0.05, 0.05)]
     walls += [((0.5 + x, 0.2, 0.06), (0.01, 0.11, 0.12), 0.0) for x in (-0.1, 0.1)]
     fly = taken(*walls)

@@ -1288,8 +1288,10 @@ STILL = (
 """What our code has the arm do before the LLM has said anything. `_boxes` and `_its_tools` name it,
 too, and `timing.notes`."""
 NEVER = (
-    "None picks an object, a grasp or a place by itself, or changes a number that it was given. "
-    "One that fails ends there and says why, and our code does not start it again. A movement may "
+    "None picks an object, a grasp or a place by itself. A number that it was given it changes "
+    "only where that one does not go and the nearest does, as is told of each that does so, and "
+    "its answer says it. One that fails ends there and says why, and our code does not start it "
+    "again. One that has closed on nothing opens the hand and draws it back first. A movement may "
     "go slower than the speed it was given, as where it lifts what was just gripped."
 )
 """What holds of each of them. How slowly it lifts that is `OFF_M_S` in `movements/body.py`."""
@@ -1306,15 +1308,19 @@ def _settled() -> dict[str, str]:
     movement's name. A strict reader of the form has to find it there. So what its card does not
     tell the LLM, or not in so many words, has its sentence here."""
     from roboglot_robolab.movements import (
+        anew,
         bring,
+        carry,
         hop,
         named,
         pull,
         push,
         room,
+        set_down,
         stand_up,
         swing,
         take,
+        tip_over,
         wipe,
     )
 
@@ -1322,14 +1328,20 @@ def _settled() -> dict[str, str]:
         "measure": f"It names up to {_word(named.TOLD)} ways to grip what is under the LLM's "
         "pixel, each by a number and the best first, by nothing but its shape and the room for the "
         "hand and the arm. How good each is follows from a formula that we fitted to closings of "
-        "our practice flights. The LLM takes one or none.",
+        "our practice flights. The LLM takes one or none. Of what is closed and too wide for the "
+        "hand as it lies it names instead the call that brings it up on its side, if one goes by "
+        "the looks.",
         "room": f"It names up to {_word(room.TOLD)} places on the surface at the LLM's pixel, or "
         "on the floor inside what that shows, each by a number, and more only where the LLM asks "
         f"for them, up to {_word(room.MANY)}. It looks for the thing that the "
         "hand holds or that was measured last, unless the LLM names a grip or a size, and names "
-        "those places first where the hand has room by a grip that was named for the thing. The "
-        "answer names the calls that take the thing, carry it to the first of them and set it "
-        "down, which the LLM may send or not.",
+        "those places first where the hand has room by a grip that was named for the thing. Of "
+        "each it says, by what all looks so far have shown, whether something hangs over "
+        "it, and if so how a hand gets in under that: turned otherwise, or leaning by the least of "
+        "a small fixed set of leans that goes. The answer names the calls that take the thing, "
+        "carry it to the first place and set it down, which the LLM may send or not. Where no "
+        "picture shows what is over that place, or whether what the pixel is on is open and has a "
+        "floor inside, it names one look at that instead.",
         "look_at": "It has the picture the right way up or turned by half, whichever turns the "
         "hand less, or the other where the arm has no way to that or something stands there, and "
         "says which. It gets there as a plain move does, so an empty hand goes over what the "
@@ -1345,7 +1357,11 @@ def _settled() -> dict[str, str]:
         "of its fingers on either side, straight or by the fixed way of a plain move over what the "
         "cameras' depth has shown, or by the pose the arm started at. Of these it takes the first "
         "that goes, worked out before anything moves. If none does, or what the grip was on is "
-        "no longer there, nothing moves, and the answer says why. "
+        "no longer there, nothing moves, and the answer says why. A hand that is shut on nothing "
+        "it opens first. Where the arm gets to the grip only so, it turns the hand half round, "
+        "which is the same grip with the two fingers changed over. Where the cameras' depth shows "
+        f"that a finger would stand in something there, nothing moves, by our rule, {UNLESS} to go "
+        "there even so. "
         f"It weighs what it has gripped. From {take.HEAVY_KG:g} kg on it puts it back and "
         f"stays closed on it, by our rule, {UNLESS} how far the hand is to lean. The LLM is told "
         "the weight and decides what comes next. Where the LLM asks for a lean, it leans the hand "
@@ -1353,25 +1369,46 @@ def _settled() -> dict[str, str]:
         f"that needs if the LLM names no height. It lifts by {100 * take.NOD_M:g} cm more than it "
         "is to and goes down again by that, to feel whether the thing hangs free. Where something "
         f"stops the open hand {100 * take.EARLY_M:g} cm or more before the point, it draws back by "
-        f"up to {100 * take.BACK_M:g} cm and ends without closing. Where something is too heavy, "
-        "or an end of it still stands, the answer may name a call that can come next.",
+        f"up to {100 * take.BACK_M:g} cm and ends without closing. A lean it leaves out where the "
+        f"hand leans by {take.LEANT_DEG:g} degrees or more already, and a lift outside "
+        f"{take.LIFT_CM:g} to {take.MOST_CM:g} cm it takes for the nearest of the two, and says "
+        f"so. Where the fingers shut on by {take.SHUTS_ON_MM:g} mm or more as it weighs, it weighs "
+        "once more, and what it took for light it sets back at once if that turns out heavy on the "
+        "way up. If nothing hangs in the hand then, it opens, draws back along the fingers by up "
+        f"to {100 * anew.BACK_TO_M:g} cm and ends. For its answer the code then takes a picture by "
+        "itself, which the LLM is not shown and which takes none of the episode's time, looks for "
+        "the thing in it, and names the call that measures it there. After a lift it does so to "
+        "say how the thing hangs. Where something is too heavy, or an end of it still stands, the "
+        "answer may name a call that can come next.",
         "carry": "Where the LLM names the number of a place, the code reckons where the hand has "
         "to be for what it holds to hang over the middle of that place, turned as it goes there, "
         "and how high it goes over what the cameras' depth has shown. Of the ways round that the "
-        "thing goes there it takes the first for which the arm has a way, that of the least turn "
-        "first. It leans the hand, where the LLM asks for that, over the finger with which the "
+        "thing goes there it takes the first for which the arm has a way, also from there straight "
+        "down and back out, that of the least turn first. If there is none, nothing moves. To a "
+        "height under the hand's it goes across at the height it has and then down, until it is "
+        "there or touches something. "
+        "It leans the hand, where the LLM asks for that, over the finger with which the "
         f"arm has a way. With {take.HEAVY_KG:g} kg or more in a hand that does not lean it does "
         f"not set out, by our rule, {UNLESS} how far to lean, which may be not at all, and the "
         "answer names the short hops that lead there, which the LLM may call or not. Nor does it "
         "set out where the cameras' depth has shown something on its way, "
         f"{UNLESS} to go there even so, and the answer says from which height on it would go over "
         "that, if the arm gets so high. It takes something so heavy to have slid down in the hand "
-        "by then, at the rate that we reckoned.",
+        f"by then, at the rate that we reckoned. A speed over {carry.MOST_M_S:g} m/s it takes for "
+        "that. At its end the code takes a picture by itself, which the LLM is not shown and which "
+        "takes none of the episode's time, to say how the thing hangs.",
         "set_down": "Where the LLM names the number of a place, it goes down to the height at "
         "which the thing stood when it was measured, over that place, and lets go of it there "
         "although nothing was felt. Where the answer had said before that the thing has no room "
         "there, it lets go wherever something stops it. If the hand is not over that place, "
-        "nothing moves. "
+        "nothing moves. Where the LLM names neither a place nor a height, the code reckons from "
+        "the looks so far, or from a place that was numbered there, at which height the thing "
+        "stands on what is under its middle. What something stops over "
+        f"{100 * set_down.HIGH_M:g} cm above that height, or above the one that the LLM named, it "
+        f"does not let go, by our rule, {UNLESS} that height, and the answer may name the call "
+        "that goes on from there. A "
+        "hand that is shut on nothing it opens over the place all the same. Where the arm does not "
+        "get as far back as was asked it draws back by half of that, by 3 cm or not at all. "
         "It turns a hand that leans level before it opens. Where something stops that "
         "turn it ends there, the hand still closed, and the answer may name the two calls that can "
         "go on from there.",
@@ -1389,14 +1426,23 @@ def _settled() -> dict[str, str]:
         "it turns level first, and then it lowers what hangs there until that stands, by up to "
         f"{100 * hop.STANDS_M:g} cm, {UNLESS} to let go up there. Where the cameras' depth shows "
         "something in the way, which it can tell once it has closed, it goes nowhere, and a hand "
-        f"that was open before opens again, {UNLESS} to go there even so.",
+        f"that was open before opens again, {UNLESS} to go there even so. A hop that ends with "
+        "another gap between the fingers than it began with, or "
+        f"{100 * hop.FLUSH_M:g} cm or more over its height, counts as failed, so that a chain of "
+        "calls ends there. If the hand has closed on nothing it opens and draws back, and the code "
+        "looks for the thing in a picture that it takes by itself.",
         "swing": "To press as hard as the LLM has said the hand leaves its circle, by up to "
         f"{100 * swing.SLACK_M:g} cm towards the line and {100 * swing.WIDER_M:g} cm away from it.",
-        "tip_over": "Where the LLM names no degrees, how far it goes round follows from where it "
-        "touched the thing and from the edge that the LLM named. It does not move, by our rule, "
-        f"where the cameras' depth shows no room for the thing to fall or no such edge, {UNLESS} "
-        "to tip it even so, and the answer names the call that goes by what they show, the other "
-        "way round too, which the LLM may send or not.",
+        "tip_over": "How hard it pushes and how far round it goes is the code's to find. It pushes "
+        "level, harder and harder, until the thing gives way, goes round the edge that the LLM "
+        "named with a share of that, and ends a little past where the thing falls by itself by the "
+        "cameras' depth. Where the LLM names the way that the thing goes over, the shut hand comes "
+        "down behind it first, by one fixed way up, across and down over what that depth has "
+        "shown. At the end it feels from above whether what lay flat stands on its side, and goes "
+        f"up by {100 * tip_over.UP_M:g} cm. It does not move, by our rule, where that depth shows "
+        "no room for the thing to fall, no such edge or a thing too flat to come up, "
+        f"{UNLESS} to tip it even so, and the answer names the call that goes by what they show, "
+        "the other way round too, which the LLM may send or not.",
         "push": "It does not set out, by our rule, where the cameras' depth shows that the thing "
         "would come over the end of the ground by half, that the fingertips would pass over it or "
         f"that nothing stands on the way, {UNLESS} to go there even so, and the answer may name "
@@ -1418,7 +1464,7 @@ def _settled() -> dict[str, str]:
 
 def _nearest(frozen: Mapping[str, Any]) -> str:
     """What a strict reader of "No scripted actions" would stop at first, by the contract."""
-    from roboglot_robolab.movements import take
+    from roboglot_robolab.movements import anew, take
 
     ours, settled = _movements(frozen), _settled()
     again = [f"`{name}`" for name in ours if AGAIN in settled.get(name, "")]
@@ -1431,8 +1477,9 @@ def _nearest(frozen: Mapping[str, Any]) -> str:
     ]
     near = {
         "take": f"`take`, which puts back what weighs {take.HEAVY_KG:g} kg or more unless the LLM "
-        f"has said how far the hand is to lean, and draws back by up to {100 * take.BACK_M:g} cm "
-        "where something has stopped it early",
+        f"has said how far the hand is to lean, draws back by up to {100 * take.BACK_M:g} cm where "
+        "something has stopped it early, and opens and draws back by up to "
+        f"{100 * anew.BACK_TO_M:g} cm where nothing hangs in it",
         "hop": "`hop`, which opens the hand again where it sees something in its way once it has "
         "closed",
     }

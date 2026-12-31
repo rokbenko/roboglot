@@ -272,8 +272,8 @@ def test_a_pixel_on_a_wall_or_a_rim_stands_for_the_floor_inside(at: Any) -> None
 
 
 def test_the_floor_inside_may_be_in_another_picture_than_the_pixel() -> None:
-    """In the first flights that asked for it, 3 of 3 answers told the table round a bowl as the
-    floor inside: the picture that the pixel is in shows a wall of it and no floor."""
+    """In the first flights that asked for it, 3 of 3 answers told the table round something hollow
+    as the floor inside: the picture that the pixel is in shows a wall of it and no floor."""
     cameras = scene(FLOOR, *DEEP, eyes=(ASIDE, ABOVE))
     _, found, said = ask(cameras, (0.5, 0.08, 0.1), length_cm=5, width_cm=3)
     assert said.startswith(
