@@ -58,6 +58,8 @@ class Named:
     """The simulated time of the look that it is from."""
     foot_m: float
     """How far under the tool point the thing stands."""
+    size: Any = None
+    """The thing that it is on, as it was measured (`placed.Size`)."""
 
     @property
     def share(self) -> float:
@@ -125,7 +127,7 @@ class _Room:
         return out or else_[:1]
 
 
-def name(memory: Any, looks: Sequence[Any], thing: Any) -> list[Named]:
+def name(memory: Any, looks: Sequence[Any], thing: Any, size: Any = None) -> list[Named]:
     """Rate the grips on a thing, keep those that by these looks go, the newest first, and give the
     best of them numbers."""
     looks = [seen for seen in looks if seen.state.readable]
@@ -147,7 +149,7 @@ def name(memory: Any, looks: Sequence[Any], thing: Any) -> list[Named]:
             1 + max((old.number for old in memory.grips), default=0),
         )
         begins, t = to.at - BEGINS_M * hand_of(to.angles)[:, 0], float(looks[0].state.t)
-        its = Named(number, to.at, to.angles, begins, one, t, float(to.at[2] - ground))
+        its = Named(number, to.at, to.angles, begins, one, t, float(to.at[2] - ground), size)
         memory.grips = (*(old for old in memory.grips if old.number != number), its)
         out.append(its)
     return out
@@ -185,8 +187,8 @@ def _goes_on(thing: Any) -> bool:
 
 
 def _from_above(looks: Sequence[Any], thing: Any) -> str:
-    """The call that looks down on all of a thing, and on where it may go on, with the hand turned
-    as little as can be. Or nothing where a camera has looked down on that already."""
+    """The call that looks down on all of a thing, and on where it may go on. Or nothing where a
+    camera has looked down on that already."""
     front, back, left, right = [min(side.hidden, SOUGHT_M) for side in thing.sides] or [0.0] * 4
     ahead = np.array([math.cos(thing.yaw), math.sin(thing.yaw), 0.0])
     along = (thing.length / 2 + front) * ahead, -(thing.length / 2 + back) * ahead
@@ -194,14 +196,20 @@ def _from_above(looks: Sequence[Any], thing: Any) -> str:
     across = (thing.width / 2 + left) * beside, -(thing.width / 2 + right) * beside
     corners = np.array([*thing.middle, thing.top]) + [a + b for a in along for b in across]
     middle = corners.mean(axis=0)
-    seen = [one for look in looks for one in look.cameras.values() if v._placed(one)]
-    for camera in seen:
+    for camera in (one for look in looks for one in look.cameras.values() if v._placed(one)):
         height, width = camera.depth.shape
         up = camera.pose[2, 3] - thing.top > STEEP * np.linalg.norm(camera.pose[:3, 3] - middle)
         at = [pixel_of(camera, one) for one in corners]
         if up and all(far > 0 and 0 <= u < width and 0 <= w < height for u, w, far in at):
             return ""
-    hand = np.asarray(looks[0].state.tool)[:3]
+    return look_down(looks, corners)
+
+
+def look_down(looks: Sequence[Any], corners: np.ndarray) -> str:
+    """The call that looks straight down on all of these points, with the hand turned as little as
+    can be."""
+    middle, hand = corners.mean(axis=0), np.asarray(looks[0].state.tool)[:3]
+    seen = [one for look in looks for one in look.cameras.values() if v._placed(one)]
     on_hand = min(seen, key=lambda one: float(np.linalg.norm(one.pose[:3, 3] - hand)))
     yaw = round(math.degrees(math.atan2(on_hand.pose[0, 0], -on_hand.pose[1, 0]))) + 0
     up_ = np.array([math.cos(math.radians(yaw)), math.sin(math.radians(yaw)), 0.0])

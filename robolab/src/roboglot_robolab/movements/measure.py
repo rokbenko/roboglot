@@ -2079,12 +2079,12 @@ async def measure(ctx: VerbContext, p: Params) -> VerbResult:
         return VerbResult.fail(f"{here}: {thing}. {left}")
     memory = v._memory(ctx)
     looks = seen, *memory.looks
-    placed.remember(memory, thing, float(seen.state.t))
+    size = placed.remember(memory, thing, float(seen.state.t))
     if own is not None and own.holds:  # what is measured then is where that is to go
         said = [f"{here}: {words(thing, grips=False)}", left]
     else:
         more = await asyncio.to_thread(whole_hand, looks, thing)
-        if grips := await asyncio.to_thread(numbered, memory, looks, thing):
+        if grips := await asyncio.to_thread(numbered, memory, looks, thing, size):
             more = told(grips, looks, thing)
         said = [f"{here}: {words(thing, grips=not grips)}", *more, left]
     if (age := state.t - seen.state.t) > v._step_s(ctx) / 2:

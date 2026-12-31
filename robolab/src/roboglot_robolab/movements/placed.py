@@ -42,6 +42,8 @@ class Size:
     width: float
     foot: float
     """How high that is on which it stood."""
+    high: float
+    """And how high it is itself."""
     points: np.ndarray
     round_: bool
     t: float
@@ -51,6 +53,13 @@ class Size:
         """Whether some of it was between the pads there."""
         off = np.abs((self.points - at) @ matrix(turn))
         return int((off < [BETWEEN_M, WIDE_M / 2, BETWEEN_M]).all(axis=1).sum()) >= SOME
+
+    def over(self, point: np.ndarray) -> bool:
+        """Whether a point is within its outline from above."""
+        c, s = math.cos(math.radians(self.yaw)), math.sin(math.radians(self.yaw))
+        x, y = point[:2] - self.middle
+        along, across = abs(c * x + s * y), abs(c * y - s * x)
+        return bool(along <= self.length / 2 and across <= self.width / 2)
 
 
 @dataclass(frozen=True)
@@ -74,14 +83,20 @@ class Spot:
     """Which way the length of a thing runs that is to stand there, degrees, or None where it goes
     whichever way it is turned."""
     t: float
+    of: Size | None = None
+    """What was to go there, if that was measured."""
+    fits: bool = True
+    """Whether that goes there with as much round it as was asked for."""
 
 
-def remember(memory: Any, thing: Any, t: float) -> None:
+def remember(memory: Any, thing: Any, t: float) -> Size:
     """Keep a thing as `measure` found it, for when the hand has it."""
     foot = thing.low if thing.stands is None else thing.stands
-    yaw = math.degrees(thing.yaw)
-    its = Size(thing.middle, yaw, thing.length, thing.width, foot, thing.points, thing.round_, t)
+    yaw, high = math.degrees(thing.yaw), thing.top - foot
+    box = thing.middle, yaw, thing.length, thing.width, foot, high
+    its = Size(*box, thing.points, thing.round_, t)
     memory.measured = (its, *memory.measured)[:MANY]
+    return its
 
 
 def held(memory: Any) -> Held | None:
@@ -94,13 +109,21 @@ def held(memory: Any) -> Held | None:
     return None if size is None else Held(size, at, turn)
 
 
-def keep(memory: Any, some: Sequence[Any], height: float, given: bool, t: float) -> list[int]:
+def keep(
+    memory: Any,
+    some: Sequence[Any],
+    height: float,
+    given: bool,
+    t: float,
+    of: Size | None = None,
+    fits: bool = True,
+) -> list[int]:
     """Give the places that `room` found numbers, which stay theirs for all of the episode. `given`
     is whether the pilot has said which way the length is to run."""
     out = []
     for one in some:
-        yaw = float(one.yaw) if given or one.turns is not None else None
-        spot = Spot(0, np.asarray(one.middle), height, yaw, t)
+        yaw = float(one.yaw) if given or one.turns is not None or not fits else None
+        spot = Spot(0, np.asarray(one.middle), height, yaw, t, of, fits)
         old = next((its.number for its in memory.places if _same(its, spot)), None)
         number = 1 + max((its.number for its in memory.places), default=0) if old is None else old
         others = (its for its in memory.places if its.number != number)
