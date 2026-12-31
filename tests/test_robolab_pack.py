@@ -804,23 +804,30 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
         ("take", "the open hand goes there first: to 10 cm before it, or to 6, with either"),
         ("take", "If none does, or what the grip was on is no longer there, nothing moves"),
         ("room", "names up to three places"),
+        ("room", "and more only where the LLM asks for them, up to eight"),
         ("carry", "the code reckons where the hand has to be for what it holds to hang over the"),
         ("set_down", "over that place, and lets go of it there although nothing was felt"),
         ("stand_up", "it gives way upwards, by up to 4 cm"),
         ("hop", "or than 8 cm where it says nothing of that, nothing moves"),
         ("hop", "lowers what hangs there until that stands, by up to 10 cm, unless the LLM has"),
         ("swing", "by up to 2 cm towards the line and 3 cm away from it"),
+        ("tip_over", "and the answer names the call that goes by what they show, the other way"),
+        (
+            "push",
+            "that the fingertips would pass over it or that nothing stands on the way, unless",
+        ),
         ("push", "gives way up and down, by up to 2 cm"),
         ("wipe", "ends after four control steps without one"),
         ("pull", "the way that the thing went in its last 8 cm"),
+        ("pull", "it goes along the length of the thing in the hand by the cameras' depth, the"),
     ):
         assert words in settled[name]
     # and each that asks the looks before it sets out says so
     own = Path(roboglot_robolab.__file__).parent / "movements"
-    asks = re.compile(r"to_thread\((?:in_the_way|Free\.of)|Ahead\.of\(|def ways\(")
+    asks = re.compile(r"to_thread\((?:in_the_way|Free\.of)|Ahead\.of\(|def ways\(|= loaded\(body\)")
     asking = {path.stem for path in own.glob("*.py") if asks.search(path.read_text("utf-8"))}
     # `bring` does it for the two that go to a grip or a place by its number
-    asking = asking - {"bring"} | {"take", "carry"}
+    asking = asking & {one.name for one in MOVEMENTS} | {"take", "carry"}
     assert asking == {name for name, said in settled.items() if "the cameras' depth" in said}
     # and each whose answer has a call ready to send
     sends = re.compile(r"(?<!def )\b(?:call|ready)\(")
@@ -890,7 +897,7 @@ def test_what_comes_nearest_to_a_scripted_action_is_told_by_the_contract(tmp_pat
     heavy = "`take`, which puts back what weighs 0.6 kg or more unless the LLM has said how far"
     opens = "`hop`, which opens the hand again where it sees something in its way once it has"
     keeps = "a rule of ours keeps `move_tool`, `move_tool_path`, `look_at`, `take`, `carry`, "
-    keeps += "`hop`, `tip_over` and `push` from what was asked"
+    keeps += "`lay_down`, `hop`, `tip_over` and `push` from what was asked"
     for number, allows in enumerate((scored, whole, ["observe", "twist", "stop"], ["press"])):
         told = pack.pack(
             Flown(tmp_path / f"run{number}", tasks=TASKS[:1], episodes=1, verbs=allows).land(),

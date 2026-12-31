@@ -11,10 +11,14 @@ The hand feels nothing of either, and the looks mostly show it before (`ahead.py
 thing against another is what a pilot may want, so of that the answer only tells. Where the thing
 would come over the end by half, it stays put.
 
-Of 58 pushes that pilots had called it refuses the two in which that would happen, and no other. Of
-352 made-up ones it refuses 23 of the 36, and no other: most of those that it misses go over by less
-than 3 cm. In the 58 it names something ahead 26 times of the 33 that something stood there, and 6
-times of the 24 that nothing did.
+Of 58 pushes that pilots had called it refused the two in which that would happen, and no other. Of
+352 made-up ones it refused 23 of the 36, and no other: most of those that it missed go over by less
+than 3 cm. In the 58 it named something ahead 26 times of the 33 that something stood there, and 6
+times of the 24 that nothing did. That was before it counted something open with its far side.
+
+Nor does it set out where by the looks the fingertips would pass over the thing, or where nothing
+stands on their way. Of 60 recorded pushes 29 moved nothing: 10 of these it refuses now, and of the
+31 others one, which its pilot had sent with `anyway`.
 """
 
 from __future__ import annotations
@@ -23,14 +27,17 @@ import asyncio
 import math
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass
 
 import numpy as np
 from pydantic import Field
 
 from roboglot_robolab import verbs as v
-from roboglot_robolab.farend.geometry import matrix
-from roboglot_robolab.movements.ahead import Ahead
-from roboglot_robolab.movements.body import BLOCKED, LOST, Body, Short, movement, touch
+from roboglot_robolab.farend.geometry import base_for_point, matrix, pad_forward
+from roboglot_robolab.movements import space as s
+from roboglot_robolab.movements.ahead import LINE_M, LOW_M, ROUND_M, Ahead, _frame, _level
+from roboglot_robolab.movements.body import BLOCKED, LOST, Body, Short, call, movement, touch
+from roboglot_robolab.movements.over import _together
 
 MET_N, MET_STEPS, EVEN = 1.0, 4, 0.9
 """It has touched something too where it feels so much more than before in so many steps running:
@@ -78,6 +85,19 @@ DROP_M = 0.05
 """The ground ends where it goes down by so much. Less is a step from one thing to the next."""
 NEAR_CM = 1.0
 """So much before it comes to something, by the looks, it may have met that already."""
+OWN_M, OVER = 0.012, 0.25
+"""What stands so near to the thing's points is more of it. And of its depth so much may stand out
+over the end of the ground in the call that is named instead."""
+PASSES_M, BEHIND_IT_M, TIPS_M = 0.005, 0.03, (0.008, 0.025)
+"""Fingertips no lower than this under its top pass over it. Beside it, so far off its near side,
+there is room to go down, to half its height, but no lower and no higher than these over the
+ground."""
+THIN_M, BESIDE_M = 0.006, 0.08
+"""What is higher than this over the ground may be pushed, and a hand meets it so far beside its way
+at the most, with its knuckles or its open fingers."""
+STAYS_M, FIRM_KG_N = 0.01, 9.81 * 1.25
+"""What has gone no farther than this has not moved. And for each kilogram it takes no more than so
+many newtons to slide it, on ground that rubs hard."""
 
 
 class Params(v._Params):
@@ -92,39 +112,108 @@ class Params(v._Params):
 
 CARD = (
     "Push something: straight towards x, y, z (what you leave out stays) until it touches, then "
-    "by_cm on, or to the point. Turn the hand first, its fingers closing across the way (yaw 0 for "
-    "away or towards you, 90 left or right), or its knuckles tip it over. Push low, through the "
-    "middle; what is tall 2.5 cm up, fingertips ahead (pitch 55). Light things go unfelt: name no "
-    "point past their goal. Gives up at most_n (30). Not over an edge, unless anyway."
+    "by_cm on, or to the point. Turn the hand first, fingers closing across the way (yaw 0 for "
+    "away or towards you, 90 left or right), or its knuckles tip it. Push low, through the middle; "
+    "what is tall 2.5 cm up, fingertips ahead (pitch 55): higher, or straight down, tips it. Light "
+    "things go unfelt. Gives up at most_n (30). Not against the looks, unless anyway."
 )
 """What is over 10 cm high leaned by 7 degrees and more, or fell, before a hand that points straight
 down, and by 3 at the most before one with its fingertips ahead, pushed below 0.4 of its depth."""
 
 
-def _ahead(
-    body: Body, start: np.ndarray, way: np.ndarray, far: float, by: float | None
-) -> tuple[str, str, float, bool]:
-    """Why what it meets on its way would fall over the end of the ground, by the looks so far, or
-    nothing. With what to end the answer, and from how many centimetres of pushing on. And whether
-    what it meets is tall."""
-    thing, level = None, float(np.linalg.norm(way[:2]))
-    if level > LEVEL:
-        way = way * [1.0, 1.0, 0.0] / level
-        thing = Ahead.of(body, start, way, far, float(start[2]) - v.TIP_M)
+@dataclass(frozen=True)
+class _Shown:
+    """What the looks so far tell of a push before anything moves."""
+
+    why: str = ""
+    """What speaks against it, or nothing."""
+    right: str = ""
+    """And the call that is right, in words of its own, where one is known."""
+    told: str = ""
+    """With what to end the answer, from so many centimetres of pushing on."""
+    after: float = math.inf
+    tall: bool = False
+    """Whether what it meets is."""
+
+
+def _asked(body: Body, p: Params, start: np.ndarray, way: np.ndarray, far: float) -> _Shown:
+    """What the looks tell of this way, if it is level and they still hold."""
+    memory, level = v._memory(body.ctx), float(np.linalg.norm(way[:2]))
+    if level <= LEVEL or not memory.shown or (memory.touched and memory.grip is None):
+        return _Shown()
+    turn = body.arm.leaves()[1]
+    tips = start + v.TIP_M * matrix(turn)[:, 0]
+    rises, way = way[2] / level, way * [1.0, 1.0, 0.0] / level
+    thing = Ahead.of(body, start, way, far, float(tips[2]))
     if thing is None:
-        return "", "", math.inf, False
+        return _Shown(_nothing(body, start, way, far, float(tips[2])))
     near, front = thing.near(start, way), thing.near(start, -way)
-    tall = thing.high > TALL * float((front - near) @ way)
-    goes = far - max(0.0, float((near - start) @ way))
-    goes = goes if by is None else min(goes, by / 100)
+    comes, whole = max(0.0, float((near - start) @ way)), far_side(thing, near, front, way)
+    top, over = _top(thing, near, whole, way), float(tips[2]) + comes * rises
+    high = top - thing.ground
+    if over > top - PASSES_M:
+        why = f"the fingertips would pass over it, at z {over:.3f}, and its top is at {top:.3f}"
+        if comes < BEHIND_IT_M:
+            return _Shown(why, f" Begin lower, beside its near side at {v._numbers(near)}.")
+        low = thing.ground + float(np.clip(high / 2, *TIPS_M)) + float(start[2] - tips[2])
+        return _Shown(why, f" First down: {call('move_tool', z=round(low, 3))}, then push level.")
+    tall = high > TALL * float((front - near) @ way)
+    goes = far - comes if p.by_cm is None else min(far - comes, p.by_cm / 100)
     if goes < LEAST_M:
-        return "", "", math.inf, tall
-    place, why = thing.strip(front, way, goes, drop=DROP_M), ""
-    ends = math.inf if place.ends is None else place.ends
-    if goes - float((front - near) @ way) / 2 > ends:
-        why = f"it would push the thing {100 * goes:.0f} cm on, and {place.wrong}"
+        return _Shown(tall=tall)
+    deep, place = float((whole - near) @ way), thing.strip(whole, way, goes, drop=DROP_M)
+    ends, why, right = math.inf if place.ends is None else place.ends, "", ""
+    if goes - deep / 2 > ends:
+        why = f"it would push the thing {100 * goes:.0f} cm on, and {place.wrong}, so it would fall"
+        if (stays := math.floor(100 * (ends + OVER * deep))) >= 1:
+            asked = p.model_dump(exclude_unset=True) | {"by_cm": stays}
+            right = f" This keeps it on: {call('push', **asked)}."
     said = f" By the looks before, {place.wrong}: look what became of it."
-    return why, said, 100 * min(place.on, ends) - NEAR_CM, tall
+    return _Shown(why, right, said, 100 * min(place.on, ends) - NEAR_CM, tall)
+
+
+def far_side(thing: Ahead, near: np.ndarray, front: np.ndarray, way: np.ndarray) -> np.ndarray:
+    """The foot of the far side of all that stands together with what a look shows of a thing: of
+    something open that is only its nearest wall."""
+    points = thing.space.points[thing.space.points[:, 2] > thing.ground + LOW_M]
+    its = s.near_any(points, np.column_stack((thing.own, np.full(len(thing.own), OWN_M))))
+    flat = points[:, :2] - near[:2]
+    if not its.any() or (found := _together(flat, its, 0)) is None:
+        return front
+    on = float(np.percentile(flat[found[0]] @ way[:2], 98))
+    return np.asarray(near + max(on, float((front - near) @ way)) * way)
+
+
+def _top(thing: Ahead, near: np.ndarray, front: np.ndarray, way: np.ndarray) -> float:
+    """How high it goes from its near side to its far one, on that line, and not what stands behind
+    it there."""
+    on, left = _frame(thing.space.points, near, way)
+    its = (on > -OWN_M) & (on < float((front - near) @ way) + OWN_M) & (np.abs(left) < LINE_M)
+    top = float(thing.space.points[its, 2].max(initial=thing.ground))
+    return min(top, thing.ground + thing.high)
+
+
+def _nothing(body: Body, start: np.ndarray, way: np.ndarray, far: float, tips: float) -> str:
+    """That a hand meets nothing on its way, by the looks, and what stands nearest to that, or
+    nothing where something may be there all the same."""
+    memory, (at, turn, q), arm = v._memory(body.ctx), body.arm.leaves(), body.arm
+    looks = [one for one in (memory.shown, *memory.looks) if one and one.state.readable]
+    mount = base_for_point(at, turn, pad_forward(arm.closure))
+    space = s.Space.seen(looks, s.body_of(q, mount, arm.closure, s.lens_of(looks[0])))
+    (on, left), z = _frame(space.points, start, way), space.points[:, 2]
+    round_ = (on > 0.0) & (on < far + ROUND_M) & (np.abs(left) < ROUND_M)
+    if not round_.any():
+        return ""
+    stands = np.flatnonzero(round_ & (z > _level(z[round_], tips) + THIN_M) & (z < tips + ROUND_M))
+    if len(stands) == 0:
+        return "nothing stands on that way or beside it"
+    nearest = stands[np.argmin(np.abs(left[stands]))]
+    if abs(aside := float(left[nearest])) < BESIDE_M:
+        return ""
+    return (
+        f"nothing stands on that way, and the nearest thing is {100 * abs(aside):.0f} cm to its "
+        f"{'left' if aside > 0 else 'right'}, at {v._numbers(space.points[nearest])}"
+    )
 
 
 def _touches(way: np.ndarray, speed: float) -> Callable[[Body], np.ndarray | None]:
@@ -164,6 +253,16 @@ def _pressed(felt: np.ndarray, way: np.ndarray, up: np.ndarray, fingers: np.ndar
     return said
 
 
+def _firm(went_cm: float, p: Params) -> str:
+    """What to say of a thing that has not moved at that push."""
+    if went_cm > 100 * STAYS_M:
+        return ""
+    said = f" It does not move at {p.most_n:g} N"
+    if (kilos := math.floor(p.most_n / FIRM_KG_N)) < 1:
+        return f"{said}, which is little: a higher most_n may do it."
+    return f"{said}, so it weighs over {kilos} kg or is fixed."
+
+
 async def run(body: Body, p: Params) -> str:
     start, turn, _ = body.arm.leaves()
     to = np.array([a if b is None else b for a, b in zip(start, (p.x, p.y, p.z), strict=True)])
@@ -172,9 +271,13 @@ async def run(body: Body, p: Params) -> str:
         raise Short("Not moved: the tool point is there already. Name a point beyond the thing.")
     way, touches = (to - start) / far, _touches((to - start) / far, p.speed)
     # in a thread, so that a heartbeat need not wait for the sums
-    why, comes_to, after, tall = await asyncio.to_thread(_ahead, body, start, way, far, p.by_cm)
-    if why and not p.anyway:
-        raise Short(f"Not moved: {why}, so it would fall. With anyway true it goes there even so.")
+    shown = await asyncio.to_thread(_asked, body, p, start, way, far)
+    if shown.why and not p.anyway:
+        raise Short(
+            f"Not moved: by the looks {shown.why}.{shown.right} With anyway true it goes as you "
+            "named it."
+        )
+    body.shown = shown.why
     up = np.array([0.0, 0.0, 1.0]) - way[2] * way
     met: np.ndarray | None = None
     usual, pushes = 0.0, list[float]()
@@ -211,13 +314,13 @@ async def run(body: Body, p: Params) -> str:
     rose, climbed = float((body.arm.at - start) @ up), ""
     if (since := float((body.arm.at - (start if met is None else met)) @ up)) > CLIMBS_M:
         climbed = f" The hand rose {100 * since:.0f} cm: it climbed on the thing, or tipped it up."
-    elif tall and rose > RISES_M:
+    elif shown.tall and rose > RISES_M:
         climbed = (
             f" The hand rose {100 * rose:.0f} cm, and what is tall tips where it is pushed higher "
             "up: go back and down again before you push on."
         )
     if ended.startswith("Stopped at most_n"):
-        climbed += _pressed(body.felt, way, up, matrix(turn)[:, 0])
+        climbed += _pressed(body.felt, way, up, matrix(turn)[:, 0]) or _firm(past(body.arm.at), p)
     if met is None:
         went = 100 * float((body.arm.at - start) @ way)
         said = f"{ended}felt no touch on {went:z.0f} cm, {took}.{climbed}"
@@ -230,8 +333,8 @@ async def run(body: Body, p: Params) -> str:
     said = f"{_upper(said)}, {took}.{climbed}"
     if abs(float(matrix(turn)[:, 1] @ way)) > ALONG:
         said += " The fingers close along this way: what reaches the knuckles meets them first."
-    if past(body.arm.at) > after:
-        said += comes_to
+    if past(body.arm.at) > shown.after:
+        said += shown.told
     if ended:
         raise Short(said)
     if pushes and pushes[-1] < GONE_N:

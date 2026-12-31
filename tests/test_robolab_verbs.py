@@ -767,6 +767,56 @@ def test_an_answer_says_that_something_hangs_on_a_hand_that_grips_nothing(
     assert hangs(fly.ok("move_tool", z=0.25)) is None
 
 
+def opened_with(hung: float, thing_mm: float) -> tuple[Pilot, str]:
+    """The hand 24 cm up after it has closed on something so wide and opened, with so many kilograms
+    of it still hanging there, and what it was told."""
+    fly = Pilot(SolvedArm("joint", thing_mm=thing_mm, kilos=hung))
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.05, yaw=30)
+    fly("gripper", action="close")
+    fly.ok("move_tool", z=0.24)
+    fly.arm.hung = hung
+    return fly, fly.ok("gripper", action="open")
+
+
+@pytest.mark.parametrize("kilos", [0.2, 0.5])
+def test_a_hand_that_opened_says_what_is_as_wide_as_it_and_stays_and_how_it_falls_off(
+    kilos: float,
+) -> None:
+    """The gap reads 85 mm with it and without, and in our practice flights the answer was no more
+    than that: the pilots carried it on, or shook it. What let go of it was a level hand."""
+    fly, said = opened_with(kilos, 85)
+    for wide in ("as wide as it opens", "as wide as it opens, or hooked on a finger"):
+        found = re.search(
+            rf", but about (\d\.\d) kg still hangs on the hand, {wide}\. This turns the hand level "
+            r"with one finger under it, .*: `move_tool` (\{.*?\})\. Tool point ",
+            said,
+        )
+        assert found is not None, said
+        assert float(found[1]) == pytest.approx(kilos, abs=0.11), said
+        level = json.loads(found[2])
+        said = fly.ok("gripper", action="open")
+        assert said.startswith("Nothing sent: it is open already, but about ")
+    assert level == {"z": pytest.approx(0.34, abs=0.02), "pitch": 0, "roll": level["roll"]}
+    fly("move_tool", **level)
+    closes = g.matrix(fly.arm.tool[3:])[:, 1]
+    assert abs(closes[2]) == pytest.approx(1.0, abs=0.02), "one finger is under it, one above"
+    fly.arm.hung = 0.0
+    for action in ("open", "close", "open"):
+        assert "hangs" not in fly.ok("gripper", action=action)
+
+
+def test_a_hand_that_opened_says_what_is_hooked_on_a_finger_and_how_it_comes_free() -> None:
+    """What was between the fingers with room to spare does not jam there."""
+    _, said = opened_with(0.3, 36)
+    found = re.search(
+        r"^Opened to 85 mm, took \d\.\d s, but about 0\.[234] kg still hangs on the hand, hooked "
+        r"on a finger\. .*: `set_down` (\{.*?\})\. Tool point ",
+        said,
+    )
+    assert found is not None, said
+    assert json.loads(found[1]) == {"down_cm": pytest.approx(25, abs=2), "turn": 45}
+
+
 def test_nothing_hangs_on_a_hand_that_is_free_or_pushed() -> None:
     """Over fast moves of an arm that swings a little past its place, and against a wall."""
     fly = Pilot(SolvedArm("joint", inertia=HEAVY, lag=0.155))

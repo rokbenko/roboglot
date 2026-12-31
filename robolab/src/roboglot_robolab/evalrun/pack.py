@@ -1323,8 +1323,9 @@ def _settled() -> dict[str, str]:
         "pixel, each by a number and the best first, by nothing but its shape and the room for the "
         "hand and the arm. How good each is follows from a formula that we fitted to closings of "
         "our practice flights. The LLM takes one or none.",
-        "room": f"It names up to {_word(room.MANY)} places on the surface at the LLM's pixel, or "
-        "on the floor inside what that shows, each by a number. It looks for the thing that the "
+        "room": f"It names up to {_word(room.TOLD)} places on the surface at the LLM's pixel, or "
+        "on the floor inside what that shows, each by a number, and more only where the LLM asks "
+        f"for them, up to {_word(room.MANY)}. It looks for the thing that the "
         "hand holds or that was measured last, unless the LLM names a grip or a size, and names "
         "those places first where the hand has room by a grip that was named for the thing. The "
         "answer names the calls that take the thing, carry it to the first of them and set it "
@@ -1375,8 +1376,10 @@ def _settled() -> dict[str, str]:
         "turn it ends there, the hand still closed, and the answer may name the two calls that can "
         "go on from there.",
         "lay_down": "To which side the thing leans it tells by the push on the hand, and goes "
-        "round its end that way. Where it ends too high to let go, the answer names the call that "
-        "lets go there even so, which the LLM may send or not.",
+        "round its end that way. It does not set out, by our rule, where the cameras' depth shows "
+        f"that what it comes to lie on is not level, {UNLESS} to go there even so. Where it ends "
+        "too high to let go, the answer names the call that lets go there even so, which the LLM "
+        "may send or not.",
         "stand_up": "It turns the hand aside on its way, by as little as it needs, where the wrist "
         "has no way without that. Where the foot presses on the ground meanwhile it gives way "
         f"upwards, by up to {100 * stand_up.GIVES_M:g} cm.",
@@ -1391,17 +1394,22 @@ def _settled() -> dict[str, str]:
         f"{100 * swing.SLACK_M:g} cm towards the line and {100 * swing.WIDER_M:g} cm away from it.",
         "tip_over": "Where the LLM names no degrees, how far it goes round follows from where it "
         "touched the thing and from the edge that the LLM named. It does not move, by our rule, "
-        f"where the cameras' depth shows no room for the thing to fall, {UNLESS} to tip it even "
-        "so, and the answer says whether there is room the other way round.",
+        f"where the cameras' depth shows no room for the thing to fall or no such edge, {UNLESS} "
+        "to tip it even so, and the answer names the call that goes by what they show, the other "
+        "way round too, which the LLM may send or not.",
         "push": "It does not set out, by our rule, where the cameras' depth shows that the thing "
-        f"would come over the end of the ground by half, {UNLESS} to go there even so. On its way "
-        f"the hand gives way up and down, by up to {100 * push.YIELDS_M:g} cm, to what it feels "
-        "there, and it ends where nothing pushes back any more.",
+        "would come over the end of the ground by half, that the fingertips would pass over it or "
+        f"that nothing stands on the way, {UNLESS} to go there even so, and the answer may name "
+        "the call that goes. On its way the hand gives way up and down, by up to "
+        f"{100 * push.YIELDS_M:g} cm, to what it feels there, and it ends where nothing pushes "
+        "back any more.",
         "wipe": "How deep it goes it tells by the push on the hand. Where it loses the touch it "
         "goes on at the last depth, and ends after "
         f"{_word(wipe.GONE_STEPS)} control steps without one.",
         "pull": "The way is the code's to find: it goes on the way that the thing went in its last "
-        f"{100 * pull.BACK_M:g} cm, and gives way to what the hand feels beside that.",
+        f"{100 * pull.BACK_M:g} cm, and gives way to what the hand feels beside that. Where the "
+        "LLM names only how far, it goes along the length of the thing in the hand by the cameras' "
+        "depth, the nearer end first, and never down.",
         "twist": "It may close the hand several times in one call, by our rule: where the wrist "
         "runs out before the turn is done that the LLM asked for, it lets go, draws back, turns "
         "back and closes again. Where the thing stops turning it ends.",

@@ -52,6 +52,7 @@ from roboglot_robolab.movements.body import (
 )
 from roboglot_robolab.movements.measure import _along, _box
 from roboglot_robolab.movements.over import in_the_way
+from roboglot_robolab.movements.push import far_side
 
 FEELS_M_S, FEELS_N = 0.05, 2.0
 """How it comes up to the side. What stands is moved by little more than that, high up."""
@@ -91,6 +92,11 @@ FLAT, LONG = 0.18, 1.2
 """What lies does not come up where they push no higher than this share of its width: they slip up
 along it, or it slides. A box 2.5 cm high and 13 cm wide came up 0 of 5 times in our practice
 engine. What is so much longer one way than the other goes with less over its long side."""
+WALL_M = 0.025
+"""What is no thicker than this may be a wall of something larger."""
+PASSES_M = 0.005
+"""Fingertips no lower than this under its top pass over it: 6 to 9 mm were enough in our practice
+flights."""
 BEHIND_M, CLEAR_M, NEAR_M = 0.03, 0.03, 0.12
 """How far behind its near side the shut fingers come down, and by how much they pass over all that
 the looks show so near to the way there."""
@@ -162,8 +168,8 @@ CARD = (
     "Tip over what stands, or up on its narrow side what lies too wide for the hand. x, y, z: the "
     "lower edge of its far side, at the middle, to 2 cm. yaw: the way it goes over, square to its "
     "long side: from wherever it is the shut hand comes down behind the thing, finds out how hard "
-    "to push, and goes up after. Without yaw: level from where it is. If the looks speak against "
-    "it, it stays and names the right call, unless anyway."
+    "to push, and goes up after it until it tips. Without yaw: level from where it is. If the "
+    "looks speak against it, it stays and names the right call, unless anyway."
 )
 
 
@@ -412,7 +418,8 @@ def _instead(body: Body, side: _Side) -> str:
 
 def _meant(body: Body, edge: np.ndarray, way: np.ndarray) -> Ahead | None:
     """The thing over whose far edge a call goes: the first one back from there. A pilot may name
-    that edge some centimetres too far on, where the next thing begins."""
+    that edge some centimetres too far on, where the next thing begins. None for something open too,
+    since a look shows no more of that as one than a wall of it."""
 
     def back(at: np.ndarray) -> Ahead | None:
         return Ahead.of(body, at + LOOKS_M * v._Z, -way, BACK_M, float(edge[2]))
@@ -420,6 +427,11 @@ def _meant(body: Body, edge: np.ndarray, way: np.ndarray) -> Ahead | None:
     if (thing := back(edge)) is None:
         return None
     near, foot = thing.near(edge, way), thing.near(edge, -way)
+    if float((foot - near) @ way) < WALL_M:
+        whole = float((far_side(thing, near, foot, way) - near) @ way)
+        ahead = float((far_side(thing, foot, near, -way) - foot) @ -way)
+        if max(whole, ahead) > 2 * WALL_M:
+            return None
     if float((edge - near) @ way) < float((foot - edge) @ way):
         other = back(np.array([*(near - 2 * LIGHT_M * way)[:2], edge[2]]))
         if other is not None and abs(float((edge - other.near(edge, -way)) @ way)) < NEXT_M:
@@ -451,7 +463,7 @@ def _begins_off(side: _Side, body: Body) -> str:
     tips = at + _corner(turn, side.way)
     if float((tips - side.near) @ side.way) > EDGE_M:
         return "the hand is over it and not beside it"
-    if tips[2] > side.top - UNDER_M[0] / 2:
+    if tips[2] > side.top - PASSES_M:
         return f"the fingertips are at z {tips[2]:.3f} and pass over its top at {side.top:.3f}"
     if side.ahead.high > side.wide and tips[2] < side.ahead.ground + side.ahead.high / 3:
         return "the fingertips are too low to tip what is so tall"

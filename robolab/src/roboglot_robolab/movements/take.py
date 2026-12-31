@@ -178,12 +178,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "Take a thing by a grip that `measure` numbered: the hand goes there by itself, over what "
-    "stands between, straight in, closes, and lifts by lift_cm (3 to 20). Without grip: what is "
-    "between the fingers at tool point x, y, z, as the hand is turned. Over 0.6 kg stays standing "
-    "in the closed hand and the answer says what fits; lean 0 lifts it even so. If something "
-    "stops it early or nothing is in it, the hand draws back open. anyway: though a finger lacks "
-    "room."
+    "Take a thing by a grip that `measure` numbered: the hand goes there by itself over what "
+    "stands between, closes, and lifts by lift_cm (3 to 20). Without grip: what is between the "
+    "fingers at tool point x, y, z, as the hand is turned. Over 0.6 kg stays standing in the "
+    "closed hand and the answer says what fits; lean 0 lifts it even so. If something stops it "
+    "early or nothing is in it, the hand draws back open. anyway: though a finger lacks room."
 )
 
 
