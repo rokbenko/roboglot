@@ -169,8 +169,24 @@ BODY_GREY, LINK_GREY, FINGER_GREY = (0.25, 0.26, 0.29), (0.44, 0.45, 0.49), (0.3
 PAD_GREY = (0.86, 0.87, 0.89)
 """The pads are the lightest of the hand, so that the gap between them shows at every closure."""
 ARM, JOINT = (0.90, 0.91, 0.93), (0.62, 0.65, 0.70)
-LINK_M = (0.062, 0.060, 0.058, 0.055, 0.050, 0.046, 0.042)
-"""How thick the arm's links are drawn, from the base to the wrist."""
+LINK_M = (0.062, 0.060, 0.058, 0.046, 0.046, 0.038)
+"""How thick the arm's links are drawn: the three up to the elbow, the forearm with its bends, the
+wrist, and what the hand is mounted on."""
+BENDS = (
+    (3, (0.020, 0.051, 0.047)),
+    (4, (-0.297, 0.0, 0.0)),
+    (4, (-0.221, -0.007, 0.0)),
+    (4, (-0.152, -0.070, 0.0)),
+    (4, (-0.067, -0.088, 0.0)),
+    (4, (0.003, -0.065, 0.0)),
+)
+"""What the forearm goes through from the elbow to the wrist, which is not the axis it turns on:
+each in the frame at one joint that its axis, the next one's and the line square to both make. These
+run in the middle of the robot's own links, so that what is drawn lies within its skin, by which the
+movements tell the arm in a picture from what stands beside it (`movements/space.py`)."""
+CORNERS_M = 0.003
+"""So much smaller all round the wide box of the gripper's body is drawn than it touches, since the
+robot's own has no corners there."""
 FAR_M = 100.0
 """Half the floor's length: past where either camera looks from over the table."""
 
@@ -353,7 +369,9 @@ class World:
             half = (size[0] / 2, size[1] / 2, size[2] / 2)
             return Shape("box", half, own, turn @ np.array(middle) + at, colour, role="hand")
 
-        out = [part(size, middle, BODY_GREY) for size, middle in HOUSING]
+        (size, middle), slim = HOUSING
+        within = [one - 2 * CORNERS_M for one in size]
+        out = [part(within, middle, BODY_GREY), part(*slim, BODY_GREY)]
         finger = ahead + (PAD_TIP_M - PAD_BACK_M) / 2
         behind = FINGER_M - PAD_THICK_M
         for s in (-1.0, 1.0):
@@ -372,12 +390,17 @@ class World:
 
     def _arm_shapes(self) -> list[Shape]:
         out: list[Shape] = []
-        for i, (a, b) in enumerate(pairwise(kinematics.link_points(self.q))):
-            long, thick = math.dist(a, b), LINK_M[i]
+        joints, bends = kinematics.link_points(self.q), _bends(self.q)
+        points = [*joints[:4], *bends, *joints[5:]]
+        thick = [*LINK_M[:3], *LINK_M[3:4] * (len(bends) + 1), *LINK_M[4:]]
+        for i, (a, b) in enumerate(pairwise(points)):
+            long = math.dist(a, b)
             turn = _along((b - a) / long)
-            out.append(Shape("cylinder", (thick, long / 2), turn, (a + b) / 2, ARM, "hand"))
-            if i > 0:
-                out.append(Shape("ball", (thick * 1.12,), np.eye(3), a, JOINT, "hand"))
+            out.append(Shape("cylinder", (thick[i], long / 2), turn, (a + b) / 2, ARM, "hand"))
+            if 4 <= i < 4 + len(bends):
+                out.append(Shape("ball", (thick[i],), np.eye(3), a, ARM, "hand"))
+            elif i > 0:
+                out.append(Shape("ball", (thick[i] * 1.12,), np.eye(3), a, JOINT, "hand"))
         return out
 
     # ── the arm ──────────────────────────────────────────────────────────────────────────────
@@ -857,6 +880,16 @@ def _aside(corners: np.ndarray) -> float:
     half = PAD_WIDE_M / 2 + EDGE_M
     up, down = half - low, -half - high
     return up if up <= -down else down
+
+
+def _bends(q: np.ndarray) -> list[np.ndarray]:
+    """What the forearm goes through at these joints (`BENDS`)."""
+    arm, out = kinematics._walk([float(a) for a in q]), []
+    for joint, at in BENDS:
+        axis, next_ = np.array(arm.axes[joint]), np.array(arm.axes[joint + 1])
+        frame = np.column_stack((axis, next_, np.cross(axis, next_)))
+        out.append(np.array(arm.origins[joint]) + frame @ np.array(at))
+    return out
 
 
 def _along(way: np.ndarray) -> np.ndarray:

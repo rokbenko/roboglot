@@ -135,7 +135,7 @@ def test_it_goes_past_what_stands_in_the_way_and_says_how_near_it_came() -> None
     assert 100 * gaps(fly, TALL).min() == pytest.approx(float(near[2]), abs=1.0)
     # a plain straight move would have hit it
     plain = at(pilot(TALL), **RIGHT)
-    plain.ok("move_tool", **LEFT)
+    plain.ok("move_tool", **LEFT, anyway=True)
     assert gaps(plain, TALL).min() < 0
 
 

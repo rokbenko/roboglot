@@ -3,6 +3,7 @@ hand."""
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from typing import Any
@@ -92,13 +93,13 @@ def test_a_side_the_arm_cannot_get_to_is_refused_with_ones_it_can() -> None:
     sent = len(fly.arm.sent)
     said = fly.no("look_at", **asked)
     found = re.match(
-        r"Not moved: the hand would be 0\.\d\d m past the arm's reach\. It goes with pitch (\d+), "
-        r"or with yaw (-?\d+)\. Tool",
+        r"Not moved: the hand would be 0\.\d\d m past the arm's reach\. `look_at` (\{.*\}) goes\. ",
         said,
     )
     assert found is not None and len(fly.arm.sent) == sent, said
-    for name, other in zip(("pitch", "yaw"), found.groups(), strict=True):
-        assert pilot()("look_at", **{**asked, name: float(other)}).ok, (name, other)
+    other = json.loads(found[1])
+    assert sum(other[name] != value for name, value in asked.items()) <= 1, "one number is another"
+    assert pilot()("look_at", **other).ok, other
     far = {**asked, "x": 1.4}
     assert "Nothing near it goes from here. The start pose always does" in fly.no("look_at", **far)
 
