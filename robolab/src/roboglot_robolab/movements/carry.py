@@ -338,7 +338,9 @@ async def run(body: Body, p: Params) -> str:
             # where the last part only turns the hand it stays that of the one before, or none: the
             # least of the two counts, so it can only take back what the bound alone would tell
             usual = body.usual()[:2] if meets else usual
-        went = f"{100 * float(np.linalg.norm(body.arm.at - here)):.0f} cm {name}"
+        # what is lost was last held firm there, and the hand went on until it was sure of that
+        firm = body.held_at if end == LOST and body.held_at is not None else body.arm.at
+        went = f"{100 * float(np.linalg.norm(firm - here)):.0f} cm {name}"
         went = went if far else "as the hand turned"
         if end == LOST:
             raise Short(f"What the hand held is gone, {went}.")
@@ -380,8 +382,7 @@ async def run(body: Body, p: Params) -> str:
         looks.append(0.0 if v._drifts(body.arm) else pushed)  # that it turns there reads as much
     newtons = min(looks[-LAST:])
     off = (body.arm.at - goal.at)[:2]
-    if held and not body.arm.holds:  # what is heavy slides on until it stands
-        await body.let_off()
+    if held and await body.tells() == LOST:  # what is heavy slides on until it stands
         memory.weight = None
         raise Short("What the hand held is gone, as the arm came to a stand.")
     if newtons >= STANDS_N:

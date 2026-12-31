@@ -199,6 +199,19 @@ def _out(at: np.ndarray, out: np.ndarray, back: float) -> list[tuple[np.ndarray,
     return [(at - min(CLEAR_M, back) * out, CLEAR_M_S), (at - back * out, OUT_M_S)]
 
 
+async def _gone(body: Body, said: str, back: float) -> Short:
+    """What is said where nothing is in the hand any more, by its fingers and by its wrist. It opens
+    and draws back all the same: should something hang there after all, it lies where it was to go,
+    and the next look shows the place and not the hand."""
+    here, turn, _ = body.arm.leaves()
+    await body.open()
+    with contextlib.suppress(v._No):
+        for to, speed in _out(here, matrix(turn)[:, 0], back):
+            await body.line(to, speed=speed)
+    came = 100 * float((here - body.arm.at) @ matrix(turn)[:, 0])
+    return Short(f"{said} It opened all the same and drew back {came:z.0f} cm: look where it lies.")
+
+
 async def put(
     body: Body,
     p: Params,
@@ -210,8 +223,8 @@ async def put(
     """Down until something stops it, and let go of it there, or once `lays` has laid it down.
     `by`: the rule that tells it on the slow part of the way, where it is not a touch, and `under`:
     how far under the height that is given that part goes on."""
-    if body.arm.closed and not body.arm.holds:
-        raise Short("Not moved: the hand is closed on nothing.")
+    if body.arm.closed and await body.tells() == LOST:
+        raise await _gone(body, "The hand is closed on nothing.", p.back_cm / 100)
     wide = body.arm.holds and not body.arm.thin
     (start, turn, _), leans = body.arm.leaves(), body.level()
     lowest = start[2] - min(p.down_cm, MOST_CM) / 100 if p.z is None else p.z - under
@@ -253,9 +266,11 @@ async def put(
     if end == THERE:
         here, _, _ = body.arm.leaves()
         end = await body.seek(np.array([*here[:2], lowest]), speed=DOWN_M_S, by=by)
-    went = max(0.0, 100 * float(start[2] - body.arm.at[2]))
+    last = body.held_at if end == LOST and body.held_at is not None else body.arm.at
+    went = max(0.0, 100 * float(start[2] - last[2]))
+    gone = f"What the hand held is gone, {went:z.0f} cm further down."
     if end == LOST:
-        raise Short(f"What the hand held is gone, {went:z.0f} cm further down.")
+        raise await _gone(body, gone, back)
     if end == THERE:
         no_lower = ", the most at once" if p.z is None and p.down_cm > MOST_CM else ""
         no_lower = ", and the arm gets no lower there" if lowest > whole else no_lower
@@ -264,8 +279,8 @@ async def put(
             "have slid up between the fingers, so look where its lower end is."
         )
     await body.still()
-    if wide and not body.arm.holds:  # what is pressed out as it touches goes by and by
-        raise Short(f"What the hand held is gone, {went:z.0f} cm further down.")
+    if wide and await body.tells() == LOST:  # what is pressed out as it touches goes by and by
+        raise await _gone(body, gone, back)
     stood, out = body.arm.at, matrix(turn)[:, 0]
     at = f"with the tool point at {v._numbers(stood)}"
     over = 0.0 if p.z is None else float(stood[2] - p.z)

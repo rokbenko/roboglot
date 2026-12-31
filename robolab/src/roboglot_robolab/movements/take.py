@@ -308,7 +308,7 @@ async def _takes(body: Body, p: Params, grip: _Grip) -> str:
     grip.newtons = max(grip.newtons, _bears_n(body))
     rose = float(body.arm.at[2] - closed.at[2])
     up = f"{100 * rose:.0f} cm"
-    if closed.holds and not body.arm.holds:  # they were still on their way as it got there
+    if closed.holds and await body.tells() == LOST:  # they were still on their way as it got there
         raise body.ran_shut(rose, closed.thin)
     if why := _empty(body):
         raise Gone("", f"{why}, {up} further up")
@@ -318,7 +318,7 @@ async def _takes(body: Body, p: Params, grip: _Grip) -> str:
     pushed = (await body.still())[2]
     ends = await body.line(body.arm.leaves()[0] - [0.0, 0.0, NOD_M], speed=NOD_M_S)
     pushed = max(pushed, (await body.still())[2] if ends == THERE else body.felt[2])
-    if ends == LOST or (closed.holds and not body.arm.holds):  # what is heavy slides on for a while
+    if ends == LOST or (closed.holds and await body.tells() == LOST):  # it slides on for a while
         raise Gone("", f"it slipped out after the lift, {up} further up")
     if (ends != THERE and not v._drifts(body.arm)) or pushed > STAYS_N:
         up = f"up to {pushed:.0f} N push up on the hand after the lift and 1 cm down again"
@@ -563,7 +563,7 @@ async def _sets_back(body: Body, looks: Sequence[Any], closed: v.Arm) -> str:
     stays = stays or float((await body.still())[2]) > STAYS_N
     speed = NOD_M_S if body.arm.at[2] - start[2] < WEIGHS_M else LIFT_M_S
     end = LOST if end == LOST else await body.line(start, speed=speed)
-    if end == LOST or not body.arm.holds:
+    if end == LOST or await body.tells() == LOST:
         memory.weight = None
         raise Gone("", f"it slipped out as it was weighed, with about {newtons / v.G_M_S2:.1f} kg")
     memory.left = body.arm.leaves()[:2]

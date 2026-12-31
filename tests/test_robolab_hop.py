@@ -204,7 +204,7 @@ def test_what_take_left_standing_is_not_lowered_along_the_hand_first() -> None:
     fly = round_it(held=Along, slides=0.005)
     said = fly.ok("take")
     assert "not lifted: it weighs about 1.0 kg" in said, said
-    assert 'over a wall with "over_cm" 3 more than that is high.' in said and "drop" not in said
+    assert '"over_cm" 3 more than a wall is high.' in said and "drop" not in said, said
     was = fly.arm.point.copy()
     lowest = [was[2]]
 

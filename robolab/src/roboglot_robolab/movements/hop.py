@@ -294,7 +294,7 @@ async def _stands(body: Body) -> None:
     high = body.arm.leaves()[0]
     end = await body.seek(high - STANDS_M * v._Z, speed=STANDS_M_S, newtons=STANDS_N)
     down = 100 * float(high[2] - body.arm.at[2])
-    if end == LOST or not body.arm.holds:
+    if end == LOST or await body.tells() == LOST:
         raise Short(f"What the hand held is gone, {down:.0f} cm further down, before the hop.")
     if end == THERE:
         raise Short(
@@ -329,7 +329,7 @@ async def _drops(body: Body, to: np.ndarray, p: Params, start: np.ndarray) -> st
     """Up, across, and open: over a wall there is often no room for the hand to go down with it."""
     end = await body.way(*_way(to, p)(body.arm.leaves()), speed=p.speed)
     here = body.arm.at
-    if end == LOST or not body.arm.holds:
+    if end == LOST or await body.tells() == LOST:
         raise _gone(body, start)
     went, beside = (float(np.linalg.norm((here - at)[:2])) for at in (start, to))
     if beside > BESIDE_M:
@@ -373,7 +373,7 @@ async def _hop(
             # a side meanwhile, along what stands already, and hold it further off its balance.
             end = await body.seek(np.array([*body.arm.at[:2], to[2] - UNDER_M]), speed=DOWN_M_S)
             await body.still()
-    if end == LOST or not body.arm.holds:
+    if end == LOST or await body.tells() == LOST:
         raise _gone(body, start)
     stood = body.arm
     over_m, there = float(stood.at[2] - to[2]), f"with the tool point at {v._numbers(stood.at)}"

@@ -976,7 +976,7 @@ def test_what_slips_out_after_the_lift_was_not_taken(monkeypatch: pytest.MonkeyP
     said = fly.no("take", z=0.04, lean=0)
     assert re.match(
         r"Nothing hangs in the hand: closed on 36 mm at \(.*\), it slipped out after the lift, 4 "
-        r"cm further up\. The hand is open and 10 cm from there, took ",
+        r"cm further up\. The hand is open and (9|10) cm from there, took ",
         said,
     ), said
     monkeypatch.undo()
@@ -1395,8 +1395,12 @@ def test_what_is_pressed_out_by_and_by_as_it_touches_is_gone(under: float) -> No
     fly.ok("move_tool", z=foot + 0.15)
     fly.arm.lowered = True  # type: ignore[attr-defined]
     said = fly.no("set_down", z=foot - under)
-    assert re.match(r"What the hand held is gone, 1[45] cm further down\. Tool", said), said
-    assert "gripper closed at 2 mm" in said
+    assert re.match(
+        r"What the hand held is gone, 1[45] cm further down\. It opened all the same and drew back "
+        r"8 cm: look where it lies\. Tool point ",
+        said,
+    ), said
+    assert "gripper open at 85 mm" in said
 
 
 def test_what_touches_nothing_is_not_let_go() -> None:
