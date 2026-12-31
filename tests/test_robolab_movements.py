@@ -1506,7 +1506,7 @@ def test_at_a_height_that_was_named_too_high_it_is_not_let_go() -> None:
     assert said.startswith("Not let go: it felt no touch on 13 cm down. Something thin may have ")
     assert " slid up between the fingers, so look where its lower end is. Tool point (" in said
     said = fly.no("set_down", z=foot + 0.08)
-    assert said.startswith("Not moved: the tool point is more than 4 cm under this z.")
+    assert said.startswith("Not moved: the tool point is more than 4 cm under that z.")
     assert "gripper closed at 36 mm" in said
 
 
@@ -1517,8 +1517,10 @@ def test_what_something_stops_far_over_the_height_that_was_named_is_not_let_go()
     said = fly.no("set_down", z=foot - 0.07)
     assert said.startswith("Not let go: something stopped it from below with the tool point at (")
     assert re.search(
-        r"\), 1[45] cm down and still [78] cm over that z\. Go up and past that; ", said
-    )
+        r"\), 1[45] cm down and still [78] cm over that z\. An end of it may stand there, or a "
+        r"part of it on something higher\. Go up and look how it hangs: `robot_run_verbs` \{",
+        said,
+    ), said
     assert "gripper closed at 36 mm" in said
     assert float(np.linalg.norm(fly.arm.commanded[:3] - fly.arm.tool[:3])) < 0.004, "it presses"
     assert ", opened to 85 mm, drew back 8 cm, took " in fly.ok("set_down")

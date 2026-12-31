@@ -336,7 +336,7 @@ def test_where_it_has_no_room_it_is_let_go_of_where_it_was_stopped() -> None:
     assert its is not None
     fly.arm.wall = floor(float(its.at[2]) + 0.07)
     said = fly.ok("set_down", place=spot.number)
-    assert not fly.arm.closed and "7 cm over that z" in said
+    assert not fly.arm.closed and f"7 cm over its height at place {spot.number}, " in said
 
 
 def test_what_stops_it_far_over_a_place_where_it_has_room_is_told_and_it_is_kept() -> None:
@@ -348,6 +348,8 @@ def test_what_stops_it_far_over_a_place_where_it_has_room_is_told_and_it_is_kept
     fly.arm.wall = floor(float(its.at[2]) + 0.07)
     said = fly.no("set_down", place=spot.number)
     assert said.startswith("Not let go: something stopped it from below") and fly.arm.closed
+    assert f" and still 7 cm over its height at place {spot.number}. " in said, "it named no z"
+    assert " a part of it. Go up and past that: `robot_run_verbs` {" in said
 
 
 def test_a_place_where_something_stands_by_now_is_not_named_again() -> None:
