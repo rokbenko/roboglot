@@ -17,7 +17,7 @@ import numpy as np
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import matrix
-from roboglot_robolab.movements import bring
+from roboglot_robolab.movements import bring, placed
 from roboglot_robolab.movements.body import Body
 from roboglot_robolab.movements.hangs import FEW, Hangs
 from roboglot_robolab.movements.over import _level, loaded
@@ -44,6 +44,8 @@ class Under:
     """How far the tool point is over the ground once it stands."""
     end: np.ndarray | None
     """From the tool point to its lowest point as it hangs now, or None where nobody knows."""
+    places: tuple[placed.Spot, ...]
+    """The numbered places in which it has room."""
 
     @classmethod
     def of(cls, body: Body) -> Under | None:
@@ -56,18 +58,26 @@ class Under:
         size, now = its.size, matrix(turn)
         as_it_was = float(now[2] @ matrix(its.turn)[2]) >= AS_IT_WAS
         off = now @ ((np.array([*size.middle, size.foot]) - its.at) @ matrix(its.turn))
+        places = tuple(one for one in memory.places if one.fits and not one.used)
         if memory.touched:  # no look since the hand closed on it
-            return cls(load.points, (at + off)[:2], -float(off[2]), off) if as_it_was else None
+            known = load.points, (at + off)[:2], -float(off[2]), off, places
+            return cls(*known) if as_it_was else None
         own = load.at[load.hand :]
         hangs = Hangs(at + own @ now.T, load.points, at, turn)
         if len(own) < FEW or not hangs.whole((size.length, size.width, size.high)):
-            return cls(load.points, (at + off)[:2], -float(off[2]), None) if as_it_was else None
+            known = load.points, (at + off)[:2], -float(off[2]), None, places
+            return cls(*known) if as_it_was else None
         foot = -float(off[2]) if as_it_was else -float(hangs.low[2])
-        return cls(load.points, hangs.points[:, :2].mean(axis=0), foot, hangs.low)
+        return cls(load.points, hangs.points[:, :2].mean(axis=0), foot, hangs.low, places)
 
     def stands(self, z: float) -> float | None:
         """How high the hand is once the thing stands on what is under its middle, of all that is
-        lower than its foot with the hand at this height. None where no look shows that."""
+        lower than its foot with the hand at this height: in a numbered place, if one is there, and
+        else on what the looks show. None where they show nothing."""
+        for one in self.places:  # it may lie on two things that stand apart, or be hidden by now
+            beside = float(np.linalg.norm(np.asarray(one.middle)[:2] - self.middle))
+            if beside < bring.BESIDE_M and one.height < z - self.foot + FOOT_M:
+                return one.height + self.foot
         ground = self._ground(self.middle, z - self.foot)
         return None if ground is None else ground + self.foot
 

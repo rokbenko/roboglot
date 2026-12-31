@@ -5,12 +5,16 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from typing import Any
 
+import numpy as np
 import pytest
 
 pytest.importorskip("roboglot_robolab")
 
+from roboglot_robolab.movements import placed
+from tests.test_robolab_grips import memory
 from tests.test_robolab_hangs import bar, hung, over_it
 from tests.test_robolab_held import FLAT
 from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, floor
@@ -63,6 +67,16 @@ def test_what_is_stopped_far_over_what_is_under_its_middle_is_kept_without_a_z_t
     fly.ok("carry", **up["params"])
     fly.ok("set_down", z=0.12)
     assert not fly.arm.closed, "whoever names that height has it let go of"
+
+
+def test_what_stands_in_a_numbered_place_is_let_go_of_whatever_the_looks_show_there() -> None:
+    """Such as on two things that stand apart: what is under its middle is lower."""
+    spot = placed.Spot(1, np.array([0.505, 0.095]), 0.1, None, 0.0)
+    for one, stays in ((spot, False), (replace(spot, fits=False), True)):
+        fly = over_there(stopped=0.12)
+        memory(fly).places = (one,)
+        said = fly("set_down", down_cm=30).summary
+        assert fly.arm.closed is stays, said
 
 
 def test_what_stands_on_an_end_that_hangs_is_laid_down(monkeypatch: pytest.MonkeyPatch) -> None:
