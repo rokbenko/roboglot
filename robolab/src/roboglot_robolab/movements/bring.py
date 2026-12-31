@@ -60,8 +60,13 @@ async def to_grip(
     if isinstance(one, str):
         raise Short(f"Not moved: {one}.")
     at = np.array([a if b is None else b for a, b in zip(one.at, given, strict=True)])
-    if body.arm.closed and np.linalg.norm(body.arm.leaves()[0] - at) <= CLOSED_M:
-        return at  # as a `take` that only weighed leaves it
+    here = body.arm.leaves()[0]
+    if body.arm.closed and np.linalg.norm(here - at) <= CLOSED_M:
+        return at
+    # as a `take` that only weighed has left it, where something had stopped it before that
+    left = memory.left if memory.left_by == number and given == (None, None, None) else None
+    if body.arm.closed and left is not None and np.linalg.norm(here - left[0]) <= CLOSED_M:
+        return here
     if body.arm.closed:
         raise Short("Not moved: the hand is closed on something. Set that down first.")
     if await asyncio.to_thread(_is_gone, memory, one):

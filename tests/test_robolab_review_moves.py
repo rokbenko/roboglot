@@ -251,10 +251,10 @@ def test_a_hop_says_so_when_the_ground_pushed_the_open_hand_up(up: float) -> Non
     """It goes down round the thing as deep as it was gripped, by the height that it was told."""
     fly = round_it(slides=0.0)
     fly.arm.wall = Tips(fly.arm, lambda at: up if at[1] < 0 else 0.0, 0.0)
-    said = fly.ok("hop", y=-0.15, each_cm=30, over_cm=8)
+    said = (fly.no if up else fly.ok)("hop", y=-0.15, each_cm=30, over_cm=8)
     pushed = re.search(
         r"\. The hand is open round it still, and was pushed up with (\d+) N as it went back down "
-        r"round it: look whether it stands\. Tool point \(",
+        r"round it\. Look before you go on: so high it may lean, or have stayed behind\. Tool ",
         said,
     )
     assert (pushed is not None) == (up > 0), said

@@ -301,6 +301,7 @@ async def _takes(body: Body, p: Params, grip: _Grip) -> str:
     body.done.append(f"closed {'on' if closed.holds else 'to'} {wide} at {v._numbers(at)}")
     weighs_first = p.lean is None and closed.holds and body.joint and not _leans(turn)
     if weighs_first and (heavy := await _weigh(body, looks, closed)) is not None:
+        memory.left_by = p.grip
         return heavy
     grip.newtons = _bears_n(body)
     came = max(0.0, float(body.arm.leaves()[0][2] - closed.leaves()[0][2]))
@@ -312,6 +313,7 @@ async def _takes(body: Body, p: Params, grip: _Grip) -> str:
     if weighs_first:
         there = await _up(body, rest, looks, closed)
         if isinstance(there, str):
+            memory.left_by = p.grip
             return there
     else:
         there = await body.lift(rest, speed=LIFT_M_S, turn=leant, out_m=out_m)

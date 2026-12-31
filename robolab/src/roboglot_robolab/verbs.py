@@ -786,6 +786,8 @@ class _Memory:
     left: tuple[np.ndarray, np.ndarray] | None = None
     """Where a `take` that only weighed has left the hand, the tool point and its turn: closed on
     what stands there by itself. None once the hand has opened, or the arm met something."""
+    left_by: int | None = None
+    """And by which of the numbered grips, if by one."""
     weight: tuple[float, float] | None = None
     """When what hangs from the hand was weighed, by the simulated time, and how many newtons that
     are. None from when the hand closes until the arm has come to rest with it, and for a hand that

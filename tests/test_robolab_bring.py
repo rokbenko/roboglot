@@ -152,6 +152,18 @@ def test_a_hand_that_is_closed_on_something_takes_nothing_else() -> None:
     assert fly.arm.grips and u and w
 
 
+def test_what_a_take_has_only_weighed_the_same_grip_lifts_wherever_the_hand_was_stopped() -> None:
+    """In a practice flight something stopped the hand 3 cm before the grip. It closed there and
+    weighed, and the call that its answer named was refused: the hand was closed on something."""
+    fly = flies(BLOCK, kilos=0.9)
+    one = measures(fly)[0]
+    fly.arm.wall = lambda at: np.array([*at[:2], max(at[2], one.at[2] + 0.03)])
+    said = fly.ok("take", grip=one.number)
+    assert "something stopped it 3.0 cm before the point" in said and "not lifted" in said, said
+    assert "Set that down first" in fly.no("take", grip=one.number, x=float(one.at[0]))
+    assert "lifted 3 cm" in fly.ok("take", grip=one.number, lean=0)
+
+
 def test_a_hand_that_is_there_already_goes_straight_in() -> None:
     fly = flies(BLOCK)
     one = measures(fly)[0]
