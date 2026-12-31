@@ -24,6 +24,7 @@ from pydantic import Field
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import matrix, multiply, turned
+from roboglot_robolab.movements import bring
 from roboglot_robolab.movements.body import (
     BEARS_KG,
     BLOCKED,
@@ -51,6 +52,9 @@ the answer says that something touched too early, and from `HIGH_M` on it is not
 something else, such as the rim of what it is to go into. On our practice engine what came to stand
 was stopped at most 2 cm over that height, and what weighs over 600 g slides down by up to 5 cm in
 the hand on its way."""
+KNOWN_M = 0.015
+"""And so far where the height was measured: what is felt no sooner is light, and slides up in the
+hand."""
 LOWER_M = 0.05
 """By so much more over the height that is given a leaning hand has to expect the lower side of what
 it holds: what is 14 cm wide stands 3 cm earlier so than level, at 30 degrees."""
@@ -73,6 +77,7 @@ SPARE_M = 0.005
 
 
 class Params(v._Params):
+    place: int | None = Field(None, ge=1)
     z: float | None = None
     down_cm: float = Field(DOWN_CM, ge=0.5, json_schema_extra={"maximum": MOST_CM})
     back_cm: float = Field(8.0, ge=1.0, le=30.0)
@@ -80,11 +85,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "Set down what the hand holds: down until something stops it, then still, open, and back along "
-    "the fingers by back_cm, 8 if left out. z: the tool point's height when it stands: quickly to "
-    "3 cm over it, slowly to 4 cm under it; over 5 cm above it, or in the air, not let go. "
-    "Without z slowly, at most down_cm, 10 if left out. It levels a hand that `take` or `carry` "
-    "leaned. turn: only where a finger stands in the thing: 45 to 90, the open hand turns."
+    "Set down what the hand holds: down until something stops it, then open, and back along the "
+    "fingers by back_cm (8). place: the one that `carry` took it to, which says how high. Or z: "
+    "the tool point's height when it stands: quickly to 3 cm over it, slowly to 4 cm under it; "
+    "over 5 cm above it, or in the air, it is not let go. With neither slowly, at most down_cm "
+    "(10). It levels a leaning hand. turn: only where a finger stands in the thing: 45 to 90."
 )
 
 
@@ -94,7 +99,14 @@ and to which height."""
 
 
 async def run(body: Body, p: Params) -> str:
-    return await put(body, p)
+    if p.place is None:
+        return await put(body, p)
+    place = p.place
+    z, fits = await bring.on_place(body, place)
+    p = p.model_copy(update={"z": z} if p.z is None else {})
+    said = await put(body, p, under=KNOWN_M, known=True, fits=fits)
+    bring.use(v._memory(body.ctx), place)
+    return said
 
 
 async def _levelled(body: Body, at: np.ndarray, turn: np.ndarray, named: v.Angles, end: str) -> str:
@@ -219,13 +231,19 @@ async def put(
     *,
     by: Callable[[Body], bool] | None = None,
     under: float = UNDER_M,
+    known: bool = False,
+    fits: bool = True,
 ) -> str:
     """Down until something stops it, and let go of it there, or once `lays` has laid it down.
     `by`: the rule that tells it on the slow part of the way, where it is not a touch, and `under`:
-    how far under the height that is given that part goes on."""
+    how far under the height that is given that part goes on. `known`: whether that height was
+    measured, so that what is too light to be felt stands there. `fits`: whether it has room there,
+    since what has none is stopped earlier and has to lean on that."""
     if body.arm.closed and await body.tells() == LOST:
         raise await _gone(body, "The hand is closed on nothing.", p.back_cm / 100)
     wide = body.arm.holds and not body.arm.thin
+    memory = v._memory(body.ctx)
+    taken = memory.taken if memory.touched else ()  # what is known of all else holds after it too
     (start, turn, _), leans = body.arm.leaves(), body.level()
     lowest = start[2] - min(p.down_cm, MOST_CM) / 100 if p.z is None else p.z - under
     if lowest >= start[2]:
@@ -271,7 +289,7 @@ async def put(
     gone = f"What the hand held is gone, {went:z.0f} cm further down."
     if end == LOST:
         raise await _gone(body, gone, back)
-    if end == THERE:
+    if end == THERE and not known:
         no_lower = ", the most at once" if p.z is None and p.down_cm > MOST_CM else ""
         no_lower = ", and the arm gets no lower there" if lowest > whole else no_lower
         raise Short(
@@ -284,7 +302,7 @@ async def put(
     stood, out = body.arm.at, matrix(turn)[:, 0]
     at = f"with the tool point at {v._numbers(stood)}"
     over = 0.0 if p.z is None else float(stood[2] - p.z)
-    if over > HIGH_M and lays is None:
+    if over > HIGH_M and lays is None and fits:
         slants = "" if body.level() is None else " The hand leans, so a side of it may stand there."
         raise Short(
             f"Not let go: something stopped it from below {at}, {went:z.0f} cm down and still "
@@ -292,7 +310,10 @@ async def put(
             "end of it hangs; or leave z out, if it is to stand there."
         )
     early = f", {100 * over:z.0f} cm over that z" if over >= OVER_M else ""
-    body.done.append(f"it was stopped from below {at}, {went:z.1f} cm down{early}")
+    if end == THERE:
+        body.done.append(f"{went:z.1f} cm down it felt no touch, but stands by what was measured")
+    else:
+        body.done.append(f"it was stopped from below {at}, {went:z.1f} cm down{early}")
     where = ""
     if lays is not None and p.z is not None and over >= OVER_M:
         await lays(body, start, p.z)
@@ -302,6 +323,7 @@ async def put(
     spun = multiply(turned(out, math.radians(p.turn)), turn)
     body.goes(stood, spun)  # both before the thing is let go of
     body.goes(stood - back * out, spun)
+    lets_go = body.arm
     await body.open()
     body.done.append(f"opened to {body.arm.gap_mm:z.0f} mm{where}")
     here, _, _ = body.arm.leaves()
@@ -318,6 +340,7 @@ async def put(
         body.done.clear()
         left = f"and about {hung:.1f} kg still hangs on the hand" if hung else "and got no further"
         raise Short(f"{said}, {left}.")
+    v._set_down(body.ctx, taken, lets_go)
     light = f"Nothing of {1000 * BEARS_KG:.0f} g or more hangs on the hand"
     look = "whether it stands" if lays is None else "how it lies"
     return f"{said}, took {body.took:.1f} s. {light}: look {look}."

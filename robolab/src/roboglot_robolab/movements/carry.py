@@ -35,6 +35,7 @@ from roboglot_robolab.farend.geometry import (
     matrix,
     pad_forward,
 )
+from roboglot_robolab.movements import bring
 from roboglot_robolab.movements.body import (
     BLOCKED,
     LOST,
@@ -57,8 +58,8 @@ from roboglot_robolab.movements.body import (
     turning,
     ways_of,
 )
-from roboglot_robolab.movements.hangs import Hangs, how_it_hangs, seen
-from roboglot_robolab.movements.held import Held, between
+from roboglot_robolab.movements.hangs import how_it_hangs, known
+from roboglot_robolab.movements.held import between
 from roboglot_robolab.movements.hop import Params as Hop
 from roboglot_robolab.movements.hop import ready
 from roboglot_robolab.movements.over import ANYWAY, Pose, in_the_way
@@ -109,6 +110,7 @@ ANGLES = ("yaw", "pitch", "roll")
 
 
 class Params(v._Params):
+    place: int | None = Field(None, ge=1)
     x: float | None = None
     y: float | None = None
     z: float | None = None
@@ -121,11 +123,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "Carry what the hand holds: straight up to z, then to x, y, turning to yaw, pitch, roll, a "
-    "lower z last; what you leave out stays. It stops at the first touch. What is light gives way "
-    "unfelt, as does the low end of what is long: choose z to clear all, and look after. If the "
-    "looks show something in the way it stays, unless anyway. speed: 0.2; faster, its first 5 cm "
-    "feel nothing. lean: as `take` leaned if left out. Over 0.6 kg `hop` loses less."
+    "Carry what the hand holds over a place that `room` numbered, turned as it goes there, so high "
+    "that it clears what the looks show. Without place: straight up to z, then to x, y, turning to "
+    "yaw, pitch, roll, a lower z last; what you leave out stays. It stops at the first touch, but "
+    "what is light gives way unfelt. If the looks show something in the way it stays, unless "
+    "anyway. speed: 0.2. lean: as `take` leaned if left out. Over 0.6 kg hop."
 )
 
 
@@ -265,8 +267,11 @@ def _too_heavy(body: Body, p: Params) -> str | None:
         if (known := unfit(body, held, weight[1])) is not None:
             return f"Not moved: {known[0]}. {known[1]} {goes}"
     x, y = (float(now if to is None else to) for now, to in zip(here, (p.x, p.y), strict=False))
-    if math.hypot(x - here[0], y - here[1]) > OFF_M:
-        there = ready(here, Hop.model_validate({"x": x, "y": y}))
+    to = {"x": x, "y": y}
+    if p.place is not None and (its := bring.unturned(body, p.place)) is not None:
+        to = dict(zip("xyz", map(float, its), strict=True))
+    if math.hypot(to["x"] - here[0], to["y"] - here[1]) > OFF_M:
+        there = ready(here, Hop.model_validate(to))
         hops = f"Low hops lose less, once it stands and only as far as a wall: {there}. "
     return (
         f"Not moved: it weighs about {weight[1] / v.G_M_S2:.1f} kg, and in a hand that does not "
@@ -282,6 +287,13 @@ async def run(body: Body, p: Params) -> str:
     if not (named := p.lean is not None):
         lean = 0.0 if body.level() is None else abs(tilt(body.arm.leaves()[1]))
         p = p.model_copy(update={"lean": float(round(math.degrees(lean)))})
+    if p.place is not None:
+
+        def goes(asked: dict[str, float]) -> None:
+            _planned(body, p.model_copy(update=asked))
+
+        asked = await bring.over_place(body, p.place, goes)
+        p = p.model_copy(update=asked | p.model_dump(include={*asked}, exclude_none=True))
     p, quick = p.model_copy(update={"speed": min(p.speed, MOST_M_S)}), p.speed > MOST_M_S
     goal, lower = _goal(body, p), None
     if goal.at[2] < here[2] - v.ARRIVED_M:
@@ -304,7 +316,7 @@ async def run(body: Body, p: Params) -> str:
         way.append((part.at, part.turn))
     slides = _slides(body, way, p.speed)
     met = await asyncio.to_thread(in_the_way, body, way, slides=slides)
-    was = await asyncio.to_thread(_known, body)
+    was = await asyncio.to_thread(known, body)
     if met and not p.anyway:
         hops = HOPS if slides and met.startswith("what stands") else ""
         raise Short(f"Not moved: {met}{hops} {ANYWAY}")
@@ -396,19 +408,11 @@ async def run(body: Body, p: Params) -> str:
     felt = ["felt no touch"] if body.joint else []  # in `abs_ik` it would feel none
     fast = [f"at speed {MOST_M_S:g}, the most"] if quick else []
     said = ", ".join([*body.done, *fast, f"took {body.took:.1f} s", *felt])
-    hangs = await how_it_hangs(body, was)
-    return f"{'; '.join(filter(None, [v._capital(said), body.bears() or empty]))}.{hangs}"
-
-
-def _known(body: Body) -> Held | Hangs | None:
-    """What the hand holds, by the last look: as it hung in the hand by then, or as it stood where
-    the hand has closed on it since."""
-    memory = v._memory(body.ctx)
-    if not body.arm.holds or memory.shown is None:
-        return None
-    if memory.touched and memory.grip is not None:
-        return between((memory.shown,), *memory.grip, body.arm.gap_mm / 1000)
-    return None if memory.touched else seen(memory.shown)
+    said = f"{'; '.join(filter(None, [v._capital(said), body.bears() or empty]))}."
+    said += await how_it_hangs(body, was)
+    if p.place is not None:
+        said += f" {call('set_down', place=p.place)} sets it down there."
+    return said
 
 
 def _far(way: np.ndarray) -> bool:

@@ -18,6 +18,7 @@ from .ledger import CLOSED, ENDED, FLYING, Flight, fold, read, stamp
 from .loops import by_chat, end_of, kept_of, loop_of
 from .pack import not_for_the_form
 from .runner import WRONG
+from .stream import OPERATORS
 
 QUIET_H = 3.0
 """How many hours a runner may write nothing until something is wrong with it. An engine's start, a
@@ -142,6 +143,8 @@ def _in_short(
                 f"{share}"
             )
         return f"it has stopped: {why}. To go on, {again}. {share}"
+    if waits.partition(":")[0] in OPERATORS:
+        return f"something is wrong, and it goes on by itself once that is right: {waits}. {share}"
     if waits:
         return f"it waits, and goes on by itself: {waits}. {share}"
     now = time.time()
@@ -168,8 +171,11 @@ def _waits(events: list[dict[str, Any]], air: list[Flight]) -> str:
     begun, or a limit or an outage that each one in the air waits out."""
     if events and events[-1]["event"] == "waiting":
         return str(events[-1]["why"])
-    stand = [f.waits[-1]["why"] for f in air if f.waits and not f.waits[-1]["s"]]
-    return str(stand[0]) if stand and len(stand) == len(air) else ""
+    stand = [str(f.waits[-1]["why"]) for f in air if f.waits and not f.waits[-1]["s"]]
+    if not stand or len(stand) < len(air):
+        return ""
+    # a person can do something for these
+    return next((why for why in stand if why.partition(":")[0] in OPERATORS), stand[0])
 
 
 def _aside(events: list[dict[str, Any]]) -> dict[str, str]:

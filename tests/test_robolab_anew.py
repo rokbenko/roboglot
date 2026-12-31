@@ -29,7 +29,7 @@ def shows(fly: Pilot, said: str) -> np.ndarray:
     [call] = named(said, "measure")
     camera = fly.arm.last_look.cameras[call["camera"]]
     deep = float(camera.depth[call["v"], call["u"]])
-    assert "the pads close on" in fly.ok("measure", **call)
+    assert " between the pads at " in fly.ok("measure", **call)
     return np.asarray(point_at(camera, call["u"], call["v"], deep))
 
 

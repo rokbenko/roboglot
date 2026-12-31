@@ -20,11 +20,11 @@ from typing import Any
 
 import numpy as np
 
+from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import as_pose, matrix, pad_gap
-from roboglot_robolab.movements import anew
+from roboglot_robolab.movements import anew, bring
 from roboglot_robolab.movements import space as s
 from roboglot_robolab.movements.body import Body, ways_of
-from roboglot_robolab.movements.held import Held
 from roboglot_robolab.movements.over import _hangs, _stood
 
 MOST, FEW = 3000, 12
@@ -40,10 +40,21 @@ AS_LONG, AS_WIDE, OFF_M = 0.2, 0.3, 0.025
 """By which share, and by how much besides, it may seem longer or shorter, and wider or narrower,
 than it was before: past that the look shows a part of it, or something else with it."""
 SLANTS_DEG, DOWN_DEG = 15.0, 75.0
-"""From how far off level on that is said, and from where on it hangs straight down. By more than
-the first it has swung in the hand as well."""
+"""From how far off level on that is said, and from where on it hangs straight down."""
+SWUNG = math.cos(math.radians(SLANTS_DEG))
+"""What hangs otherwise in the hand than before by more than the first has swung there."""
 ASIDE_M = 0.02
 """And from how far beside the tool point on an answer says to which side that lower end is."""
+
+
+@dataclass(frozen=True)
+class Was:
+    """What the hand holds, as it was known before."""
+
+    sizes: tuple[float, ...]
+    """How long, how wide and, where it stood, how high, metres."""
+    along: np.ndarray
+    """The way along which it is longest, as the hand is turned."""
 
 
 @dataclass(frozen=True)
@@ -98,12 +109,10 @@ class Hangs:
             for now, then, share in zip(self.sizes, was, (AS_LONG, AS_WIDE), strict=True)
         )
 
-    def swung(self, was: Held | Hangs) -> bool:
+    def swung(self, was: Was) -> bool:
         """Whether something long hangs otherwise in the hand than it did."""
-        if self.slant is None:
-            return False
-        then, now = was.longest @ matrix(was.turn), self.longest @ matrix(self.turn)
-        return abs(float(then @ now)) < math.cos(math.radians(SLANTS_DEG))
+        now = self.longest @ matrix(self.turn)
+        return self.slant is not None and abs(float(was.along @ now)) < SWUNG
 
     @property
     def words(self) -> str:
@@ -136,7 +145,24 @@ def seen(look: Any) -> Hangs | None:
     return Hangs(at + told[0] @ matrix(turn).T, space.points[told[1]], at, turn)
 
 
-async def how_it_hangs(body: Body, was: Held | Hangs | None) -> str:
+def known(body: Body) -> Was | None:
+    """What the hand holds, as it was before: as it hung there in the last look, if nothing was
+    touched since, or as it was measured where the hand has closed on it."""
+    memory = v._memory(body.ctx)
+    if not body.arm.holds:
+        return None
+    if not memory.touched:
+        hung = seen(memory.shown)
+        return None if hung is None else Was(hung.sizes, hung.longest @ matrix(hung.turn))
+    if (its := bring.held(body)) is None:
+        return None
+    size, yaw = its.size, math.radians(its.size.yaw)
+    level = np.array([math.cos(yaw), math.sin(yaw), 0.0])
+    along = v._Z if size.high > size.length else level
+    return Was((size.length, size.width, size.high), along @ matrix(its.turn))
+
+
+async def how_it_hangs(body: Body, was: Was | None) -> str:
     """The sentence for an answer, by a look at the hand as it is now, or nothing where that does
     not show the whole of what it held before. What has swung in the hand meanwhile goes by this
     look from here on: a way with it is reckoned by the last one, and a bar that hangs down needs

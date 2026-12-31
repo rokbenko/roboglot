@@ -44,8 +44,8 @@ policy (`policy_inference_avg_ms`). P50 and P90 are then taken over the episodes
 **What is left out, and said.** A decision during which the account's usage limit was reached, the
 service or the network was down or the session's own loop crashed, so that it had to be resumed,
 holds that wait and no inference. The ledger knows when each was. Their number is told beside the
-times. What `chat.py` waits by itself before it sends a request again stays in them, and that is
-said too.
+times. What `chat.py` waits by itself before it sends a request again stays in them where it is no
+longer than `ledger.LONG_WAIT_S` at a stretch, and that is said too.
 """
 
 from __future__ import annotations
@@ -132,8 +132,8 @@ def decisions(
 
 
 def waits_of(flight: Flight) -> list[tuple[float, float]]:
-    """When this episode's session waited: for a limit inside Claude Code, and between two of its
-    processes."""
+    """When this episode's session waited: for a limit inside Claude Code, for a service that gave
+    no answer for long, and between two of its processes."""
     inside = [(float(a), float(b)) for a, b in flight.told.get("limit_waits") or [] if b > a]
     between = [(float(w["since"]), float(w["since"]) + float(w["s"])) for w in flight.waits]
     return sorted(inside + between)

@@ -2799,7 +2799,7 @@ def test_the_cards_say_the_numbers_the_tools_work_by_and_stay_short() -> None:
     tools = verbs.robolab_verbs()
     for name, verb in tools.items():
         assert f"{name} {{" in text and verb.description in text
-    assert "move_tool {x, y, z, yaw, pitch, roll, speed}" in text
+    assert "move_tool {x, y, z, yaw, pitch, roll, speed, anyway=false}" in text
     assert "waypoints: [{x, y, z, yaw, pitch, roll, speed, grip}, ...]" in text
     assert "0.02 to 0.8 metres a second. Left out it is 0.5, and 0.3 with something in" in text
     # what each angle means holds whichever way the hand faces

@@ -22,7 +22,9 @@ and `then`: `dies` or `hangs` in the middle of the call.
 What it was asked is in `PLAN.log`, a line as each call begins and one as it ends.
 
 **`chat`** is the program itself, with its waits cut short from outside. WAITS is how long it waits
-before each new try, such as `0.1,0.2`.
+before each new try, such as `0.1,0.2`. An answer or a call whose `id` begins with `dies` is the end
+of it, as if somebody had killed it: before it has made anything of the answer, or once the call has
+been played and before it has heard so.
 
 **Where the shapes come from.** The errors are the examples of Nebius Token Factory's own
 description (`DOCUMENTED`), and the rest is the published reference of the API and vLLM's source as
@@ -88,6 +90,11 @@ class Reply:
     """`at once`, or `halfway` through the body."""
     held: threading.Event | None = None
     """It comes once this is set."""
+    after_s: float = 0.0
+    """It comes after so long."""
+    drips: bool = False
+    """It begins to come and never ends: blanks, one at a time, as from a service that keeps the
+    line open while its LLM thinks."""
 
 
 def answer(
@@ -362,7 +369,7 @@ class Chat:
                     while not reply.held.wait(0.02):
                         if service._closing.is_set():
                             return
-                if reply.hangs_up == "at once":
+                if reply.hangs_up == "at once" or service._closing.wait(reply.after_s):
                     self.close_connection = True
                     return
                 body = reply.body if isinstance(reply.body, bytes) else json.dumps(reply.body)
@@ -372,6 +379,12 @@ class Chat:
                     self.send_header("Content-Type", "application/json")
                     for name, value in reply.headers.items():
                         self.send_header(name, value)
+                    if reply.drips:
+                        self.close_connection = True
+                        self.end_headers()
+                        while not service._closing.wait(0.05):
+                            self.wfile.write(b" ")
+                        return
                     if reply.chunked:
                         self.send_header("Transfer-Encoding", "chunked")
                         self.end_headers()
@@ -560,7 +573,22 @@ def chat(argv: Sequence[str]) -> int:
 
     waits, answer_s, *rest = argv
     program.RETRIES_S = tuple(float(wait) for wait in waits.split(","))
-    program.ANSWER_S = float(answer_s)
+    program.ANSWER_S = (float(answer_s),)
+    ask, play = program.Service.ask, program.Robot.call
+
+    def asked(service: Any, *said: Any, **more: Any) -> dict[str, Any]:
+        body = ask(service, *said, **more)
+        if str(body.get("id")).startswith("dies"):
+            os._exit(9)
+        return body
+
+    async def played(robot: Any, one: Any) -> Any:
+        said = await play(robot, one)
+        if one.id.startswith("dies"):
+            os._exit(9)
+        return said
+
+    program.Service.ask, program.Robot.call = asked, played  # type: ignore[method-assign]
     return program.main(rest)
 
 

@@ -552,7 +552,7 @@ def test_every_hop_of_a_chain_is_held_against_the_looks() -> None:
     fly.arm.cameras = scene(thing, wall, eyes=(FRONT, ABOVE))
     fly.ok("move_tool", z=0.3)
     fly.ok("observe")
-    fly.ok("move_tool", z=GRIP)
+    fly.ok("move_tool", z=GRIP, anyway=True)
     first, second, third, _ = ready(fly.no("hop", y=-0.15))
     fly.ok("hop", **first)
     fly.ok("hop", **second)
