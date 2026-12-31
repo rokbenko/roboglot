@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 from pydantic import Field
 
+from roboglot.verbs.registry import VerbContext
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import (
@@ -207,6 +208,23 @@ def _instead(body: Body, free: Free | None, p: Params, on_hand: np.ndarray, *, s
     if not said:
         return f"Nothing near it goes from here. The start pose always does: {v._named(v.START)}."
     return f"{said}."
+
+
+async def standing(ctx: VerbContext) -> Body | None:
+    """The arm as it stands, for a tool that sends it nothing, or None where it tells nothing."""
+    try:
+        arm = await v._read(ctx)
+    except v._Cut:
+        return None
+    transport: Any = ctx.transport
+    joint = (await transport.get_state()).extras.get("action_space") == "joint"
+    return Body(ctx, arm, arm, arm.q is not None and joint)
+
+
+def showing(body: Body, place: np.ndarray) -> str:
+    """What `shows` says of a place where nothing has stopped the hand."""
+    free = Free.of(body) or Free.last(body)
+    return "" if free is None else shows(body, free, place, np.zeros(3))
 
 
 def shows(body: Body, free: Free, place: np.ndarray, push: np.ndarray) -> str:
