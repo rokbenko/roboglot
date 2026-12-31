@@ -59,17 +59,28 @@ class Now:
     """Whether it still is where that was."""
 
 
-async def look(body: Body) -> Any | None:
-    """What the cameras show now, or None where no picture comes. It counts as the last look from
-    here on, so a pixel that the answer names goes by it even where no `observe` ends the chain.
-    One that does brings its pictures all the same: the pilot has not seen these (`whole`)."""
-    transport, memory = body.ctx.transport, v._memory(body.ctx)
+async def picture(body: Body) -> Any | None:
+    """What the cameras show now, or None where no picture comes."""
+    transport: Any = body.ctx.transport
     with suppress(TransportError):
-        seen: Any = await transport.look()  # type: ignore[attr-defined]
-        if seen.state.readable:
-            memory.shown, memory.whole, memory.touched = seen, False, False
-            return seen
+        seen = await transport.look()
+        return seen if seen.state.readable else None
     return None
+
+
+def counts(body: Body, seen: Any) -> None:
+    """This look counts as the last one from here on, so a pixel that the answer names goes by it
+    even where no `observe` ends the chain. One that does brings its pictures all the same: the
+    pilot has not seen these (`whole`)."""
+    memory = v._memory(body.ctx)
+    memory.shown, memory.whole, memory.touched = seen, False, False
+
+
+async def look(body: Body) -> Any | None:
+    """What the cameras show now, which counts from here on, or None where no picture comes."""
+    if (seen := await picture(body)) is not None:
+        counts(body, seen)
+    return seen
 
 
 def find(seen: Any, was: Held | None, at: np.ndarray, turn: np.ndarray, gap_m: float) -> Now | None:

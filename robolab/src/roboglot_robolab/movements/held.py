@@ -196,6 +196,18 @@ class Held:
         foot = self.thing.low if self.thing.stands is None else self.thing.stands
         return float(self.thing.top - foot)
 
+    @property
+    def sizes(self) -> tuple[float, ...]:
+        """How long, how wide and how high it is, metres."""
+        return float(self.thing.length), float(self.thing.width), self.tall_m
+
+    @property
+    def longest(self) -> np.ndarray:
+        """The way along which it is longest."""
+        if self.tall_m > self.thing.length:
+            return v._Z
+        return np.array([math.cos(self.thing.yaw), math.sin(self.thing.yaw), 0.0])
+
     @cached_property
     def unsure_m(self) -> float:
         """By how much where it balances may be off, since an end of it may go on where no camera

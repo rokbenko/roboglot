@@ -57,7 +57,8 @@ from roboglot_robolab.movements.body import (
     turning,
     ways_of,
 )
-from roboglot_robolab.movements.held import between
+from roboglot_robolab.movements.hangs import Hangs, how_it_hangs, seen
+from roboglot_robolab.movements.held import Held, between
 from roboglot_robolab.movements.hop import Params as Hop
 from roboglot_robolab.movements.hop import ready
 from roboglot_robolab.movements.over import ANYWAY, Pose, in_the_way
@@ -303,6 +304,7 @@ async def run(body: Body, p: Params) -> str:
         way.append((part.at, part.turn))
     slides = _slides(body, way, p.speed)
     met = await asyncio.to_thread(in_the_way, body, way, slides=slides)
+    was = await asyncio.to_thread(_known, body)
     if met and not p.anyway:
         hops = HOPS if slides and met.startswith("what stands") else ""
         raise Short(f"Not moved: {met}{hops} {ANYWAY}")
@@ -394,7 +396,19 @@ async def run(body: Body, p: Params) -> str:
     felt = ["felt no touch"] if body.joint else []  # in `abs_ik` it would feel none
     fast = [f"at speed {MOST_M_S:g}, the most"] if quick else []
     said = ", ".join([*body.done, *fast, f"took {body.took:.1f} s", *felt])
-    return f"{'; '.join(filter(None, [v._capital(said), body.bears() or empty]))}."
+    hangs = await how_it_hangs(body, was)
+    return f"{'; '.join(filter(None, [v._capital(said), body.bears() or empty]))}.{hangs}"
+
+
+def _known(body: Body) -> Held | Hangs | None:
+    """What the hand holds, by the last look: as it hung in the hand by then, or as it stood where
+    the hand has closed on it since."""
+    memory = v._memory(body.ctx)
+    if not body.arm.holds or memory.shown is None:
+        return None
+    if memory.touched and memory.grip is not None:
+        return between((memory.shown,), *memory.grip, body.arm.gap_mm / 1000)
+    return None if memory.touched else seen(memory.shown)
 
 
 def _far(way: np.ndarray) -> bool:

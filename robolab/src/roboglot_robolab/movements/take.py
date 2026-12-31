@@ -48,6 +48,7 @@ from roboglot_robolab.movements.body import (
     tilt,
     ways_of,
 )
+from roboglot_robolab.movements.hangs import how_it_hangs
 from roboglot_robolab.movements.held import HALF_M, NEAR_M, Held, between
 from roboglot_robolab.movements.hop import CLOSE_M, EACH_CM
 from roboglot_robolab.movements.over import ANYWAY, Between, stands
@@ -332,8 +333,10 @@ async def _takes(body: Body, p: Params, grip: _Grip) -> str:
     leans = f"leaning {p.lean:g} degrees {lower_side(leant)}" if leant is not None else None
     lifted, slid = f"lifted {lift_cm:g} cm{high}", v._slipped(closed, body.arm)
     said = [*body.done, lifted, leans, slid, weighs, took]
-    stands = ENDS.format(pushed) if pushed > FREE_N else ""
-    return v._capital(", ".join(filter(None, said))) + f".{stands}"
+    ends = ENDS.format(pushed) if pushed > FREE_N else ""
+    was = await asyncio.to_thread(between, looks, closed.at, closed.turn, closed.gap_mm / 1000)
+    hangs = await how_it_hangs(body, was)
+    return v._capital(", ".join(filter(None, said))) + f".{hangs}{ends}"
 
 
 async def _opens(body: Body) -> None:
