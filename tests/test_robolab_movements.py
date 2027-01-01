@@ -675,6 +675,7 @@ def test_what_lies_too_flat_goes_over_its_long_side_or_not_at_all() -> None:
     sent = len(fly.arm.sent)
     said = fly.no("tip_over", **OVER, yaw=90)
     assert ", 25 mm high and 130 wide that way. By the looks it goes over no other side " in said
+    assert "`push` moves it along." in said and "anyway" not in said, said
     assert len(fly.arm.sent) == sent
 
 

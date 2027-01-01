@@ -458,9 +458,9 @@ def _planned(body: Body, p: Params) -> _Plan:
         return _Plan(edge, way, side, comes, told or LOOK)
     if not why:
         return _Plan(edge, way, side, comes, told)
-    raise Short(
-        f"Not moved: {why}. {_instead(body, side)} With anyway true it goes as you named it."
-    )
+    # what lies flat slides on before the hand until it falls off what it lies on
+    anyway = "" if side.flat else " With anyway true it goes as you named it."
+    raise Short(f"Not moved: {why}. {_instead(body, side)}{anyway}")
 
 
 def _nothing(body: Body, edge: np.ndarray, way: np.ndarray) -> str:
@@ -514,7 +514,7 @@ def _instead(body: Body, side: _Side) -> str:
             continue
         unseen = ", though most of the place where it falls no look shows"
         return f"{words}{unseen if one.strip().unseen > HIDDEN else ''}: {one.call()}."
-    return "By the looks it goes over no other side either."
+    return f"By the looks it goes over no other side either.{' `push` moves it along.' * side.flat}"
 
 
 async def brings_up(ctx: VerbContext, thing: Thing) -> tuple[str, str]:
