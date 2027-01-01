@@ -333,14 +333,20 @@ def over_it(free: Free, at: np.ndarray, turn: np.ndarray, most: float = OVER_M) 
 
 
 def arms(
-    points: np.ndarray, q: Any, closure: float, poses: Sequence[tuple[np.ndarray, np.ndarray]]
+    points: np.ndarray,
+    q: Any,
+    closure: float,
+    poses: Sequence[tuple[np.ndarray, np.ndarray]],
+    more: float = 0.0,
 ) -> Iterator[Any]:
     """The joints with which the arm holds the hand at each of these poses, one after the other,
-    as long as it gets there and stands in nothing."""
+    as long as it gets there and stands in nothing, with so much `more` room round it."""
     ahead, q = pad_forward(closure), kinematics.START_RAD if q is None else q
     for at, turn in poses:
         held = kinematics.inverse(base_for_point(at, turn, ahead), q)
-        if isinstance(held, kinematics.Unreachable) or arm_in(points, held.q)[0] > ARM_IN_M:
+        if isinstance(held, kinematics.Unreachable):
+            return
+        if arm_in(points, held.q)[0] > ARM_IN_M - more:
             return
         q = held.q
         yield q
@@ -353,10 +359,13 @@ def along(way: Into, at: np.ndarray, turn: np.ndarray) -> list[tuple[np.ndarray,
     return [(front + share * (inside - front), turn) for share in shares] + [(at, turn)]
 
 
-def gets_in(points: np.ndarray, q: Any, way: Into, at: np.ndarray, turn: np.ndarray) -> bool:
-    """Whether the arm behind the open hand gets along such a way and down to the place."""
+def gets_in(
+    points: np.ndarray, q: Any, way: Into, at: np.ndarray, turn: np.ndarray, more: float = 0.0
+) -> bool:
+    """Whether the arm behind the open hand gets along such a way and down to the place, with so
+    much `more` room round it than it needs."""
     poses = along(way, at, turn)
-    return len(list(arms(points, q, 0.0, poses))) == len(poses)
+    return len(list(arms(points, q, 0.0, poses, more))) == len(poses)
 
 
 def thinned(parts: np.ndarray, cell: float = 0.02) -> np.ndarray:

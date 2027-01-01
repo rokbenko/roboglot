@@ -206,6 +206,23 @@ def test_a_carry_to_such_a_place_names_the_calls_where_the_hand_has_the_thing_ot
     assert chain(said)[-3][0] == "carry" and chain(said)[-3][1] == {"place": place}, said
 
 
+def test_where_the_hand_gets_to_no_grip_that_was_named_the_answer_has_one_to_which_it_does() -> (
+    None
+):
+    its = (0.62, 0.15, 0.05), (0.06, 0.036, 0.1), 0.0
+    fly = flies(its)
+    measured(fly, (0.62, 0.15, 0.1))
+    known = {one.number for one in memory(fly).grips}
+    looks(fly, its, *case(), eyes=EYES)
+    said = fly.no("take", grip=min(known))
+    assert "is new and goes" in said, said
+    new = ready(said, "take")["grip"]
+    one = next(its for its in memory(fly).grips if its.number == new)
+    assert new not in known and one.angles[1] <= 60
+    fly.ok("take", grip=new)
+    assert fly.arm.held
+
+
 def test_out_from_under_something_a_carry_goes_level_first() -> None:
     fly = flies(((0.62, 0.15, 0.05), (0.06, 0.036, 0.1), 0.0), *case())
     fly.ok("move_tool", x=0.45, y=0.15, z=0.12, yaw=0, pitch=30)

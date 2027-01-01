@@ -210,9 +210,10 @@ def test_where_nothing_goes_to_a_grip_the_answer_says_what_is_in_the_way_and_nam
         said
     )
     assert len(fly.arm.sent) == sent
-    others = [one for one in some if one.number != first.number]
-    for call in re.findall(r"`take` (\{[^}]*\})", said):
-        assert json.loads(call)["grip"] in {one.number for one in others}
+    # one of the others, or where the hand gets to none of them a new one: and that goes
+    [call] = re.findall(r"`take` (\{[^}]*\})", said)
+    assert json.loads(call)["grip"] in {one.number for one in memory(fly).grips} - {first.number}
+    fly.ok("take", **json.loads(call))
 
 
 def test_what_stops_the_hand_on_its_way_to_a_grip_is_told_by_the_looks() -> None:

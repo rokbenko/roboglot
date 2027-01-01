@@ -603,7 +603,11 @@ def places(
     search = Search(ground, shape, yaws := _yaws(yaw), reach)
     if not (goes := search.things(clear)).any():
         return []
-    airy = [(more, search.things(more, goes.any(axis=(1, 2)))) for more in AIRY_M if more > clear]
+    airy = [
+        (more, search.things(more, np.asarray(goes.any(axis=(1, 2)))))
+        for more in AIRY_M
+        if more > clear
+    ]
     need = many if need is None else need
     if shape.across > OPEN_M:
         return _apart(search, goes, airy, clear, None, many, need)
@@ -866,12 +870,16 @@ def sticks_out(
     way = math.radians(its.opens)
     beyond = x[:, None] * math.cos(way) + y * math.sin(way) - deep / 2
     front = (beyond > -ground.cell) & (ground.kind != HIGH)
-    may = replace(ground, kind=np.where(front, FREE, ground.kind))
+    lip = (ground.kind == HIGH) & (ground.stood < ground.height + LIP_M) & (beyond > -LIP_M)
+    may = replace(ground, kind=np.where(front | lip, FREE, ground.kind))
     search = Search(may, shape, [yaw := (its.opens + 89) % 180 - 89], reach)
-    goes = search.things(clear) & (beyond <= (STICKS - 0.5) * shape.length)
-    out = _nearest(search, goes, (), clear, None, many)
-    for one in out:
+    goes, out = search.things(clear) & (beyond <= (STICKS - 0.5) * shape.length), list[Place]()
+    while len(out) < many and goes.any():  # side by side: what stands in front may be in the way
+        [one] = _nearest(search, goes, (), clear, None, 1)
         one.turns, one.rooms = (yaw, yaw), _rooms(ground, shape, one.middle, yaw, clear)
+        out.append(one)
+        x, y = (ground.point[a] + ground.steps - one.middle[a] for a in (0, 1))
+        goes = goes & (np.hypot(x[:, None], y) > shape.width + clear)
     return out
 
 
@@ -915,9 +923,10 @@ ANEW = 3
 LEANS = 0.3
 """Where it has no room, so much of its length may be missing on a side for the answer to bring it
 there all the same: it lies on a rim then, or on what is there already."""
-STICKS = 0.35
+STICKS, LIP_M = 0.4, 0.02
 """And so much of its length may stick out at the open side of something that is less deep than it
-is long: its middle stands inside, by more than the looks are off."""
+is long: its middle stands inside, by more than the looks are off. It may lie over a lip there that
+is no higher than this, and no farther in."""
 
 
 @dataclass
@@ -1017,13 +1026,15 @@ class Hand:
             points = points[np.linalg.norm(points - tip, axis=1) > HAND_M]
             self.over.points = points if load is None else load.others
         self.level = level.Level(self.over, like)
+        self.sure = 2
+        """How surely it has to get in somewhere level: 2 with room to spare for the arm."""
         self.body = None if body is None or body.arm.closed else body
         self.free = None if self.body is None else Free.of(self.body)
 
     def _reaches(self, to: Grip) -> bool:
-        """Whether the hand gets to a grip from where it is, as `take` takes it there: with
-        something in it that is not known yet."""
-        return self.body is None or gets_to(self.body, self.free, to)
+        """Whether the hand gets to a grip from where it is, as `take` takes it there and the same
+        way round: with something in it that is not known yet."""
+        return self.body is None or gets_to(self.body, self.free, to, only=True)
 
     def looks_up(self, one: Place, thing: Thing, height: float) -> None:
         """See from how high on something hangs over a place, and to which side it is open where
@@ -1078,10 +1089,10 @@ class Hand:
 
     def _goes_level(self, number: int, held: placed.Held, spot: placed.Spot) -> bool:
         """Whether the thing goes level in to a place by a grip, to which the hand gets now."""
-        if not self.level.gets_in(held, spot):
+        if self.level.gets_in(held, spot) < self.sure:
             return False
         to = Grip(held.at, v.angles_of(held.turn, self.like), float(held.at[2]))
-        return number == 0 or self._reaches(to)
+        return number == 0 or (not self.level.in_it(held.size, to) and self._reaches(to))
 
     def hangs(self, one: Place, thing: Thing, height: float, any_: bool) -> None:
         """Say of a place what the looks show over it, or that they do not. And how a hand gets in
@@ -1340,9 +1351,15 @@ def _handed(
         (have if by else others).append(one)
         if len(have) == many:
             break
-    if not have:
-        have = [one for one in others[:ANEW] if hand.anew(one, thing, height, any_)][:1]
-        others = [one for one in others if all(one is not its for its in have)]
+    if not have and hand.sure > 1:
+        new = next((one for one in others[:ANEW] if hand.anew(one, thing, height, any_)), None)
+        have = [new] if new is not None else []
+        others = [one for one in others if one is not new]
+        if new is None and any(one.under for one in others):
+            hand.sure = 1
+            out = _handed(some, thing, hand, height, any_, many)
+            hand.sure = 2
+            return out
     others.sort(key=lambda one: one.hand is None)
     return [*have, *others][:many]
 

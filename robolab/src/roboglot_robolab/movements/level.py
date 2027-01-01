@@ -17,7 +17,7 @@ from typing import Any
 import numpy as np
 
 from roboglot_robolab import verbs as v
-from roboglot_robolab.farend.geometry import from_matrix
+from roboglot_robolab.farend.geometry import from_matrix, matrix
 from roboglot_robolab.movements import grips as g
 from roboglot_robolab.movements import into, named, placed
 from roboglot_robolab.movements import space as s
@@ -30,6 +30,15 @@ SQUARE_DEG, ROUND_M = 50.0, 0.35
 hand may be."""
 ROUND = (0.0, 30.0, -30.0, 60.0, -60.0)
 """From which sides something round is taken, by how far off the way from the robot to it."""
+FOLDS_M = 0.02
+"""So much room is to be left round the arm on the level way in, if any grip leaves it: it comes
+there from the grip, and its elbow may be somewhere else by then than where it is reckoned here."""
+WIDE_M, OFF_M = 0.05, 0.015
+"""Something that is this wide between the pads is taken by its middle where the grip is no farther
+off that than this: the hand opens by 8.5 cm, and with so little room a finger comes down on it."""
+TIPS_M, WALL_M = (-0.01, 0.005, 0.02), 0.005
+"""Where along a finger, back from the tool point, it is asked whether it would stand inside the
+thing, and how far in that begins."""
 EACH, TRIED = 1, 24
 """How many grips are looked at for each turn of the hand, and for how many it is asked at the most
 whether the arm gets there."""
@@ -48,7 +57,7 @@ class Level:
         self.study: g.Study | None = None
         self.found = dict[float, list[tuple[g.Rated, list[Grip]]]]()
         """What was found already, by which way a hand points there."""
-        self.held = dict[bytes, Grip | None]()
+        self.held = dict[bytes, bool]()
 
     def _own(self, held: placed.Held) -> tuple[np.ndarray, np.ndarray]:
         """The points of the thing round the tool point, and all else that the looks show."""
@@ -62,8 +71,10 @@ class Level:
         its, rest = self.known[id(size)]
         return Measured(held, its.own, its.hidden).hangs, rest
 
-    def gets_in(self, held: placed.Held, spot: placed.Spot) -> bool:
-        """Whether a hand that has the thing so gets in level to that place with it."""
+    def gets_in(self, held: placed.Held, spot: placed.Spot) -> int:
+        """Whether a hand that has the thing so gets in level to that place with it: 2 if with room
+        to spare for the arm (`FOLDS_M`), 1 if with none, and 0 if it does not."""
+        sure = 0
         own, points = self._own(held)
         parts = np.vstack((self.at, into.thinned(own)))
         needs = np.append(self.needs, np.full(len(parts) - len(self.at), MEETS_M))
@@ -75,16 +86,31 @@ class Level:
                 continue
             if not any(True for _ in into.arms(points, self.over.q, 0.0, [(at, turn)])):
                 continue
-            way = into.finds(points, parts, needs, at, turn)
-            if way is not None and into.gets_in(points, self.over.q, way, at, turn):
-                return True
-        return False
+            if (way := into.finds(points, parts, needs, at, turn)) is None:
+                continue
+            if into.gets_in(points, self.over.q, way, at, turn, FOLDS_M):
+                return 2
+            sure = sure or int(into.gets_in(points, self.over.q, way, at, turn))
+        return sure
 
     @staticmethod
     def _opens(out: np.ndarray, spot: placed.Spot) -> bool:
         """Whether a way out is one to the side to which a place is open, if that is known."""
         yaw = math.degrees(math.atan2(out[1], out[0])) + 180.0
         return spot.faces is None or abs(into.off(yaw, spot.faces)) <= SQUARE_DEG
+
+    def in_it(self, size: placed.Size, to: Grip) -> bool:
+        """Whether a finger of the open hand would stand inside the thing where no look has seen: in
+        what is solid, for all that anybody knows. Of something with a corner towards the camera a
+        look shows two sides, and there the pads seem to close on what is a centimetre wide."""
+        ahead, side, _ = matrix(v.rotation_of(*to.angles)).T
+        out = (g.HALF_M + g.FINGER_M / 2) * side
+        some = np.array([to.at + sign * out - back * ahead for sign in (1, -1) for back in TIPS_M])
+        a, off = math.radians(size.yaw), some[:, :2] - size.middle
+        along = np.array([[math.cos(a), math.sin(a)], [-math.sin(a), math.cos(a)]])
+        half = np.array([size.length, size.width]) / 2 - WALL_M
+        inside = (np.abs(off @ along.T) < half).all(axis=1) & (some[:, 2] < size.foot + size.high)
+        return bool((inside & ~self.over.known(some)).any())
 
     def reaches(self, to: Grip) -> bool:
         """Whether the arm holds the open hand at a grip, with nothing in its way there."""
@@ -101,19 +127,34 @@ class Level:
         it stands and gets in to that place. `reaches`: whether the hand gets to such a one."""
         if spot.faces is None or not len(size.points):
             return None
+        tight: tuple[g.Rated, Grip] | None = None
         for one, both in self._grips(looks, size, list(_facing(size, spot)))[:TRIED]:
-            if (to := self._first(both)) is None:
-                continue
-            its = placed.Held(size, to.at, v.rotation_of(*to.angles))
-            if self.gets_in(its, spot) and (reaches is None or reaches(to)):
+            for to in filter(self._holds, both):  # the wrist may have turn left there for one alone
+                sure = self.gets_in(placed.Held(size, to.at, v.rotation_of(*to.angles)), spot)
+                if not sure or (sure == 1 and tight is not None):
+                    continue
+                if reaches is None or reaches(to):
+                    if sure == 2:
+                        return one, to
+                    tight = one, to
+        return tight
+
+    def other(
+        self, looks: Any, size: placed.Size, reaches: Callable[[Grip], bool]
+    ) -> tuple[g.Rated, Grip] | None:
+        """The grip of a hand that leans that holds best, of those to which the hand gets."""
+        if not len(size.points):
+            return None
+        for one, both in self._grips(looks, size, list(_facing(size)))[:TRIED]:
+            if (to := next(filter(self._holds, both), None)) is not None and reaches(to):
                 return one, to
         return None
 
-    def _first(self, both: list[Grip]) -> Grip | None:
-        """That of the two ways round of a grip at which the arm holds the hand, if any is."""
-        key = both[0].at.tobytes() + str(both[0].angles).encode()
+    def _holds(self, to: Grip) -> bool:
+        """The same as `reaches`, worked out once for each grip and way round."""
+        key = to.at.tobytes() + str(to.angles).encode()
         if key not in self.held:
-            self.held[key] = next(filter(self.reaches, both), None)
+            self.held[key] = self.reaches(to)
         return self.held[key]
 
     def _grips(
@@ -128,7 +169,9 @@ class Level:
             some = list[g.Rated]()
             for way in (g._way(pitch, yaw) for pitch in PITCHES):
                 some += g._one_way(study.cloud, way, [0.0], study.middle, study.kg, EACH)
-            self.found[yaw] = room.free(list(self._drawn(study, some)))
+            some = [_middled(study, size, one) for one in some]
+            its = room.free(list(self._drawn(study, some)))
+            self.found[yaw] = [one for one in its if not self.in_it(size, one[1][0])]
         out = [one for yaw in yaws for one in self.found[yaw]]
         return sorted(out, key=lambda one: -one[0].rate)
 
@@ -148,15 +191,29 @@ class Level:
                     break
 
 
-def _facing(size: placed.Size, spot: placed.Spot) -> Iterator[float]:
+def _middled(study: g.Study, size: placed.Size, one: g.Rated) -> g.Rated:
+    """The same grip, but with the pads as far from both sides of something that is nearly as wide
+    as the hand opens: where a look shows one side of that alone a grip may be named beside it."""
+    side = one.hand[:, 1]
+    off = float((size.middle - one.at[:2]) @ side[:2])
+    if one.marks.wide < WIDE_M or abs(off) > OFF_M:
+        return one
+    return study.given(one.at + off * side, one.hand) or one
+
+
+def _facing(size: placed.Size, spot: placed.Spot | None = None) -> Iterator[float]:
     """Which ways a hand may point that comes from a side and closes across a thing, where that
-    stands, for it to point in at the open side of the place then: in radians."""
-    assert spot.faces is not None
+    stands, for it to point in at the open side of the place then: in radians. Or without a place
+    all that point away from the robot."""
     away = math.degrees(math.atan2(size.middle[1], size.middle[0]))
     if size.round_:
         yield from (math.radians(away + by) for by in ROUND)
         return
     for yaw in (size.yaw + quarter for quarter in (0.0, 90.0, 180.0, 270.0)):
+        if spot is None or spot.faces is None:
+            if abs(into.off(yaw, away)) < 90:
+                yield math.radians(yaw)
+            continue
         turns = [spot.faces - yaw]
         if spot.yaw is not None:
             square = abs(size.length - size.width) < placed.SQUARE_M
