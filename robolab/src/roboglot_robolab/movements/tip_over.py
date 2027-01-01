@@ -485,10 +485,10 @@ def _nothing(body: Body, edge: np.ndarray, way: np.ndarray) -> str:
             f"{anew.looks_at(body, edge)}. Or bring the shut hand beside it and leave yaw out."
         )
     said = f"by the looks so far nothing stands in the {100 * EMPTY_M:.0f} cm before that edge"
-    found = [one for one in Ahead.found(body) if one.on_way(edge, way, EMPTY_M)]
-    beyond = found or [Ahead.of(body, near, way, EMPTY_M, float(edge[2]))]
+    behind = next((one for one in Ahead.found(body) if one.on_way(edge, way, EMPTY_M)), None)
+    behind = behind or Ahead.of(body, near, way, EMPTY_M, float(edge[2]))
     for thing, words in (
-        (beyond[0], "What stands behind it goes over its own far edge by"),
+        (behind, "What stands behind it goes over its own far edge by"),
         (next(Ahead.found(body), None), "What was measured last goes over by"),
     ):
         if thing is None:
