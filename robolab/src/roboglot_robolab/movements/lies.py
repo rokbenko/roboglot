@@ -67,9 +67,11 @@ LEANS_DEG, ACROSS = (0.0, 30.0, 45.0, 60.0), 0.35
 """By how much a hand leans over the open end that holds something nearer to its foot across, as by
 a handle on top of it: by so much it points down at last, where it else would end level and in the
 ground. And up to which cosine off square to its own line a grip goes across it."""
-LEVEL_M, DEEP_M = 0.05, 0.036
+LEVEL_M, DEEP_M, LESS_M = 0.05, 0.036, 0.020
 """And how far from its foot at the least: a hand is as high as that when it is level at last. The
-tool point goes to half its height, but no farther under its top than the palm lets it."""
+tool point goes to half its height, but no farther under its top than the palm lets it. Where that
+does not go it goes less deep: fingers have less room between them farther up, and the upper edges
+of what is nearly as wide as the hand opens are in their way there."""
 CLEARS_M = 0.01
 """A way after which the open hand is so far over the ground goes before one that only just is: a
 level hand reaches 2 cm lower with its camera under it than with that on top."""
@@ -276,10 +278,11 @@ def _ends(
                 continue
             middle = float(across[here].min() + across[here].max()) / 2
             top = float(thing.points[here, 2].max())
-            z = max((top + ground) / 2, top - DEEP_M, ground + v.TIP_M + g.OVER_M)
-            at = np.array([*(thing.middle + off_m * ahead + middle * aside), z])
-            if (one := study.given(at, hand)) is not None:
-                some.append((replace(one.marks, beside=0.0).holds, one))
+            half = max((top + ground) / 2, top - DEEP_M, ground + v.TIP_M + g.OVER_M)
+            for z in dict.fromkeys((half, max(half, top - LESS_M))):
+                at = np.array([*(thing.middle + off_m * ahead + middle * aside), z])
+                if (one := study.given(at, hand)) is not None:
+                    some.append((replace(one.marks, beside=0.0).holds, one))
         its = [one.marks for _, one in some]
         well = [k.wide >= WIDE * thing.width and k.widens <= g.CORNER_M[0] for k in its]
         good = [

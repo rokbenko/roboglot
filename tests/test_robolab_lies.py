@@ -114,7 +114,9 @@ def test_what_lies_on_its_narrow_side_is_held_no_deeper_than_the_palm_lets_it() 
     ends = [[one.at[2] for one, _ in some] for _, _, some, _ in lies._ends(thing, study, 0.0)]
     assert len(ends) == 2 and all(ends)
     for heights in ends:
-        assert heights == pytest.approx([0.1 - lies.DEEP_M] * len(heights), abs=0.003)
+        assert heights[0] == pytest.approx(0.1 - lies.DEEP_M, abs=0.003)
+        assert min(heights) == pytest.approx(0.1 - lies.DEEP_M, abs=0.003)
+        assert max(heights) == pytest.approx(0.1 - lies.LESS_M, abs=0.003)
 
 
 def test_what_lies_closed_is_not_held_by_a_thin_edge_on_its_end() -> None:
@@ -144,6 +146,15 @@ def test_nor_is_it_held_where_it_narrows_between_the_pads() -> None:
         assert widens[0] <= lies.g.CORNER_M[0]
         if way[0] < 0:
             assert max(widens) > lies.g.CORNER_M[0], "further out it does narrow between them"
+
+
+def test_what_is_nearly_as_wide_as_the_hand_opens_is_held_less_deep() -> None:
+    """Its upper edges are in the way of the fingers farther up, where they have less room."""
+    for wide, deep in ((0.06, 0.03), (0.072, lies.LESS_M)):
+        _, some = measured(((0.5, 0.0, wide / 2), (0.19, wide, wide), 20.0), at=(0.5, 0.0, wide))
+        assert len(some) == 2, "either end may come up"
+        assert min(wide - one.at[2] for one in some) <= deep + 0.002
+        assert all(one.rated.marks.wide > 0.05 for one in some)
 
 
 def test_what_lies_open_is_held_by_the_upper_wall_there_and_turns_by_itself_first() -> None:
