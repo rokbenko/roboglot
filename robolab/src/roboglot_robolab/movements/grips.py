@@ -83,6 +83,12 @@ and 15 of those with less than 4 in 10. What a corner costs is set by hand: ther
 things that got wider by 2 cm and more, the fit gave them 49 in 100, and 21 held."""
 CORNER_M = 0.015, 0.035
 """From where to where that comes to count, by how much wider a thing gets over the pads."""
+HIGH, HIGH_M, ENOUGH_M = 1.5, 0.1, 0.036
+"""Of two grips that are about as good the one that has the thing nearer over where it balances
+comes first. So much of a grip's rate each metre over that costs, up to so far, which is 2 in 100
+for 1.5 cm: how deep the pads went made no odds in 208 closings on things over 4.5 cm high, but a
+hand that leans under something heavy bears it only from near there (`take.UNDER_M`). Deeper than
+the last costs as much again, for from 4 cm on the palm stands on the thing."""
 
 
 @dataclass(frozen=True)
@@ -145,6 +151,9 @@ class Marks:
     kg: float
     unseen: float = 0.0
     """The share of the places for both fingers that no camera has seen."""
+    high: float = 0.0
+    """How far over where the thing balances they hold it, back along the fingers, and twice as much
+    as they go deeper than `ENOUGH_M`."""
 
     @property
     def holds(self) -> float:
@@ -165,8 +174,13 @@ class Rated:
 
     @property
     def rate(self) -> float:
-        """What it is ranked by."""
+        """What it is worth."""
         return self.marks.holds * (1 - UNKNOWN * self.marks.unseen)
+
+    @property
+    def order(self) -> float:
+        """What it is ranked by."""
+        return self.rate - HIGH * self.marks.high
 
 
 def _sums(
@@ -447,7 +461,7 @@ def _rates(
     known = np.isfinite(all_).astype(np.float32)
     begins = np.stack((j + half, j - half - thick + 1))
     unseen = 1 - _mean(known, i, begins, pad, thick).mean(axis=0)
-    covered, touches, tips, widens, wide, off = _marks(mine, i, j, z, on)
+    covered, touches, tips, widens, wide, off, reach = _marks(mine, i, j, z, on)
     along, deep = s - on.weight[0], z - on.weight[2]
     # how far beside where it balances the line runs on which the pads close, level
     gap = along[:, None] * back[:, 0] + deep[:, None] * back[:, 2]
@@ -456,10 +470,11 @@ def _rates(
     tilts = math.degrees(math.acos(min(1.0, max(-1.0, -hand[2, 0]))))
     same = (np.full(len(i), x) for x in (tilts, on.kg))
     rate = _sums(touches, tips, widens, wide, off, beside, *same)
-    rate += np.log1p(-UNKNOWN * unseen)
+    high = np.clip(deep, 0, HIGH_M) + 2 * np.clip(reach - ENOUGH_M, 0, HIGH_M)
+    rate += np.log1p(-UNKNOWN * unseen) - 8 * HIGH * high  # so much the odds move for the share
     rate[(covered < LEAST) | (wide > WIDEST_M)] = -np.inf
     marks = dict(touches=touches, tips=tips, widens=widens, wide=wide, off=off, beside=beside)
-    return rate, np.stack((s, t, z)), marks | {"unseen": unseen}, tilts
+    return rate, np.stack((s, t, z)), marks | {"unseen": unseen, "high": high}, tilts
 
 
 def _marks(
@@ -467,7 +482,8 @@ def _marks(
 ) -> tuple[np.ndarray, ...]:
     """What the two pads would meet at each of these places: how much of them has something of the
     thing between, how much touches and how far on from the tool point, how much wider the thing
-    gets over them, how far apart they stop, and how far its middle is off."""
+    gets over them, how far apart they stop, how far its middle is off, and how far back from the
+    tool point it reaches there."""
     half, pad, _ = _in_cells(on.cell)
     lane, across = np.arange(-pad, pad + 1), np.arange(-half, half + 1)
     patch = mine[i[:, None, None] + lane[:, None], j[:, None, None] + across]
@@ -497,6 +513,7 @@ def _marks(
         abs(slope) * len(lane) * on.cell,
         np.maximum(last - first, 0.5) * on.cell,
         (middle - half) * on.cell,
+        patch.max(axis=(1, 2)) - z,
     )
 
 
@@ -541,7 +558,7 @@ def alike(one: Rated, other: Rated) -> bool:
 def best(some: Iterable[Rated]) -> list[Rated]:
     """The same, the best first, and of those that are alike only the best."""
     out: list[Rated] = []
-    for one in sorted(some, key=lambda x: -x.rate):
+    for one in sorted(some, key=lambda x: -x.order):
         if not any(alike(one, other) for other in out):
             out.append(one)
     return out
@@ -560,7 +577,7 @@ class Study:
         yaws = np.pi * np.arange(YAWS) / YAWS
         its = self.middle, self.kg
         some = _one_way(self.cloud, DOWN, yaws.tolist(), *its, most, MANY)
-        return sorted(some, key=lambda one: -one.rate)
+        return sorted(some, key=lambda one: -one.order)
 
     def leaning(
         self, away: float, goes: Callable[[list[Rated]], list[Rated]] = lambda some: some
@@ -585,7 +602,7 @@ class Study:
                 about = math.atan2(-shuts[0], shuts[1])
                 near = [about + math.radians(x) for x in (-12, 0, 12)]
                 out += _one_way(self.cloud, to, near, *its, 1)
-        return sorted(out, key=lambda one: -one.rate)
+        return sorted(out, key=lambda one: -one.order)
 
     def given(self, at: np.ndarray, hand: np.ndarray) -> Rated | None:
         """One grip that somebody else names, rated as the ones that are found here: its tool point,

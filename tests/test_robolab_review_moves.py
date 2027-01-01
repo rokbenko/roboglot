@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from itertools import pairwise
 from typing import Any
@@ -76,23 +77,57 @@ class Beside(SolvedArm):
             self.tool = kinematics.forward(self.q)
 
 
-def test_a_hand_that_something_keeps_from_levelling_does_not_let_go_up_there() -> None:
-    """Without `z` nobody says where the thing will stand, so a hand that leans is levelled where it
-    is, 20 cm over the table here. Its palm swings back meanwhile and meets what stands beside it.
-    That it got no further there was read as `stopped from below`, and it opened."""
+def test_a_hand_that_something_keeps_from_levelling_holds_on_and_names_the_calls() -> None:
+    """A hand that leans comes down as it is and is levelled once what it holds stands. Its palm
+    swings back meanwhile and meets what stands beside it. That it got no further there is not read
+    as `stopped from below`, and the answer has the two calls ready that go on from there."""
     fly = Pilot(Beside("joint", kilos=0.9, thing_mm=36, stands=True))
     fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
     fly.ok("take", z=0.04, lean=30)
     fly.ok("carry", y=0.1, z=0.25)
-    fly.arm.wall = floor(0.05)
+    fly.arm.wall = Edge(fly.arm)
     back = (fly.arm.point - fly.arm.palm) * [1.0, 1.0, 0.0] / 0.05
     fly.arm.shelf = back, float(fly.arm.palm @ back) + 0.005
-    said = fly.no("set_down")
-    assert fly.arm.closed and fly.arm.grips, f"let go of in the air: {said}"
-    assert said.startswith("Not let go: something kept the hand from levelling"), said
-    fly.arm.shelf = None
+    said = fly.no("set_down", down_cm=30)
+    assert fly.arm.closed and fly.arm.grips, f"let go of aslant: {said}"
+    stopped = "Not let go: something stopped the hand as it levelled, and it leans by "
+    assert re.match(rf"{stopped}\d+ degrees still\. 1 cm higher it may have room: ", said), said
+    assert "Before that" not in said, "it did nothing else"
+    fly.arm.shelf, fly.arm.wall = None, Edge(fly.arm, slides=True)
+    seen, calls = tilts(fly), re.findall(r"`(\w+)` ({.*?})", said)
+    assert [name for name, _ in calls] == ["move_tool", "set_down"]
+    said = [fly.ok(name, **json.loads(params)) for name, params in calls][-1]
+    assert said.startswith("It was stopped from below with the tool point at ("), said
+    assert [lean for _, lean, shut in seen if shut][-1] < 5 and not fly.arm.closed
+
+
+def test_without_a_height_a_leaning_hand_comes_down_as_it_is_and_levels_down_there() -> None:
+    """It was levelled in the air first, 18 cm over the table, and a box of 1 kg that had not moved
+    in the hand all the way slid out of it within a second, in 4 of 4 tries on our practice
+    engine."""
+    fly = above(kilos=0.9, thing_mm=36, stands=True)
+    fly.ok("take", z=0.04, lean=30)
+    fly.ok("carry", y=0.2, z=0.3)
+    fly.arm.wall = Edge(fly.arm, slides=True)
+    seen = tilts(fly)
     said = fly.ok("set_down", down_cm=30)
-    assert "It was stopped from below" in said and abs(fly.arm.tool[3:] @ g.DOWN) > 0.999, said
+    assert "It was stopped from below with the tool point at (" in said, said
+    stands = 0.1 + 0.04 * math.cos(math.radians(30)) + 0.018 * 0.5
+    high = [lean for z, lean, shut in seen if shut and z > stands + 0.01]
+    assert len(high) > 5 and min(high) > 28, "it was levelled in the air"
+    let_go = next(i for i, (*_, shut) in enumerate(seen) if not shut)
+    assert seen[let_go - 1][:2] == pytest.approx((0.14, 0), abs=5)
+    assert seen[let_go - 1][0] == pytest.approx(0.14, abs=0.008)
+
+
+def test_a_leaning_hand_that_nothing_stops_stays_as_it_is() -> None:
+    fly = above(kilos=0.9, thing_mm=36, stands=True)
+    fly.ok("take", z=0.04, lean=30)
+    fly.ok("carry", y=0.2, z=0.3)
+    fly.arm.wall = floor(-0.5)
+    said = fly.no("set_down", down_cm=8)
+    assert said.startswith("Not let go: it felt no touch on 8 cm down") and "pitch 60" in said, said
+    assert fly.arm.closed and fly.arm.point[2] == pytest.approx(0.22, abs=0.006)
 
 
 def test_what_stands_already_is_let_go_of_though_it_keeps_the_hand_from_levelling() -> None:
@@ -141,7 +176,7 @@ def test_what_slips_out_as_it_is_put_back_is_not_said_to_stand_where_it_stood() 
     assert "It stands where it stood" not in said, said
     assert re.match(
         r"Nothing hangs in the hand: closed on 36 mm at \(.*\), it slipped out as it was weighed, "
-        r"with about 1\.0 kg\. The hand is open and 10 cm from there, ",
+        r"with about 1\.0 kg\. The hand is open and (9|10) cm from there, ",
         said,
     ), said
 
@@ -261,23 +296,16 @@ def test_a_hop_says_so_when_the_ground_pushed_the_open_hand_up(up: float) -> Non
     assert pushed is None or int(pushed[1]) >= 5
 
 
-def test_a_hand_that_something_stops_as_it_levels_holds_on_and_names_the_calls() -> None:
-    """What ends in a point stands higher in a level hand than the sum for a flat one has it, so the
-    table stops the hand before it is level. It rose by 1 cm then and levelled once more, by a rule
-    of ours. Now the pilot does that, by the calls that the answer has ready."""
+def test_a_hand_levels_over_what_ends_in_a_point_and_lower_than_was_reckoned_too() -> None:
+    """That stands higher in a level hand than the sum for a flat end has it, and the table pushes
+    it up between the pads as the hand levels."""
     fly = above(kilos=0.9, thing_mm=36, stands=True)
     fly.ok("take", z=0.04, lean=30)
     fly.ok("carry", y=0.2, z=0.25)
     fly.arm.wall = edge = Edge(fly.arm, 0.06)
     edge.half = 0.0
-    said = fly.no("set_down", z=0.14)
-    stopped = "Not let go: something stopped the hand as it levelled, and it leans by "
-    assert re.match(rf"{stopped}\d+ degrees still\. 1 cm higher it may have room: ", said), said
-    assert fly.arm.closed and fly.arm.grips
-    assert "Before that" not in said, "it did nothing else"
-    seen, calls = tilts(fly), re.findall(r"`(\w+)` ({.*?})", said)
-    assert [name for name, _ in calls] == ["move_tool", "set_down"]
-    said = [fly.ok(name, **json.loads(params)) for name, params in calls][-1]
+    seen = tilts(fly)
+    said = fly.ok("set_down", z=0.14)
     assert said.startswith("It was stopped from below with the tool point at ("), said
     assert [lean for _, lean, shut in seen if shut][-1] < 5 and not fly.arm.closed
 

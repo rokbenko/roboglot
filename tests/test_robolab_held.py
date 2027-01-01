@@ -15,12 +15,12 @@ pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab import verbs
 from roboglot_robolab.farend.geometry import point_at
-from roboglot_robolab.movements import held
+from roboglot_robolab.movements import held, take
 from tests.test_robolab_bring import chain, flies, measures, rooms
 from tests.test_robolab_measure import lying, scene
-from tests.test_robolab_movements import above, stays, tipping
+from tests.test_robolab_movements import above, stays, tilts, tipping
 from tests.test_robolab_over import ABOVE, FRONT
-from tests.test_robolab_verbs import Pilot, _loops_closed
+from tests.test_robolab_verbs import Pilot, _loops_closed, slides
 
 __all__ = ["_loops_closed"]
 
@@ -29,6 +29,8 @@ DOWN = verbs.rotation_of(0, 90, 0)
 FLAT = (0.5, -0.1, 0.02), (0.09, 0.036, 0.04), 0.0
 """Something that lies flat with upright sides, where `above` has the hand."""
 BALL = (0.5, -0.1, 0.022), 0.022
+TALL = (0.5, -0.2, 0.09), (0.09, 0.036, 0.18), 0.0
+"""And something that stands, as high as a hand does not get down to its middle from above."""
 
 
 def named(said: str, verb: str) -> list[dict[str, Any]]:
@@ -111,25 +113,69 @@ def test_nothing_is_known_of_what_no_look_shows_between_the_pads() -> None:
     assert held.between([], np.array([0.5, -0.1, 0.02]), DOWN, 0.036) is None
 
 
-# ── what `take` says of a grip on something heavy ────────────────────────────────────────────
+# ── what `take` does with something heavy, and says of it ────────────────────────────────────
 
 
-def test_what_is_heavy_and_held_well_is_lifted_by_the_one_call_that_the_answer_names() -> None:
+@pytest.fixture
+def no_lean(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Something that no hand bears by leaning, by what the looks show, such as what is round."""
+    monkeypatch.setattr(take, "fits_lean", lambda held: False)
+
+
+LEANS = ", heavy, so the hand leans, lifted 5 cm, leaning 30 degrees "
+
+
+@pytest.mark.parametrize(
+    ("thing", "z"), [(FLAT, 0.02), (((0.5, -0.1, 0.045), (0.09, 0.036, 0.09), 0.0), 0.075)]
+)
+def test_under_what_is_heavy_and_held_well_the_hand_leans_in_the_same_call(
+    thing: Any, z: float
+) -> None:
+    """A box of 1 kg held so in 28 of 28 tries on our practice engine, up to 6.5 cm over where it
+    balances. Before that the answer named the call for it, and each of those cost a turn."""
+    said = seen(thing).ok("take", z=z)
+    assert LEANS in said and "not lifted" not in said and named(said, "take") == [], said
+
+
+def test_under_what_stands_tall_and_is_gripped_at_its_top_it_leans_too() -> None:
+    fly = flies(TALL, kilos=0.9)
+    said = fly.ok("take", grip=measures(fly, (0.5, -0.2, 0.18))[0].number)
+    assert LEANS in said and named(said, "take") == [], said
+
+
+def test_the_pilot_has_the_last_word_on_how_far_the_hand_leans() -> None:
+    said = seen(FLAT).ok("take", z=0.02, lean=0)
+    assert "heavy, so" not in said and "leaning" not in said and "lifted 3 cm" in said, said
+
+
+def test_what_slid_down_as_it_was_weighed_is_held_where_the_hand_closed_before_it_leans() -> None:
+    """Something of 1 kg slides down by 2 cm between the pads as it is weighed. So it stands 2 cm
+    sooner as it is set back, and the arm gives way to that."""
     fly = seen(FLAT)
-    said = fly.ok("take", z=0.02)
-    assert ", not lifted: it weighs about 0.9 kg, and on the way it would slide out of a " in said
-    assert "back where it was, in the closed hand. Its sides stand upright here, where it " in said
-    assert "`hop`" not in said and named(said, "take") == [{"lean": 30}]
-    assert "lifted 5 cm, leaning 30 degrees" in fly.ok("take", lean=30)
+    stands, slid, trail = fly.arm.wall, list[Any](), tilts(fly)
+
+    def sooner(point: np.ndarray) -> np.ndarray:
+        """Once it has come up it stands 1 cm sooner, and the pads slide on it if pressed."""
+        if not slid and fly.arm.grips and point[2] > 0.027:
+            fly.arm.wall = stands
+            slid.append(slides(fly.arm, np.array([0.0, 0.0, -1.0]), -0.03, 3.5))
+            fly.arm.wall = sooner
+        return np.asarray((slid[0] if slid else stands)(point))
+
+    fly.arm.wall = sooner
+    fly("take", z=0.02)
+    began = next(z for z, lean, shut in trail if shut and lean > 1)
+    assert slid and began == pytest.approx(0.02, abs=0.006), "and not 1 cm over that"
 
 
-def test_what_did_not_come_along_is_lifted_by_a_lean_too_where_nothing_is_seen_to_hold_it() -> None:
-    """Pads that slide on something heavy read just as something that is held down."""
+def test_what_did_not_come_along_is_leaned_under_too_where_nothing_is_seen_to_hold_it() -> None:
+    """Pads that slide on something heavy read just as something that is held down. Here it is, so
+    the lean does not bring it up either, and no second one is named."""
     fly = looked(stays(0.006), FLAT)
-    said = fly.ok("take", z=0.02)
-    assert "but it did not come along: the pads slid on it, or something holds it that no " in said
-    assert "Its sides stand upright here, where it balances, so a finger partly under it " in said
-    assert "`hop`" not in said and named(said, "take") == [{"lean": 30}], said
+    said = fly.no("take", z=0.02)
+    assert said.startswith("It does not hang free: up to "), said
+    assert "it did not come along: the pads slid on it, or something holds it that no look" in said
+    assert "pitch 60" in said and named(said, "take") == [], said
 
 
 def test_no_lean_is_named_for_what_did_not_come_along_right_beside_something_else() -> None:
@@ -140,17 +186,20 @@ def test_no_lean_is_named_for_what_did_not_come_along_right_beside_something_els
 
 
 def test_pads_too_high_over_where_it_balances_are_sent_further_in_before_the_hand_leans() -> None:
-    """At 1 cm over that a box of 1 kg held on our practice engine 8 of 8 times, and at 2 cm it was
-    lost on the way."""
-    fly = seen(((0.5, -0.1, 0.045), (0.09, 0.036, 0.09), 0.0))
-    said = fly.ok("take", z=0.075)
-    assert "It balances 3 cm lower than the pads have it. From there a finger partly under " in said
+    """From 7.3 cm over that a box of 1 kg slipped out in 1 of 3 tries on our practice engine, and
+    from 6.5 cm in none."""
+    fly = flies(TALL, kilos=0.9)
+    fly.ok("move_tool", x=0.5, y=-0.2, z=0.26, yaw=0)
+    said = fly.ok("take", z=0.17)
+    assert "not lifted: it weighs about 0.9 kg, " in said, said
+    lower = "It balances 8 cm lower than the pads have it. From deeper a finger partly under "
+    assert lower in said, said
     assert named(said, "take") == [], said
     opens, takes, last = chain(said)
     assert opens == ("gripper", {"action": "open"}) and last == ("observe", {})
     assert takes[0] == "take" and takes[1]["lean"] == 30
-    assert (takes[1]["x"], takes[1]["y"]) == pytest.approx((0.5, -0.1), abs=0.004)
-    assert takes[1]["z"] == pytest.approx(0.05, abs=0.004), "until the palm is on it"
+    assert (takes[1]["x"], takes[1]["y"]) == pytest.approx((0.5, -0.2), abs=0.004)
+    assert takes[1]["z"] == pytest.approx(0.14, abs=0.004), "until the palm is on it"
     fly.ok("gripper", action="open")
     assert "leaning 30 degrees" in fly.ok("take", **takes[1])
 
@@ -180,6 +229,7 @@ def laid_down(said: str) -> dict[str, Any]:
     return params
 
 
+@pytest.mark.usefixtures("no_lean")
 def test_what_is_tall_is_to_be_laid_down_before_it_goes_over_a_wall() -> None:
     middle, top = (0.5, -0.2, 0.09), (0.5, -0.2, 0.18)
 
@@ -200,6 +250,7 @@ def test_what_is_tall_is_to_be_laid_down_before_it_goes_over_a_wall() -> None:
     assert "tip_over" not in seen(FLAT).ok("take", z=0.02, x=0.53)
 
 
+@pytest.mark.usefixtures("no_lean")
 def test_where_what_is_tall_has_no_room_to_fall_the_answer_says_so_and_names_no_call() -> None:
     walls = [((0.5 + x, -0.2, 0.04), (0.02, 0.3, 0.08), 0.0) for x in (-0.13, 0.13)]
     fly = flies(((0.5, -0.2, 0.09), (0.09, 0.036, 0.18), 0.0), *walls, kilos=0.9)
@@ -211,6 +262,7 @@ def test_where_what_is_tall_has_no_room_to_fall_the_answer_says_so_and_names_no_
     assert "`tip_over`" not in said, said
 
 
+@pytest.mark.usefixtures("no_lean")
 def test_what_is_too_heavy_is_hopped_to_its_place_if_it_has_one() -> None:
     """Without one the answer only says how a hop is written, and where to is the pilot's to say."""
     fly = flies(((0.5, -0.2, 0.09), (0.09, 0.036, 0.18), 0.0), kilos=0.9)
@@ -296,6 +348,7 @@ def test_where_a_lean_would_not_hold_it_the_hop_is_named(thing: Any) -> None:
     assert named(said, "take") == [] and "With lean 0 `take` lifts it all the same." in said, said
 
 
+@pytest.mark.usefixtures("no_lean")
 def test_what_does_not_come_along_with_the_pads_is_not_called_heavy() -> None:
     """The weight that it reads is what rubs between the pads: it pushes back on the way down."""
     fly = looked(stays(0.006), ((0.5, -0.1, 0.03), (0.09, 0.016, 0.06), 0.0))

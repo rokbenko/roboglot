@@ -10,9 +10,10 @@ at that before it sets out, with what hangs from the hand, and says from which h
 
 What is heavy slides out of the pads while the hand moves. It all but stops where the hand leans
 over one finger, which then lies partly under it (`SLIDE_LEAN` in `verbs.py` has the count). How far
-to lean is the caller's to say, and the arm's reach decides over which of the two fingers. It leans
-to the end and beyond: levelled in the air, 0.9 kg slid by another 16 mm, so `set_down` does that
-once the lower side stands."""
+to lean is the caller's to say. Where nobody does, it leans by itself under what is heavy, if the
+grip bears that (`take.fits_lean`), and else does not set out. The arm's reach decides over which of
+the two fingers. It leans to the end and beyond: levelled in the air, 0.9 kg slid by another 16 mm,
+so `set_down` does that once the lower side stands."""
 
 from __future__ import annotations
 
@@ -64,7 +65,7 @@ from roboglot_robolab.movements.hop import Params as Hop
 from roboglot_robolab.movements.hop import ready
 from roboglot_robolab.movements.over import ANYWAY, Pose, in_the_way
 from roboglot_robolab.movements.set_down import goes_in
-from roboglot_robolab.movements.take import HEAVY_KG, unfit
+from roboglot_robolab.movements.take import HEAVY_KG, LEAN_DEG, fits_lean, unfit
 
 SPEED_M_S, LIGHT_M_S, MOST_M_S, DOWN_M_S = 0.2, 0.3, 0.5, 0.1
 """How fast it goes where nobody says, and with what weighs less than `HEAVY_KG` as far as the arm
@@ -131,7 +132,7 @@ CARD = (
     "that it clears what the looks show. Without place: straight up to z, then to x, y, turning to "
     "yaw, pitch, roll, a lower z last; what you leave out stays. It stops at the first touch, but "
     "what is light gives way unfelt. If the looks show something in the way it stays, unless "
-    "anyway. speed: 0.3, heavy 0.2. lean: as `take` did if left out. Over 0.6 kg hop."
+    "anyway. speed: 0.3, heavy 0.2. lean: as `take` did, or 30 over 0.65 kg."
 )
 
 
@@ -268,10 +269,12 @@ def _hold(body: Body, goals: Sequence[v._Goal]) -> list[bool]:
     return [bool(ok) for ok in kinematics._which_hold(turns, mounts[:, :3])]
 
 
-def _too_heavy(body: Body, p: Params) -> str | None:
-    """What to do with something that would slide out of the hand on its way, since that does not
-    lean, or None. In our practice flights 27 of these ways were begun with 0.6 to 1.4 kg: 22 lost
-    it, 19 of them within 15 cm, and one LLM began the same one eight times running."""
+def _heavy(body: Body, p: Params) -> float | str | None:
+    """How far the hand is to lean under something that would slide out of an upright one on its
+    way, where the grip on it bears that, and else what to do with it. None for what is lighter, or
+    where the hand leans already. In our practice flights 27 of these ways were begun with 0.6 to
+    1.4 kg: 22 lost it, 19 of them within 15 cm, and one LLM began the same one eight times
+    running."""
     memory, (here, turn, _) = v._memory(body.ctx), body.arm.leaves()
     weight = memory.weight
     if weight is None or weight[1] < HEAVY_KG * v.G_M_S2 or not body.arm.holds:
@@ -283,6 +286,8 @@ def _too_heavy(body: Body, p: Params) -> str | None:
         held = between((memory.shown,), *memory.grip, body.arm.gap_mm / 1000)
         if (known := unfit(body, held, weight[1], p.place)) is not None:
             return f"Not moved: {known[0]}. {known[1]} {goes}"
+        if held is not None and fits_lean(held):
+            return LEAN_DEG
     x, y = (float(now if to is None else to) for now, to in zip(here, (p.x, p.y), strict=False))
     to = {"x": x, "y": y}
     if p.place is not None and (its := bring.unturned(body, p.place)) is not None:
@@ -302,11 +307,13 @@ async def run(body: Body, p: Params) -> str:
     light = memory.weight is not None and memory.weight[1] < HEAVY_KG * v.G_M_S2
     if "speed" not in p.model_fields_set and body.arm.holds and not light:
         p = p.model_copy(update={"speed": SPEED_M_S})
-    if p.lean is None and (heavy := await asyncio.to_thread(_too_heavy, body, p)) is not None:
-        raise Short(heavy)
     if not (named := p.lean is not None):
-        lean = 0.0 if body.level() is None else abs(tilt(body.arm.leaves()[1]))
-        p = p.model_copy(update={"lean": float(round(math.degrees(lean)))})
+        heavy = await asyncio.to_thread(_heavy, body, p)
+        if isinstance(heavy, str):
+            raise Short(heavy)
+        leans = 0.0 if body.level() is None else abs(tilt(body.arm.leaves()[1]))
+        lean = math.degrees(leans) if heavy is None else heavy
+        p = p.model_copy(update={"lean": float(round(lean))})
     if p.place is not None:
 
         def goes(asked: dict[str, float], z: float) -> None:

@@ -14,6 +14,7 @@ pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab import verbs
 from roboglot_robolab.farend.geometry import angle_between
+from roboglot_robolab.movements import set_down
 from tests.test_robolab_held import FLAT, looked, named, seen
 from tests.test_robolab_movements import above
 from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, holding
@@ -36,7 +37,7 @@ def test_a_hand_that_is_shut_on_nothing_opens_for_the_take_and_the_looks_still_c
     looked(fly, FLAT)
     said = fly.ok("take", z=0.02)
     assert said.startswith("Opened the hand, which was shut on nothing, closed on 36 mm at ("), said
-    assert "Its sides stand upright here, where it balances" in said, "which only a look tells"
+    assert "heavy, so the hand leans" in said, "which it does only by what a look tells"
 
 
 def test_a_hand_that_holds_something_does_not_open_for_a_take() -> None:
@@ -172,7 +173,7 @@ def test_a_hand_that_leans_is_level_as_it_was_asked_for_after_a_touch_on_the_way
     said = fly.no("carry", y=0.1, z=0.15, yaw=90)
     assert "to stand on: `set_down` {}. The hand is leaning 30 degrees " in said, said
     fly.ok("set_down")
-    assert angle_between(fly.arm.tool[3:], verbs.rotation_of(90, 90, 0)) < 0.05
+    assert angle_between(fly.arm.tool[3:], verbs.rotation_of(90, 90, 0)) < set_down.LEVEL_RAD
 
 
 def test_a_carry_only_down_goes_down() -> None:

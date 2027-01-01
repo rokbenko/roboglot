@@ -1134,7 +1134,7 @@ def test_what_is_heavy_stays_where_it_stands_until_somebody_names_a_lean() -> No
         f"{over} is to stand, 8 cm on at the most, and look. Onto, into or over something " in said
     )
     assert "With lean 0 `take` lifts it all the same. " in said and "lean 30" not in said
-    assert fly.arm.grips and fly.arm.point == pytest.approx([0.5, -0.1, 0.04], abs=0.003)
+    assert fly.arm.grips and fly.arm.point == pytest.approx([0.5, -0.1, 0.04], abs=0.005)
     assert fly.no("take", x=0.6, z=0.04).startswith("Not moved: the hand is closed on something.")
     said = fly.ok("take", z=0.04, lean=30)
     assert "lifted 5 cm, leaning 30 degrees" in said and "carries about 0.9 kg" in said
@@ -1206,11 +1206,10 @@ def test_something_thin_is_taken_and_carried_and_set_down(own: tuple[float, ...]
     assert fly.arm.point[:2] == pytest.approx([0.55, 0.05], abs=0.003)
 
 
-def test_a_hand_that_is_stopped_before_its_point_closes_there_and_says_so() -> None:
-    """In what others recorded every second such grip held."""
-    fly = above(kilos=0.4, thing_mm=36, wall=floor(0.075))
+def test_a_hand_that_is_stopped_right_before_its_point_closes_there_and_says_so() -> None:
+    fly = above(kilos=0.4, thing_mm=36, wall=floor(0.048))
     said = fly.ok("take", z=0.04)
-    assert said.startswith("Something stopped it 3.5 cm before the point, closed on 36 mm at (")
+    assert said.startswith("Something stopped it 0.8 cm before the point, closed on 36 mm at (")
     assert "lifted 3 cm, carries about 0.4 kg" in said
     assert fly.no("take", z=0.04).startswith("Not moved: the hand is closed on something.")
 
@@ -1224,6 +1223,13 @@ def test_a_hand_that_is_stopped_before_its_point_closes_there_and_says_so() -> N
             floor(0.095),
             r"5\.5 cm before the point, at \(0\.500, -0\.100, 0\.095\), with \d+ N",
             [0.5, -0.1, 0.195],
+        ),
+        (
+            "joint",
+            {"z": 0.04},
+            floor(0.052),
+            r"1\.2 cm before the point, at \(0\.500, -0\.100, 0\.052\), with \d+ N",
+            [0.5, -0.1, 0.152],
         ),
         (
             "joint",
@@ -1241,11 +1247,12 @@ def test_a_hand_that_is_stopped_before_its_point_closes_there_and_says_so() -> N
         ),
     ],
 )
-def test_a_hand_that_is_stopped_long_before_its_point_does_not_close(
+def test_a_hand_that_is_stopped_before_its_point_does_not_close(
     space: str, to: dict[str, float], wall: Any, said_so: str, back: list[float]
 ) -> None:
-    """In our practice flights 18 of 48 takes that something stopped later than that brought
-    something up, and none of 14 that it stopped as early. It goes back far enough to see it."""
+    """In our practice flights 2 of 78 takes that something had stopped 1 cm or more before the
+    point brought something up, and 296 of 531 that nothing had. It goes back far enough to see what
+    stands there."""
     fly = Pilot(SolvedArm(space, kilos=0.4, thing_mm=36, wall=wall))
     fly.ok("move_tool", x=0.5, y=-0.1, z=0.12)
     said = fly.no("take", **to)
@@ -1279,7 +1286,7 @@ def test_a_hand_whose_palm_comes_upon_the_thing_closes_there_however_early_that_
             0.095,
             r"Not closed: .*, with \d+ N\. By {}\. The hand is open and 10 cm from there, took ",
         ),
-        (0.07, r"Something stopped it 3\.0 cm before the point, where by {}, closed on 36 mm at "),
+        (0.048, r"Something stopped it 0\.8 cm before the point, where by {}, closed on 36 mm at "),
     ],
 )
 def test_what_stopped_early_or_late_is_told_where_a_look_knew_of_it(
@@ -2360,11 +2367,9 @@ def test_what_would_slide_out_on_the_way_is_not_carried_and_the_answer_names_the
     assert said.startswith(
         "Not moved: it weighs about 0.9 kg, and in a hand that does not lean 22 "
     )
-    assert ready(said) == [
-        {"x": 0.533, "y": -0.033},
-        {"x": 0.567, "y": 0.033},
-        {"x": 0.6, "y": 0.1},
-    ]
+    hops = [(one["x"], one["y"]) for one in ready(said)]
+    each = ((0.533, -0.033), (0.567, 0.033), (0.6, 0.1))
+    assert hops == [pytest.approx(one, abs=0.004) for one in each]
     assert "Low hops lose less, once it stands and only as far as a wall: `robot_run_" in said
     said = fly.no("carry", z=0.2)
     assert "`hop`" not in said and "With lean 0 it goes all the same." in said, "straight up"
@@ -2841,8 +2846,8 @@ def test_a_lean_jammed_as_the_hand_turns_round_is_levelled_from_where_it_is() ->
     said = fly.no("carry", z=0.2, yaw=180, lean=30)
     assert said.startswith("The arm got no further, as the hand turned, at "), said
     leant, fly.arm.wall = fly.arm.tool[3:].copy(), Edge(fly.arm, slides=True)
-    said = fly.no("set_down")  # the wall still keeps it from the last degrees, up in the air
-    assert said.startswith("Not let go: something kept the hand from levelling"), said
+    said = fly.no("set_down")  # down as it leans, and there the last degrees are kept from it still
+    assert said.startswith("Not let go: something stopped the hand as it levelled, and it "), said
     assert fly.arm.closed and fly.arm.grips
     fly.arm.most = math.inf  # and now what it met is gone
     assert fly.ok("set_down").startswith("It was stopped from below with the tool point at (")

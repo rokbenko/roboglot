@@ -151,10 +151,21 @@ def test_each_mark_takes_from_a_grip_and_none_from_a_perfect_one() -> None:
     assert replace(good, kg=1.0).holds < good.holds
 
 
+def test_of_grips_about_as_good_the_one_nearer_to_where_it_balances_comes_first() -> None:
+    """A hand that leans under something heavy bears it only from near there. But from 4 cm deep on
+    the palm stands on the thing."""
+    some = study(box((0.5, 0.0, 0.0), (0.09, 0.04, 0.17))).down()
+    assert 0.17 - some[0].at[2] == pytest.approx(g.ENOUGH_M, abs=0.006)
+    assert some[0].rate >= max(one.rate for one in some) - 0.05
+    higher = replace(some[0], marks=replace(some[0].marks, high=some[0].marks.high + 0.02))
+    assert higher.rate == some[0].rate and higher.order == pytest.approx(some[0].order - 0.03)
+    assert g.best([higher, some[0]])[0] is some[0]
+
+
 def test_alike_grips_are_one_and_the_best_of_them_stays() -> None:
     some = study(box((0.5, 0.0, 0.0), (0.05, 0.05, 0.05))).down()
     out = g.best(some)
-    assert out[0].rate == max(one.rate for one in some) and len(out) < len(some)
+    assert out[0].order == max(one.order for one in some) and len(out) < len(some)
     assert not any(g.alike(a, b) for i, a in enumerate(out) for b in out[:i])
 
 

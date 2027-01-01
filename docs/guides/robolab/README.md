@@ -71,7 +71,7 @@ through `robot_observe`, which brings the pictures:
 | `look_at` | puts the hand where the camera on it looks at a point, from the side, the height and the distance the pilot names, and says where the point falls in the next picture and which way up that is. It gets there as `move_tool` does | yes |
 | `travel` | brings the empty hand to a pose by a way round everything the pictures have shown since something was last touched, and stops at the first touch. The hand keeps off all that by as much as the pilot says, and the arm behind it may come closer. Where the hand turns in a bend it can tell no touch of under 20 N, and says on which part of the way that was. It says which way it went, how near the hand came to what, and how much of the way no picture has shown. Where no way goes it does not move and says what is in the way. The task file of RoboLab's episodes leaves it out, since it has a path planner in it, and the leaderboard counts an entry with one as another kind of entry | yes |
 | `feel` | goes straight towards a point and stops at the first touch, and says where that was and how hard | yes |
-| `take` | goes to a grip that `measure` has numbered, over what the pictures show in between, or begins where the hand is. It goes straight in with the open hand, closes, lifts a little, and says how wide and heavy what hangs in the hand is and how far off level it hangs. What weighs over 0.6 kg stays where it stood, in the closed hand, and the answer says what fits it. Where nothing hangs free after the lift it has failed. Then it says why, by the pictures, opens, draws back, and says where the thing is now | yes |
+| `take` | goes to a grip that `measure` has numbered, over what the pictures show in between, or begins where the hand is. It goes straight in with the open hand, closes, lifts a little, and says how wide and heavy what hangs in the hand is and how far off level it hangs. Under what weighs over 0.65 kg the hand leans as it lifts, if the grip bears that. If not, that stays where it stood, in the closed hand, and the answer says what fits it. Where nothing hangs free after the lift it has failed. Then it says why, by the pictures, opens, draws back, and says where the thing is now | yes |
 | `carry` | takes what the hand holds over a place that `room` has numbered, turned as it goes there and over all that the pictures show in between. Or straight up to a height and then level to a point, turning on the way if asked to. It stops at the first touch, and says where that was, how hard, and which way it was pushed. Where the pictures show something on its way it does not set out, and says from which height on the hand goes over it. It ends with how far off level the thing hangs | yes |
 | `set_down` | goes straight down until what the hand holds stands on something: quickly to 2 cm over its height there, slowly from then on. That height is given, or a numbered place has it, or it is the one at which the thing stands on what the pictures show under it. It levels a hand that leans, stands still, opens, draws back, and says whether something still hangs on the hand. What something stops over 5 cm above that height it does not let go. It says what the thing stands on, with the call that goes on from there | yes |
 | `lay_down` | lays down something long that hangs from the hand with an end down: goes down until that end touches, then round it, the thing turning between the fingers, until it lies, draws it back over its place, lets go and draws back. What comes no lower and is still over 5 cm above the height that is given it does not let go: the answer says so, with the call that lets go of it there. Where the pictures show that place not to be level it says where, and does not move unless told to all the same | yes |
@@ -97,18 +97,20 @@ What has stopped a move the answer names by what the pictures show there. Where 
 it says so, and gives a look at it.
 
 Some follow a rule of ours beyond the call's own words, and the leaderboard's form is told of each.
-The three that go furthest: `twist` may close the hand several times in one call. `take` puts back
-what weighs over 0.6 kg and stays closed on it, and `carry` does not set out with that, unless the
-pilot has said how far the hand is to lean.
+The three that go furthest: `twist` may close the hand several times in one call. `take` lets what
+weighs over 0.65 kg down again, and lifts it from there with the hand leaning or stays closed on it
+there. And `carry` leans the hand under that, or does not set out. In both the pilot may say how far
+the hand is to lean, and then that is what it does.
 
 The four that take a thing and bring it somewhere have some rules more:
 
-- **A lean.** If asked to, `take` leans the hand over one finger before it lifts, so that something
-  heavy does not slide out, and to the side where the pictures show room for it. A hand that leans
-  goes on leaning as it carries, and `carry` leans one if asked to. With over 0.6 kg in a hand that
-  does not lean `carry` does not set out unless a lean is named, 0 too, and says what goes instead.
+- **A lean.** `take` leans the hand over one finger as it lifts, so that something heavy does not
+  slide out, and to the side where the pictures show room for it. It does so if asked to, and by
+  itself under over 0.65 kg that it has by upright sides, near where that balances. A hand that
+  leans goes on leaning as it carries, and `carry` leans one by the same rule. With what is as heavy
+  and gripped otherwise neither goes, unless a lean is named, 0 too, and the answer says what does.
 - **What `take` meets.** Where a finger would stand in something by the pictures it does not go in,
-  unless the pilot says so. Where something stops it 5 cm or more before its point it does not
+  unless the pilot says so. Where something stops it 1 cm or more before its point it does not
   close, draws back by 1 cm, and says where that was and what the pictures show there. It is not for
   what is fixed, such as a handle.
 - **What `take` weighs.** It weighs what it has taken on its way up. What is heavy it sets back at

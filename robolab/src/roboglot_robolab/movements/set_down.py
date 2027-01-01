@@ -9,7 +9,9 @@ a thing or through it takes it along: with a turn of 45 degrees and more on the 
 free, and on our practice engine it jams what has corners.
 
 A hand that leans for what is heavy (`take`, `carry`) comes down as it leans, and is levelled once
-the lower side stands, so that the thing never hangs in a level hand that moves."""
+the lower side stands, so that the thing never hangs in a level hand that moves. Where nobody had
+named a height it was levelled in the air first, and a box of 1 kg that had hung still all the way
+slid out of it within a second, in 4 of 4 goes on our practice engine."""
 
 from __future__ import annotations
 
@@ -69,6 +71,9 @@ it holds: what is 14 cm wide stands 3 cm earlier so than level, at 30 degrees.""
 UP_M = 0.05
 """So far up a look shows how something hangs that stands on what it is not to stand on."""
 SLID_UP = "Something thin may have slid up between the fingers, so look where its lower end is."
+DEEP_M = 0.05
+"""So far under the tool point the foot of something is taken to be that nobody has measured. Twice
+or half as far puts a hand that levels by 30 degrees 3 to 7 mm beside its height."""
 LEVEL_RAD = math.radians(5.0)
 """So far off level it may let go: under that 60 of 70 things stayed as they were."""
 LEVELS_N = 25.0
@@ -124,18 +129,30 @@ async def run(body: Body, p: Params) -> str:
     return said
 
 
-async def _levelled(body: Body, at: np.ndarray, turn: np.ndarray, named: v.Angles, end: str) -> str:
+async def _levelled(
+    body: Body,
+    down: np.ndarray,
+    height: float | None,
+    foot: float,
+    turn: np.ndarray,
+    named: v.Angles,
+    end: str,
+) -> str:
     """Down with the hand as it leans until something stops it, and then level, on the way to where
-    it is to stand. `THERE` where nothing bears the thing by then, `TOUCHED` where it stands."""
+    it is to stand. `THERE` where nothing bears the thing by then, `TOUCHED` where it stands.
+    `height`: how high the hand is to be then, or None where nobody knows: so it stays leaning where
+    nothing stops it, and so it does where something does far over that. `foot`: how far its foot is
+    under the tool point."""
     if end == THERE:
-        end = await body.seek(at, speed=DOWN_M_S)
+        end = await body.seek(down, speed=DOWN_M_S)
     here, leans, _ = body.arm.leaves()
-    if end == LOST or here[2] - at[2] > LOWER_M + HIGH_M:
+    high = None if height is None else float(here[2]) - height
+    if end == LOST or (end == THERE if high is None else high > LOWER_M + HIGH_M):
         return end
-    # What has slid down in the hand stands so much sooner; the rest of it is the lower side's.
     lean, half_m = v.angle_between(leans, turn), body.arm.gap_mm / 2000
-    slid = max(0.0, (here[2] - at[2] - half_m * math.sin(lean)) / math.cos(lean))
-    to, across = at + np.array([0.0, 0.0, slid]), matrix(turn)[:, 1]
+    to, across = here.copy(), matrix(turn)[:, 1]
+    if end != THERE:  # its lower side stands, and its foot hangs less low so than in a level hand
+        to[2] += foot * (1.0 - math.cos(lean)) - half_m * math.sin(lean)
 
     def along(body: Body) -> bool:
         push = float(body.felt @ across)
@@ -149,7 +166,7 @@ async def _levelled(body: Body, at: np.ndarray, turn: np.ndarray, named: v.Angle
     )
     left = v.angle_between(body.arm.leaves()[1], turn)
     if end == BLOCKED and left > LEVEL_RAD:
-        raise _aslant(body, float(at[2]), turn, named, left)
+        raise _aslant(body, float(to[2]) if height is None else height, turn, named, left)
     v._memory(body.ctx).angles = named
     if end == LOST:
         return LOST
@@ -319,7 +336,7 @@ async def put(
     end, now, ways = THERE, turn, list[Way]()
     if leans is not None:
         turn, named = leans
-        if p.z is None or lays is not None:  # where it will stand nobody says
+        if lays is not None:  # a level hand lays it down
             ways, now = [(straight(start, turn), NEAR_M_S)], turn
     first = len(ways)
     leaned = leans is not None and (p.z is None or not first)  # by more than it is known to reach
@@ -333,10 +350,14 @@ async def put(
     near = np.array([*start[:2], start[2] if stand is None else max(stand + near_m, lowest)])
     quick = start[2] > near[2]
     ways += [(straight(near, now), NEAR_M_S)] if quick else []
-    if leans is not None and not first and p.z is not None:
-        level = np.array([*start[:2], p.z])
+    height = p.z  # at which a leaning hand is level again, as far as anybody knows
+    if height is None and stand is not None and stand >= lowest:
+        height = stand
+    if now is not turn and height is not None:
+        level = np.array([*start[:2], height])
         ways += [(straight(level, now), DOWN_M_S), (straight(level, turn), NEAR_M_S)]
-    ways.append((straight(np.array([*start[:2], lowest]), turn), DOWN_M_S))
+        now = turn
+    ways.append((straight(np.array([*start[:2], lowest]), now), DOWN_M_S))
     least = float(start[2]) - SPARE_M if p.z is None else p.z + (0.0 if lays is None else near_m)
     whole = lowest
     back = p.back_cm / 100
@@ -354,9 +375,11 @@ async def put(
     if end == THERE and quick:
         met, on = touch(near - start), ways[first + 1 :] if ahead else ()
         end = await body.line(near, speed=NEAR_M_S, until=met, on=on)
-    if leans is not None and p.z is not None and end != LOST:
-        end = await _levelled(body, np.array([*start[:2], p.z]), turn, named, end)
-    if end == THERE:
+    if leans is not None and end != LOST:
+        down = np.array([*start[:2], lowest if height is None else height])
+        foot = DEEP_M if below is None else below.foot
+        end = await _levelled(body, down, height, foot, turn, named, end)
+    if end == THERE and v.angle_between(body.arm.leaves()[1], turn) <= LEVEL_RAD:
         here, _, _ = body.arm.leaves()
         end = await body.seek(np.array([*here[:2], lowest]), speed=DOWN_M_S, by=by)
     last = body.held_at if end == LOST and body.held_at is not None else body.arm.at
@@ -379,6 +402,7 @@ async def put(
     over = 0.0 if p.z is None else float(stood[2] - p.z)
     if lays is None and by is None and fits:
         stands = None if below is None else await asyncio.to_thread(below.stands, float(stood[2]))
+        stands = height if stands is None else stands
         high = over if p.z is not None or stands is None else float(stood[2]) - stands
         if high > HIGH_M:
             than = named_z if p.z is not None else "where it stands by the looks so far"

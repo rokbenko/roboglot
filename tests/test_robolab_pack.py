@@ -798,9 +798,11 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
         assert re.search(rf"^- `{name}`.*: {re.escape(said)}$", new, re.MULTILINE), name
         assert "`" not in said, f"{name} is told by another's name, which may be left out"
     for name, words in (
-        ("take", "From 0.6 kg on it puts it back and stays closed on it, by our rule, unless the"),
+        ("take", "0.65 kg or more it lets down again at once where it stood, by our rule, unless"),
+        ("take", "it lifts it from there with the hand leaning by 30 degrees, so that one finger"),
+        ("take", "Else it stays closed on it as it stands, and the LLM is told the weight and"),
         ("take", "lifts by 1 cm more than it is to and goes down again by that"),
-        ("take", "stops the open hand 5 cm or more before the point, it draws back by up to 1 cm"),
+        ("take", "stops the open hand 1 cm or more before the point, it draws back by up to 1 cm"),
         ("take", "the open hand goes there first: to 10 cm before it, or to 6, with either"),
         ("take", "If none does, or what the grip was on is no longer there, nothing moves"),
         ("take", "leans by 14 degrees or more already, and a lift outside 3 to 20 cm it takes for"),
@@ -811,11 +813,13 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
         ("room", "and more only where the LLM asks for them, up to eight"),
         ("room", "leaning by the least of a small fixed set of leans that goes"),
         ("carry", "the code reckons where the hand has to be for what it holds to hang over the"),
+        ("carry", "Under 0.65 kg or more it leans one that does not lean by 30 degrees, by our"),
         ("carry", "also from there straight down and back out, that of the least turn first. If"),
         ("carry", "goes 0.3 m/s with what it knows to be lighter than that and 0.2 m/s with all"),
         ("carry", "A speed over 0.5 m/s it takes for that. At its end the code takes a picture by"),
         ("set_down", "over that place, and lets go of it there although nothing was felt"),
         ("set_down", "It goes quickly until 2 cm over that height or the one that was named"),
+        ("set_down", "turns a hand that leans level once the first of what it holds stands"),
         ("set_down", "over 5 cm above that height, or above the one that the LLM named, it does"),
         ("stand_up", "it gives way upwards, by up to 4 cm"),
         ("hop", "or than 8 cm where it says nothing of that, nothing moves"),
@@ -888,7 +892,7 @@ def test_a_movement_that_grips_more_than_once_says_so(tmp_path: Path) -> None:
         assert (levels in how) == ("set_down" in allows)
         assert "and our code does not start it again" in how
         assert "Our code sends none again that was refused or not done" in how
-        assert "puts it back and stays closed on it, by our rule, unless the LLM has said" in how
+        assert "it lets down again at once where it stood, by our rule, unless the LLM has " in how
 
 
 def scored_verbs() -> list[str]:
@@ -909,7 +913,7 @@ def test_what_comes_nearest_to_a_scripted_action_is_told_by_the_contract(tmp_pat
         "No movement that the contract allows closes the hand a second time by itself, and our "
         "code begins none anew that has failed. "
     )
-    heavy = "`take`, which puts back what weighs 0.6 kg or more unless the LLM has said how far"
+    heavy = "`take`, which lets down again what weighs 0.65 kg or more as it begins to lift that"
     opens = "`hop`, which opens the hand again where it sees something in its way once it has"
     keeps = "a rule of ours keeps `move_tool`, `move_tool_path`, `look_at`, `take`, `carry`, "
     keeps += "`set_down`, `lay_down`, `hop`, `tip_over` and `push` from what was asked"

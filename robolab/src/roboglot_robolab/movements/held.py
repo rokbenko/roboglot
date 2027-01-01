@@ -54,7 +54,7 @@ of which weighs as its width to this power (`measure`), and anything else in the
 box."""
 LEVEL = 0.1
 """Of a way so little of which is level none of it counts as that."""
-UNSEEN_M, CAUGHT_M = 0.04, 0.02
+UNSEEN_M, CAUGHT_M = 0.06, 0.02
 """Where more behind an end is hidden than this nobody knows where it balances, and so much is where
 another thing begins there as well: then it goes on under that."""
 STEP_M, GRIP_M, WIDEST_M, ANEW_M = 0.005, 0.02, 0.08, 0.02

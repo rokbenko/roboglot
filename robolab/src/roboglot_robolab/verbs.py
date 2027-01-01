@@ -2009,16 +2009,19 @@ def _step_s(ctx: VerbContext) -> float:
     return float(getattr(ctx.transport, "step_s", 0.0) or 1.0 / 15.0)
 
 
-async def _let_off(ctx: VerbContext) -> Arm:
+async def _let_off(ctx: VerbContext, *, begins: bool = False) -> Arm:
     """What was sent last comes back to where the arm stands, which costs no time: an arm that was
     stopped short presses no more, and one that is still on its way does not run on. The drives hold
-    up no weight that the hand has lost: the arm would rise by it."""
+    up no weight that the hand has lost: the arm would rise by it. It counts as a touch, but for a
+    call that only `begins`: what has stopped the arm in the last one was told by that, and it may
+    be off for another reason, such as something heavy in the hand that stands again."""
     transport: Any = ctx.transport
     memory = _memory(ctx)
     met, known = memory.met, (memory.touched, memory.taken)
-    _touched(ctx)
+    if not begins:
+        _touched(ctx)
     arm = Arm.of(await transport.get_state(), memory.bare)
-    if arm is not None:
+    if arm is not None and not begins:
         near = met is not None and np.linalg.norm(met[0] - arm.at) <= MET_M
         memory.met = met if near else (arm.at, *known)
     transport.let_off(None if arm is None else _dropped(arm))
@@ -2254,7 +2257,7 @@ async def _move(
                 return await _failed(ctx, no.why)
             goals, legs, how = way.goals, way.legs, way.how
             if not arm.as_sent:
-                arm = await _let_off(ctx)
+                arm = await _let_off(ctx, begins=True)
             for i, goal in enumerate(goals):
                 where = f" on the way to waypoint {i + 1}"
                 # of a way over something the pilot has named the end alone

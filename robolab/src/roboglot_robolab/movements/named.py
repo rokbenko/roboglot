@@ -139,11 +139,11 @@ def name(memory: Any, looks: Sequence[Any], thing: Any, size: Any = None) -> lis
     study = g.Study(g.Cloud(thing.points, thing.rest, ground, thing.fine))
     room = _Room(looks, thing.top)
     some = [*_known(thing, study), *study.down()]
-    found = room.goes(sorted(some, key=lambda one: -one.rate))
+    found = room.goes(sorted(some, key=lambda one: -one.order))
     if not found or found[0][0].rate < ENOUGH:
         away = math.atan2(float(study.middle[1]), float(study.middle[0]))
         found += room.goes(study.leaning(away, lambda some: [one for one, _ in room.free(some)]))
-        found = sorted(found, key=lambda its: -its[0].rate)[:TOLD]
+        found = sorted(found, key=lambda its: -its[0].order)[:TOLD]
     out = []
     for one, to in found:
         number = next(

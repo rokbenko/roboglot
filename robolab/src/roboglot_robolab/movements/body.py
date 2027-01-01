@@ -220,7 +220,7 @@ class Body:
         transport: Any = ctx.transport
         arm = await v._read(ctx)
         if not arm.as_sent:
-            arm = await v._let_off(ctx)
+            arm = await v._let_off(ctx, begins=True)
         extras = (await transport.get_state()).extras
         joint = arm.q is not None and extras.get("action_space") == "joint"
         sticks = v._sticks(v._memory(ctx), arm)

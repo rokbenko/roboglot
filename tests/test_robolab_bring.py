@@ -16,7 +16,7 @@ pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend import geometry as g
-from roboglot_robolab.movements import named, placed
+from roboglot_robolab.movements import carry, named, placed, take
 from tests.test_robolab_grips import memory
 from tests.test_robolab_measure import scene
 from tests.test_robolab_verbs import (
@@ -152,15 +152,18 @@ def test_a_hand_that_is_closed_on_something_takes_nothing_else() -> None:
     assert fly.arm.grips and u and w
 
 
-def test_what_a_take_has_only_weighed_the_same_grip_lifts_wherever_the_hand_was_stopped() -> None:
-    """In a practice flight something stopped the hand 3 cm before the grip. It closed there and
-    weighed, and the call that its answer named was refused: the hand was closed on something."""
+def test_what_a_take_has_only_weighed_the_same_grip_lifts_wherever_the_hand_was_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In a practice flight something stopped the hand before the grip. It closed there and weighed,
+    and the call that its answer named was refused: the hand was closed on something."""
+    monkeypatch.setattr(take, "fits_lean", lambda held: False)
     fly = flies(BLOCK, kilos=0.9)
     one = measures(fly)[0]
-    fly.arm.wall = lambda at: np.array([*at[:2], max(at[2], one.at[2] + 0.03)])
+    fly.arm.wall = lambda at: np.array([*at[:2], max(at[2], one.at[2] + 0.008)])
     said = fly.ok("take", grip=one.number)
-    assert "something stopped it 3.0 cm before the point" in said and "not lifted" in said, said
-    assert "Set that down first" in fly.no("take", grip=one.number, x=float(one.at[0]))
+    assert "something stopped it 0.8 cm before the point" in said and "not lifted" in said, said
+    assert "Set that down first" in fly.no("take", grip=one.number, x=float(one.at[0]) + 0.05)
     assert "lifted 3 cm" in fly.ok("take", grip=one.number, lean=0)
 
 
@@ -330,7 +333,7 @@ def test_it_ends_over_those_walls_too_where_the_thing_itself_had_stopped_the_han
     walls += [((0.5 + x, 0.2, 0.06), (0.01, 0.11, 0.12), 0.0) for x in (-0.1, 0.1)]
     fly = flies(BLOCK, *walls)
     one, spot = measures(fly)[0], rooms(fly)[0]
-    stands, stops = fly.arm.wall, floor(float(one.at[2]) + 0.01)
+    stands, stops = fly.arm.wall, floor(float(one.at[2]) + 0.007)
     fly.arm.wall = lambda at: stands(stops(at))
     said = fly.ok("take", grip=one.number)
     assert "before the point, " in said, said
@@ -391,10 +394,10 @@ def test_something_tall_is_carried_so_high_that_all_of_it_passes_over_its_neighb
 def test_it_does_not_set_out_for_a_place_where_the_arm_gets_no_way_down() -> None:
     """One thing hung over its place so in our practice flights, and could not be set down there."""
     fly = taken()
-    spot = rooms(fly, (0.24, 0.06, 0.0))[0]
+    spot = rooms(fly, (0.26, 0.06, 0.0))[0]
     before = path(fly)
     said = fly.no("carry", place=spot.number)
-    assert "Not moved: over that place the arm does not get straight down to z 0.04." in said, said
+    assert "Not moved: over that place the arm does not get straight down to z 0.02." in said, said
     assert not before
 
 
@@ -426,7 +429,22 @@ def test_a_hand_that_holds_nothing_carries_nothing_and_an_unknown_place_is_none(
     assert "there is no place 7: `room` names them" in fly.no("carry", place=7)
 
 
-def test_what_is_too_heavy_to_carry_is_hopped_to_its_place() -> None:
+def test_under_what_is_heavy_a_carry_leans_the_hand_by_itself() -> None:
+    """`take` was told to lift it upright. What is known to hold in a hand that leans goes on so."""
+    fly = flies(BLOCK, kilos=0.9)
+    fly.ok("take", grip=measures(fly)[0].number, lean=0)
+    spot = rooms(fly)[0]
+    said = fly.ok("carry", place=spot.number)
+    assert ", leaning 30 degrees " in said and "which `set_down` levels" in said, said
+    assert ready(said, "set_down") == {"place": spot.number}
+    fly.ok("set_down", place=spot.number)
+    upright = flies(BLOCK, kilos=0.9)
+    upright.ok("take", grip=measures(upright)[0].number, lean=0)
+    assert "leaning" not in upright.ok("carry", place=rooms(upright)[0].number, lean=0)
+
+
+def test_what_is_too_heavy_to_carry_is_hopped_to_its_place(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(carry, "fits_lean", lambda held: False)
     fly = flies(BLOCK, kilos=0.9)
     fly.ok("take", grip=measures(fly)[0].number, lean=0)
     near = rooms(fly, (0.5, -0.05, 0.0))[0]
