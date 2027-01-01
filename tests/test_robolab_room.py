@@ -505,7 +505,8 @@ def test_what_hangs_over_a_place_is_told_with_a_hand_that_gets_in_under_it() -> 
     first = under(*roof)[0]
     assert first.middle == pytest.approx([0.62, 0.1], abs=0.01)
     told = re.fullmatch(
-        r"Something hangs over it from z 0\.34 on\. Straight down, the tool point at z 0\.13, the "
+        r"Something hangs over it from z 0\.34 on, and it is open towards yaw -1[67]\d: the hand "
+        r"goes in level\. Straight down, the tool point at z 0\.13, the "
         r"hand has no room: its ([a-z ]+) would stand in what is at \((\S+), (\S+), (\S+)\)\. "
         r"Gripped at pitch (\d+) and set down at yaw (-?\d+) it gets in\.",
         first.over,
@@ -597,7 +598,7 @@ def test_a_pilot_gets_the_look_at_what_is_over_a_place_and_then_the_hand_that_ge
     fly.ok("observe")
     said = fly.ok("room", **asked)
     line = next(line for line in said.splitlines() if line.startswith(f"Place {found[2]}:"))
-    assert re.search(r"Something hangs over it from z 0\.4\d on\..* it gets in\.", line), said
+    assert re.search(r"Something hangs over it from z 0\.4\d on, .* it gets in\.", line), said
 
 
 @pytest.mark.parametrize("holds", [True, False])

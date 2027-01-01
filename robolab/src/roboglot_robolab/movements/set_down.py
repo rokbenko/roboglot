@@ -25,7 +25,7 @@ from pydantic import Field
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import matrix, multiply, turned
-from roboglot_robolab.movements import bring
+from roboglot_robolab.movements import bring, into
 from roboglot_robolab.movements.body import (
     BEARS_KG,
     BLOCKED,
@@ -42,6 +42,7 @@ from roboglot_robolab.movements.body import (
     straight,
     touch,
 )
+from roboglot_robolab.movements.over import Free
 from roboglot_robolab.movements.under import Under
 
 DOWN_M_S, DOWN_CM, MOST_CM = 0.05, 10.0, 40.0
@@ -244,6 +245,12 @@ def _gets_back(
     return 0.0, ", since the arm gets no farther there"
 
 
+def _around(body: Body) -> np.ndarray | None:
+    """What the looks show round the hand but for what it holds, or None where nobody knows."""
+    free = Free.of(body) or Free.last(body)
+    return None if free is None else into.others(free, *body.arm.leaves()[:2])
+
+
 def _on_what(body: Body, below: Under | None, stands: float | None) -> str:
     """What the thing stands on that was stopped too high, as far as the looks tell it, and the call
     that goes on from there. `stands`: how high the hand is once it stands on what is under its
@@ -306,6 +313,7 @@ async def put(
     wide = body.arm.holds and not body.arm.thin
     memory = v._memory(body.ctx)
     below = await asyncio.to_thread(Under.of, body) if lays is None and by is None else None
+    around = await asyncio.to_thread(_around, body)
     taken = memory.taken if memory.touched else ()  # what is known of all else holds after it too
     (start, turn, _), leans = body.arm.leaves(), body.level()
     lowest = start[2] - min(p.down_cm, MOST_CM) / 100 if p.z is None else p.z - under
@@ -392,6 +400,11 @@ async def put(
     spun = multiply(turned(out, math.radians(p.turn)), turn)
     if p.turn:
         body.goes(stood, spun)  # both before the thing is let go of
+    under_ = None
+    if around is not None:  # under something it comes level out, and not back up into that
+        under_ = await asyncio.to_thread(into.lets_go, around, stood, spun)
+    if under_ is not None:
+        out, back = -under_.out, under_.far
     back, short = await asyncio.to_thread(_gets_back, body, stood, spun, out, back)
     lets_go = body.arm
     await body.open()
@@ -404,7 +417,10 @@ async def put(
     for to, speed in _out(here, out, back):  # a wall may hold a finger up at first: the end counts
         end = await body.line(to, speed=speed)
     came = 100 * float((here - body.arm.at) @ out)
-    said = v._capital(", ".join([*body.done, f"drew back {came:z.0f} cm{short}"]))
+    drew = f"drew back {came:z.0f} cm{short}"
+    if under_ is not None:
+        drew = f"came {came:z.0f} cm level out from under what hangs there{short}"
+    said = v._capital(", ".join([*body.done, drew]))
     hung = await body.bears_kg()
     if hung or end != THERE:
         body.done.clear()

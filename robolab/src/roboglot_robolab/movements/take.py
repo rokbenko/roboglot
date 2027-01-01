@@ -28,7 +28,7 @@ from pydantic import Field
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import matrix, multiply, turned
-from roboglot_robolab.movements import anew, bring, placed
+from roboglot_robolab.movements import anew, bring, into, placed
 from roboglot_robolab.movements.body import (
     FINGER_M,
     LOST,
@@ -95,6 +95,11 @@ from them once they are as high as that end is away from them, and by so much mo
 hand 39 things of up to 0.7 kg came up by over 6 cm and turned between the pads by 15 degrees and
 more: 33 of them were held to the end. Of 29 that turned by less all were. Of what is heavier one
 got so high, and it was lost."""
+LOW_M = 0.02
+"""Where something hangs over the hand by less than so much it is not lifted, but drawn level out
+from under that first: it comes up by a centimetre at the least, and goes that far down again. In
+our practice flights two takes under a board went up into it, and were told as things whose end
+still stood."""
 HAS_M = 0.01
 """A hand that has closed on something so near to the point goes on from there: a `take` that names
 a lean, after one that only weighed."""
@@ -219,6 +224,10 @@ async def run(body: Body, p: Params) -> str:
         return said
     if (place := bring.next_place(memory)) is not None:
         said += f" {call('carry', place=place)} brings it there."
+    elif (out := await asyncio.to_thread(bring.comes_out, body)) is not None:
+        x, y, z = (round(float(a), 3) + 0.0 for a in out)
+        way = f"{call('carry', x=x, y=y, z=z)} brings it level out from under that"
+        said += f" Something hangs over it there: {way}."
     return said
 
 
@@ -302,6 +311,10 @@ async def _takes(body: Body, p: Params, grip: _Grip) -> str:
         raise Gone("", "so it did not lift")
     wide = "something thin" if closed.thin else f"{closed.gap_mm:.0f} mm"
     body.done.append(f"closed {'on' if closed.holds else 'to'} {wide} at {v._numbers(at)}")
+    room = math.inf if leant is not None else await asyncio.to_thread(_under, body)
+    if room < LOW_M and closed.holds:
+        low = f"by the looks so far something hangs {max(0.0, 100 * room):.0f} cm over the hand"
+        return f"{v._capital(', '.join(body.done))}, not lifted: {low}. Took {body.took:.1f} s."
     weighs_first = p.lean is None and closed.holds and body.joint and not _leans(turn)
     if weighs_first and (heavy := await _weigh(body, looks, closed)) is not None:
         memory.left_by = p.grip
@@ -312,6 +325,9 @@ async def _takes(body: Body, p: Params, grip: _Grip) -> str:
     gets = await asyncio.to_thread(_rises, body, rest, body.arm.leaves()) if leant is None else rest
     if gets < rest:
         rest, high = gets, ", as far as the arm gets up there"
+        lift_cm = round(100 * (came + rest - NOD_M))
+    if room - came < rest:
+        rest, high = max(0.0, room - came), ", as far as it goes under what hangs over it"
         lift_cm = round(100 * (came + rest - NOD_M))
     if weighs_first:
         there = await _up(body, rest, looks, closed)
@@ -356,6 +372,8 @@ async def _takes(body: Body, p: Params, grip: _Grip) -> str:
         grip.newtons = max(grip.newtons, _bears_n(body))
     if not there:
         what = f"It does not come along: the hand got no further than {up} up."
+        if over := await asyncio.to_thread(_met_over, body):
+            raise Short(f"{what} {over} Took {body.took:.1f} s.")
         raise Short(f"{what} {await _stays(body, grip)}")
     if stays:
         up = f"up to {pushed:.0f} N push up on the hand after the lift and 1 cm down again"
@@ -375,6 +393,17 @@ async def _takes(body: Body, p: Params, grip: _Grip) -> str:
     return v._capital(", ".join(filter(None, said))) + f".{hangs}{ends}"
 
 
+def _under(body: Body) -> float:
+    """How far up the hand gets from here with what it has closed on before it comes upon something
+    that hangs over it by the looks, metres, or without end where they show nothing there."""
+    if (free := Free.of(body) or Free.last(body)) is None:
+        return math.inf
+    here, turn, _ = body.arm.leaves()
+    most = MOST_CM / 100 + NOD_M
+    up = into.over_it(free, here, turn, most)
+    return math.inf if up >= most else up
+
+
 async def _pushes(body: Body, closed: v.Arm) -> tuple[float, bool]:
     """How hard something pushes up on what the hand has lifted, newtons, as it stands and as it
     goes a little down again, and whether that says that it does not come along."""
@@ -385,6 +414,19 @@ async def _pushes(body: Body, closed: v.Arm) -> tuple[float, bool]:
         up = 100 * float(body.arm.at[2] - closed.at[2]) + 100 * NOD_M
         raise Gone("", f"it slipped out after the lift, {up:.0f} cm further up")
     return pushed, (ends != THERE and not v._drifts(body.arm)) or pushed > STAYS_N
+
+
+def _met_over(body: Body) -> str:
+    """What to say of a hand that something over it has stopped on its way up, by the looks: what
+    that is, and the way level out from under it. Nothing where they show nothing there."""
+    free, at, turn = Free.of(body) or Free.last(body), *body.arm.leaves()[:2]
+    if free is None or into.over_it(free, at, turn, LOW_M) >= LOW_M:
+        return ""
+    said = "By the looks so far it has come upon what hangs over it there."
+    if (out := bring.comes_out(body, free)) is None:
+        return said
+    x, y, z = (round(float(a), 3) + 0.0 for a in out)
+    return f"{said} Level out from under that: {call('carry', x=x, y=y, z=z)}."
 
 
 def _on_up(body: Body, grip: _Grip) -> list[float]:

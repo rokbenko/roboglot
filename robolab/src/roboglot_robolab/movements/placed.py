@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -25,6 +25,10 @@ SQUARE_M = 0.01
 """A thing whose length and width differ by less than this stands as well a quarter turned."""
 ROUND = (0.0, 45.0, -45.0, 90.0, -90.0, 135.0, -135.0, 180.0)
 """How a thing may be turned that stands in its place whichever way it is."""
+FACES = (0.0, 20.0, -20.0, 40.0, -40.0)
+"""And how far off that way the hand may point, where it goes in at an open side (`Spot.faces`)."""
+LEVEL = math.cos(math.radians(85.0))
+"""A hand points to a side where more than this share of its way does."""
 SAME_M, SAME_DEG = 0.004, 2.0
 """Places no farther apart than this, and turned no farther than so, are the same one."""
 MANY = 24
@@ -48,6 +52,10 @@ class Size:
     round_: bool
     t: float
     """The simulated time of the look that it is from."""
+    rest: np.ndarray = field(default_factory=lambda: np.empty((0, 3)))
+    """What else was seen round it."""
+    fine: float = 0.003
+    """How far apart its points are."""
 
     def between(self, at: np.ndarray, turn: np.ndarray) -> bool:
         """Whether some of it was between the pads there."""
@@ -89,6 +97,12 @@ class Spot:
     """Whether that has room there. Where it has not it leans or lies on what is round the place."""
     used: bool = False
     """Whether the hand has set something down there since."""
+    under: bool = False
+    """Whether something hangs so low over it that the hand goes in level (`into.py`)."""
+    faces: float | None = None
+    """And which way the hand points there if the thing goes with any turn: in at the open side."""
+    grip: int = 0
+    """The number of a grip by which what was to go there gets in, if that is known."""
 
 
 def remember(memory: Any, thing: Any, t: float) -> Size:
@@ -96,7 +110,10 @@ def remember(memory: Any, thing: Any, t: float) -> Size:
     foot = thing.low if thing.stands is None else thing.stands
     yaw, high = math.degrees(thing.yaw), thing.top - foot
     box = thing.middle, yaw, thing.length, thing.width, foot, high
+    more = getattr(thing, "rest", None), getattr(thing, "fine", None)
     its = Size(*box, thing.points, thing.round_, t)
+    if more[0] is not None and more[1]:
+        its = replace(its, rest=more[0], fine=float(more[1]))
     memory.measured = (its, *memory.measured)[:MANY]
     return its
 
@@ -126,6 +143,12 @@ def keep(
     for one in some:
         yaw = float(one.yaw) if given or one.turns is not None or not fits else None
         spot = Spot(0, np.asarray(one.middle), height, yaw, t, of, fits)
+        spot = replace(
+            spot,
+            under=bool(getattr(one, "under", False)),
+            faces=getattr(one, "faces", None),
+            grip=next(filter(None, getattr(one, "grips", ())), 0),
+        )
         old = next((its.number for its in memory.places if _same(its, spot)), None)
         number = 1 + max((its.number for its in memory.places), default=0) if old is None else old
         others = (its for its in memory.places if its.number != number)
@@ -157,10 +180,15 @@ def goals(its: Held, spot: Spot, like: v.Angles) -> list[tuple[np.ndarray, v.Ang
     middle of a place and along it: once for each way round that it goes there, and first that for
     which the hand turns least from how it is turned now (`like`)."""
     size, (yaw, pitch, roll) = its.size, v.angles_of(its.turn, like)
-    turns = list(ROUND)
+    turns, level = list(ROUND), spot.faces is not None
+    if spot.faces is not None:  # a hand turned half round points the other way than its yaw says
+        ahead = matrix(its.turn)[:, 0]
+        points = math.degrees(math.atan2(ahead[1], ahead[0]))
+        points = points if math.hypot(ahead[0], ahead[1]) > LEVEL else yaw
+        turns = [spot.faces - points + by for by in FACES]
     if spot.yaw is not None and not size.round_:
         quarters = (0, 90, 180, 270) if abs(size.length - size.width) < SQUARE_M else (0, 180)
-        turns = [spot.yaw - size.yaw + quarter for quarter in quarters]
+        turns, level = [spot.yaw - size.yaw + quarter for quarter in quarters], False
     out = []
     for turn in turns:
         c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
@@ -168,4 +196,6 @@ def goals(its: Held, spot: Spot, like: v.Angles) -> list[tuple[np.ndarray, v.Ang
         beside = np.array([c * x - s * y, s * x + c * y])
         at = np.array([*(spot.middle + beside), spot.height + its.at[2] - size.foot])
         out.append((at, (v._wrapped(math.radians(yaw + turn)), pitch, roll)))
+    if level:
+        return out
     return sorted(out, key=lambda one: -round(math.cos(math.radians(one[1][0] - like[0])), 6))

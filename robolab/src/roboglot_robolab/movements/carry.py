@@ -62,7 +62,7 @@ from roboglot_robolab.movements.hangs import how_it_hangs, known
 from roboglot_robolab.movements.held import between
 from roboglot_robolab.movements.hop import Params as Hop
 from roboglot_robolab.movements.hop import ready
-from roboglot_robolab.movements.over import ANYWAY, Pose, in_the_way
+from roboglot_robolab.movements.over import ANYWAY, Free, Pose, in_the_way
 from roboglot_robolab.movements.set_down import goes_in
 from roboglot_robolab.movements.take import HEAVY_KG, unfit
 
@@ -108,6 +108,11 @@ HOPS = " Or stand it 5 to 10 cm beside that, and go over it in one `hop`."
 """What is heavy slides by the second, and one quick hop is over sooner than any way at this pace:
 22 of 24 with 1 kg came over a wall of 19 cm that began 7 cm beside it (`hop`)."""
 ANGLES = ("yaw", "pitch", "roll")
+LEVEL_OUT, IN_FRONT, LEVEL_IN = "level out", "down in front", "level in"
+"""What the parts of the way are called by which it comes out from under something, and goes to a
+place that something hangs over (`into.py`)."""
+LEVEL_PARTS = 3
+"""At so many places of the level way in the arm behind the hand is held against the looks."""
 
 
 class Params(v._Params):
@@ -124,11 +129,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "Carry what the hand holds over a place that `room` numbered, turned as it goes there, so high "
-    "that it clears what the looks show. Without place: straight up to z, then to x, y, turning to "
-    "yaw, pitch, roll, a lower z last; what you leave out stays. It stops at the first touch, but "
-    "what is light gives way unfelt. If the looks show something in the way it stays, unless "
-    "anyway. speed: 0.2. lean: as `take` leaned if left out. Over 0.6 kg hop."
+    "Carry what the hand holds over a place that `room` numbered, turned as it goes there, so high"
+    " that it clears what the looks show, or level in under a board. Without place: up to z, to x,"
+    " y, turning to yaw, pitch, roll, a lower z last; what you leave out stays. It stops at a "
+    "touch, but what is light gives way unfelt. If the looks show something in the way it stays, "
+    "unless anyway. speed: 0.2. lean: as `take` leaned if left out. Over 0.6 kg hop."
 )
 
 
@@ -200,17 +205,75 @@ def _planned(body: Body, p: Params) -> list[_Part]:
     raise refused
 
 
-def _gets_down(body: Body, p: Params, z: float) -> None:
+def _gets_down(body: Body, p: Params, z: float, way: bring.Goes, free: Free | None) -> None:
     """Raises `v._No` where the arm has no way to where the call takes the hand, or none straight
     down from there to so high, and back out: how it is folded by then decides that, and not the
     place alone. Of the first 7 numbered places that our practice flights reached, 1 could not be
-    gone down to."""
-    parts = _planned(body, p)
-    begin = body.goes_by([part.lay for part in parts], min(p.speed, MOST_M_S))
-    try:
-        goes_in(body, begin, z, _goal(body, p).turn)
-    except v._No:
-        raise v._No(f"over that place the arm does not get straight down to z {z:.2f}") from None
+    gone down to. On a level way in the arm is held against the looks as well: it comes in under
+    something behind the hand."""
+    begins = body if way.out is None else bring.stood_at(body, way.out)
+    goal, speed = _goal(begins, p), min(p.speed, MOST_M_S)
+    begin = begins.goes_by([part.lay for part in _planned(begins, p)], speed)
+    if way.front is None or way.inside is None:
+        try:
+            goes_in(body, begin, z, goal.turn)
+        except v._No:
+            low = f"over that place the arm does not get straight down to z {z:.2f}"
+            raise v._No(low) from None
+        return
+    stands, rows = np.array([*way.inside[:2], z]), []
+    shares = np.linspace(0.0, 1.0, LEVEL_PARTS)[:, None]
+    for at in (*(way.front + shares * (way.inside - way.front)), stands):
+        try:
+            begin = begins.goes_by([straight(at, goal.turn)], speed, begin)
+        except v._No:
+            raise v._No("the arm does not get level in there with the hand turned so") from None
+        rows.append((0, begin[2]))
+    if free is not None and begin[2] is not None and (met := free.arm_meets(rows)) is not None:
+        raise v._No(f"on the level way in {met}")
+
+
+def _way(body: Body, parts: Sequence[_Part]) -> list[Pose]:
+    """The poses of a way from where the hand is by all of these parts."""
+    at, turn, _ = body.arm.leaves()
+    way = [(at, turn)]
+    for part in parts:
+        if half_round(way[-1][1], part.turn):  # by the side on which it will be flown
+            way.append(part.lay((*way[-1], None))[0](0.5))
+        way.append((part.at, part.turn))
+    return way
+
+
+def _level(way: bring.Goes, last: _Part, goal: v._Goal) -> list[_Part]:
+    """The parts in front of a place that something hangs over: down, and then level in."""
+    some = (IN_FRONT, way.front), (LEVEL_IN, way.inside)
+    return [
+        _Part(name, at, last.turn, straight(at, last.turn), straight(at, goal.turn))
+        for name, at in some
+        if at is not None
+    ]
+
+
+async def _from_under(body: Body, p: Params, slides: float) -> tuple[_Part, list[_Part]] | None:
+    """The same way from where the hand comes level out from under something, if it does and that
+    way is free: the part out, and the others. In our practice flights a hand that had taken
+    something under a board was refused two and three times running for that."""
+    if (out := await asyncio.to_thread(bring.comes_out, body)) is None:
+        return None
+    with contextlib.suppress(v._No):
+        begins = await asyncio.to_thread(bring.stood_at, body, out)
+        parts = await asyncio.to_thread(_planned, begins, p)
+        way = await asyncio.to_thread(_way, begins, parts)
+        if not await asyncio.to_thread(in_the_way, body, way, slides=slides):
+            return _comes_out(body, out), parts
+    return None
+
+
+def _comes_out(body: Body, out: np.ndarray) -> _Part:
+    """The part level out from under what hangs over the hand."""
+    turn = body.arm.leaves()[1]
+    upright = (body.level() or (turn, None))[0]
+    return _Part(LEVEL_OUT, out, turn, straight(out, turn), straight(out, upright))
 
 
 def _slides(body: Body, way: Sequence[Pose], speed: float) -> float:
@@ -301,12 +364,14 @@ async def run(body: Body, p: Params) -> str:
     if not (named := p.lean is not None):
         lean = 0.0 if body.level() is None else abs(tilt(body.arm.leaves()[1]))
         p = p.model_copy(update={"lean": float(round(math.degrees(lean)))})
+    place = bring.Goes({})
     if p.place is not None:
 
-        def goes(asked: dict[str, float], z: float) -> None:
-            _gets_down(body, p.model_copy(update=asked), z)
+        def goes(way: bring.Goes, z: float, free: Free | None) -> None:
+            _gets_down(body, p.model_copy(update=way.asked), z, way, free)
 
-        asked = await bring.over_place(body, p.place, goes)
+        place = await bring.over_place(body, p.place, goes)
+        asked = place.asked
         p = p.model_copy(update=asked | p.model_dump(include={*asked}, exclude_none=True))
     p, quick = p.model_copy(update={"speed": min(p.speed, MOST_M_S)}), p.speed > MOST_M_S
     goal, lower = _goal(body, p), None
@@ -318,18 +383,18 @@ async def run(body: Body, p: Params) -> str:
     if lower is None and not _far(goal.at - here):
         raise Short("Not moved: the tool point is there already. `move_tool` turns the hand there.")
     try:  # in a thread, so that a heartbeat need not wait for the sums
-        parts = await asyncio.to_thread(_planned, body, p)
+        begins = body if place.out is None else bring.stood_at(body, place.out)
+        parts = await asyncio.to_thread(_planned, begins, p)
     except v._No as no:
         instead = await asyncio.to_thread(_instead, body, p)
         raise Short(f"Not moved: {no.wrong}. {instead}") from None
-    at, turn, _ = body.arm.leaves()
-    way = [(at, turn)]
-    for part in parts:
-        if half_round(way[-1][1], part.turn):  # by the side on which it will be flown
-            way.append(part.lay((*way[-1], None))[0](0.5))
-        way.append((part.at, part.turn))
+    way = _way(begins, parts)
     slides = _slides(body, way, p.speed)
     met = await asyncio.to_thread(in_the_way, body, way, slides=slides)
+    out = None if place.out is None else _comes_out(body, place.out)
+    other = await _from_under(body, p, slides) if met and not p.anyway and not p.place else None
+    if other is not None:
+        (out, parts), met = other, ""
     was = await asyncio.to_thread(known, body)
     if met and not p.anyway:
         hops = HOPS if slides and met.startswith("what stands") else ""
@@ -339,6 +404,7 @@ async def run(body: Body, p: Params) -> str:
     if lower is not None:
         down = straight(lower, parts[-1].turn), straight(lower, goal.turn)
         parts.append(_Part("down", lower, parts[-1].turn, *down))
+    parts = [*([] if out is None else [out]), *parts, *_level(place, parts[-1], goal)]
     leans = f"leaning {p.lean:g} degrees {first}{'' if last == first else f' and then {last}'}"
     held = body.arm.holds
     askew = " What the hand holds may sit askew in it now." if held else ""
@@ -385,6 +451,9 @@ async def run(body: Body, p: Params) -> str:
             why = f"Stopped at the first touch, {went}, at {v._numbers(body.arm.at)}: {meets}."
             if name == "down" and held:
                 askew = f" If that is what it is to stand on: {call('set_down')}."
+            elif name == LEVEL_IN:  # where straight up is no way out
+                back = dict(zip("xyz", map(float, here), strict=True))
+                askew = f" Something hangs over it there: {call('carry', **back)} brings it back."
         else:
             newtons = body.against(at - here) if far else 0.0
             met = f": {_met(body.arm.at - at, newtons)}" if newtons >= STANDS_N else ""
@@ -409,7 +478,7 @@ async def run(body: Body, p: Params) -> str:
         pushed = float(np.linalg.norm([push, push - usual], axis=1).min())
         looks.append(0.0 if v._drifts(body.arm) else pushed)  # that it turns there reads as much
     newtons = min(looks[-LAST:])
-    off = (body.arm.at - goal.at)[:2]
+    off = (body.arm.at - parts[-1].at)[:2]
     if held and await body.tells() == LOST:  # what is heavy slides on until it stands
         memory.weight = None
         raise Short("What the hand held is gone, as the arm came to a stand.")

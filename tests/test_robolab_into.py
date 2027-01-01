@@ -1,0 +1,288 @@
+"""What is open to a side alone: a case with a roof, into which a hand gets level, and out again."""
+
+from __future__ import annotations
+
+import math
+import re
+from typing import Any
+
+import numpy as np
+import pytest
+
+pytest.importorskip("roboglot_robolab")
+
+from roboglot_robolab import verbs as v
+from roboglot_robolab.farend.geometry import matrix
+from roboglot_robolab.movements import into
+from tests.test_robolab_bring import chain, looks, path, ready
+from tests.test_robolab_grips import memory
+from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, pixel
+
+__all__ = ["_loops_closed"]
+
+FRONT = 0.56
+"""Where the case begins that all of this is about: it is open there, towards the robot."""
+BLOCK = (0.42, -0.24, 0.05), (0.06, 0.036, 0.1), 0.0
+"""What goes in there, and stands in front of it."""
+EYES = (
+    ((-0.25, 0.1, 0.42), (0.6, 0.0, 0.05)),
+    ((0.45, 0.0, 1.2), (0.45, 0.01, 0.0)),
+    ((0.1, -0.7, 0.6), (0.5, 0.0, 0.05)),
+)
+"""One camera that looks into it, one from straight above, and one from the side."""
+IN_IT = (0.65, 0.15, 0.0)
+
+
+def case(
+    high: float = 0.26, *, front: float = FRONT, lip: float = 0.0, deep: float = 0.18
+) -> list[Any]:
+    """A case that stands on the table and is open to the robot, 40 cm wide, so high inside and so
+    deep, with a `lip` in front if it has one."""
+    wide, y = 0.4, 0.15
+    middle = front + deep / 2
+    out = [
+        ((middle, y, high + 0.01), (deep, wide + 0.04, 0.02), 0.0),
+        ((front + deep + 0.01, y, high / 2), (0.02, wide + 0.04, high), 0.0),
+        ((middle, y - wide / 2 - 0.01, high / 2), (deep, 0.02, high), 0.0),
+        ((middle, y + wide / 2 + 0.01, high / 2), (deep, 0.02, high), 0.0),
+    ]
+    if lip:
+        out.append(((front + 0.005, y, lip / 2), (0.01, wide, lip), 0.0))
+    return out
+
+
+def surface(*boxes: Any) -> np.ndarray:
+    """Points a centimetre apart all over some boxes and the table round them."""
+    along, across = np.arange(0.2, 1.0, 0.01), np.arange(-0.5, 0.5, 0.01)
+    x, y = (one.reshape(-1) for one in np.meshgrid(along, across))
+    out = [np.column_stack((x, y, np.zeros(len(x))))]
+    for middle, size, _ in boxes:
+        a, b, c = (np.linspace(-0.5, 0.5, 2 + int(one / 0.01)) * one for one in size)
+        some = np.stack(np.meshgrid(a, b, c, indexing="ij"), axis=-1).reshape(-1, 3)
+        half = np.array(size) / 2 - 1e-9
+        out.append(some[(np.abs(some) >= half).any(axis=1)] + np.array(middle))
+    return np.concatenate(out)
+
+
+def thing(length: float = 0.06, width: float = 0.036, high: float = 0.1) -> np.ndarray:
+    """The points of a box round a tool point that has it 5 cm over its foot, as a level hand does:
+    ahead, to the left, and up."""
+    axes = [np.linspace(-one / 2, one / 2, 5) for one in (length, width, high)]
+    return np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
+
+
+def load(pitch: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The open hand with such a thing in it, how much room each part needs, and its turn."""
+    parts, needs = into.of_hand()
+    turn = v.rotation_of(0.0, pitch, 0.0)
+    own = thing() @ matrix(turn)
+    return np.vstack((parts, own)), np.append(needs, np.full(len(own), 0.005)), turn
+
+
+# ── the way ──────────────────────────────────────────────────────────────────────────────────
+
+
+def test_a_hand_that_leans_goes_out_to_its_wrist_and_one_from_above_to_both_sides() -> None:
+    at = np.array([0.6, 0.0, 0.1])
+    [out] = into.outs(at, v.rotation_of(0.0, 30.0, 0.0))
+    assert out == pytest.approx([-1.0, 0.0, 0.0], abs=1e-6)
+    [out] = into.outs(at, v.rotation_of(90.0, 60.0, 0.0))
+    assert out == pytest.approx([0.0, -1.0, 0.0], abs=1e-6)
+    both = into.outs(at, v.rotation_of(0.0, 90.0, 0.0))
+    assert both[0] == pytest.approx([-1.0, 0.0, 0.0], abs=1e-6), "towards the robot first"
+    assert both[1] == pytest.approx(-both[0], abs=1e-6)
+
+
+def test_the_way_in_is_level_from_where_nothing_hangs_over_the_hand_any_more() -> None:
+    parts, needs, turn = load(30.0)
+    at = np.array([0.65, 0.15, 0.05])
+    way = into.finds(surface(*case()), parts, needs, at, turn)
+    assert way is not None and way.up == into.UPS_M[0] and way.yaw in (180, -180)
+    front, inside = way.front(at), way.inside(at)
+    assert front[2] == inside[2] == pytest.approx(0.08) and front[1] == inside[1] == 0.15
+    # the thing, 6 cm long, is out in front of the case, and not much farther
+    assert FRONT - 0.09 < front[0] < FRONT - 0.03
+    bare = into.finds(surface(), parts, needs, at, turn)
+    assert bare is not None and bare.far == 0.0, "nothing hangs there at all"
+
+
+def test_a_hand_that_does_not_get_under_has_no_way_in_and_over_a_lip_it_goes() -> None:
+    parts, needs, turn = load(30.0)
+    at = np.array([0.65, 0.15, 0.05])
+    assert into.finds(surface(*case(0.13)), parts, needs, at, turn) is None
+    steep = load(80.0)
+    assert into.finds(surface(*case()), *steep[:2], at, steep[2]) is None
+    lip = into.finds(surface(*case(lip=0.022)), parts, needs, at, turn)
+    assert lip is not None and lip.up == 0.03
+    assert into.finds(surface(*case(lip=0.05)), parts, needs, at, turn) is not None
+    walls = case(), ((0.45, 0.15, 0.1), (0.02, 0.5, 0.2), 0.0)
+    assert into.finds(surface(*walls[0], walls[1]), parts, needs, at, turn) is None, "shut in"
+
+
+def test_to_which_side_a_place_is_open() -> None:
+    foot = np.stack(np.meshgrid([-0.02, 0.0, 0.02], [-0.02, 0.0, 0.02]), axis=-1).reshape(-1, 2)
+    its = {"foot": foot, "height": 0.0, "top": 0.1, "low": 0.26}
+    middle = np.array([0.65, 0.15])
+    open_ = into.opens(surface(*case()), middle=middle, **its)
+    assert open_ is not None and abs(into.off(open_, 180.0)) <= 10
+    # a roof on posts is open all round, and then it is the side that is nearest to the robot
+    roof = into.opens(surface(case()[0]), middle=middle, **its)
+    assert roof is not None and abs(into.off(roof, math.degrees(math.atan2(-0.15, -0.65)))) < 1
+    shut = *case(), ((FRONT - 0.01, 0.15, 0.13), (0.02, 0.44, 0.26), 0.0)
+    assert into.opens(surface(*shut), middle=middle, **its) is None
+    # what stands in front of it on one side leaves the other
+    low = surface(*case(), ((FRONT - 0.06, 0.15, 0.05), (0.06, 0.08, 0.1), 0.0))
+    beside = into.opens(low, middle=middle, **its)
+    assert beside is not None and 20 < abs(into.off(beside, 180.0)) < 70
+
+
+# ── flown ────────────────────────────────────────────────────────────────────────────────────
+
+
+def flies(*things: Any, **arm: Any) -> Pilot:
+    fly = Pilot(SolvedArm("joint", **{"kilos": 0.2, "thing_mm": 36, "stands": True, **arm}))
+    return looks(fly, *things, eyes=EYES)
+
+
+def measured(fly: Pilot, point: Any = (0.39, -0.24, 0.07)) -> str:
+    u, w = pixel(fly.arm.cameras["eye0"], point)
+    return fly.ok("measure", camera="eye0", u=u, v=w)
+
+
+def asked(fly: Pilot, point: Any = IN_IT, **given: Any) -> str:
+    u, w = pixel(fly.arm.cameras["eye0"], point)
+    return fly("room", camera="eye0", u=u, v=w, **given).summary
+
+
+def test_the_answer_names_the_open_side_and_a_grip_that_gets_in_and_the_calls_do_it() -> None:
+    fly = flies(BLOCK, *case())
+    measured(fly)
+    before = {one.number for one in memory(fly).grips}
+    said = asked(fly)
+    assert re.search(r"Something hangs over it from z 0\.2\d on, and it is open towards yaw", said)
+    calls = chain(said)
+    assert [verb for verb, _ in calls] == ["take", "carry", "set_down", "observe"], said
+    number = calls[0][1]["grip"]
+    one = next(its for its in memory(fly).grips if its.number == number)
+    assert number not in before and one.angles[1] <= 60, "none that was known gets in there"
+    fly.ok("take", **calls[0][1])
+    seen = path(fly)
+    fly.ok("carry", **calls[1][1])
+    way = np.array(seen)
+    inside = way[way[:, 0] > FRONT]
+    assert len(inside) and np.ptp(inside[:, 2]) < 0.012, "level in"
+    said = fly.ok("set_down", **calls[2][1])
+    assert re.search(r"came \d+ cm level out from under what hangs there", said), said
+    after = np.array(seen)[len(way) :]
+    assert after[-1][0] < FRONT - 0.02 and after[after[:, 0] > FRONT][:, 2].max() < 0.2
+
+
+def test_what_is_held_so_that_it_does_not_get_in_is_put_back_and_taken_anew() -> None:
+    fly = flies(BLOCK, *case())
+    measured(fly)
+    down = next(its for its in memory(fly).grips if its.angles[1] == 90)
+    fly.ok("take", grip=down.number)
+    said = asked(fly)
+    calls = chain(said)
+    verbs = [verb for verb, _ in calls if verb != "carry"]
+    assert verbs == ["set_down", "take", "set_down", "observe"], said
+    back = next(params for verb, params in calls if verb == "set_down")["place"]
+    spot = next(its for its in memory(fly).places if its.number == back)
+    assert spot.middle == pytest.approx(BLOCK[0][:2], abs=0.01)
+    for verb, params in calls:
+        fly.ok(verb, **params)
+    assert fly.arm.point[0] < FRONT
+
+
+def test_a_carry_to_such_a_place_names_the_calls_where_the_hand_has_the_thing_otherwise() -> None:
+    fly = flies(BLOCK, *case())
+    measured(fly)
+    asked(fly)
+    place = next(its.number for its in memory(fly).places if its.grip)
+    down = next(its for its in memory(fly).grips if its.angles[1] == 90)
+    fly.ok("take", grip=down.number)
+    said = fly.no("carry", place=place)
+    assert "something hangs low over that place" in said and "at pitch 90" in said
+    assert chain(said)[-3][0] == "carry" and chain(said)[-3][1] == {"place": place}, said
+
+
+def test_out_from_under_something_a_carry_goes_level_first() -> None:
+    fly = flies(((0.62, 0.15, 0.05), (0.06, 0.036, 0.1), 0.0), *case())
+    fly.ok("move_tool", x=0.45, y=0.15, z=0.12, yaw=0, pitch=30)
+    fly.ok("take", x=0.62, y=0.15, z=0.06, lift_cm=1)
+    seen = path(fly)
+    said = fly.ok("carry", x=0.4, y=-0.2, z=0.3)
+    way = np.array(seen)
+    assert re.search(r"\d+ cm level out", said), said
+    assert way[way[:, 0] > FRONT][:, 2].max() < 0.09, "not up under the roof"
+    assert fly.arm.point == pytest.approx([0.4, -0.2, 0.3], abs=0.01)
+
+
+# ── what hangs over a hand ───────────────────────────────────────────────────────────────────
+
+
+def over(points: np.ndarray, at: Any, turn: np.ndarray, most: float = 0.4) -> float:
+    parts, needs = into.of_hand()
+    return into.room_over(points, parts, needs, np.array(at), turn, most)
+
+
+def test_what_stands_right_beside_a_hand_does_not_hang_over_it_and_a_board_does() -> None:
+    at, down = np.array([0.6, 0.0, 0.05]), v.rotation_of(0.0, 90.0, 0.0)
+    parts, needs = into.of_hand()
+    side = float(((parts @ matrix(down).T)[:, 1] + needs).max())
+    for off in (-0.008, -0.004, 0.0, 0.004):
+        wall = ((0.6, side + off + 0.01, 0.3), (0.3, 0.02, 0.6), 0.0)
+        assert over(surface(wall), at, down) == 0.4, f"a wall {1000 * off:.0f} mm off the hand"
+        assert not into.is_low(surface(wall), at, down)
+    low = v.rotation_of(0.0, 20.0, 0.0)
+    top = 0.4 - over(surface(*case(0.4)), (0.64, 0.15, 0.05), low)  # so high the hand itself goes
+    for room in (0.01, 0.05):
+        its = over(surface(*case(top + room)), (0.64, 0.15, 0.05), low)
+        assert its == pytest.approx(room, abs=0.008)
+
+
+def under_a_roof(room: float) -> tuple[Pilot, str]:
+    """What `take` says of something under a roof that leaves the hand so much room, and the arm."""
+    at, turn = (0.62, 0.15, 0.06), v.rotation_of(0.0, 30.0, 0.0)
+    top = 0.4 - over(surface(*case(0.4)), at, turn)
+    fly = flies(((0.62, 0.15, 0.04), (0.05, 0.036, 0.08), 0.0), *case(top + room))
+    fly.ok("move_tool", x=0.45, y=0.15, z=0.12, yaw=0, pitch=30)
+    fly.ok("observe")
+    return fly, fly.ok("take", x=at[0], y=at[1], z=at[2])
+
+
+def test_under_something_a_take_lifts_no_higher_than_there_is_room_and_names_the_way_out() -> None:
+    fly, said = under_a_roof(0.03)
+    assert "as far as it goes under what hangs over it" in said, said
+    assert fly.arm.point[2] < 0.06 + 0.03
+    out = ready(said, "carry")
+    assert out["x"] < 0.62 - 0.05 and out["y"] == pytest.approx(0.15, abs=0.01), said
+    fly.ok("carry", **out)
+    assert fly.arm.held
+
+
+def test_where_there_is_no_room_to_lift_it_is_drawn_out_as_it_stands() -> None:
+    fly, said = under_a_roof(0.012)
+    assert re.search(r"not lifted: by the looks so far something hangs \d cm over the hand", said)
+    assert fly.arm.point[2] == pytest.approx(0.06, abs=0.004)
+    fly("carry", **ready(said, "carry"))
+    assert fly.arm.point[0] < FRONT and fly.arm.point[2] == pytest.approx(0.06, abs=0.004)
+
+
+# ── longer than it is deep ───────────────────────────────────────────────────────────────────
+
+
+def test_what_is_longer_than_it_is_deep_goes_in_by_one_end_and_sticks_out() -> None:
+    long = (0.42, -0.22, 0.03), (0.17, 0.036, 0.06), 20.0
+    board = (FRONT + 0.065, 0.15, 0.005), (0.13, 0.4, 0.01), 0.0
+    fly = flies(long, board, *case(deep=0.13))
+    measured(fly, (0.42, -0.22, 0.06))
+    said = asked(fly)
+    assert "by one end, the other out at the open side" in said, said
+    assert re.search(r"^Place \d+: .* \d cm of it out there, for grip", said, re.M), said
+    calls = chain(said)
+    assert [verb for verb, _ in calls] == ["take", "carry", "set_down", "observe"], said
+    spot = next(its for its in memory(fly).places if its.number == calls[1][1]["place"])
+    assert FRONT + 0.02 < spot.middle[0] < FRONT + 0.05, "its middle is inside"
+    for verb, params in calls:
+        fly.ok(verb, **params)
