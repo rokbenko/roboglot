@@ -112,6 +112,39 @@ def test_a_heap_with_no_face_that_most_of_it_is_on_has_none() -> None:
 # ── the grips ────────────────────────────────────────────────────────────────────────────────
 
 
+def test_what_is_left_over_of_its_own_side_is_not_what_it_leans_on() -> None:
+    """Of a side that is seen aslant a row of pixels goes on up to its top end, beside what was
+    measured."""
+    (up, across, normal), own = ways(30.0, 0.0), board(30.0)
+    a, c = np.meshgrid(np.arange(0.0, LONG, 0.003), np.arange(0.0, THICK, 0.006))
+    side = np.outer(a.reshape(-1), up) + np.outer(c.reshape(-1), normal)
+    rest = np.concatenate((crate(30.0, 0.0), FOOT + side + (WIDE / 2 + 0.003) * across))
+    one = edges.grips(study(own, rest, kg=0.5), own, rest)[0]
+    assert one.on is not None and (one.on - FOOT) @ up == pytest.approx(0.2, abs=0.012)
+
+
+def test_what_it_leans_in_may_be_wide() -> None:
+    """Its other wall is farther off than what is looked at round the thing, but a look shows it."""
+    own, near = board(20.0), crate(20.0, 0.0, back=False)
+    far = wall(FOOT - [0.35, 0.0, 0.0], np.array([0.0, 1.0, 0.0]), 0.07)
+    alone, seen = (
+        edges.grips(study(own, near, kg=0.5), own, near, all_)[0]
+        for all_ in (near, np.concatenate((near, far)))
+    )
+    assert alone.on is None and seen.on is not None
+    assert seen.rate > alone.rate
+
+
+def test_each_way_in_has_its_turn() -> None:
+    """To many of them the arm gets not at all, and only so many are tried."""
+    own, rest = board(30.0), crate(30.0, 0.0)
+    some = edges.grips(study(own, rest, kg=0.5), own, rest)
+    assert some[0].order == max(one.order for one in some)
+    fingers = [tuple(np.round(one.hand[:, 0], 2)) for one in some]
+    many = len(set(fingers))
+    assert many >= 8 and len(set(fingers[:many])) == many
+
+
 @pytest.mark.parametrize("lean, yaw", [(20.0, 0.0), (35.0, 130.0), (55.0, -40.0)])
 def test_the_hand_goes_in_down_the_slope_over_the_end_that_sticks_out(
     lean: float, yaw: float

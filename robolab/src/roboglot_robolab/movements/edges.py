@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import copy
 import math
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import suppress
 from dataclasses import dataclass, replace
@@ -48,10 +49,12 @@ what that stands on in its way."""
 DEEP_M, EACH = (0.036, 0.028, 0.020), 2
 """How deep over an edge the tool point goes, the deepest first for which the hand has room: with
 the first the palm is just before the edge. And how many places along it are kept for each way."""
-UNDER_M, BESIDE_M, FEW = 0.025, 0.04, 5
-"""What a thing leans on is so near under it, or so far beside it at most, where so many points show
-it."""
-BEHIND_M, HIGH_M, PAST_M = 0.3, 0.02, 0.015
+NEAR_M, BESIDE_M, FEW, OWN_M = (0.025, 0.04), 0.04, 5, 0.006
+"""What a thing leans on is no farther over its face than the first, and under what is seen of its
+thickness than the second, since that may hide some of it, or so far beside it at the most, where so
+many points show it. What is no farther than the last from its own sides, or from its top end, is
+taken for these: of a side that is seen aslant some pixels are always left over."""
+BEHIND_M, HIGH_M, PAST_M = 0.45, 0.02, 0.015
 """And it is in that where something stands so near behind its low end at most, higher than that by
 the second. It is out of it where its low end is past it by the last."""
 OVER_M, TOP_M, LIFT_M = 0.03, 0.03, 0.03
@@ -210,8 +213,9 @@ def _leans_on(face: Face, rest: np.ndarray, far: np.ndarray) -> tuple[np.ndarray
         return off @ face.up, -(off @ face.normal), np.abs(off @ side)
 
     along, under, beside = seen(rest)
-    near = (beside < wide + BESIDE_M) & (np.abs(along) < half)
-    near &= (under > -UNDER_M) & (under < face.thick + UNDER_M)
+    near = (beside < wide + BESIDE_M) & (np.abs(along) < half - OWN_M)
+    near &= (under > -NEAR_M[0]) & (under < face.thick + NEAR_M[1])
+    near &= np.abs(beside - wide) > OWN_M
     some = np.sort(along[near])
     if len(some) < FEW or some[-FEW] > half - TOP_M:
         return None
@@ -410,22 +414,32 @@ def shuts(turn: np.ndarray) -> np.ndarray:
     return np.asarray(matrix(turn)[:, 1])
 
 
-def grips(study: g.Study, own: np.ndarray, rest: np.ndarray) -> list[Edge]:
-    """The best grips over the edges of what leans, with the hand along its face, the best first.
-    `own` and `rest`: the points of the thing and of all else. What a study fills a thing with that
-    stands on the ground is under one that leans, and not of it."""
+def grips(
+    study: g.Study, own: np.ndarray, rest: np.ndarray, all_: np.ndarray | None = None
+) -> list[Edge]:
+    """The best grips over the edges of what leans, with the hand along its face: the best of each
+    way in, the best way first, then the second of each, for where the arm does not get one way it
+    gets there no deeper either. `own` and `rest`: the points of the thing and of all else near it.
+    `all_`: what the looks show from farther away too, for what it leans in may be wide. What a
+    study fills a thing with that stands on the ground is under one that leans, and not of it."""
     size = study.cloud.cell / 2
     own = g._thin(own, size)
     if (face := face_of(own)) is None or face.thick > THICK_M:
         return []
-    low, high, far = own.min(axis=0) - g.NEAR_M, own.max(axis=0) + g.NEAR_M, rest
+    low, high = own.min(axis=0) - g.NEAR_M, own.max(axis=0) + g.NEAR_M
+    far = rest if all_ is None else all_
     rest = g._thin(rest[((rest > low) & (rest < high)).all(axis=1)], size)
     of_it = face.has(rest)  # as a groove between two keys is, which ends the thing for `measure`
     its = copy.copy(study)
     its.cloud = replace(study.cloud, own=np.concatenate((own, rest[of_it])), rest=rest[~of_it])
     its.middle, on = face.balances, _leans_on(face, its.cloud.rest, far)
     some = (one for to in _inwards(face) for one in _over(its, face, *to, on))
-    return sorted(some, key=lambda one: -one.order)
+    nth, out = Counter[bytes](), list[tuple[int, Edge]]()
+    for one in sorted(some, key=lambda one: -one.order):
+        way = (np.rint(50 * one.hand[:, 0]) + 0.0).tobytes()
+        nth[way] += 1
+        out.append((nth[way], one))
+    return [one for _, one in sorted(out, key=lambda its: its[0])]
 
 
 def _inwards(face: Face) -> Iterator[tuple[np.ndarray, float]]:

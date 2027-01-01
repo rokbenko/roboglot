@@ -146,7 +146,7 @@ def name(memory: Any, looks: Sequence[Any], thing: Any, size: Any = None) -> lis
     room = _Room(looks, thing.top)
     some = [*_known(thing, study), *study.down()]
     found = room.goes(sorted(some, key=lambda one: -one.order))
-    over = room.goes(edges.grips(study, thing.points, thing.rest))
+    over = room.goes(edges.grips(study, thing.points, thing.rest, room.over.points))
     if max((one.rate for one, _ in (*found, *over)), default=0.0) < ENOUGH:
         away = math.atan2(float(study.middle[1]), float(study.middle[0]))
         found += room.goes(study.leaning(away, lambda some: [one for one, _ in room.free(some)]))
