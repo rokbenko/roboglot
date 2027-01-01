@@ -28,7 +28,7 @@ from roboglot_robolab.farend.geometry import (
     pad_gap,
     slerp,
 )
-from roboglot_robolab.movements import placed
+from roboglot_robolab.movements import edges, placed
 from roboglot_robolab.movements import space as s
 from roboglot_robolab.movements.body import Body, Short
 from roboglot_robolab.movements.earlier import GONE_M
@@ -89,7 +89,7 @@ only what is between the pads is held for sure."""
 STANDING = 1200
 """What goes a low way stands by itself. A box of 9 x 5 x 18 cm has 600 points where two cameras see
 all of its sides, and few larger things fit into the hand. So many may be of what was measured as
-well, if it is higher than wide."""
+well, if it is higher than wide or flat and held over its edge."""
 OF_IT_M, SEEN_M, SWUNG, SHOWN = 0.015, 0.004, 0.15, 12
 """What is no farther than the first from what was measured of a thing, or from its box, may be of
 it too. And its lowest point is so much lower than the lowest that a look shows. It hangs otherwise
@@ -1165,7 +1165,8 @@ class Measured:
         if (its := placed.held(memory)) is None:
             return None
         own = s._thinned(its.size.points)
-        if len(own) > (STANDING if its.size.high > its.size.width else MOST):
+        flat = edges.closed_on(memory) is not None  # most of its points are of its one face
+        if len(own) > (STANDING if flat or its.size.high > its.size.width else MOST):
             return None
         foot, below = _down_to(own, its.size.foot + SEEN_M)
         return cls(its, np.vstack((own, foot)), np.append(np.zeros(len(own)), below))
