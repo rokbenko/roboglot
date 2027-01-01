@@ -38,8 +38,9 @@ and so much of all that is seen of a thing has to be of its largest one."""
 PLANES, TURNED = 64, 3
 """Through how many threes of its points a plane is laid to find that, and how often the best one is
 laid anew through all that is on it."""
-THICK_M = 0.07
-"""How thick it is at the most, for one finger to have room over it and one under it."""
+THICK_M, THIN_M = 0.07, 0.0015
+"""How thick it is at the most, for one finger to have room over it and one under it. And of how
+large a cell of space one point is enough to tell."""
 ASIDE_DEG = (0.0, 25.0, -25.0, 50.0, -50.0)
 """By how much a hand may be turned over the face, off square to the edge that it goes in over: the
 pads lie as flat then, and the arm may get there where it does not get there square."""
@@ -73,8 +74,8 @@ CLOSED_M, ALIKE = 0.02, math.cos(math.radians(10.0))
 """A hand that has closed so near to a grip, its pads turned no farther off, has closed there."""
 FLAT, ACROSS = math.sin(math.radians(20.0)), math.cos(math.radians(20.0))
 """Pads that close on a face farther off square to it than the last, and not along it up to the
-first, lie on it with an edge alone. In our practice engine 1 of 11 grips from straight above held a
-flat thing that leans by 15 to 60 degrees."""
+first, lie on it with an edge alone. In our practice engine 1 of 18 grips that went over no edge
+held a flat thing that leans by 15 to 60 degrees."""
 DEEPER, SQUARER = 1.0, 0.1
 """Of two grips that hold as well the one that is deeper over its edge comes first, by so much of a
 share for each metre of that, and the one that is square to it, by so much for each radian off."""
@@ -150,6 +151,12 @@ def face_of(points: np.ndarray) -> Face | None:
     under = off - points @ normal
     length, width = (float(np.ptp(on @ way)) for way in (along, across))
     return Face(at, normal, along, length, width, float(np.clip(np.percentile(under, 98), 0, None)))
+
+
+def leans(points: np.ndarray) -> bool:
+    """Whether what is seen of a thing is flat and leans, so that a hand gets round its edges."""
+    face = face_of(g._thin(points, THIN_M))
+    return face is not None and face.thick <= THICK_M
 
 
 def _plane(points: np.ndarray) -> tuple[np.ndarray, float] | None:

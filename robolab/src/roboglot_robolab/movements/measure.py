@@ -26,7 +26,7 @@ from roboglot_robolab import verbs as v
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import base_for_point, from_matrix, pad_forward, point_at
 from roboglot_robolab.farend.wirecodec import Camera
-from roboglot_robolab.movements import lies, placed, relief
+from roboglot_robolab.movements import edges, lies, placed, relief
 from roboglot_robolab.movements.earlier import Earlier, before, same
 from roboglot_robolab.movements.grips import CORNER_M, Cloud, Study, _filled, _map
 from roboglot_robolab.movements.named import FAIR
@@ -2157,7 +2157,7 @@ def _shut(thing: Thing) -> bool:
     """Whether a thing that is seen whole is closed on top and too wide for the hand both ways, and
     has no rim, no handle and no narrower part that the pads would close on from above. What else
     `named` finds on such a thing is a corner of it or a part of a round: 0 of 5 called fair held in
-    our practice engine."""
+    our practice engine. What is flat and leans does not count: a hand gets round its edges."""
     ground = thing.low if thing.stands is None else thing.stands
     if min(thing.length, thing.width) <= GOES_M or thing.top - ground <= LEAST_HIGH_M:
         return False
@@ -2165,7 +2165,7 @@ def _shut(thing: Thing) -> bool:
         return False
     if thing.part is not None or thing.slides is not None:
         return False
-    if thing.on is not None or not thing.whole:
+    if thing.on is not None or not thing.whole or edges.leans(thing.points):
         return False
     study = Study(Cloud(thing.points, thing.rest, ground, thing.fine))
     if _dips(study.cloud) > DIPS_M:

@@ -22,7 +22,8 @@ from roboglot_robolab.movements import bring, edges, named, over, placed
 from roboglot_robolab.movements import grips as g
 from tests.test_robolab_bring import BLOCK, asks, chain, flies, measures
 from tests.test_robolab_grips import FROM_ABOVE, memory, study
-from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed
+from tests.test_robolab_measure import SHOULDER, box_open_above
+from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, pixel
 
 __all__ = ["_loops_closed"]
 
@@ -405,3 +406,19 @@ def test_a_grip_over_an_edge_is_called_so_and_taken_at_once() -> None:
 def test_of_what_only_leans_on_a_wall_no_answer_says_that_it_is_drawn_up() -> None:
     said = told(within=False)
     assert "drawn up" not in said and said.endswith('over its edge: `take` {"grip": 4}.')
+
+
+def test_what_leans_a_little_is_gripped_over_its_edge_however_wide_it_is() -> None:
+    """Both ways it is too wide for a hand from above, and so low that it looks as if it lay. What
+    lies so is brought up on its side first."""
+    (up, _, normal), level = ways(15.0, 75.0), ways(0.0, 75.0)[0]
+    foot, high = np.array([0.43, -0.1, 0.006]), 0.05
+    middle = foot + 0.15 * up + 0.01 * normal
+    leans = (tuple(middle), (0.3, 0.2, 0.02), 75.0, 15.0)
+    wall = foot + (high - 0.006) / math.sin(math.radians(15.0)) * up
+    box = box_open_above((wall - 0.12 * level)[:2], (0.24, 0.23, high), 75.0)
+    fly = flies(*box, leans, eyes=(SHOULDER,))
+    u, w = pixel(fly.arm.cameras["eye0"], middle + 0.03 * up + 0.01 * normal)
+    said = fly.ok("measure", camera="eye0", u=u, v=w)
+    assert "Its top is 15 degrees off level" in said and "over its edge" in said, said
+    assert "between the fingers" not in said and "too wide" not in said
