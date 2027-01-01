@@ -128,12 +128,12 @@ async def run(body: Body, p: Params) -> str:
         how = f"what it held is gone, {gone:.0f} of {whole:.0f} degrees round"
         raise await take._anew(body, had, how)
     if end != THERE and whole - gone > LEANS_DEG:
-        hard = float(np.linalg.norm(body.felt))
-        rest = f"{call('stand_up')} turns it by the rest, by a look at how it hangs now."
+        hard, then = float(np.linalg.norm(body.felt)), _anew()
+        if isinstance(way, Up) and await asyncio.to_thread(bring.held, body) is not None:
+            then = f"{call('stand_up')} turns it by the rest, by a look at how it hangs now."
         raise Short(
             f"Stopped {gone:.0f} of {whole:.0f} degrees round, with {hard:.0f} N: something is in "
-            "the way of the hand or of the thing, and it is still held. "
-            f"{_anew() if isinstance(way, tilts.Rights) else rest}"
+            f"the way of the hand or of the thing, and it is still held. {then}"
         )
     far = f"{whole:.0f}" if end == THERE else f"{gone:.0f} of {whole:.0f}"
     aside = f", turning {abs(math.degrees(spin)):.0f} degrees aside" if spin else ""
@@ -162,7 +162,7 @@ def _anew() -> str:
     """What goes instead: another grip, which only something that lies there has."""
     return (
         f"Set it down, {call('set_down')}, and `measure` it there: the answer names the grip to "
-        "stand it up by."
+        "stand it up by, if one goes."
     )
 
 

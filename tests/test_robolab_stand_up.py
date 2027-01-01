@@ -415,7 +415,9 @@ class Slips(SolvedArm):
             self.kilos, self.thing_mm = 0.0, 0.0
 
 
-def test_what_slips_out_or_meets_something_on_the_way_round_is_said() -> None:
+@pytest.mark.parametrize("measured", [False, True])
+def test_what_slips_out_or_meets_something_on_the_way_round_is_said(measured: bool) -> None:
+    """And what goes on from there: a look at how it hangs, which only what was measured tells."""
     fly, _, foot = lying(90, 0.15, Slips)
     said = fly.no("stand_up", **foot)
     assert re.match(
@@ -424,6 +426,13 @@ def test_what_slips_out_or_meets_something_on_the_way_round_is_said() -> None:
         said,
     ), said
     fly, thing, foot = lying(90, 0.15)
+    if measured:
+        memory, lines = verbs._MEMORIES[fly.arm.move_lock], np.linspace(-0.15, 0.03, 19)
+        highs = (0.05, 0.08, 0.11)
+        own = np.array([[x, y, z] for x in (0.47, 0.53) for y in lines for z in highs])
+        box = np.array([0.5, -0.06]), 90.0, 0.18, 0.06, GROUND, 0.06
+        memory.measured = (placed.Size(*box, own, False, 0.0),)
+        memory.closed = fly.arm.point.copy(), fly.arm.tool[3:].copy(), 1.0
 
     def under(point: np.ndarray) -> np.ndarray:
         return np.minimum(thing(point), [9.0, 9.0, 0.12])
@@ -432,7 +441,8 @@ def test_what_slips_out_or_meets_something_on_the_way_round_is_said() -> None:
     said = fly.no("stand_up", **foot)
     assert re.match(r"Stopped \d\d of 90 degrees round, with \d+ N: something is in the ", said)
     assert "gripper closed at 40 mm" in said
-    assert "still held. `stand_up` {} turns it by the rest, by a look at how it hangs" in said
+    then = "`stand_up` {} turns it by the rest, by" if measured else "Set it down, `set_down` {}, "
+    assert f"and it is still held. {then}" in said
 
 
 def test_what_is_stopped_so_near_the_end_that_it_comes_to_stand_by_itself_is_let_go_of() -> None:

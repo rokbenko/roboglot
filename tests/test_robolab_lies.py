@@ -117,6 +117,21 @@ def test_what_lies_on_its_narrow_side_is_held_no_deeper_than_the_palm_lets_it() 
         assert heights == pytest.approx([0.1 - lies.DEEP_M] * len(heights), abs=0.003)
 
 
+def test_what_lies_closed_is_not_held_by_a_thin_edge_on_its_end() -> None:
+    """As the one on top of a carton: it turns between the pads and slips out."""
+    edge = (0.395, 0.0, 0.03), (0.03, 0.008, 0.05), 0.0
+    thing = under(
+        scene(((0.5, 0.0, 0.03), (0.18, 0.06, 0.06), 0.0), edge, eyes=EYES), (0.5, 0.0, 0.06)
+    )
+    study = lies.g.Study(lies.g.Cloud(thing.points, thing.rest, 0.0, thing.fine))
+    assert thing.length == pytest.approx(0.21, abs=0.01), "that edge is a part of it"
+    for _, way, some, _ in lies._ends(thing, study, 0.0):
+        wide = [one.marks.wide for one, _ in some]
+        assert wide[0] > 0.05
+        if way[0] < 0:
+            assert min(wide) < 0.02 and wide.index(min(wide)) > wide.index(max(wide))
+
+
 def test_what_lies_open_is_held_by_the_upper_wall_there_and_turns_by_itself_first() -> None:
     said, some = measured(*hollow(175), at=(0.5, 0.0, 0.0975))
     [one] = some

@@ -218,7 +218,7 @@ def askew(hung: tilts.Hung, at: np.ndarray, turn: np.ndarray) -> str:
         return (
             f"It hangs {off}, and the hand holds it too near to its foot to turn it up. Where it "
             f"is to stand, {call('set_down')} and `measure` it there: the answer names the call "
-            "that stands it up."
+            "that stands it up, if one goes."
         )
     turns = "upright" if hung.its.size.up is not None else "back"
     return (
@@ -253,5 +253,5 @@ async def leans(body: Body) -> str:
         return ""
     return (
         f" It hung {off} before that: if it lies there now, `measure` it, and the answer names the "
-        "call that stands it up."
+        "call that stands it up, if one goes."
     )

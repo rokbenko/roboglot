@@ -73,9 +73,11 @@ tool point goes to half its height, but no farther under its top than the palm l
 CLEARS_M = 0.01
 """A way after which the open hand is so far over the ground goes before one that only just is: a
 level hand reaches 2 cm lower with its camera under it than with that on top."""
-SHARE = 0.75
+SHARE, WIDE = 0.75, 0.5
 """What share of such grips has to hold, balance left out, for the first of them to do: what stands
-on its foot meanwhile needs no more."""
+on its foot meanwhile needs no more. And how wide the thing is there at the least, as a share of its
+width: by a thin edge on that end, 6 to 20 mm wide, the hand lost one on its way up in 3 of 3 goes
+on our practice engine."""
 RISES_M = 0.01
 """How much higher the whole of it is at the end of the way round, so that a foot named too near by
 as much is not pressed on the ground."""
@@ -278,8 +280,12 @@ def _ends(
             at = np.array([*(thing.middle + off_m * ahead + middle * aside), z])
             if (one := study.given(at, hand)) is not None:
                 some.append((replace(one.marks, beside=0.0).holds, one))
-        good = [one for share, one in some if share >= SHARE]
-        rest = [one for share, one in sorted(some, key=lambda its: -its[0]) if share < SHARE]
+        well = [one.marks.wide >= WIDE * thing.width for _, one in some]
+        good = [
+            one for (share, one), wide in zip(some, well, strict=True) if wide and share >= SHARE
+        ]
+        last = sorted(zip(well, some, strict=True), key=lambda its: (not its[0], -its[1][0]))
+        rest = [one for wide, (share, one) in last if not wide or share < SHARE]
         end = thing.middle + way * long / 2 * ahead
         said = f"({end[0]:z.2f}, {end[1]:z.2f})"
         yield 2 * thing.middle - end, way * ahead, ((one, 0.0) for one in (*good, *rest)), said
