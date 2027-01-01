@@ -17,7 +17,7 @@ from roboglot_robolab import verbs
 from roboglot_robolab.farend import geometry as g
 from roboglot_robolab.movements import lies, placed
 from tests.test_robolab_held import looked
-from tests.test_robolab_measure import SHOULDER, hollow, scene, under
+from tests.test_robolab_measure import SHOULDER, headdown, hollow, scene, under
 from tests.test_robolab_over import ABOVE
 from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, pixel
 
@@ -190,6 +190,11 @@ def test_the_hand_turns_aside_where_it_would_end_in_something_else_that_stands_t
 def test_what_does_not_lie_or_goes_no_way_has_no_such_grip(its: Any) -> None:
     said, some = measured(its, at=(0.5, 0.0, its[1][2]))
     assert not some and "stand_up" not in said
+
+
+def test_what_stands_on_its_open_end_has_no_such_grip_either() -> None:
+    said, some = measured(*headdown(), at=(0.5, 0.0, 0.08))
+    assert not some and "stand_up" not in said and " lies" not in said
 
 
 def test_the_hand_goes_round_the_foot_and_leaves_a_part_of_the_turn_to_the_thing() -> None:

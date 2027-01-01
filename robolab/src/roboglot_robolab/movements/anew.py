@@ -183,7 +183,7 @@ def goes_on(body: Body, now: Now | None, at: np.ndarray, part: bool) -> str:
     """Where the thing is by now, and the call that measures it there: another `part` of it with two
     upright sides, if that is better and it has one, and else where it balances."""
     if now is None:
-        return f"Look what is there now: {_looks_at(body, at)}."
+        return f"Look what is there now: {looks_at(body, at)}."
     held, its = now.held, now.held.thing
     where = f"at ({its.middle[0]:.3f}, {its.middle[1]:.3f}), its top at z {its.top:.3f}"
     if now.moved is None:
@@ -197,10 +197,10 @@ def goes_on(body: Body, now: Now | None, at: np.ndarray, part: bool) -> str:
         return f"{said}, and has another part with two upright sides: {other}."
     middle = its.middle if held.balances is None else held.balances[:2]
     measured = held.measured(np.array([*middle, its.top]))
-    return f"{said}: {measured or _looks_at(body, at)}."
+    return f"{said}: {measured or looks_at(body, at)}."
 
 
-def _looks_at(body: Body, at: np.ndarray) -> str:
+def looks_at(body: Body, at: np.ndarray) -> str:
     """The calls that look at a place from above with the camera on the hand, if the arm can, and
     else the plain look."""
     x, y, z = (round(float(a), 3) + 0.0 for a in at)

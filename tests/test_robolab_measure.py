@@ -123,6 +123,15 @@ def test_what_one_camera_cannot_see_is_told_with_how_far_it_may_go() -> None:
     assert all(side.hidden < 0.004 for side in under(both, (0.5, 0.0, 0.1)).sides)
 
 
+def test_how_far_it_may_go_on_is_told_of_two_walls_with_nothing_between_them_too() -> None:
+    box = (0.5, 0.0, 0.025), (0.2, 0.1, 0.05), 0.0
+    walls = np.array([[x, y, 0.05] for x in np.linspace(0.4, 0.6, 41) for y in (-0.05, 0.05)])
+    eyes = list(scene(box).values())
+    far = measure._hidden(eyes, walls, np.array([1.0, 0.0]), 0.0)
+    last = measure._hidden(eyes, walls[-1:], np.array([1.0, 0.0]), 0.0)
+    assert far == pytest.approx(last) and 0.0 <= far < 0.25
+
+
 def test_a_ball_is_taken_to_go_on_as_round_as_it_began_and_the_answer_says_so() -> None:
     thing = under(scene(((0.5, 0.0, 0.04), 0.04), eyes=(SHOULDER,)), (0.49, 0.01, 0.075))
     seen = np.ptp(thing.points[:, :2], axis=0).min()
@@ -885,6 +894,29 @@ def test_an_open_end_that_no_camera_sees_is_told_as_one_that_may_be() -> None:
         r"pads\.",
         measure.words(thing),
     )
+
+
+def headdown(far: float = 0.045, high: float = 0.08, cut: float = 0.01) -> list[Box]:
+    """A round that stands on its open end, whose closed one is on top, its edge cut off so far."""
+    turns, wide = [22.5 * i for i in range(16)], 2 * far * math.tan(math.pi / 16) + 0.001
+    parts: list[Box] = []
+    for turn in turns:
+        c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+        for off, up, size, tilt in (
+            (far - 0.002, (high - cut) / 2, (0.004, wide, high - cut), 0.0),
+            (far - cut / 2 - 0.0014, high - cut / 2 - 0.0014, (1.414 * cut, wide, 0.004), 45.0),
+        ):
+            parts.append(((0.5 + off * c, off * s, up), size, turn + 180 * (tilt > 0), tilt))
+    lid = 2 * (far - cut), 2 * (far - cut) * math.tan(math.pi / 16), 0.004
+    return [*parts, *(((0.5, 0.0, high - 0.002), lid, turn) for turn in turns[:8])]
+
+
+def test_what_stands_on_its_open_end_is_not_told_as_one_that_lies() -> None:
+    """Its worn edge looks like that of a round that lies, and where nobody sees whether the end of
+    such a one is open that is guessed. So a mug on its head was told with a call that fails."""
+    thing = under(scene(*headdown(), eyes=(SHOULDER, ABOVE)), (0.5, 0.0, 0.08))
+    assert thing.level is not None and thing.end is None and thing.opens is None
+    assert "It lies" not in (said := measure.words(thing)) and "open end" not in said
 
 
 def test_the_edge_of_a_closed_box_is_no_round_one_though_a_circle_goes_near_it() -> None:

@@ -38,6 +38,7 @@ from tests.test_robolab_verbs import (
     _loops_closed,
     floor,
     holding,
+    pixel,
     point_in,
     slides,
     watched,
@@ -638,6 +639,8 @@ def right(call: dict[str, Any], yaw: float = 90, y: float = 0.0) -> bool:
         (FLAT, {"yaw": 75}, r"that way is 1[3-7] degrees off square to its side"),
         (TALL, {"x": 0.52}, r"that way goes 2 cm beside the middle of its side"),
         (FLAT, {"x": 0.55}, r"that way goes 5 cm beside the middle of its side"),
+        (TALL, {"z": 0.18}, r"that point is 18\.0 cm over what it stands on"),
+        (FLAT, {"z": 0.045}, r"that point is 4\.5 cm over what it stands on"),
     ],
 )
 def test_a_call_that_is_off_is_not_begun_and_its_answer_has_the_right_one(
@@ -735,8 +738,64 @@ def test_what_is_open_is_tipped_by_the_numbers_of_the_call_since_a_look_shows_a_
     stands_there(fly, AWAY, high=0.18, wide=0.175)
     said = fly("tip_over", **OVER).summary
     assert not said.startswith("Not moved") and "touched at (0.500, -0.1" in said, said
+    # and where the picture shows the wall at that edge alone, `measure` is to find all of it
+    low = [((x, -0.09, 0.025), (0.01, 0.158, 0.05), 0.0) for x in (0.41, 0.59)]
+    fly = looked(*low, far, thing=((0.5, -0.005, 0.09), (0.18, 0.01, 0.18), 0.0))
     said = fly.no("tip_over", **OVER, yaw=90)
-    assert said.startswith("Not moved: no look since something was last touched shows what "), said
+    assert re.match(
+        r"Not moved: by the looks so far only a wall stands before that edge, as of something "
+        r"open\. `measure` finds all of it, and then the same call goes by that: "
+        r'`measure` \{"camera": "eye\d", "u": \d+, "v": \d+\}\. ',
+        said,
+    ), said
+
+
+def test_with_a_yaw_it_looks_by_itself_once_something_was_touched() -> None:
+    """Its card says that it goes by a look. Without one it was refused, and the LLM had to look
+    and to call it once more."""
+    fly = looked()
+    fly.ok("feel", y=0.0)
+    fly.arm.wall = lambda point: point
+    fly.ok("move_tool", y=-0.14)
+    stands_there(fly, AWAY, high=0.18)
+    said = fly.ok("tip_over", **OVER, yaw=90)
+    assert said.startswith("Touched at (") and "No look had shown" not in said, said
+
+
+def test_where_nothing_is_known_before_an_edge_the_answer_has_the_call_that_goes_on() -> None:
+    nothing = "Not moved: by the looks so far nothing stands in the 12 cm before that edge. "
+    fly = looked()
+    said = fly.no("tip_over", x=0.5, y=-0.14, z=0.0, yaw=90)
+    assert said.startswith(f"{nothing}What stands behind it goes over its own far edge by "), said
+    assert right(named(said)), said
+    said = fly.no("tip_over", x=0.35, y=0.3, z=0.0, yaw=90)
+    assert said.startswith(f"{nothing}`measure` what is to go over, and name its far lower "), said
+    u, w = pixel(fly.arm.cameras["eye1"], (0.5, -0.045, 0.18))
+    fly.ok("measure", camera="eye1", u=u, v=w)
+    said = fly.no("tip_over", x=0.35, y=0.3, z=0.0, yaw=90)
+    assert said.startswith(f"{nothing}What was measured last goes over by `tip_over` {{"), said
+    call = named(said)
+    assert call["y"] == pytest.approx(-0.09, abs=0.006) or right(call), said
+    # and what stands there may be hidden behind something tall
+    fly = looked(eyes=(((0.5, -0.5, 0.3), (0.5, -0.05, 0.05)),))
+    said = fly.no("tip_over", x=0.5, y=0.42, z=0.0, yaw=90)
+    unseen = "Not moved: no look so far shows what stands before that edge. Look there first: `"
+    assert said.startswith(unseen), said
+    assert "}. Or bring the shut hand beside it and leave yaw out. " in said
+
+
+def test_a_thing_too_low_on_that_line_is_found_by_what_it_has_beside_it() -> None:
+    """As a spoon is, which is 1 cm high there and 2 at its bowl: in a practice flight the call that
+    an answer had named was refused for that."""
+    low = (
+        ((0.5, -0.03, 0.005), (0.1, 0.06, 0.01), 0.0),
+        ((0.525, -0.03, 0.015), (0.01, 0.06, 0.03), 0.0),
+    )
+    fly = looked()
+    fly.arm.cameras = scene(*low, eyes=(FRONT, ABOVE))
+    fly.ok("observe")
+    said = fly("tip_over", **OVER, yaw=90).summary
+    assert "nothing stands" not in said and "No look " not in said, said
 
 
 def test_an_edge_named_too_far_is_that_of_the_thing_before_it() -> None:
@@ -771,8 +830,6 @@ def test_where_it_has_room_it_is_tipped_and_what_no_look_shows_is_told() -> None
     assert shown not in looked().ok("tip_over", **OVER)
     said = tips_over(AWAY, high=0.13).ok("tip_over", **OVER)
     assert f"{shown} Look what became of it." in said, said
-    said = tips_over(AWAY, high=0.13).no("tip_over", **OVER, yaw=90)
-    assert said.startswith("Not moved: no look since something was last touched shows what "), said
 
 
 @pytest.mark.parametrize("ends", [0.08, 0.145])

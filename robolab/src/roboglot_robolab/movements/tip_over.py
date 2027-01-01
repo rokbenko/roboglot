@@ -33,6 +33,7 @@ import math
 from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass, replace
+from itertools import product
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -41,7 +42,8 @@ from pydantic import Field
 from roboglot.verbs.registry import VerbContext
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import matrix, pad_forward
-from roboglot_robolab.movements.ahead import Ahead, Strip
+from roboglot_robolab.movements import anew
+from roboglot_robolab.movements.ahead import EMPTY_M, LINE_M, Ahead, Strip, empty, looks_now
 from roboglot_robolab.movements.body import (
     FINGER_M,
     THERE,
@@ -58,6 +60,7 @@ from roboglot_robolab.movements.body import (
     touch,
 )
 from roboglot_robolab.movements.elbow import Folded, out
+from roboglot_robolab.movements.held import pixel
 from roboglot_robolab.movements.measure import _along, _box
 from roboglot_robolab.movements.over import ARM_IN_M, arm_in, in_the_way
 from roboglot_robolab.movements.push import far_side
@@ -89,6 +92,10 @@ LOOK = " Look what became of it."
 BACK_M, LOOKS_M, NEXT_M = 0.35, 0.03, 0.06
 """How far back from the named edge the thing is looked for, and how high over the ground first. An
 edge at the near side of one thing, and no farther than the last behind another, is that one's."""
+LOWER_M, ASIDE_M = 0.05, 0.03
+"""Where nothing is found so, it is looked for on ground so much lower, for an edge that was named
+at the top of the thing, and so far beside that line. Something long lay so low on it, for all but
+its one end, that a call was refused which the answer before it had named."""
 EDGE_M, SQUARE_DEG, ASIDE = 0.02, 8.0, 0.25
 """How far from its far lower edge a named one may be, how far off square to its side the way, and
 how far beside the middle of that the hand may push, in shares of its length. In a small program of
@@ -318,6 +325,9 @@ class _Plan:
 async def run(body: Body, p: Params) -> str:
     if body.arm.holds:
         raise Short("Not moved: the hand holds something. Put that down first.")
+    memory = v._memory(body.ctx)
+    if p.yaw is not None and (memory.touched or memory.shown is None):
+        await anew.look(body)  # which costs the arm no time, and shows how it stands by now
     # in a thread, so that a heartbeat need not wait for the sums
     plan = await asyncio.to_thread(_planned, body, p)
     way, side = plan.way, plan.side
@@ -431,13 +441,12 @@ def _planned(body: Body, p: Params) -> _Plan:
     else:
         way = _level(math.radians(p.yaw))
     thing = _meant(body, edge, way)
+    if thing is None and p.yaw is None:
+        return _Plan(edge, way, None, [], f" No look had shown where it falls.{LOOK}")
     if thing is None:
-        if p.yaw is None:
-            return _Plan(edge, way, None, [], f" No look had shown where it falls.{LOOK}")
-        raise Short(
-            "Not moved: no look since something was last touched shows what stands before that "
-            "edge. Look first, or bring the shut hand beside it and leave yaw out."
-        )
+        its = (one for one in Ahead.found(body) if one.on_way(edge, -way, BACK_M))
+        if (thing := next(its, None)) is None:
+            raise Short(f"Not moved: {_nothing(body, edge, way)}")
     side = _Side.of(thing, way)
     off, (room, told) = _off(side, edge, way), _falls(side)
     comes, stuck = _comes(body, side, edge, way) if p.yaw is not None else ([], "")
@@ -452,6 +461,42 @@ def _planned(body: Body, p: Params) -> _Plan:
     raise Short(
         f"Not moved: {why}. {_instead(body, side)} With anyway true it goes as you named it."
     )
+
+
+def _nothing(body: Body, edge: np.ndarray, way: np.ndarray) -> str:
+    """What to say where no thing is known that stands before an edge, and the call that goes on
+    from there. In 67 of our practice flights 11 such calls were refused, all with the advice to
+    look first and none with a call: for a place that no look showed, for one where nothing stood,
+    and for one that the answer before it had named itself."""
+    shown, near = v._memory(body.ctx).shown, edge + LOOKS_M * v._Z
+    wall = Ahead.of(body, near, -way, BACK_M, float(edge[2]))
+    if wall is not None and shown is not None:
+        cameras = {name: one for name, one in shown.cameras.items() if v._placed(one)}
+        off = np.linalg.norm(wall.own - wall.own.mean(axis=0), axis=1)
+        if (its := pixel(cameras, wall.own[np.argsort(off)])) is not None:
+            measures = call("measure", camera=its[0], u=its[1], v=its[2])
+            return (
+                "by the looks so far only a wall stands before that edge, as of something open. "
+                f"`measure` finds all of it, and then the same call goes by that: {measures}."
+            )
+    if not empty(body, edge, -way):
+        return (
+            "no look so far shows what stands before that edge. Look there first: "
+            f"{anew.looks_at(body, edge)}. Or bring the shut hand beside it and leave yaw out."
+        )
+    said = f"by the looks so far nothing stands in the {100 * EMPTY_M:.0f} cm before that edge"
+    found = [one for one in Ahead.found(body) if one.on_way(edge, way, EMPTY_M)]
+    beyond = found or [Ahead.of(body, near, way, EMPTY_M, float(edge[2]))]
+    for thing, words in (
+        (beyond[0], "What stands behind it goes over its own far edge by"),
+        (next(Ahead.found(body), None), "What was measured last goes over by"),
+    ):
+        if thing is None:
+            continue
+        side = _Side.of(thing, way)
+        if _stays(body, side, side.foot, side.way) is None:
+            return f"{said}. {words} {side.call()}."
+    return f"{said}. `measure` what is to go over, and name its far lower edge by what that says."
 
 
 def _instead(body: Body, side: _Side) -> str:
@@ -559,8 +604,14 @@ def _meant(body: Body, edge: np.ndarray, way: np.ndarray) -> Ahead | None:
     that edge some centimetres too far on, where the next thing begins. None for something open too,
     since a look shows no more of that as one than a wall of it."""
 
+    now = looks_now(body)
+
     def back(at: np.ndarray) -> Ahead | None:
-        return Ahead.of(body, at + LOOKS_M * v._Z, -way, BACK_M, float(edge[2]))
+        for lower, aside in product((0.0, LOWER_M), (LINE_M, ASIDE_M)):
+            start, low = at + (LOOKS_M - lower) * v._Z, float(edge[2]) - lower
+            if (its := Ahead.of(body, start, -way, BACK_M, low, aside, now)) is not None:
+                return its
+        return None
 
     if (thing := back(edge)) is None:
         return None
@@ -586,6 +637,8 @@ def _off(side: _Side, edge: np.ndarray, way: np.ndarray) -> str:
     if abs(beyond) > EDGE_M:
         there = "beyond" if beyond > 0 else "before"
         return f"that point is {abs(100 * beyond):.1f} cm {there} its far lower edge"
+    if (over := float(edge[2] - side.ahead.ground)) > EDGE_M:
+        return f"that point is {100 * over:.1f} cm over what it stands on"
     turned = math.degrees(math.acos(min(1.0, float(way @ side.way))))
     if turned > SQUARE_DEG:
         return f"that way is {turned:.0f} degrees off square to its side"

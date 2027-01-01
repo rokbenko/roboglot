@@ -179,8 +179,8 @@ def name(memory: Any, looks: Sequence[Any], thing: Any, size: Any = None) -> lis
     """The grips to stand up what lies there, one for each of its ends that may come up, with their
     numbers. None where it does not lie, or no such grip goes."""
     looks = [seen for seen in looks if seen.state.readable]
-    if not looks or not len(thing.points):
-        return []
+    if not looks or not len(thing.points) or (thing.round_ and thing.level is not None):
+        return []  # round from above and level on top: it stands
     ground = thing.low if thing.stands is None else thing.stands
     study = g.Study(g.Cloud(thing.points, thing.rest, ground, thing.fine))
     room, out = _Room(looks, thing.top), []

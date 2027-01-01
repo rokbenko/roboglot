@@ -994,13 +994,13 @@ def grow(
     low = out.low if out.stands is None else out.stands
     sure = [g for g in out.grips if g.free < 2 and _widest(g, out.points) <= SURE_M]
     if not (sure or out.here or out.of_that):  # is it hollow, and does it lie?
-        end = open_end(parts, masks, out.points)
+        end = _opens(parts, masks, out)
         if end and (hold := _into(end, eyes, own, low, first.pitch)):
             out.end, out.along = end, [hold]
             if end.seen:
                 out.grips = []
     if out.of_that:
-        out.opens = open_end(parts, masks, out.points)
+        out.opens = _opens(parts, masks, out)
     if out.grips and not out.of_that and out.end is None:
         round_ = out.middle if out.here and out.round_ else None
         slope, along = _leaned(out.grips[0], eyes, own, out.points, round_, low, first.pitch)
@@ -1085,6 +1085,14 @@ def _taken(
         if out is not None and not out[2]:
             break
     return out
+
+
+def _opens(parts: Mapping[str, Part], masks: Mapping[str, np.ndarray], out: Thing) -> End | None:
+    """The open end of a thing that lies. Where no camera looks in there it is only guessed, for a
+    round that lies. Such a one has no plane on top (`top.py`), so what has one stands, if only on
+    its head: one that did was told as one that lies."""
+    end = open_end(parts, masks, out.points)
+    return None if end is not None and not end.seen and out.level is not None else end
 
 
 def _level(parts: Mapping[str, Part], masks: Mapping[str, np.ndarray]) -> Top | None:
@@ -1261,6 +1269,8 @@ def _hidden(cameras: Iterable[Camera], points: np.ndarray, way: np.ndarray, grou
         lane = np.abs(s - (s.min() + share * np.ptp(s))) <= 0.003
         if lane.any():
             edge.append(points[lane][int(np.argmax(t[lane]))])
+    if not edge:  # two walls may be all that is seen of something open, with nothing between them
+        edge.append(points[int(np.argmax(t))])
     far, last = np.arange(0.003, 0.25, 0.003), np.array(edge)
     at = np.empty((len(edge), len(far), 3))
     at[..., :2], at[..., 2] = last[:, None, :2] + far[:, None] * way, ground + 0.002
