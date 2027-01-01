@@ -151,6 +151,13 @@ def test_each_mark_takes_from_a_grip_and_none_from_a_perfect_one() -> None:
     assert replace(good, kg=1.0).holds < good.holds
 
 
+def test_a_long_thing_of_which_only_a_few_points_are_seen_balances_in_their_middle() -> None:
+    """So far apart that no slice has more than two of them, as at the foot of a wall."""
+    own = np.column_stack((np.arange(0.4, 0.6, 0.02), np.zeros(10), np.full(10, 0.03)))
+    at, kg = g.balance(g.Cloud(own, np.empty((0, 3)), 0.0))
+    assert at[:2] == pytest.approx([0.49, 0.0], abs=0.01) and 0.0 < kg < 0.3
+
+
 def test_of_grips_about_as_good_the_one_nearer_to_where_it_balances_comes_first() -> None:
     """A hand that leans under something heavy bears it only from near there. But from 4 cm deep on
     the palm stands on the thing."""
@@ -219,7 +226,8 @@ def long_thing(**its: Any) -> Any:
     """A thing 30 cm long along yaw 0, up to 5 cm high, whose end ahead may go on by 12 cm more."""
     sides = [SimpleNamespace(hidden=hidden) for hidden in (0.12, 0.0, 0.0, 0.0)]
     about = dict(middle=np.array([0.5, 0.1]), top=0.05, yaw=0.0, length=0.3, width=0.03)
-    return SimpleNamespace(**(about | dict(sides=sides) | its))
+    seen = dict(points=np.array([[0.5, 0.1, 0.05]]), rest=np.empty((0, 3)))
+    return SimpleNamespace(**(about | seen | dict(sides=sides) | its))
 
 
 def rated(rate: float) -> Any:
