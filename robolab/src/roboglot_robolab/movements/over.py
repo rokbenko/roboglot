@@ -735,8 +735,8 @@ class Free:
         none, points = np.empty((0, 3)), space.points
         if not len(points):
             return None
-        some = points, arm, none, [], points, np.empty(0)
-        load = _Load(*some, known=space.known, eyes=space.eyes)
+        unseen = np.empty(0)
+        load = _Load(points, arm, none, [], points, unseen, known=space.known, eyes=space.eyes)
         return cls(load, arm, _with_older(body, load))
 
     def now(self, arm: v.Arm) -> Free:
