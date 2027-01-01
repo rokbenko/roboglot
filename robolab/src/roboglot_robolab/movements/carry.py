@@ -223,7 +223,7 @@ def _gets_down(body: Body, p: Params, z: float, way: bring.Goes, free: Free | No
             goes_in(body, begin, z, goal.turn)
         except v._No:
             low = f"over that place the arm does not get straight down to z {z:.2f}"
-            raise v._No(low) from None
+            raise v._No(f"{low} with the hand at pitch {round(goal.angles[1])}") from None
         return []
     stands, rows = np.array([*way.inside[:2], z]), []
     shares = np.linspace(0.0, 1.0, LEVEL_PARTS)[:, None]
@@ -288,6 +288,16 @@ async def _from_under(body: Body, p: Params, slides: float) -> tuple[_Part, list
         if not await asyncio.to_thread(in_the_way, body, way, slides=slides):
             return _comes_out(body, out), parts
     return None
+
+
+def _up_into(body: Body, up: float) -> bool:
+    """Whether the hand would go up into something by the last look, where nobody knows for sure any
+    more what stands where: then no way is held against the looks. With something that it had taken
+    under a board it went up into that so on our practice engine."""
+    if up <= v.ARRIVED_M or Free.of(body) is not None or (free := Free.last(body)) is None:
+        return False
+    here, turn, _ = body.arm.leaves()
+    return into.over_it(free, here, turn, up) < up
 
 
 def _comes_out(body: Body, out: np.ndarray) -> _Part:
@@ -422,7 +432,9 @@ async def run(body: Body, p: Params) -> str:
     slides = _slides(body, way, p.speed)
     met = await asyncio.to_thread(in_the_way, body, way, slides=slides)
     out = None if place.out is None else _comes_out(body, place.out)
-    other = await _from_under(body, p, slides) if met and not p.anyway and not p.place else None
+    up, asks = float(goal.at[2] - here[2]), not p.anyway and p.place is None
+    asks = asks and (bool(met) or await asyncio.to_thread(_up_into, body, up))
+    other = await _from_under(body, p, slides) if asks else None
     if other is not None:
         (out, parts), met = other, ""
     was = await asyncio.to_thread(known, body)

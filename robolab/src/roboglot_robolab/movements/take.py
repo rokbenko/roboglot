@@ -254,10 +254,8 @@ async def run(body: Body, p: Params) -> str:
         return said
     if (place := bring.next_place(memory)) is not None:
         said += f" {call('carry', place=place)} brings it there."
-    elif (out := await asyncio.to_thread(bring.comes_out, body)) is not None:
-        x, y, z = (round(float(a), 3) + 0.0 for a in out)
-        way = f"{call('carry', x=x, y=y, z=z)} brings it level out from under that"
-        said += f" Something hangs over it there: {way}."
+    elif out := await asyncio.to_thread(bring.way_out, body):
+        said += f" Something hangs over it there: {out} brings it level out from under that."
     return said
 
 
@@ -459,10 +457,8 @@ def _met_over(body: Body) -> str:
     if free is None or into.over_it(free, at, turn, LOW_M) >= LOW_M:
         return ""
     said = "By the looks so far it has come upon what hangs over it there."
-    if (out := bring.comes_out(body, free)) is None:
-        return said
-    x, y, z = (round(float(a), 3) + 0.0 for a in out)
-    return f"{said} Level out from under that: {call('carry', x=x, y=y, z=z)}."
+    out = bring.way_out(body, free)
+    return f"{said} Level out from under that: {out}." if out else said
 
 
 def _on_up(body: Body, grip: _Grip) -> list[float]:

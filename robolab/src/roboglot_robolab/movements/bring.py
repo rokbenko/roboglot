@@ -330,6 +330,15 @@ def comes_out(body: Body, free: Free | None = None) -> np.ndarray | None:
     return one.front(here)
 
 
+def way_out(body: Body, free: Free | None = None) -> str:
+    """The call that brings the hand level out from under what hangs over it as it is, or nothing
+    where nothing does, and where it has no such way."""
+    if (out := comes_out(body, free)) is None:
+        return ""
+    x, y, z = (round(float(a), 3) + 0.0 for a in out)
+    return call("carry", x=x, y=y, z=z)
+
+
 def stood_at(body: Body, at: np.ndarray) -> Body:
     """The arm once it has gone straight there with the hand turned as it is, for ways that are laid
     out from there. Raises what the kinematics say where it does not get there."""
@@ -361,6 +370,8 @@ async def over_place(body: Body, number: int, goes: Any) -> Goes:
     else:
         if spot.under and not blind:
             why += await asyncio.to_thread(_anew, body, spot, its)
+        elif not spot.under and (out := await asyncio.to_thread(way_out, body, free or last)):
+            why += f". Level out from under what hangs over the hand it goes: {out}"
     raise Short(f"Not moved: {why}.")
 
 

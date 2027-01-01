@@ -316,10 +316,15 @@ def test_a_grip_counts_for_a_place_only_if_the_arm_gets_on_from_it(
     assert Pilot(SolvedArm("joint")).ok("move_tool", x=0.62, y=0.06, z=0.1, yaw=5, pitch=45)
 
 
-def test_out_from_under_something_a_carry_goes_level_first() -> None:
+@pytest.mark.parametrize("met", [False, True])
+def test_out_from_under_something_a_carry_goes_level_first(met: bool) -> None:
+    """Also where the arm has `met` more by then than what it took: the last look has the roof."""
     fly = flies(((0.62, 0.15, 0.05), (0.06, 0.036, 0.1), 0.0), *case())
     fly.ok("move_tool", x=0.45, y=0.15, z=0.12, yaw=0, pitch=30)
     fly.ok("take", x=0.62, y=0.15, z=0.06, lift_cm=1)
+    if met:
+        its = memory(fly)
+        its.taken = its.grip = None
     seen = path(fly)
     said = fly.ok("carry", x=0.4, y=-0.2, z=0.3)
     way = np.array(seen)
@@ -328,6 +333,28 @@ def test_out_from_under_something_a_carry_goes_level_first() -> None:
     aside = way[np.abs(way[:, 1] - 0.15) > 0.005][0]
     assert aside[0] < FRONT - 0.075, "past the edges of what is beside it"
     assert fly.arm.point == pytest.approx([0.4, -0.2, 0.3], abs=0.01)
+
+
+def test_where_the_arm_does_not_get_down_to_a_place_the_way_out_from_under_something_is_left() -> (
+    None
+):
+    """The answer had no call then, and the pilot was refused four times until it went `anyway`."""
+
+    def refuses(*_: Any) -> None:
+        raise v._No("the arm does not get there")
+
+    fly = flies(((0.62, 0.15, 0.05), (0.06, 0.036, 0.1), 0.0), *case())
+    measured(fly, (0.59, 0.15, 0.07))
+    asked(fly, (0.4, -0.2, 0.0))
+    fly.ok("move_tool", x=0.45, y=0.15, z=0.12, yaw=0, pitch=30)
+    fly.ok("take", x=0.62, y=0.15, z=0.06, lift_cm=1)
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(carry, "goes_in", refuses)
+        said = fly.no("carry", place=memory(fly).places[0].number)
+    assert "does not get straight down to z" in said and "with the hand at pitch 30" in said, said
+    before = path(fly)
+    fly.ok("carry", **ready(said, "carry"))
+    assert before[-1][0] < FRONT - 0.03 and max(at[2] for at in before) < 0.09, "level out"
 
 
 def test_an_open_hand_draws_back_along_its_fingers_before_it_comes_level_out() -> None:

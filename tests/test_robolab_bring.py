@@ -398,7 +398,8 @@ def test_it_does_not_set_out_for_a_place_where_the_arm_gets_no_way_down() -> Non
     spot = rooms(fly, (0.26, 0.06, 0.0))[0]
     before = path(fly)
     said = fly.no("carry", place=spot.number)
-    assert "Not moved: over that place the arm does not get straight down to z 0.02." in said, said
+    low = "Not moved: over that place the arm does not get straight down to z 0.02 with the hand at"
+    assert said.startswith(low), said
     assert not before
 
 
