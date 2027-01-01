@@ -595,6 +595,21 @@ def test_a_way_round_that_does_not_get_there_is_not_named(monkeypatch):
     assert "and no way round it was found: ask for another angle of the grasp" in answer.why
 
 
+def test_where_it_is_only_asked_whether_the_arm_goes_no_way_round_is_looked_for(monkeypatch):
+    """`room` asks it of one grip after another, and that took half of its time."""
+    looked = list[object]()
+    for here, there in WAYS_ROUND.values():
+        start = joints_at(here)
+        poses = line(K.forward(start), there)
+        told = K.follow(poses, start)
+        with monkeypatch.context() as patched, K.only_asked():
+            patched.setattr(K, "_by_way_of", lambda *way: looked.append(way))
+            asked = K.follow(poses, start)
+        assert isinstance(told, K.Unreachable) and isinstance(asked, K.Unreachable)
+        assert asked.slower == told.slower and told.why.startswith(asked.why)
+    assert not looked
+
+
 def assert_goes_by_way_of(poses, start) -> None:
     for here, there in pairwise(poses):
         steps = line(here, there)

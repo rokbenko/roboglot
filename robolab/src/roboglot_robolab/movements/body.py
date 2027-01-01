@@ -503,7 +503,7 @@ class Body:
         now, lean = tilt(turn), math.radians(degrees)
         lower, ends = math.copysign(1.0, now), dict[float, tuple[bool, float]]()
         refused: v._No | None = None
-        for side in (lower, -lower) if abs(now) < lean + LEANS_RAD else (lower,):
+        for side in (lower, -lower) if lean and abs(now) < lean + LEANS_RAD else (lower,):
             try:
                 end = self.goes_by(lays(side * lean), speed)
             except v._No as no:

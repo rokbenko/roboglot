@@ -10,8 +10,9 @@ that had been named, and in 25 at points that it had reckoned itself."""
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -19,6 +20,7 @@ import numpy as np
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import from_matrix, matrix, pixel_of
 from roboglot_robolab.movements import grips as g
+from roboglot_robolab.movements import into
 from roboglot_robolab.movements.over import Grip, Over
 
 TOLD, TRIED = 3, 12
@@ -38,6 +40,9 @@ STEEP, LOOKS_M, SPARE = 0.87, (0.3, 0.5), 1.15
 """How steeply a camera has to look down on a thing, as a sine, to have seen from above whether the
 fingers have room beside it. And from how near and how far that look is that the pilot is told ready
 to send: so far that by so much more than all of the thing is in the picture."""
+SIDE_PITCH, SIDE_M, SIDE_DEG, NEAR_M = 25, 0.3, 30.0, 0.05
+"""And how steeply, and from how far, a thing is looked at that stands under something. A camera
+that has looked at it from as near, or so much farther, and so little off that side, has done so."""
 GOES_ON_M, SOUGHT_M = 0.03, 0.15
 """By how much a long thing may go on beyond an end where no camera sees for nobody to know where it
 balances, and how far it is looked for there at the most. In a test on RoboLab's own simulator that
@@ -90,8 +95,8 @@ def _known(thing: Any, study: g.Study) -> list[g.Rated]:
 class _Room:
     """The looks, against which grips are held, and how the hand is turned now."""
 
-    def __init__(self, looks: Sequence[Any], top: float) -> None:
-        self.over, self.top = Over(looks), top
+    def __init__(self, looks: Sequence[Any], top: float, over: Over | None = None) -> None:
+        self.over, self.top = over or Over(looks), top
         turn = matrix(np.asarray(looks[0].state.tool)[3:])
         self.yaw = math.degrees(math.atan2(turn[1, 0], turn[0, 0]))
 
@@ -144,18 +149,37 @@ def name(memory: Any, looks: Sequence[Any], thing: Any, size: Any = None) -> lis
         away = math.atan2(float(study.middle[1]), float(study.middle[0]))
         found += room.goes(study.leaning(away, lambda some: [one for one, _ in room.free(some)]))
         found = sorted(found, key=lambda its: -its[0].order)[:TOLD]
-    out = []
+    out, t = [], float(looks[0].state.t)
     for one, to in found:
-        number = next(
-            (old.number for old in memory.grips if _same(old, to)),
-            1 + max((old.number for old in memory.grips), default=0),
-        )
-        begins, t = to.at - BEGINS_M * hand_of(to.angles)[:, 0], float(looks[0].state.t)
-        its = Named(number, to.at, to.angles, begins, one, t, float(to.at[2] - ground), size)
-        its = replace(its, look=_looks_first(its, looks, thing))
-        memory.grips = (*(old for old in memory.grips if old.number != number), its)
-        out.append(its)
+        first = partial(_looks_first, looks=looks, thing=thing)
+        out.append(keep(memory, one, to, t, ground, size, first))
     return out
+
+
+def keep(
+    memory: Any,
+    one: g.Rated,
+    to: Grip,
+    t: float,
+    ground: float,
+    size: Any,
+    looks: Callable[[Named], str] = lambda its: "",
+) -> Named:
+    """Give a grip its number: that which it had, if the pilot was told of it before."""
+    number = next(
+        (old.number for old in memory.grips if _same(old, to)),
+        1 + max((old.number for old in memory.grips), default=0),
+    )
+    begins = to.at - BEGINS_M * hand_of(to.angles)[:, 0]
+    its = Named(number, to.at, to.angles, begins, one, t, float(to.at[2] - ground), size)
+    its = replace(its, look=looks(its))
+    memory.grips = (*(old for old in memory.grips if old.number != number), its)
+    return its
+
+
+def called(share: float) -> str:
+    """What a grip is called that holds in so many of such cases."""
+    return "good" if share >= GOOD else "fair" if share >= FAIR else "poor"
 
 
 def _same(old: Named, to: Grip) -> bool:
@@ -191,11 +215,34 @@ def _goes_on(thing: Any) -> bool:
 
 def _looks_first(one: Named, looks: Sequence[Any], thing: Any) -> str:
     """The call that looks from above before a grip is gone to, where the looks so far do not show
-    whether its fingers have room, or all of a long thing. Or nothing where they do."""
+    whether its fingers have room, or all of a long thing. Or nothing where they do. What stands
+    under something shows from above only that, and is looked at from the side that is open."""
     blind = one.share < GOOD and g.worst(one.rated.marks)["unseen"] < -COUNTS
     if not (blind or _goes_on(thing)):
         return ""
-    return _from_above([one for one in looks if one.state.readable], thing)
+    some = [one for one in looks if one.state.readable]
+    if (opens := into.stands_under(thing.top, thing.points, thing.rest)) is not None:
+        return _from_the_side(some, thing, opens)
+    return _from_above(some, thing)
+
+
+def _from_the_side(looks: Sequence[Any], thing: Any, opens: float) -> str:
+    """The call that looks at a thing from the side to which it is open there. Or nothing where a
+    camera has looked at it so, and from as near, already."""
+    at, far = np.array([*thing.middle, (thing.top + thing.low) / 2]), LOOKS_M[1]
+    turn = math.radians(opens + 180.0)
+    ahead = np.array([math.cos(turn), math.sin(turn), 0.0])
+    for camera in (one for look in looks for one in look.cameras.values() if v._placed(one)):
+        off = at - camera.pose[:3, 3]
+        near = float(np.linalg.norm(off))
+        if near < far + NEAR_M and float(off @ ahead) > math.cos(math.radians(SIDE_DEG)) * near:
+            return ""
+    x, y, z = (round(float(a), 3) + 0.0 for a in at)
+    yaw = round(into.off(opens + 180.0, 0.0))
+    return (
+        f'`look_at` {{"x": {x}, "y": {y}, "z": {z}, "yaw": {yaw}, "pitch": {SIDE_PITCH}, '
+        f'"distance": {SIDE_M}}}'
+    )
 
 
 def _from_above(looks: Sequence[Any], thing: Any) -> str:
@@ -255,7 +302,9 @@ def words(some: Sequence[Named], looks: Sequence[Any], thing: Any) -> list[str]:
     first = some[0]
     if look := _looks_first(first, looks, thing):
         since = "An end of it may be hidden, so where it balances is not known. " if part else ""
-        out.append(f"{since}Look from above before that, and `measure` again: {look}.")
+        where = "from above" if '"pitch": 90' in look else "in from the side that is open"
+        since += "" if where == "from above" else "Something hangs over it. "
+        out.append(f"{since}Look {where} before that, and `measure` again: {look}.")
     else:
         out.append(
             f'`take` {{"grip": {first.number}}} goes there and in by itself. Its foot is then '

@@ -48,7 +48,9 @@ check. Standard library and numpy, Python 3.11 on, since the far end runs it too
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from itertools import pairwise
 from typing import NamedTuple
@@ -853,6 +855,21 @@ def _straight(here: Floats, there: Floats, steps: int | None = None) -> list[_Go
     return [_goal(pose) for pose in segment(here, there, steps)]
 
 
+_ONLY_ASKED: ContextVar[bool] = ContextVar("only_asked", default=False)
+
+
+@contextmanager
+def only_asked() -> Iterator[None]:
+    """In here a move that nothing follows is refused without a word of what would go instead.
+    To look for that takes half of all the time where many ways are only asked after, and no
+    one is told."""
+    was = _ONLY_ASKED.set(True)
+    try:
+        yield
+    finally:
+        _ONLY_ASKED.reset(was)
+
+
 def _why_not(goals: Sequence[_Goal], start: Joints, stuck: int) -> Unreachable:
     """Why nothing followed a move past its goal number `stuck`, for the pilot, and a way that has
     been tried and gets there, where one of these does."""
@@ -877,8 +894,10 @@ def _why_not(goals: Sequence[_Goal], start: Joints, stuck: int) -> Unreachable:
                 slower,
             )
         twin = np.array([*end.at, *multiply(end.pose[3:], np.array([0.0, 1.0, 0.0, 0.0]))])
-        if _by_way_of([here, twin], start):
+        if not _ONLY_ASKED.get() and _by_way_of([here, twin], start):
             return Unreachable(f"{where} the wrist runs out of turn: {TWIN}")
+    if _ONLY_ASKED.get():
+        return Unreachable(f"{where} {wrong}")
     for between, how in (
         (np.array([*end.at, *here[3:]]), "go there first with the fingers as they are, then turn"),
         (
