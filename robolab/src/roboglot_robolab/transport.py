@@ -177,8 +177,8 @@ EPISODE_WAIT_S = 600.0
 """How long `connect()` waits for the far end to have an episode running."""
 EPISODE_POLL_S = 0.25
 """How often it asks meanwhile."""
-SETTLE_STEPS = 15
-"""For how many control steps the arm is held still as an episode begins: one second. In 400 that
+SETTLE_STEPS = 8
+"""For how many control steps the arm is held still as an episode begins: half a second. In 400 that
 others recorded of 40 tasks something that the hand was not near moved by over 5 mm in the first
 three seconds of 146, and by over 1 cm in 105, 38 cm at the most. After eight steps it had so much
 still to go in 50 and 36, and after thirty in 47 and 35: no longer wait would see those out."""

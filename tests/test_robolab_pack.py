@@ -738,17 +738,17 @@ def test_what_the_arm_is_sent_beside_the_line_is_told(scored: SimpleNamespace) -
         assert words in new
 
 
-def test_the_second_that_the_arm_is_held_still_is_told(scored: SimpleNamespace) -> None:
+def test_the_half_second_that_the_arm_is_held_still_is_told(scored: SimpleNamespace) -> None:
     """Nobody asks for it, and the form wants to know of every such thing."""
-    assert transport.SETTLE_STEPS == 15, "the form says one second"
+    assert transport.SETTLE_STEPS == 8, "the form says half a second"
     answers = scored.told["answers"]
     assert f" {pack.STILL}\n\nLooking: " in answers["whats_new"]
     [box] = [one for one in scored.told["boxes"] if one["box"].startswith("No scripted")]
-    held = "For the first second of an episode the arm was held still, which no LLM asked for."
+    held = "For the first half second of an episode the arm was held still, which no LLM asked for."
     assert held in box["what_there_is"]
     tools = told_of(scored.told, "What the tools do by themselves.")
-    assert " For the first second of an episode the arm is held still. Nothing moves " in tools
-    assert "the arm had been held still for its second;" in answers["timing_notes"]
+    assert " For the first half second of an episode the arm is held still. Nothing moves " in tools
+    assert "the arm had been held still at the start;" in answers["timing_notes"]
 
 
 def test_a_path_planner_is_told_wherever_the_form_asks_for_it(tmp_path: Path) -> None:
@@ -1117,8 +1117,8 @@ ACT = {"kind": "act", "episode": 1, "who": "roboglot", "wall": 1_800_000_000.0}
 def test_a_move_is_what_one_decision_brings_about() -> None:
     log = [
         {"kind": "begin", "episode": 1},
-        # no LLM asked for the second in which the arm is held still at the start
-        {**ACT, "stood_s": 9.0, "played": 15, "why": "settling"},
+        # no LLM asked for the half second in which the arm is held still at the start
+        {**ACT, "stood_s": 9.0, "played": 8, "why": "settling"},
         {"kind": "observe", "episode": 1, "who": "roboglot", "stood_s": 5.0, "took_s": 3.0},
         *played([[1, 2, 2], [7]], 1),
         # the pictures' own time is no thinking, so this goes on with the move before it

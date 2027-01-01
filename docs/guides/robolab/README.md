@@ -340,7 +340,7 @@ first run there.
 `robolab:sim` connects to that far end. `--address` names its port, and `127.0.0.1:8795` is taken
 where none is given. `127.0.0.1:8795/3` is that far end's third episode and no other, which is how
 the runner below gives each session its own. Where nothing has moved yet in an episode, the arm is
-held still for a second first, since things still fall into their place then. For a RoboLab on
+held still for half a second first, since things still fall into their place then. For a RoboLab on
 another computer, open a tunnel first and leave it open:
 
 ```bash

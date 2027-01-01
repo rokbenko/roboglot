@@ -27,8 +27,9 @@ NOT_THE_PILOT = (WHO, "keeper")
 
 
 def not_asked_for(row: Mapping[str, Any]) -> bool:
-    """Whether this row of the far end's log is an `act` that no LLM asked for: the second for which
-    the arm is held still at the start of an episode. It has a `why`, and no other `act` has one."""
+    """Whether this row of the far end's log is an `act` that no LLM asked for: the half second for
+    which the arm is held still at the start of an episode. It has a `why`, and no other `act` has
+    one."""
     return row["kind"] == "act" and bool(row.get("why"))
 
 

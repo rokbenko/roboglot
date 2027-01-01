@@ -1282,8 +1282,8 @@ so that no arm is stuck where only refusals are left (`_by_joints`)."""
 
 STILL = (
     "Some things still fall into their place when an episode begins. So our server first has the "
-    "arm hold still for one second, by a rule of ours. That second counts against the episode's "
-    "time, and the LLM's first picture comes after it."
+    "arm hold still for half a second, by a rule of ours. That counts against the episode's time, "
+    "and the LLM's first picture comes after it."
 )
 """What our code has the arm do before the LLM has said anything. `_boxes` and `_its_tools` name it,
 too, and `timing.notes`."""
@@ -2265,7 +2265,7 @@ def _boxes(
         f"{_told_of_robolab(experiment, events)}",
         "The LLM chose every target, and our code laid out the way there: a straight line, one "
         "fixed way over what the cameras' depth has shown in that, or home by the joints"
-        f"{ways}, as What's new tells. For the first second of an episode the arm was "
+        f"{ways}, as What's new tells. For the first half second of an episode the arm was "
         "held still, which no LLM asked for. The runner commands the arm nothing. Where a session "
         "ended with its episode still running, the arm was held to what it was told last, up to "
         "RoboLab's own limit."
@@ -2296,7 +2296,7 @@ def moves(
     A move is what one decision brings about, told apart as `timing.decisions` does: a verb plays
     it as several `act`s that follow each other at once, and all that one answer of the LLM's asked
     for is one move, a chain as well as several calls. What was sent and never played is none, and
-    neither is the second for which the arm is held still at the start."""
+    neither is the half second for which the arm is held still at the start."""
     found: list[int] = []
     acted = list(acted)
     pictures = last = 0.0
@@ -2455,7 +2455,7 @@ def _its_tools(frozen: Mapping[str, Any]) -> list[str]:
         f"has the arm's {_word(len(allowed))} verbs, and through `robot_run_verbs` up to "
         f"{_word(CHAIN_MAX)} of them in one call. {_listed(look)} look, and cost no simulated "
         f"time. {_listed(move)} play control steps. `stop` ends one that is running.",
-        "What the tools do by themselves. For the first second of an episode the arm is held "
+        "What the tools do by themselves. For the first half second of an episode the arm is held "
         "still. Nothing moves before the LLM has given a verdict on the task. A call outside the "
         "task contract's limits, a line that the arm cannot follow, or a way in which the "
         "cameras' depth has shown something, is refused before the start, with the reason, but for "
