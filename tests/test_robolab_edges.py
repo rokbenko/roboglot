@@ -359,7 +359,9 @@ def test_a_grip_over_an_edge_is_taken_drawn_out_and_brought_by_the_calls_that_ar
     fly = flies(BLOCK)
     one, (up, _, _) = measures(fly)[0], ways(UP, 180.0)
     memory(fly).grips = (replace(one, rated=(rated := edge(one.at, one.rated.hand, up))),)
-    steps = chain(asks(fly))
+    steps = chain(found := asks(fly))
+    # let go of on its low end it tips over, and needs all of its length there
+    assert "34 by 15 cm once it lies and 6 high" in found, found
     assert steps[:2] == [
         ("take", {"grip": one.number}),
         ("pull", {"by_cm": edges.by_cm(rated)}),

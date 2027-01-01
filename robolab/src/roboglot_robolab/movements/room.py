@@ -984,13 +984,15 @@ def meant(memory: Any, p: Params, point: np.ndarray) -> Thing | str:
             return "name length_cm and width_cm, or `measure` first what is to go there"
         high = HIGH_CM if p.height_cm is None else p.height_cm
         return Thing(told, high / 100, _size(told))
-    shape = told or Shape(size.length, None if size.round_ else size.width)
+    drawn = {one.number: cm for one in some if (cm := edges.by_cm(one.rated))}
+    lying = next((edges.lying(one.rated) for one in some if one.number in drawn), None)
+    shape = told or Shape(*(lying or (size.length, None if size.round_ else size.width)))
     high = size.high if p.height_cm is None else p.height_cm / 100
     x, y = (f"{round(float(a), 3) + 0.0:.3f}" for a in size.middle)
     which = "what the hand holds" if 0 in ways else f"what is at ({x}, {y})"
-    said = f"{which}, {_size(shape)} and {100 * high:.0f} high"
+    said = f"{which}, {_size(shape)}{' once it lies' if lying and not told else ''} and "
+    said += f"{100 * high:.0f} high"
     seen = {one.number for one in some if not one.look} | {0}
-    drawn = {one.number: cm for one in some if (cm := edges.by_cm(one.rated))}
     return Thing(shape, high, said, ways, size, tuple(n for n in ways if n in seen), drawn)
 
 

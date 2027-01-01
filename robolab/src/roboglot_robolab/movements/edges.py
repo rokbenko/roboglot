@@ -329,6 +329,14 @@ def by_cm(one: g.Rated) -> int:
     return _cm(its.out(STEEP_DEG[0]))
 
 
+def lying(one: g.Rated) -> tuple[float, float] | None:
+    """How long and how wide what is drawn out by that grip is once it lies, or None where nothing
+    is: let go of on its low end it tips over, and as it leans it is shorter from above."""
+    if not isinstance(one, Edge) or one.on is None:
+        return None
+    return max(one.face.length, one.face.width), min(one.face.length, one.face.width)
+
+
 def _cm(lay: Lay) -> int:
     """How long a way is, in whole centimetres."""
     return math.ceil(100 * lay((np.zeros(3), np.zeros(4), None))[1])
