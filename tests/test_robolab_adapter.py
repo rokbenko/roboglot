@@ -390,7 +390,7 @@ LET_SETTLE = RoboLabTransport._let_settle
 @pytest.fixture(autouse=True)
 def at_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """The arm is not held still first, so that a test counts from its own first step on. The ones
-    that are about that second put it back."""
+    that are about that half second put it back."""
 
     async def nothing(_arm: RoboLabTransport) -> None:
         return
@@ -531,7 +531,7 @@ async def test_a_gripper_found_holding_something_is_taken_for_one_told_to_close(
 
 @pytest.mark.parametrize("space", ["joint", "abs_ik"])
 @pytest.mark.parametrize("closure", [0.0, 0.4])
-async def test_an_episode_begins_with_a_second_in_which_the_arm_is_held_as_it_stands(
+async def test_an_episode_begins_with_the_arm_held_as_it_stands_for_half_a_second(
     space: str, closure: float, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Before anybody has looked. The far end is told what it is, and of no other move."""
@@ -542,7 +542,7 @@ async def test_an_episode_begins_with_a_second_in_which_the_arm_is_held_as_it_st
         assert far.kinds() == ["hello", "observe", "act"]
         assert far.asked[2].header == {"episode": 1, "why": "settling"}
         (held,) = far.acts
-        assert len(held) * STEP_S == pytest.approx(1.0)
+        assert len(held) * STEP_S == pytest.approx(0.5, abs=STEP_S)
         stands = START_Q if space == "joint" else HOME
         assert held == pytest.approx(np.tile([*stands, closure > 0], (len(held), 1)), abs=1e-9)
         assert (await arm.get_state()).t == pytest.approx(len(held) * STEP_S)
@@ -565,7 +565,7 @@ async def test_an_arm_that_somebody_has_moved_is_not_held_first(
 
 
 @pytest.mark.parametrize("ends", ["is refused", "ends the episode"])
-async def test_a_first_second_that_is_not_played_costs_no_connection(
+async def test_a_first_half_second_that_is_not_played_costs_no_connection(
     ends: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(RoboLabTransport, "_let_settle", LET_SETTLE)

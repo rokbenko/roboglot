@@ -1219,7 +1219,7 @@ def test_a_decision_is_the_time_the_robot_waited_less_the_simulators_own() -> No
     assert found.left_out == 2
 
 
-def test_the_second_that_the_arm_is_held_still_is_no_decision() -> None:
+def test_the_half_second_that_the_arm_is_held_still_is_no_decision() -> None:
     """Our own code asks for it as it connects, before the LLM has seen anything. It would else be a
     first decision of no time at all in every episode, and the LLM's own first one a later one."""
     log = [
