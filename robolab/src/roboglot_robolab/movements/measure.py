@@ -162,6 +162,9 @@ them, have a top that is up to 2.8 degrees off level by itself."""
 COARSE, NEW, NEW_M = 4, 0.01, 0.01
 """Whether an earlier picture counts is seen at every so many pixels each way. It does if this share
 of what it shows is not in any later one, where something is in front of it by more than so far."""
+FULL = 0.4
+"""And so much of the box round what is a board is full, seen square to it: half of that where it
+lies aslant in there, and of a bow an eighth."""
 GROUND = -2
 
 
@@ -701,11 +704,26 @@ def _scraps(part: Part, some: set[int]) -> set[int]:
 
 
 def _hangs(part: Part, small: set[int], big: set[int]) -> bool:
+    """Whether some patches are held up by others alone and stick out from their side, as a handle
+    does. What no hand could close round leans there, and is a thing of its own."""
     if GROUND in part.around(small):
         return False
     a, b = part.at[part.mask(small)], part.at[part.mask(big)]
     size = [float(np.ptp(x[:, :2], axis=0).max()) for x in (a, b)]
-    return len(a) <= 0.35 * len(b) and size[0] <= 0.6 * size[1] and _outside(a, b) >= 0.5
+    if len(a) > 0.35 * len(b) or size[0] > 0.6 * size[1] or _outside(a, b) < 0.5:
+        return False
+    return not _broad(a, part.pitch)
+
+
+def _broad(points: np.ndarray, pitch: float) -> bool:
+    """Whether something is wider than a hand opens both ways, and full, as a board is. A handle
+    that is bent like a bow may be as wide, but has little in its middle. `pitch`: how close its
+    points are."""
+    off = points.astype(float) - points.mean(axis=0)
+    flat = off @ np.linalg.eigh(off.T @ off)[1][:, 1:]
+    size, cell = np.ptp(flat, axis=0), max(2 * CELL_M, 3 * pitch)
+    full = len(np.unique(np.floor(flat / cell), axis=0)) * cell**2
+    return bool(size.min() > OPEN_M and full > FULL * size.prod())
 
 
 def _same(one: Part, mask: np.ndarray, two: Part) -> np.ndarray:
