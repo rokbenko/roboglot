@@ -21,6 +21,10 @@ from roboglot_robolab.farend.geometry import matrix
 BETWEEN_M, WIDE_M, SOME = 0.015, 0.09, 3
 """A hand has closed on a thing where so many of its points are between the pads as they come
 together: so far from the tool point, and as far apart as the hand opens."""
+THERE_M = 0.02
+"""And where no camera has seen any so deep down, it has closed on the thing of a numbered grip that
+is no farther from there than this. In a practice flight the hand sank in by 8 mm as it closed round
+a neck, had all that was seen of it 17 mm over the pads, and nobody knew what it held."""
 SQUARE_M = 0.01
 """A thing whose length and width differ by less than this stands as well a quarter turned."""
 ROUND = (0.0, 45.0, -45.0, 90.0, -90.0, 135.0, -135.0, 180.0)
@@ -129,7 +133,10 @@ def held(memory: Any) -> Held | None:
         return None
     at, turn, t = memory.closed
     its = (size for size in memory.measured if size.t <= t and size.between(at, turn))
-    size = next(its, None)
+    if (size := next(its, None)) is None:
+        named = [one for one in memory.grips if one.size is not None and one.size.t <= t]
+        off = [float(np.linalg.norm(one.at - at)) for one in named]
+        size = named[int(np.argmin(off))].size if min(off, default=1.0) < THERE_M else None
     return None if size is None else Held(size, at, turn)
 
 

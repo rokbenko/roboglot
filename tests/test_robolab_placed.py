@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 import re
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -33,7 +34,7 @@ DOWN = (25.0, 90.0, 0.0)
 
 
 def memory_of(*things: Any, closed: Any = None) -> Any:
-    out = SimpleNamespace(measured=(), places=(), closed=closed)
+    out = SimpleNamespace(measured=(), places=(), grips=(), closed=closed)
     for t, thing in enumerate(things):
         placed.remember(out, thing, float(t))
     return out
@@ -122,6 +123,22 @@ def test_only_what_was_between_the_pads_is_held() -> None:
     # and what was measured after the hand had closed is something else
     late = memory_of(BOX, closed=(np.array([0.5, -0.1, 0.08]), v.rotation_of(*DOWN), -1.0))
     assert placed.held(late) is None
+
+
+def test_what_a_numbered_grip_is_on_is_held_where_no_camera_saw_it_so_deep_down() -> None:
+    """Of what is round and closed on deep down they show the top alone, and that is over the
+    pads."""
+    deep = np.array([0.5, -0.1, 0.05])
+    top = SimpleNamespace(**vars(BOX))
+    top.points = BOX.points[BOX.points[:, 2] > 0.09]
+    its = memory_of(top, closed=(deep, v.rotation_of(*DOWN), 10.0))
+    assert placed.held(its) is None
+    for off, holds in ((0.008, True), (0.03, False)):
+        at, size = deep + np.array([0.0, 0.0, off]), its.measured[0]
+        its.grips = SimpleNamespace(at=at, size=None), SimpleNamespace(at=at, size=size)
+        assert (placed.held(its) is not None) == holds
+    its.grips = (SimpleNamespace(at=deep, size=replace(its.measured[0], t=11.0)),)
+    assert placed.held(its) is None, "that was measured after the hand had closed"
 
 
 def test_a_place_keeps_its_number_and_others_go_on_from_there() -> None:

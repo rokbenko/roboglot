@@ -58,8 +58,10 @@ LONG, SLIM, WIDE_M = (0.06, 0.30), 6.0, 0.080
 pads at the most: anything slimmer does not stand."""
 LIES = 1.1
 """And so many times as long as high, or it stands already."""
-FOOT_M = 0.03
-"""What stands has a foot so wide at the least."""
+FOOT_M, NEAR_M = 0.03, 0.008
+"""What stands has a foot so wide at the least, both ways, as it is seen so near to that end: what
+runs out into an edge or into a neck there falls over. On our practice engine one that was stood on
+such an edge, 2 mm wide, was over two thirds of a second after the hand had let go of it."""
 ENDS_M, STEP_M, SEEN = 0.016, 0.006, 6
 """How near to the end that comes up it is held: so near that all of a pad is on it, and in such
 steps on from there, wherever so many points of it are seen between the pads."""
@@ -86,6 +88,10 @@ as much is not pressed on the ground."""
 SPINS = (0, 30, -30, 45, -45, 60, -60, 90, -90, 120, -120, 150, -150, 180)
 """By how many degrees the hand turns about the upright line on its way, in the order in which they
 are tried."""
+DROP_M, OFF = 0.02, 0.2
+"""Where a look goes through so far under the ground there is none. What stands up round its foot
+comes down beyond that, by as much as it is high now, and no more than this share of the place is to
+be past the end of the ground, nor its middle nearer to that than half so much."""
 STEPS, SETTLES = 24, 4
 """How finely the arm's way is laid out to ask whether it goes."""
 OTHERS_M, GROUND_M = 0.012, 0.01
@@ -110,6 +116,8 @@ class Upright(Named):
     if any does, the hand ends where by the looks nothing else stands."""
     top: str = ""
     """Where the end is that comes up, in words, if either may."""
+    spins: tuple[int, ...] = SPINS
+    """And by how many degrees the hand may turn aside for the thing to come down on the ground."""
 
 
 @dataclass(frozen=True)
@@ -184,7 +192,7 @@ def name(memory: Any, looks: Sequence[Any], thing: Any, size: Any = None) -> lis
     ground = thing.low if thing.stands is None else thing.stands
     study = g.Study(g.Cloud(thing.points, thing.rest, ground, thing.fine))
     room, out = _Room(looks, thing.top), []
-    free = _beside(room, thing, ground)
+    free, lands = _beside(room, thing, ground), _on_ground(room, thing)
     ends: Iterator[tuple[np.ndarray, np.ndarray, Some, str]]
     if (end := thing.end or thing.opens) is not None:
         by = chain(_by_wall(thing, end, study, ground), _by_side(memory, study, size, end))
@@ -193,14 +201,16 @@ def name(memory: Any, looks: Sequence[Any], thing: Any, size: Any = None) -> lis
         ends = _ends(thing, study, ground)
     for foot, way, some, top in ends:
         up, at = np.array([*way, 0.0]), np.array([*foot, ground])
-        for one, slack in some:
-            if (found := _goes(room, one, at, up, slack, free)) is None:
+        spins = lands(at, up)
+        for one, slack in some if spins else ():
+            if (found := _goes(room, one, at, up, slack, free, spins)) is None:
                 continue
             to, spin = found
             begins = to.at - BEGINS_M * hand_of(to.angles)[:, 0]
             t, high = float(looks[0].state.t), float(to.at[2] - ground)
             its = Upright(0, to.at, to.angles, begins, one, t, high, None, "", at, up, slack)
-            out.append(_numbered(memory, replace(its, of=size, spin=spin, top=top), to))
+            its = replace(its, of=size, spin=spin, top=top, spins=spins)
+            out.append(_numbered(memory, its, to))
             break
     return out
 
@@ -271,6 +281,8 @@ def _ends(
     off = thing.points[:, :2] - thing.middle
     along, across = off @ ahead, off @ aside
     for way in (1.0, -1.0):
+        if _foot(thing, along, across, -way, ground) < FOOT_M:
+            continue
         some = list[tuple[float, g.Rated]]()
         for from_end in np.arange(ENDS_M, long - LEVEL_M, STEP_M):
             off_m = way * (long / 2 - from_end)
@@ -295,6 +307,18 @@ def _ends(
         yield 2 * thing.middle - end, way * ahead, ((one, 0.0) for one in (*good, *rest)), said
 
 
+def _foot(thing: Any, along: np.ndarray, across: np.ndarray, way: float, ground: float) -> float:
+    """How wide what lies is at one of its ends, the narrower way, metres: across as it is seen, and
+    up and down by how far its upper side there is over its middle. As wide as it is anywhere where
+    nothing is seen of that end."""
+    here = way * along > thing.length / 2 - NEAR_M
+    if here.sum() < SEEN:
+        return float(min(thing.width, thing.top - ground))
+    left, right = np.percentile(across[here], (2, 98))
+    over = float(np.percentile(thing.points[here, 2], 98)) - (thing.top + ground) / 2
+    return min(float(right - left), 2 * over)
+
+
 def _beside(room: _Room, thing: Any, ground: float) -> Callable[[np.ndarray, np.ndarray], bool]:
     """Whether the open hand has room at a pose, and as it draws back from there, beside all that
     the looks show but the thing itself."""
@@ -304,6 +328,41 @@ def _beside(room: _Room, thing: Any, ground: float) -> Callable[[np.ndarray, np.
     return lambda at, turn: over.meets([Grip(at, v.angles_of(turn), thing.top)])[0] is None
 
 
+def _on_ground(room: _Room, thing: Any) -> Callable[[np.ndarray, np.ndarray], tuple[int, ...]]:
+    """By how many degrees the hand may turn aside for what goes up round a foot to come down on the
+    ground there, and not past the end of it. What no look shows of that is as the nearest is that
+    one does: right behind an end the ground itself hides how deep it goes."""
+
+    def lands(foot: np.ndarray, up: np.ndarray) -> tuple[int, ...]:
+        aside = np.cross(v._Z, up)
+        left, right = np.percentile((thing.points - foot) @ aside, (2, 98))
+        on = np.arange(s.CELL_M / 2, max(thing.top - foot[2], s.CELL_M), s.CELL_M)
+        by = np.arange(left + s.CELL_M / 2, right, s.CELL_M)
+        place = (by[:, None, None] * aside - on[:, None] * up).reshape(-1, 3)
+        n = math.ceil(float(np.abs(place).max()) * math.sqrt(2) / s.CELL_M) + 2
+        cells = s.CELL_M * np.stack(np.mgrid[-n : n + 1, -n : n + 1, 0:1], axis=-1).reshape(-1, 3)
+        past = cells[room.over.known(foot + cells - DROP_M * v._Z)]
+        off = room.over.points - foot
+        level = off[
+            (np.abs(off[:, 2]) < GROUND_M) & (np.abs(off[:, :2]) < n * s.CELL_M).all(axis=1)
+        ]
+
+        def nearest(some: np.ndarray, at: np.ndarray) -> np.ndarray:
+            flat = np.linalg.norm(at[:, None, :2] - some[:, :2], axis=2)
+            return np.asarray(flat.min(axis=1, initial=math.inf))
+
+        past = past[nearest(level, past) > s.CELL_M]
+        out, half = [], float(thing.top - foot[2]) / 2
+        for one in SPINS:
+            at = place @ matrix(turned(v._Z, math.radians(one))).T
+            share = float((nearest(past, at) < nearest(level, at)).mean())
+            if share <= OFF and nearest(past, at.mean(axis=0, keepdims=True))[0] > half:
+                out.append(one)
+        return tuple(out)
+
+    return lands
+
+
 def _goes(
     room: _Room,
     one: g.Rated,
@@ -311,6 +370,7 @@ def _goes(
     up: np.ndarray,
     slack: float,
     free: Callable[[np.ndarray, np.ndarray], bool],
+    spins: Sequence[int] = SPINS,
 ) -> tuple[Grip, float] | None:
     """How the hand goes to such a grip, if it has room there and the arm gets there, all the way
     round and back out, as it is or with its fingers changed over, and the turn aside on the way."""
@@ -322,7 +382,7 @@ def _goes(
     for by in (CLEARS_M, -INTO_M):
         for to, way in some:
             if way.clears(by):
-                spin = _turns_aside(room.over.q, way, one.marks.wide, free)
+                spin = _turns_aside(room.over.q, way, one.marks.wide, free, spins)
                 if spin is not None:
                     return to, spin
     return None
@@ -333,17 +393,19 @@ def _turns_aside(
     way: Up,
     wide: float,
     free: Callable[[np.ndarray, np.ndarray], bool],
+    spins: Sequence[int] = SPINS,
     back: float = 0.08,
 ) -> float | None:
-    """The least turn aside with which the arm goes round the foot from there and gets its open hand
-    out of there again, and first one that ends where that is `free`. None where it goes no way."""
+    """The least of these turns aside with which the arm goes round the foot from there and gets its
+    open hand out of there again, and first one that ends where that is `free`. None where it goes
+    no way."""
     mount = base_for_point(way.at, way.turn, pad_forward(0.0))
     held = kinematics.inverse(mount, kinematics.START_RAD if q is None else q)
     if isinstance(held, kinematics.Unreachable):
         return None
     goes: float | None = None
     ahead = pad_forward(float(np.interp(wide, PAD_GAP_M[::-1], PAD_CLOSURE[::-1])))
-    for degrees in SPINS:
+    for degrees in spins:
         where = way.pose(math.radians(degrees))
         shares = np.linspace(0.0, 1.0, STEPS + round(STEPS * abs(degrees) / 90))[1:]
         rows = [where(float(share)) for share in shares]

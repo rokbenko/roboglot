@@ -148,6 +148,26 @@ def test_nor_is_it_held_where_it_narrows_between_the_pads() -> None:
             assert max(widens) > lies.g.CORNER_M[0], "further out it does narrow between them"
 
 
+@pytest.mark.parametrize("across", [True, False], ids=["level", "upright"])
+def test_an_end_that_runs_out_into_an_edge_is_no_foot_to_stand_on(across: bool) -> None:
+    """Whether that edge is level or upright as it lies: it is stood on its other end, and where
+    both ends are like that on none."""
+
+    def roof(side: float) -> list[Any]:
+        def part(n: int) -> Any:
+            size = 0.06, 0.05 - 0.012 * n
+            return ((0.5 + side * (0.095 + 0.01 * n), 0, 0.03), (0.01, *size[:: 1 - 2 * across]), 0)
+
+        return [part(n) for n in range(4)]
+
+    body = (0.5, 0.0, 0.03), (0.18, 0.06, 0.06), 0.0
+    said, some = measured(body, *roof(-1), at=(0.5, 0.0, 0.06))
+    [one] = some
+    assert one.up[0] < 0 and one.foot[0] > 0.57, said
+    _, none = measured(body, *roof(-1), *roof(1), at=(0.5, 0.0, 0.06))
+    assert not none
+
+
 def test_what_is_nearly_as_wide_as_the_hand_opens_is_held_less_deep() -> None:
     """Its upper edges are in the way of the fingers farther up, where they have less room."""
     for wide, deep in ((0.06, 0.03), (0.072, lies.LESS_M)):
@@ -176,6 +196,22 @@ def test_the_hand_turns_aside_where_it_would_end_in_something_else_that_stands_t
     for some, aside in ((alone, False), (beside, True)):
         [one] = [one for one in some if one.up[1] > 0]
         assert (one.spin != 0) == aside
+
+
+@pytest.mark.parametrize("ends", [0.03, 0.2])
+def test_what_is_stood_up_comes_down_on_the_ground_and_not_past_the_end_of_that(
+    ends: float,
+) -> None:
+    """It lies on a board, along it, and comes down beyond the end that stays down. Round the one so
+    near the end of the board it is turned aside, or not stood up at all."""
+    board = (0.5, 0.3 - 0.08 - ends, 0.05), (0.4, 0.6, 0.1), 0.0
+    _, some = measured(board, ((0.5, 0.0, 0.13), (0.16, 0.06, 0.06), 90.0), at=(0.5, 0.0, 0.16))
+    assert any(one.up[1] < 0 and one.spin == 0 for one in some), "there the board goes on"
+    for one in some:
+        out = -g.matrix(g.turned(verbs._Z, one.spin)) @ one.up
+        assert (one.foot + 0.06 * out)[1] > -0.08 - ends - 0.015
+        assert round(math.degrees(one.spin)) in one.spins
+    assert any(one.up[1] > 0 and one.spin == 0 for one in some) == (ends > 0.1)
 
 
 @pytest.mark.parametrize(

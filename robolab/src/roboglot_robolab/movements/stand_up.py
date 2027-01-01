@@ -75,6 +75,9 @@ wrist would be in the ground: by the kinematics in 4 of 127 holds, and with anot
 none."""
 
 
+Spins = tuple[int, ...]
+
+
 class Params(v._Params):
     grip: int | None = Field(None, ge=1)
     x: float | None = None
@@ -95,18 +98,18 @@ CARD = (
 
 async def run(body: Body, p: Params) -> str:
     way: Up | tilts.Rights
-    first, had = None, take._Grip((), body.arm)
-    if p.grip is not None and (foot := await asyncio.to_thread(_has_it, body, p.grip)) is not None:
-        x, y, z = map(float, foot)
+    first, spins, had = None, SPINS, take._Grip((), body.arm)
+    if p.grip is not None and (its := await asyncio.to_thread(_has_it, body, p.grip)) is not None:
+        (x, y, z), spins = map(float, its.foot), its.spins
         p = p.model_copy(update={"grip": None, "x": x, "y": y, "z": z})
     if p.grip is not None:
-        way, first, had = await _takes(body, p)
+        way, (first, spins), had = await _takes(body, p)
     else:
         way = await _held(body, p)
     try:
         if first is None and not way.clears():  # of a numbered one `measure` has seen to that
             raise v._No("the hand would end level, and lower than it is thick")
-        spin = await asyncio.to_thread(_finds, body, way, p.back_cm / 100, first)
+        spin = await asyncio.to_thread(_finds, body, way, p.back_cm / 100, first, spins)
     except v._No as no:
         begins = "Not moved" if p.grip is None else "Closed on it and no more"
         why = f"the arm cannot turn it up from here: {no.wrong}"
@@ -166,19 +169,20 @@ def _anew() -> str:
     )
 
 
-def _has_it(body: Body, number: int) -> np.ndarray | None:
-    """The foot of a numbered grip on a thing that the hand has taken by another one since, or None
-    where it has not: that hangs there already, and is stood up from there."""
+def _has_it(body: Body, number: int) -> Upright | None:
+    """A numbered grip on a thing that the hand has taken by another one since, or None where it has
+    not: that hangs there already, and is stood up from there."""
     its = named.find(v._memory(body.ctx), number)
     if not body.arm.closed or not body.arm.holds or not isinstance(its, Upright):
         return None
     held = bring.held(body)
-    return its.foot if held is not None and held.size is its.of else None
+    return its if held is not None and held.size is its.of else None
 
 
-async def _takes(body: Body, p: Params) -> tuple[Up, float, take._Grip]:
+async def _takes(body: Body, p: Params) -> tuple[Up, tuple[float, Spins], take._Grip]:
     """Go to the grip and close there: the way up from there, the turn aside on that with which it
-    was named, and what is known of the grip. Raises where nothing is in the hand then."""
+    was named and all that may be instead, and what is known of the grip. Raises where nothing is in
+    the hand then."""
     memory = v._memory(body.ctx)
     its = named.find(memory, p.grip or 0)
     if isinstance(its, str):
@@ -206,7 +210,7 @@ async def _takes(body: Body, p: Params) -> tuple[Up, float, take._Grip]:
         raise await take._anew(body, had, "it holds nothing there")
     body.done.append(f"closed on {closed.gap_mm:.0f} mm at {v._numbers(closed.at)}")
     way = Up(*closed.leaves()[:2], its.foot, np.cross(v._Z, its.up), its.slack)
-    return way, its.spin, had
+    return way, (its.spin, its.spins), had
 
 
 async def _held(body: Body, p: Params) -> Up | tilts.Rights:
@@ -273,12 +277,19 @@ def _round(body: Body, foot: np.ndarray) -> Up:
     return Up(at, turn, foot, np.cross(v._Z, off / far), _slack(body))
 
 
-def _finds(body: Body, way: Up | tilts.Rights, back: float, first: float | None = None) -> float:
-    """The least turn about the upright line with which the arm can go all of the way, down to
-    the ground and back from there, radians, where the one that is to come `first` cannot that."""
+def _finds(
+    body: Body,
+    way: Up | tilts.Rights,
+    back: float,
+    first: float | None = None,
+    spins: Spins = SPINS,
+) -> float:
+    """The least of these turns about the upright line with which the arm can go all of the way,
+    down to the ground and back from there, radians, where the one that is to come `first` cannot
+    that."""
     refused: v._No | None = None
-    begin, spins = body.arm.leaves(), [math.radians(one) for one in SPINS]
-    for well, spin in product((True, False), spins if first is None else [first, *spins]):
+    begin, some = body.arm.leaves(), [math.radians(one) for one in spins]
+    for well, spin in product((True, False), some if first is None else [first, *some]):
         at, turn = way.pose(spin)(1.0)
         low = np.array([*at[:2], way.stands(spin) - 0.01])
         out = low - (back + well * MORE_M) * matrix(turn)[:, 0]

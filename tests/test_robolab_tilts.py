@@ -49,7 +49,7 @@ def lifted(about: Any, degrees: float) -> tuple[Any, Any, np.ndarray]:
     so much about a line of the hand's own frame, and which way it is turned there, a matrix."""
     fly = Pilot(SolvedArm("joint"))
     fly.ok("move_tool", x=0.5, y=0.0, z=0.22)
-    memory = SimpleNamespace(measured=(), closed=(GRIP, DOWN, 1.0), grip=None)
+    memory = SimpleNamespace(measured=(), grips=(), closed=(GRIP, DOWN, 1.0), grip=None)
     placed.remember(memory, under(scene(*LAY, eyes=EYES), (0.5, 0.0, 0.06)), 0.5)
     hand = g.matrix(DOWN)
     by = g.matrix(g.turned(np.array(about, dtype=float), math.radians(degrees)))
