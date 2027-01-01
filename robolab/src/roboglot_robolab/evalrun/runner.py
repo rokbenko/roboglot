@@ -9,10 +9,10 @@ episode no simulated time.
 **What counts.** An episode counts from the moment its session could act. A session that never
 could, because the robot's server did not come up or its opening event was not what was asked for,
 is `grounded`: no step was played that its pilot had asked for, and the episode is still to be
-flown. Its robot's server may have had the arm held still for the episode's first second, which the
-next session's does not do again. Everything after that counts as it stands, whoever is to blame,
-and RoboLab's row says how. But a session that a limit, an outage, a lost connection or a crash of
-Claude Code's own broke off has not ended: it is resumed where it was, in the same episode.
+flown. Its robot's server may have had the arm held still for the episode's first half second,
+which the next session's does not do again. Everything after that counts as it stands, whoever is
+to blame, and RoboLab's row says how. But a session that a limit, an outage, a lost connection or a
+crash of Claude Code's own broke off has not ended: it is resumed where it was, in the same episode.
 
 **A pilot that stops while its episode runs on has stopped.** Its session is over. The far end holds
 the arm where it is until the task's time limit, and RoboLab writes its row. Nobody tells the pilot

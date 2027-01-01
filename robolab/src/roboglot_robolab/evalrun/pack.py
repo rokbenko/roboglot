@@ -1282,8 +1282,8 @@ so that no arm is stuck where only refusals are left (`_by_joints`)."""
 
 STILL = (
     "Some things still fall into their place when an episode begins. So our server first has the "
-    "arm hold still for one second, by a rule of ours. That second counts against the episode's "
-    "time, and the LLM's first picture comes after it."
+    "arm hold still for half a second, by a rule of ours. That counts against the episode's time, "
+    "and the LLM's first picture comes after it."
 )
 """What our code has the arm do before the LLM has said anything. `_boxes` and `_its_tools` name it,
 too, and `timing.notes`."""
@@ -1379,14 +1379,13 @@ def _settled() -> dict[str, str]:
         f"up to {100 * take.BACK_M:g} cm and ends without closing. A lean it leaves out where the "
         f"hand leans by {take.LEANT_DEG:g} degrees or more already, and a lift outside "
         f"{take.LIFT_CM:g} to {take.MOST_CM:g} cm it takes for the nearest of the two, and says "
-        f"so. Where the fingers shut on by {take.SHUTS_ON_MM:g} mm or more as it weighs, it weighs "
-        "once more, and what it took for light it sets back at once if that turns out heavy on the "
-        "way up. If nothing hangs in the hand then, it opens, draws back along the fingers by up "
-        f"to {100 * anew.BACK_TO_M:g} cm and ends. For its answer the code then takes a picture by "
-        "itself, which the LLM is not shown and which takes none of the episode's time, looks for "
-        "the thing in it, and names the call that measures it there. After a lift it does so to "
-        "say how the thing hangs. Where something is too heavy, or an end of it still stands, the "
-        "answer may name a call that can come next.",
+        "so. It weighs on that way up, and what it took for light it sets back at once if that "
+        "turns out heavy later on. If nothing hangs in the hand then, it opens, draws back along "
+        f"the fingers by up to {100 * anew.BACK_TO_M:g} cm and ends. For its answer the code then "
+        "takes a picture by itself, which the LLM is not shown and which takes none of the "
+        "episode's time, looks for the thing in it, and names the call that measures it there. "
+        "After a lift it does so to say how the thing hangs. Where something is too heavy, or an "
+        "end of it still stands, the answer may name a call that can come next.",
         "carry": "Where the LLM names the number of a place, the code reckons where the hand has "
         "to be for what it holds to hang over the middle of that place, turned as it goes there, "
         "and how high it goes over what the cameras' depth has shown, in the last look too where "
@@ -1402,7 +1401,9 @@ def _settled() -> dict[str, str]:
         "set out where the cameras' depth has shown something on its way, "
         f"{UNLESS} to go there even so, and the answer says from which height on it would go over "
         "that, if the arm gets so high. It takes something so heavy to have slid down in the hand "
-        f"by then, at the rate that we reckoned. A speed over {carry.MOST_M_S:g} m/s it takes for "
+        "by then, at the rate that we reckoned. Where the LLM names no speed, it goes "
+        f"{carry.LIGHT_M_S:g} m/s with what it knows to be lighter than that and "
+        f"{carry.SPEED_M_S:g} m/s with all else. A speed over {carry.MOST_M_S:g} m/s it takes for "
         "that. At its end the code takes a picture by itself, which the LLM is not shown and which "
         "takes none of the episode's time, to say how the thing hangs.",
         "set_down": "Where the LLM names the number of a place, it goes down to the height at "
@@ -1411,7 +1412,9 @@ def _settled() -> dict[str, str]:
         "there, it lets go wherever something stops it. If the hand is not over that place, "
         "nothing moves. Where the LLM names neither a place nor a height, the code reckons from "
         "the looks so far, or from a place that was numbered there, at which height the thing "
-        "stands on what is under its middle. What something stops over "
+        f"stands on what is under its middle. It goes quickly until {100 * set_down.NEAR_M:g} cm "
+        "over that height or the one that was named, whichever is higher, and slowly from there. "
+        "What something stops over "
         f"{100 * set_down.HIGH_M:g} cm above that height, or above the one that the LLM named, it "
         f"does not let go, by our rule, {UNLESS} that height, and the answer may name the call "
         "that goes on from there. A "
@@ -2270,7 +2273,7 @@ def _boxes(
         f"{_told_of_robolab(experiment, events)}",
         "The LLM chose every target, and our code laid out the way there: a straight line, one "
         "fixed way over what the cameras' depth has shown in that, or home by the joints"
-        f"{ways}, as What's new tells. For the first second of an episode the arm was "
+        f"{ways}, as What's new tells. For the first half second of an episode the arm was "
         "held still, which no LLM asked for. The runner commands the arm nothing. Where a session "
         "ended with its episode still running, the arm was held to what it was told last, up to "
         "RoboLab's own limit."
@@ -2301,7 +2304,7 @@ def moves(
     A move is what one decision brings about, told apart as `timing.decisions` does: a verb plays
     it as several `act`s that follow each other at once, and all that one answer of the LLM's asked
     for is one move, a chain as well as several calls. What was sent and never played is none, and
-    neither is the second for which the arm is held still at the start."""
+    neither is the half second for which the arm is held still at the start."""
     found: list[int] = []
     acted = list(acted)
     pictures = last = 0.0
@@ -2460,7 +2463,7 @@ def _its_tools(frozen: Mapping[str, Any]) -> list[str]:
         f"has the arm's {_word(len(allowed))} verbs, and through `robot_run_verbs` up to "
         f"{_word(CHAIN_MAX)} of them in one call. {_listed(look)} look, and cost no simulated "
         f"time. {_listed(move)} play control steps. `stop` ends one that is running.",
-        "What the tools do by themselves. For the first second of an episode the arm is held "
+        "What the tools do by themselves. For the first half second of an episode the arm is held "
         "still. Nothing moves before the LLM has given a verdict on the task. A call outside the "
         "task contract's limits, a line that the arm cannot follow, or a way in which the "
         "cameras' depth has shown something, is refused before the start, with the reason, but for "

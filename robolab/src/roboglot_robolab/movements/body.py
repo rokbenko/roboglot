@@ -820,6 +820,12 @@ class Body:
         """What was sent last comes back to where the arm stands, so that it presses no more."""
         self.arm = await v._let_off(self.ctx)
 
+    async def stand(self, steps: int) -> None:
+        """Hold the arm at its place for so many steps."""
+        for _ in range(steps):
+            held = v._held(self.arm, self._goal_here(), _dropped(self.arm))
+            self.arm = await v._played(self.ctx, held)
+
     async def close(self) -> None:
         self.arm, self.bare = await v._grip(self.ctx, self.arm, opened=False), False
         self.grips, self.sticks = True, False

@@ -2846,10 +2846,10 @@ while the runner still waits for the far end's word. On a slow machine that took
 had stopped too early, and it was sent on (23 December 2026)."""
 
 
-HELD = pytest.mark.parametrize("held", [0, 15], ids=["", "held still"])
-"""Without and with the second for which the robot's server has the arm held still as it sits down,
-before the LLM has said a word. Taken for a move of the pilot's, it had an episode count as flown
-that no LLM had seen, and the run stop."""
+HELD = pytest.mark.parametrize("held", [0, 8], ids=["", "held still"])
+"""Without and with the half second for which the robot's server has the arm held still as it sits
+down, before the LLM has said a word. Taken for a move of the pilot's, it had an episode count as
+flown that no LLM had seen, and the run stop."""
 
 
 @HELD

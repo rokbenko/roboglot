@@ -321,8 +321,8 @@ def _to(end: float, start: float = 0.0, steps: int = 30) -> np.ndarray:
         (_to(0.55), [np.full(9, 0.55), _to(1.0, 0.55), np.full(9, 1.0)], "shut", 0.55, 4),
         # it looked finished, and went on by itself while the arm was still at rest
         (np.append(_to(0.4, steps=15), np.full(15, 0.55)), [np.full(9, 0.55)], "went on", 0.4, 3),
-        # it never left the open hand, which the tool waits 0.4 s for, two steps more than for still
-        (np.zeros(31), [_to(1.0)], "shut", 0.0, 2),
+        # it never left the open hand, which the tool waits 0.4 s for, 4 steps more than for still
+        (np.zeros(31), [_to(1.0)], "shut", 0.0, 4),
         (_to(0.55), [np.full(9, 0.55), np.full(9, 0.5)], "gave", 0.55, 4),
         (_to(1.0), [np.full(9, 1.0)] * 3, "on nothing", 1.0, 8),
     ],

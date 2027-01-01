@@ -738,17 +738,17 @@ def test_what_the_arm_is_sent_beside_the_line_is_told(scored: SimpleNamespace) -
         assert words in new
 
 
-def test_the_second_that_the_arm_is_held_still_is_told(scored: SimpleNamespace) -> None:
+def test_the_half_second_that_the_arm_is_held_still_is_told(scored: SimpleNamespace) -> None:
     """Nobody asks for it, and the form wants to know of every such thing."""
-    assert transport.SETTLE_STEPS == 15, "the form says one second"
+    assert transport.SETTLE_STEPS == 8, "the form says half a second"
     answers = scored.told["answers"]
     assert f" {pack.STILL}\n\nLooking: " in answers["whats_new"]
     [box] = [one for one in scored.told["boxes"] if one["box"].startswith("No scripted")]
-    held = "For the first second of an episode the arm was held still, which no LLM asked for."
+    held = "For the first half second of an episode the arm was held still, which no LLM asked for."
     assert held in box["what_there_is"]
     tools = told_of(scored.told, "What the tools do by themselves.")
-    assert " For the first second of an episode the arm is held still. Nothing moves " in tools
-    assert "the arm had been held still for its second;" in answers["timing_notes"]
+    assert " For the first half second of an episode the arm is held still. Nothing moves " in tools
+    assert "the arm had been held still at the start;" in answers["timing_notes"]
 
 
 def test_a_path_planner_is_told_wherever_the_form_asks_for_it(tmp_path: Path) -> None:
@@ -804,7 +804,7 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
         ("take", "the open hand goes there first: to 10 cm before it, or to 6, with either"),
         ("take", "If none does, or what the grip was on is no longer there, nothing moves"),
         ("take", "leans by 14 degrees or more already, and a lift outside 3 to 20 cm it takes for"),
-        ("take", "Where the fingers shut on by 3 mm or more as it weighs, it weighs once more"),
+        ("take", "and what it took for light it sets back at once if that turns out heavy later"),
         ("take", "opens, draws back along the fingers by up to 10 cm and ends. For its answer the"),
         ("measure", "it names instead the call that brings it up on its side"),
         ("room", "names up to three places"),
@@ -812,8 +812,10 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
         ("room", "leaning by the least of a small fixed set of leans that goes"),
         ("carry", "the code reckons where the hand has to be for what it holds to hang over the"),
         ("carry", "also from there straight down and back out, that of the least turn first. If"),
+        ("carry", "goes 0.3 m/s with what it knows to be lighter than that and 0.2 m/s with all"),
         ("carry", "A speed over 0.5 m/s it takes for that. At its end the code takes a picture by"),
         ("set_down", "over that place, and lets go of it there although nothing was felt"),
+        ("set_down", "It goes quickly until 2 cm over that height or the one that was named"),
         ("set_down", "over 5 cm above that height, or above the one that the LLM named, it does"),
         ("stand_up", "it gives way upwards, by up to 4 cm"),
         ("hop", "or than 8 cm where it says nothing of that, nothing moves"),
@@ -1118,8 +1120,8 @@ ACT = {"kind": "act", "episode": 1, "who": "roboglot", "wall": 1_800_000_000.0}
 def test_a_move_is_what_one_decision_brings_about() -> None:
     log = [
         {"kind": "begin", "episode": 1},
-        # no LLM asked for the second in which the arm is held still at the start
-        {**ACT, "stood_s": 9.0, "played": 15, "why": "settling"},
+        # no LLM asked for the half second in which the arm is held still at the start
+        {**ACT, "stood_s": 9.0, "played": 8, "why": "settling"},
         {"kind": "observe", "episode": 1, "who": "roboglot", "stood_s": 5.0, "took_s": 3.0},
         *played([[1, 2, 2], [7]], 1),
         # the pictures' own time is no thinking, so this goes on with the move before it
