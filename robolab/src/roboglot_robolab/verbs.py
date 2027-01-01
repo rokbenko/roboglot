@@ -168,7 +168,7 @@ LOAD_NEAR_N, LOAD_QUIET_M = 1.0, 0.001
 went up or down by no more than this in the last step."""
 HUNG_STEPS = 6
 """How many steps at the most a hand that grips nothing is watched for something that hangs on it.
-Where nothing does, the first one says so."""
+Where nothing does, the first one says so, or the last one of the way (`_hung`)."""
 LOAD_BESIDE = 0.5
 """How far beside the way a weight bends the arm it may still be one, as a share of how far down. A
 thing that drags on something, or hangs far off the pads, pulls aside too. In a flight on our own
@@ -272,8 +272,13 @@ GRIP_STILL = 0.005
 """The fingers have stopped when their closure, 0 to 1, changed by less than this in each of
 `GRIP_STILL_STEPS` control steps. Closing on nothing they change by about 0.14 a step: they took 7
 steps in the one episode RoboLab publishes, made with Isaac Sim 5.0."""
-GRIP_STILL_STEPS = 4
-"""In 2 of that episode's 7 closes the fingers stood still for three readings and then went on."""
+GRIP_STILL_STEPS = 2
+"""RoboLab's own simulator recorded 177 closings of our flights that waited for four such steps.
+With two they end 0.15 s sooner on average, and in 2 of them, both on nothing, the fingers went on
+by over 1.7 mm after that. What goes on once the arm moves is told as it moves."""
+GRIP_WIDE = 0.02
+"""Fingers that were told to open and read less than this are at the end of their way, and nothing
+is waited for. In those recordings 140 of 149 openings read so within two steps, and stayed."""
 GRIP_BEGIN_S = 0.4
 """How long a reading that has not moved at all is waited for before it counts as stopped."""
 GRIP_STANDS_M = 0.001
@@ -1967,15 +1972,23 @@ def _weighed(
     return more, None if math.isclose(load, arm.load_n, abs_tol=0.01) else load
 
 
-async def _hung(ctx: VerbContext, arm: Arm, goal: _Goal) -> Arm:
+async def _hung(ctx: VerbContext, arm: Arm, goal: _Goal, last: Arm | None = None) -> Arm:
     """Look whether something hangs on a hand that grips nothing, where a move ends that did not go
     down or that ended too low, and keep how heavy it is. A push from the front takes the hand down
     as well, 0.7 mm a newton, and is not told from a weight.
 
     A thing as wide as the open hand jams in it, and a handle or a rim hooks onto a finger. The gap
     reads then as it does without: 85 mm in 199 of 205 such cases that were counted in 1,200
-    episodes of another entry, where one in four lasted over 10 s. The arm bears it all the same."""
+    episodes of another entry, where one in four lasted over 10 s. The arm bears it all the same.
+
+    Where the arm was held at `goal` since `last` already, those two readings are asked first. They
+    said of 150 of 174 ends of ways of an open hand on RoboLab's own simulator that nothing hangs,
+    and one step later 149 of these still read so. The one read a tenth of a kilogram."""
     calm, step = 0, _step_s(ctx)
+    if last is not None:
+        more, weight = _sags(last, arm, goal, step)
+        if more <= LOAD_NEAR_N or not weight:
+            return arm
     for _ in range(HUNG_STEPS):
         last, arm = arm, await _played(ctx, _held(arm, goal, _dropped(arm)))
         more, weight = _sags(last, arm, goal, step)
@@ -2179,7 +2192,7 @@ async def _go(ctx: VerbContext, arm: Arm, leg: _Leg) -> tuple[Arm, bool]:
         memory.weight = knew
     low = goal.at[2] >= leg.from_at[2] or arm.at[2] < goal.at[2] - ARRIVED_M
     if goal.to_rest and low and not weighs and arm.load_n is not None:
-        arm = await _hung(ctx, arm, goal)
+        arm = await _hung(ctx, arm, goal, last if held else None)
     return arm, there
 
 
@@ -2523,8 +2536,8 @@ class _Drawn:
 
 
 async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
-    """Tell the gripper, and hold until its reading has stopped changing. One that was told the
-    same before and has done it is not told again.
+    """Tell the gripper, and hold until its reading has stopped changing, or until the hand is open.
+    One that was told the same before and has done it is not told again.
 
     The tool point stays where it is while the fingers close (`_Drawn`). While they open the hand
     stays instead: the pads and the tips draw back from what was held and from what it stands on,
@@ -2540,14 +2553,15 @@ async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
         _touched(ctx, (arm.at, arm.turn))
     half_a_step = _step_s(ctx) / 2  # so that no bound turns on a rounding
     first, still, hand = arm, 0, None if opened else _Drawn(arm)
+    told = None if hand is None else hand.next(arm, _step_s(ctx))
     while True:
         before = arm
-        told = None if hand is None else hand.next(arm, _step_s(ctx))
-        told = told or Intent(kind="gripper", params={"open": opened, "steps": 1})
-        arm = await _played(ctx, told)
+        plain = Intent(kind="gripper", params={"open": opened, "steps": 1})
+        arm = await _played(ctx, told or plain)
         still = still + 1 if abs(arm.closure - before.closure) < GRIP_STILL else 0
-        if hand is not None and hand.gives:
-            still = 0
+        if hand is not None:  # the fingers may go on yet where it gave way, or does so now
+            gave, told = hand.gives, hand.next(arm, _step_s(ctx))
+            still = 0 if gave or hand.gives else still
         went = float(np.linalg.norm(arm.at - before.at))
         if arm.thin and (not before.thin or went >= GRIP_STANDS_M):
             still = 0
@@ -2555,7 +2569,8 @@ async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
         held = arm.t - first.t + half_a_step
         done = still >= GRIP_STILL_STEPS and (begun or held >= GRIP_BEGIN_S)
         memory.closed = None if opened else (arm.at, arm.turn, arm.t)
-        if held >= GRIP_MAX_S or (done and not arm.asks):
+        wide = opened and arm.closure < GRIP_WIDE
+        if wide or held >= GRIP_MAX_S or (done and not arm.asks):
             return arm
 
 
