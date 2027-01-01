@@ -313,12 +313,15 @@ async def _is_upright(body: Body, p: Params, ground: float) -> float | None:
     at, turn, _ = body.arm.leaves()
     off = math.degrees(math.acos(float(np.clip(now.line(at, turn, _foot(p))[2], -1.0, 1.0))))
     its = now.its.size
-    than = "how it stood" if its.up is None and len(uprights(its)) == 1 else "upright"
+    either = its.up is None and len(uprights(its)) > 1
+    than = "upright" if either or its.up is not None else "how it stood"
     if off > LEANS_DEG:
         raise Short(
             f"Not let go: by a look it is still {off:.0f} degrees off {than}. {call('stand_up')} "
             "turns it by that."
         )
+    if either and p.grip is None and p.x is None:
+        than += ", though no look told which of its ends is to be on top"
     body.done.append(f"by a look it is {off:.0f} degrees off {than}")
     return float(at[2] - now.now(at, turn)[:, 2].min()) + ground
 

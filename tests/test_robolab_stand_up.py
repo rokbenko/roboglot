@@ -311,7 +311,9 @@ def test_what_hangs_askew_is_turned_upright_by_a_look_and_let_go_of_as_it_stands
     before = fly.arm.tool[3:].copy()
     said = fly.ok("stand_up")
     assert re.match(
-        r"Turned it by 55 degrees.*, by a look it is 0 degrees off upright, it was s", said
+        r"Turned it by 55 degrees.*, by a look it is 0 degrees off upright, though no look told "
+        "which of its ends is to be on top, it was s",
+        said,
     )
     turned = g.matrix(fly.arm.tool[3:]) @ g.matrix(before).T
     assert turned @ up == pytest.approx([0.0, 0.0, 1.0], abs=0.02)
