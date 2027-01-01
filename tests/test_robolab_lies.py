@@ -132,6 +132,20 @@ def test_what_lies_closed_is_not_held_by_a_thin_edge_on_its_end() -> None:
             assert min(wide) < 0.02 and wide.index(min(wide)) > wide.index(max(wide))
 
 
+def test_nor_is_it_held_where_it_narrows_between_the_pads() -> None:
+    """As under a roof that runs out into an edge: the pads slide off its slanting sides."""
+    roof = [((0.405 - 0.01 * n, 0.0, 0.03), (0.01, 0.05 - 0.012 * n, 0.06), 0.0) for n in range(4)]
+    thing = under(
+        scene(((0.5, 0.0, 0.03), (0.18, 0.06, 0.06), 0.0), *roof, eyes=EYES), (0.5, 0.0, 0.06)
+    )
+    study = lies.g.Study(lies.g.Cloud(thing.points, thing.rest, 0.0, thing.fine))
+    for _, way, some, _ in lies._ends(thing, study, 0.0):
+        widens = [one.marks.widens for one, _ in some]
+        assert widens[0] <= lies.g.CORNER_M[0]
+        if way[0] < 0:
+            assert max(widens) > lies.g.CORNER_M[0], "further out it does narrow between them"
+
+
 def test_what_lies_open_is_held_by_the_upper_wall_there_and_turns_by_itself_first() -> None:
     said, some = measured(*hollow(175), at=(0.5, 0.0, 0.0975))
     [one] = some

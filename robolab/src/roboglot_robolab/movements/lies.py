@@ -77,7 +77,7 @@ SHARE, WIDE = 0.75, 0.5
 """What share of such grips has to hold, balance left out, for the first of them to do: what stands
 on its foot meanwhile needs no more. And how wide the thing is there at the least, as a share of its
 width: by a thin edge on that end, 6 to 20 mm wide, the hand lost one on its way up in 3 of 3 goes
-on our practice engine."""
+on our practice engine. Where one narrowed between the pads (`CORNER_M`) it slid out both times."""
 RISES_M = 0.01
 """How much higher the whole of it is at the end of the way round, so that a foot named too near by
 as much is not pressed on the ground."""
@@ -280,7 +280,8 @@ def _ends(
             at = np.array([*(thing.middle + off_m * ahead + middle * aside), z])
             if (one := study.given(at, hand)) is not None:
                 some.append((replace(one.marks, beside=0.0).holds, one))
-        well = [one.marks.wide >= WIDE * thing.width for _, one in some]
+        its = [one.marks for _, one in some]
+        well = [k.wide >= WIDE * thing.width and k.widens <= g.CORNER_M[0] for k in its]
         good = [
             one for (share, one), wide in zip(some, well, strict=True) if wide and share >= SHARE
         ]
