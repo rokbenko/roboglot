@@ -73,8 +73,7 @@ def counts(body: Body, seen: Any) -> None:
     """This look counts as the last one from here on, so a pixel that the answer names goes by it
     even where no `observe` ends the chain. One that does brings its pictures all the same: the
     pilot has not seen these (`whole`)."""
-    memory = v._memory(body.ctx)
-    memory.shown, memory.whole, memory.touched, memory.met = seen, False, False, None
+    v._seen(v._memory(body.ctx), seen, whole=False)
 
 
 async def look(body: Body) -> Any | None:

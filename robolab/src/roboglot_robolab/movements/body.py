@@ -207,6 +207,9 @@ class Body:
     """Where the tool point was on a way as the fingers last stood still on something. What is lost
     slid out from there on: until they are shut on nothing the hand goes on. It stays None with
     something thin: they are shut on that all along, and the wrist says late that it is gone."""
+    pressed: v.Arm | None = None
+    """The arm as it was where a way ended before its time last: still sent on against what had
+    stopped it."""
     _off: tuple[np.ndarray, np.ndarray] = field(default_factory=lambda: (np.zeros(10),) * 2)
     """How far the arm was off where it was due, one step ago and now: the tool point along x, y and
     z, metres, and then each joint, radians."""
@@ -813,7 +816,7 @@ class Body:
 
     async def _end(self, how: str) -> str:
         """The arm presses no more."""
-        self.arm = await v._let_off(self.ctx)
+        self.pressed, self.arm = self.arm, await v._let_off(self.ctx)
         return how
 
     async def let_off(self) -> None:

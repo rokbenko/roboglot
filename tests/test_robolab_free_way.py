@@ -255,6 +255,85 @@ def test_after_a_thing_was_set_down_the_look_before_still_tells_what_stands_ther
     assert spare(way[1:], [still]) > 0.005 or opened != "set_down"
 
 
+PAST = (((0.45, -0.35, 0.4), (0.5, -0.6, 0.0)),)
+"""A camera that looks past all that stands on the table, at a place where nothing does."""
+ITS: Box = (0.5, 0.25, 0.06), (0.05, 0.05, 0.12), 0.0
+BESIDE: Box = (0.5, 0.05, 0.1), (0.3, 0.03, 0.2), 0.0
+
+
+def taken(*things: Box) -> Pilot:
+    """What the hand has closed on and lifted by 6 cm, after a look at all of these."""
+    fly = shown(ITS, *things, at={"x": 0.5, "y": 0.25, "z": 0.1}, thing_mm=50)
+    fly.ok("gripper", action="close")
+    fly.ok("move_tool", z=0.16)
+    return fly
+
+
+def sees(fly: Pilot, *things: Box, eyes: Sequence[Any] = SIDES) -> None:
+    fly.arm.cameras = scene(*things, eyes=eyes)
+    fly.ok("wait", seconds=0.5)
+    fly.ok("observe")
+
+
+def test_what_only_an_earlier_look_has_shown_still_stands_there_for_what_the_hand_holds() -> None:
+    """All looks but the last used to be forgotten once the hand had closed on something."""
+    fly = taken(BESIDE)
+    sees(fly, eyes=PAST)
+    sent = len(fly.arm.sent)
+    said = fly.no("move_tool", y=-0.2)
+    assert re.match(
+        r"Not moved: by an earlier look what stands at \(0\.\d\d, 0\.0\d\) is 0\.20 m high, and "
+        r"the lowest of the hand goes \d+ cm under that on this way\. `move_tool_path` ",
+        said,
+    ), said
+    assert len(fly.arm.sent) == sent
+    way = points(fly)
+    fly.ok("move_tool_path", **named(said, "move_tool_path"))
+    assert spare(way, [BESIDE]) > 0.05 and max(at[2] for at in way) - 0.1 > 0.2
+    fly = taken(BESIDE)
+    sees(fly, eyes=PAST)
+    fly.ok("move_tool", y=-0.2, anyway=True)
+
+
+def test_and_for_an_open_hand_that_has_let_go_of_it() -> None:
+    fly = taken(BESIDE)
+    fly.ok("move_tool", z=0.35)
+    fly.ok("gripper", action="open")
+    sees(fly, eyes=PAST)
+    fly.ok("move_tool", z=0.1)
+    way = points(fly)
+    said = fly.ok("move_tool", y=-0.2)
+    assert ", not straight: over what stands at (0." in said
+    assert spare(way, [BESIDE]) > 0.005
+
+
+def test_what_a_later_look_sees_through_stands_there_no_more() -> None:
+    fly = taken(BESIDE)
+    sees(fly)
+    way = points(fly)
+    said = fly.ok("move_tool", y=-0.2)
+    assert re.match(r"Reached, took \d\.\d s\. Tool point ", said), said
+    assert np.ptp([at[2] for at in way]) < 0.005
+
+
+@pytest.mark.parametrize("looked", [False, True])
+def test_what_the_hand_has_taken_leaves_nothing_behind_where_it_stood_or_hung(looked: bool) -> None:
+    """Neither where it stood in a look from before the hand closed on it nor where it hung in one
+    from after that, though no look since has shown that it is gone from there."""
+    fly = taken()
+    if looked:
+        sees(fly, ((0.5, 0.25, 0.12), (0.05, 0.05, 0.12), 0.0))
+    fly.ok("move_tool", z=0.3)
+    fly.ok("move_tool", y=-0.2)
+    fly.ok("gripper", action="open")
+    fly.ok("move_tool", z=0.1, x=0.4)
+    sees(fly, eyes=PAST)
+    way = points(fly)
+    said = fly.ok("move_tool", x=0.5, y=0.25)
+    assert re.match(r"Reached, took \d\.\d s\. Tool point ", said), said
+    assert np.ptp([at[2] for at in way]) < 0.005
+
+
 def test_the_mocks_own_arm_is_nothing_that_stands_in_its_way() -> None:
     """The looks tell the arm from what stands round it by the robot's own skin. The mock drew its
     arm up to 6 cm outside of that, and its first move straight down was refused."""

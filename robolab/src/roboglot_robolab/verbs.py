@@ -382,6 +382,10 @@ LOOKS = 6
 """So many looks before the last are kept at the most (`_Memory.looks`), of 7 MB each for two
 cameras of 1280 by 720."""
 
+OLDER = 8
+"""And so many from before something was last touched, until what they show is put together
+(`_Memory.stood`)."""
+
 LOOK_TIMEOUT_S = 60.0
 """Wall time for a look: a simulator renders every camera for it."""
 READ_TIMEOUT_S = 60.0
@@ -770,6 +774,17 @@ class _Memory:
     looks: tuple[Any, ...] = ()
     """The looks before that one since which nothing was touched, the newest first, without their
     colours: what stands somewhere in them still stands there."""
+    number: int = 0
+    """How many looks there have been."""
+    older: tuple[tuple[int, Any], ...] = ()
+    """The looks from before something was last touched, with their numbers, the newest first, whose
+    points are not in `stood` yet."""
+    stood: Any = None
+    """What all looks before those have shown and no later one sees through (`space.Stood`). Most of
+    it still stands there, though nobody knows of any of it for sure."""
+    hands: tuple[tuple[int, Pose | None], ...] = ()
+    """Each time that the hand has closed, and where, or opened, with the number of the look before:
+    what it closed on is no longer where older looks have it."""
     touched: bool = False
     """Whether something was touched since the last look, or may have been."""
     grip: tuple[np.ndarray, np.ndarray] | None = None
@@ -854,6 +869,10 @@ def _touched(ctx: VerbContext, grip: Pose | None = None, *, opened: bool = False
         taken = (*taken, _Taken(grip))
     memory.taken = taken if opened or grip is not None else None
     memory.grip = None if memory.touched else grip
+    before = ((memory.number - n, look) for n, look in enumerate(memory.looks, 1))
+    memory.older = (*before, *memory.older)[:OLDER]
+    if opened or grip is not None:
+        memory.hands = (*memory.hands, (memory.number, grip))
     memory.looks, memory.touched, memory.hopped, memory.left = (), True, None, None
 
 
@@ -1627,12 +1646,17 @@ def _freely(
         by = max(float(at[2]) for at, _ in found.way)
         over = f"over what stands at ({met.at[0]:z.2f}, {met.at[1]:z.2f}), z {met.top:.2f}"
         return replace(other, how=f", not straight: {over}, by z {by:.2f}")
-    if not found.no:
+    if not found.no and (found.older is None or not instead):
         return way
     home = way.goals[till]
     far, askew = np.linalg.norm(home.at - START_AT), angle_between(home.turn, DOWN)
     if anyway or (till == 0 and far <= NEAR_START_M and askew <= ARRIVED_RAD):
         return replace(way, shown=found.no)
+    if not found.no:  # by what may not stand there any more it is told a way that goes, or none
+        older = found.older
+        if call := _another(free.more, arm, asked, poses, of, older, work, instead):
+            raise _InTheWay(f"by an earlier look {older.no}", of[older.leg] if path else None, call)
+        return way
     call = _another(free, arm, asked, poses, of, found, work, instead) if instead else ""
     raise _InTheWay(found.no, of[found.leg] if path else None, call)
 
@@ -1758,11 +1782,19 @@ class _Stop:
 
 
 def _stop(
-    ctx: VerbContext, free: Any, was: Arm, arm: Arm, goal: _Goal, work: Work, speed: float | None
+    ctx: VerbContext,
+    free: Any,
+    was: Arm,
+    arm: Arm,
+    goal: _Goal,
+    work: Work,
+    speed: float | None,
+    on: Callable[[Any], str] | None = None,
 ) -> _Stop:
     """What the looks know of what has stopped the hand on its way to a goal: `was` as it was then,
     still sent on, and `arm` as it is now. `free`: what they told as it set out, or None where they
-    told nothing any more, since something had been touched. Then the last one still tells most."""
+    told nothing any more, since something had been touched. Then the last one still tells most.
+    `on` gives the call that goes on from there past what they show, if a plain move is not to."""
     from roboglot_robolab.movements.body import Body, call
     from roboglot_robolab.movements.look_at import shows
     from roboglot_robolab.movements.over import Free
@@ -1774,9 +1806,12 @@ def _stop(
         return _Stop(" Nobody has looked since something was touched here.", looks)
     stopped, here = free.stopped(was), free.now(arm)
     said = stopped.said.replace("By the looks", "By the last look") if old else stopped.said
+    if not stopped.shown and free.more is not None and (by := free.more.stopped(was)).shown:
+        stopped, said = by, by.said.replace("By the looks", "By an earlier look")
+        here = free.more.now(arm)
     if stopped.shown:
-        on = _on_from(here, arm, goal, work, speed)
-        return _Stop(f" {said}", f" {on} goes." if on else "")
+        goes = on(here) if on else _on_from(here, arm, goal, work, speed)
+        return _Stop(f" {said}", f" {goes} goes." if goes else "")
     if stopped.unseen is None:
         return _Stop(f" {said}", looks, free=True)
     push = was.sent_at - was.at
@@ -2837,14 +2872,24 @@ async def observe(ctx: VerbContext, _: NoParams) -> VerbResult:
         words = _picture_words(seen, [frame.name for frame in frames], window)
         said = f"{_line(ctx, state)} {words}" + (f" {_capital(missing)}." if missing else "")
         result = _shown(ctx, frames, said)
-        if before is not None and not still and not memory.touched:
-            memory.looks = (_bare(before), *memory.looks)[:LOOKS]
-        memory.shown, memory.whole, memory.touched = seen, not missing, False
-        memory.met = None
+        _seen(memory, seen, whole=not missing)
         memory.close_up = window if closer else None
         if closer:  # it comes with one look
             transport.set_window(None)
         return result
+
+
+def _seen(memory: _Memory, seen: Any, *, whole: bool) -> None:
+    """A look that is the last one from here on. What those before it have shown is kept: with it
+    where nothing was touched in between, and else with the older ones."""
+    before = memory.shown
+    if before is None or before.state.steps != seen.state.steps:
+        if before is not None and memory.touched:
+            memory.older = ((memory.number, _bare(before)), *memory.older)[:OLDER]
+        elif before is not None:
+            memory.looks = (_bare(before), *memory.looks)[:LOOKS]
+        memory.number += 1
+    memory.shown, memory.whole, memory.touched, memory.met = seen, whole, False, None
 
 
 def _bare(seen: Any) -> Any:

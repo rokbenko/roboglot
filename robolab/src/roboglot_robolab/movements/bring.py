@@ -50,6 +50,9 @@ SO_M = 0.03
 CLEARS_M = 0.03
 """So much farther than it has to the hand comes level out from under something, if it can: it goes
 off to a side from there, past the edges of what is beside it."""
+ARM_UP_M = 0.4
+"""What hangs no higher than this over the tool point may be met by the arm behind the hand, where
+the hand itself has room under it: it goes up by 0.33 m behind one that points straight down."""
 LIFTS_M, DRAWS_M = 0.03, 0.08
 """So far up `take` lifts what the hand has closed on, at the least, and so far the open hand draws
 back once `set_down` has let go."""
@@ -158,16 +161,17 @@ def _ways_in(
     anyway: bool = False,
     so: bool = False,
     only: bool = False,
+    over: Over | None = None,
 ) -> tuple[list[v._Way] | None, str]:
     """The first way there that goes, in one part or by the start pose in two, and from its end
     straight in, or None and what keeps the hand from there. `so`: the way round that the grip has
     goes before the other, for a place under something, where the wrist has turn left for the one
-    alone. `only`: no other."""
+    alone. `only`: no other. `over`: the map of the looks, where there is one already."""
     memory, one = v._memory(body.ctx), Grip(at, angles, float(at[2]))
     both = [one] if only else [one, one.half_round()]
     met = [""] * len(both)
     if not (anyway or memory.touched):  # a touch may have moved what the looks show
-        met = each_stands((memory.shown, *memory.looks), both)
+        met = each_stands((memory.shown, *memory.looks), both, over)
     if all(met):
         return None, f"by the looks so far {met[0]}"
     here, turn, _ = body.arm.leaves()
@@ -215,11 +219,11 @@ def _stands(body: Body, at: np.ndarray, turn: np.ndarray, q: Any) -> Body:
     return replace(body, arm=arm if q is None else replace(arm, q=q, q_sent=q))
 
 
-def has_taken(body: Body, free: Free | None, to: Grip) -> Body | None:
+def has_taken(body: Body, free: Free | None, to: Grip, over: Over | None = None) -> Body | None:
     """The arm once the hand has closed on a grip and lifted that, as `take` does it from where it
     is now and the same way round, or None where it does not get there. How it is folded by then is
     what the way on from there begins with."""
-    if (ways := _ways_in(body, free, to.at, to.angles, only=True)[0]) is None:
+    if (ways := _ways_in(body, free, to.at, to.angles, only=True, over=over)[0]) is None:
         return None
     with contextlib.suppress(v._No):
         there = stood_at(_at_end(body, ways[-1]) if ways else body, to.at)
@@ -349,15 +353,18 @@ def stood_at(body: Body, at: np.ndarray) -> Body:
 async def over_place(body: Body, number: int, goes: Any) -> Goes:
     """Where `carry` takes the hand for what it holds to hang over a place, turned as it is to
     stand there, and so high that it passes over all that the looks show in between. Or in front of
-    the place and then level in, where something hangs low over that. `goes` works out the arm's way
-    there, down to where the thing stands and out again, and raises where it has none."""
+    the place and then level in, where something hangs low over that, or so that the arm behind the
+    hand would meet it up there. `goes` works out the arm's way there, down to where the thing
+    stands and out again, gives its joints over the place, and raises where it has none."""
     memory, (spot, its) = v._memory(body.ctx), await _both(body, number)
     free = await asyncio.to_thread(Free.of, body)
     last = None if free is not None else await asyncio.to_thread(Free.last, body)
-    over = partial(_over, body, free, last=last)
+    over = partial(_over_it, body, free, last=last)
     found, why = await asyncio.to_thread(over, spot, its, goes)
     if found is not None:
         return found
+    if start := await asyncio.to_thread(_by_start, body, free or last, spot, its, goes):
+        raise Short(f"Not moved: {why}. {start}.")
     others = [one for one in memory.places if one.t == spot.t and one.number != number]
     if blind := spot.under and free is None and last is None:  # the answer names a look by now
         others = []
@@ -372,7 +379,52 @@ async def over_place(body: Body, number: int, goes: Any) -> Goes:
             why += await asyncio.to_thread(_anew, body, spot, its)
         elif not spot.under and (out := await asyncio.to_thread(way_out, body, free or last)):
             why += f". Level out from under what hangs over the hand it goes: {out}"
+        elif not spot.under:
+            why += await asyncio.to_thread(_anew, body, spot, its)
     raise Short(f"Not moved: {why}.")
+
+
+def _by_start(body: Body, free: Free | None, spot: placed.Spot, its: placed.Held, goes: Any) -> str:
+    """The calls that bring what the hand holds to a place by way of the start pose, where that
+    goes. A look leaves the hand wherever its camera had to be, and the arm may have no way on from
+    there: `room` then named the `carry` that was refused, and that named `room`."""
+    here, turn, _ = body.arm.leaves()
+    if free is None:
+        return ""
+    way = free.over([(here, turn), (v.START_AT, DOWN)], stays=True)
+    if isinstance(way, Stands):
+        return ""
+    home = v.START | {"z": round(max(float(at[2]) for at, _ in way), 3)}
+    to = np.array([home[name] for name in "xyz"])
+    with contextlib.suppress(v._No):
+        there = _stands(body, *body.goes_by([straight(to, DOWN)], v.HOLDING_M_S))
+        if _over_it(there, free, spot, its, partial(goes, body=there))[0] is not None:
+            brings = [(verb, {"place": spot.number}) for verb in ("carry", "set_down")]
+            steps: list[dict[str, Any]] = [
+                {"verb": verb, "params": params} for verb, params in [("carry", home), *brings]
+            ]
+            steps.append({"verb": "observe"})
+            return f"By way of the start pose it goes: {call('robot_run_verbs', steps=steps)}"
+    return ""
+
+
+def _over_it(
+    body: Body,
+    free: Free | None,
+    spot: placed.Spot,
+    its: placed.Held,
+    goes: Any,
+    *,
+    last: Free | None = None,
+) -> tuple[Goes | None, str]:
+    """As `_over` has it, first over all that older looks have shown too. Where the arm does not get
+    over that it goes by the last ones, but not in to a place that something hangs over: that they
+    may not show, and a hand would come down on it."""
+    if (known := free or last) is not None and known.more is not None:
+        found, why = _over(body, known.more, spot, its, goes)
+        if found is not None or spot.under:
+            return found, why
+    return _over(body, free, spot, its, goes, last=last)
 
 
 def _over(
@@ -395,12 +447,17 @@ def _over(
             "something hangs low over that place, and since something was touched nobody knows "
             f"what stands where: {call('robot_run_verbs', steps=look)}"
         )
-    for at, angles in placed.goals(its, spot, like):
+    asked = into.OVER_M if spot.under else 0.0, spot.under  # and whether that is known by now
+    todo = [(*goal, *asked) for goal in placed.goals(its, spot, like)]
+    high: Goes | None = None
+    hung = False
+    while todo:
+        at, angles, under, sure = todo.pop(0)
         ends = v.rotation_of(*angles)
         to = np.array([*at[:2], max(float(here[2]), float(at[2]) + OVER_M)])
         out = front = inside = None
-        if spot.under and known is not None:
-            if (level := into.to_place(known, at, ends, (here, turn))) is None:
+        if under and known is not None:
+            if (level := into.to_place(known, at, ends, (here, turn), under)) is None:
                 why = why or (
                     "something hangs low over that place, and as the hand holds the thing, at "
                     f"pitch {round(angles[1])}, it does not get in under that by the looks so far"
@@ -416,19 +473,49 @@ def _over(
                 way = known.over([(out, turn), (to, ends)], stays=front is None)
             if not isinstance(way, Stands):
                 to = np.array([*to[:2], max(float(pose[0][2]) for pose in way)])
+                rise = float(to[2] - at[2])
+                if not sure and into.over_it(known, at, ends, rise, now=(here, turn)) < rise:
+                    # it would come down on what nobody had seen when that place got its number
+                    hung = True
+                    todo[:0] = [(at, angles, over, True) for over in (rise + ARM_UP_M, 0.0)]
+                    continue
             elif free is not None:
                 fits = fits or f"{way}"
                 continue
-        asked = dict(zip(("x", "y", "z"), map(float, to), strict=True))
-        asked |= dict(zip(("yaw", "pitch", "roll"), map(float, angles), strict=True))
-        found = Goes(asked, out, front, inside)
+        goal = dict(zip(("x", "y", "z"), map(float, to), strict=True))
+        goal |= dict(zip(("yaw", "pitch", "roll"), map(float, angles), strict=True))
+        found = Goes(goal, out, front, inside)
         try:
-            goes(found, float(at[2]), known)
+            q = goes(found, float(at[2]), known)
         except v._No as no:
             fits = fits or no.wrong
+            if hung and front is not None:
+                why = (
+                    why or f"something hangs low over that place, and level in under it {no.wrong}"
+                )
             continue
-        return found, ""
-    return None, fits or why
+        arm = None if q is None or known is None or front is not None else known.arm_meets([(0, q)])
+        if arm is None:
+            return found, ""
+        # up there something hangs that the arm behind the hand would meet: level in under it, then
+        fits, high = fits or f"over that place {arm}", high or found
+        if not sure:
+            todo.insert(0, (at, angles, float(to[2] - at[2]) + ARM_UP_M, True))
+    if free is None and high is not None:
+        return high, ""
+    return None, (hung and why) or fits or why
+
+
+def goes_else(body: Body, number: int, goes: Any, free: Free, than: Goes, higher: float) -> bool:
+    """Whether by these looks the hand goes to a numbered place by another way than the one on which
+    something has stopped it: level in, or higher by so much at the least."""
+    spot = placed.find(v._memory(body.ctx), number)
+    if isinstance(spot, str) or (its := held(body)) is None:
+        return False
+    way, _ = _over_it(body, None, spot, its, goes, last=free)
+    if way is None or than.front is not None:
+        return False
+    return way.front is not None or way.asked["z"] >= than.asked["z"] + higher
 
 
 def _anew(body: Body, spot: placed.Spot, its: placed.Held) -> str:

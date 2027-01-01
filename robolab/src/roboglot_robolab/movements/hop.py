@@ -222,6 +222,7 @@ async def run(body: Body, p: Params) -> str:
         to[2] = start[2] if p.z is None else p.z
     no, top = "Not set over" if body.done else "Not moved", _top(start, to, p)
     known = memory.looks, memory.touched, memory.grip, memory.hopped, memory.taken
+    older = memory.older
     if not had:
         await body.close()
     if not had and await body.tells() == LOST:
@@ -249,6 +250,7 @@ async def run(body: Body, p: Params) -> str:
             await body.line(start, turn, speed=OVER_M_S)  # the pads draw back as they open
             # it stands as before
             memory.looks, memory.touched, memory.grip, memory.hopped, memory.taken = known
+            memory.older = older
         stand = "" if p.drop else " If it is to stand on that, name z for there."
         stand += "" if had else " It had closed on it, and opened again."
         raise Short(f"{no}: {met}{stand} {ANYWAY}")

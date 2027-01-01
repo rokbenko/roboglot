@@ -8,7 +8,7 @@ its open fingers stays."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any
@@ -178,12 +178,17 @@ def _within(points: np.ndarray, low: np.ndarray, high: np.ndarray) -> np.ndarray
     return out
 
 
-def _thinned(points: np.ndarray) -> np.ndarray:
-    """One point for each cell that has any."""
+def _one_each(points: np.ndarray) -> np.ndarray:
+    """Which points to keep for one in each cell that has any: the first of each."""
     cells = np.rint((points - WORK_M[:, 0]) / CELL_M).astype(np.int64)
     many = np.rint((WORK_M[:, 1] - WORK_M[:, 0]) / CELL_M).astype(int) + 2
     _, first = np.unique(np.ravel_multi_index(tuple(cells.T), tuple(many)), return_index=True)
-    return np.asarray(points[first])
+    return first
+
+
+def _thinned(points: np.ndarray) -> np.ndarray:
+    """One point for each cell that has any."""
+    return np.asarray(points[_one_each(points)])
 
 
 def _shown(camera: Camera) -> np.ndarray:
@@ -331,6 +336,56 @@ def nearest(points: np.ndarray, at: np.ndarray, most: float) -> tuple[np.ndarray
     return far, which
 
 
+def _of_look(seen: Any, newer: Sequence[_Eye] = ()) -> tuple[list[np.ndarray], list[_Eye], Any]:
+    """What each camera of a look shows, but for the arm and for what the eyes of newer looks see
+    through, its own eyes, and the arm as it stood then."""
+    own = body_of(seen.state.q, seen.state.tool, float(seen.state.gripper), lens_of(seen))
+    points, eyes = [], []
+    for camera in seen.cameras.values():
+        if not v._placed(camera):
+            continue
+        some = _shown(camera)
+        some = _thinned(some[~near_any(some, own, OWN_M)])
+        some = some[~_foot(some, seen.state.q)]
+        for eye in newer:
+            some = some[~eye.through(some)]
+        points.append(some)
+        eyes.append(_Eye(camera))
+    return points, eyes, own
+
+
+@dataclass(frozen=True)
+class Stood:
+    """What looks from before something was touched have shown, a point for each cell, and the
+    number of the look that has shown it last."""
+
+    points: np.ndarray
+    looks: np.ndarray
+
+    @classmethod
+    def none(cls) -> Stood:
+        return cls(np.empty((0, 3), dtype=np.float32), np.empty(0, dtype=int))
+
+    def then(
+        self, number: int, seen: Any, of: Callable[[np.ndarray], np.ndarray] = lambda all_: all_
+    ) -> Stood:
+        """And a later look: what of it all stands somewhere (`of`), and nothing that it sees
+        through."""
+        some, eyes, _ = _of_look(seen)
+        new, old = of(np.concatenate([*some, self.points[:0]])), self.without(eyes)
+        points = np.concatenate([new.astype(np.float32), old.points])
+        looks = np.concatenate([np.full(len(new), number), old.looks])
+        keep = _one_each(points) if len(points) else slice(0)
+        return Stood(points[keep], looks[keep])
+
+    def without(self, eyes: Sequence[_Eye]) -> Stood:
+        """But for what these eyes see through."""
+        stays = np.ones(len(self.points), dtype=bool)
+        for eye in eyes:
+            stays[stays] = ~eye.through(self.points[stays])
+        return Stood(self.points[stays], self.looks[stays])
+
+
 @dataclass
 class Space:
     """What the looks say of the space round the arm."""
@@ -349,18 +404,8 @@ class Space:
         for seen in looks:
             if not seen.state.readable:
                 continue
-            own = body_of(seen.state.q, seen.state.tool, float(seen.state.gripper), lens_of(seen))
-            mine = []
-            for camera in seen.cameras.values():
-                if not v._placed(camera):
-                    continue
-                some = _shown(camera)
-                some = _thinned(some[~near_any(some, own, OWN_M)])
-                some = some[~_foot(some, seen.state.q)]
-                for eye in eyes:  # those of newer looks
-                    some = some[~eye.through(some)]
-                points.append(some)
-                mine.append(_Eye(camera))
+            some, mine, own = _of_look(seen, eyes)
+            points += some
             eyes += mine
             stood.append(own)
         all_ = np.concatenate(points) if points else np.empty((0, 3), dtype=np.float32)

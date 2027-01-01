@@ -15,9 +15,9 @@ pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import matrix
-from roboglot_robolab.movements import bring, carry, into, level, placed
+from roboglot_robolab.movements import bring, carry, into, level, placed, space
 from roboglot_robolab.movements.body import Body
-from roboglot_robolab.movements.over import Over
+from roboglot_robolab.movements.over import ARM_IN_M, Over
 from tests.test_robolab_bring import chain, looks, path, ready
 from tests.test_robolab_grips import memory
 from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, pixel
@@ -267,7 +267,7 @@ def test_only_so_many_ways_of_the_arm_are_worked_out_for_one_answer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A call may take a minute, and one `room` was not done by then."""
-    monkeypatch.setattr("roboglot_robolab.movements.room.FLOWN", 0)
+    monkeypatch.setattr("roboglot_robolab.movements.room.TAKEN", 0)
     fly = flies(BLOCK, *case())
     measured(fly)
     said = asked(fly)
@@ -437,3 +437,117 @@ def test_what_is_longer_than_it_is_deep_goes_in_by_one_end_and_sticks_out() -> N
     assert FRONT + 0.02 < spot.middle[0] < FRONT + 0.05, "its middle is inside"
     for verb, params in calls:
         fly.ok(verb, **params)
+
+
+def test_past_what_stands_in_front_of_it_a_place_beside_that_is_named() -> None:
+    """Those nearest to the pixel have their way out past it askew, where no grip gets in."""
+    post = (FRONT - 0.075, 0.15, 0.0375), (0.06, 0.08, 0.075), 0.0
+    fly = flies(BLOCK, post, *case())
+    measured(fly)
+    calls = chain(asked(fly, (0.7, 0.15, 0.0)))
+    assert [verb for verb, _ in calls] == ["take", "carry", "set_down", "observe"]
+    spot = next(its for its in memory(fly).places if its.number == calls[1][1]["place"])
+    assert abs(spot.middle[1] - 0.15) > 0.05, spot
+    for verb, params in calls:
+        fly.ok(verb, **params)
+    assert fly.arm.point[0] < FRONT, "and out again"
+
+
+# ── a board high over the place ──────────────────────────────────────────────────────────────
+
+ROOF = 0.46
+"""So high a board has room under it for a hand that points down with what it holds, and for the
+arm behind it only from in front."""
+LOW = (((0.1, -0.7, 0.3), (0.5, 0.0, 0.0)), ((0.3, 0.9, 0.3), (0.5, 0.0, 0.0)))
+"""Cameras beside the table that do not see up to such a board."""
+
+
+def board(low: float) -> Any:
+    """A thin one that hangs so high over the table that a hand goes under it with what it holds,
+    but not the arm behind a hand that comes down from above. The looks show the top of it, and how
+    thick something is that hangs there nobody knows."""
+    (x, y, _), (long, wide, _), _ = case(low)[0]
+    return (x, y, low), (long, wide, 0.002), 0.0
+
+
+def in_hand(eyes: Any = EYES, **arm: Any) -> tuple[Pilot, dict[str, Any]]:
+    """The block in a hand that points down, and the call that `room` has for a place on the free
+    table, over which something hangs all the same."""
+    fly = Pilot(SolvedArm("joint", kilos=0.2, thing_mm=36, stands=True, **arm))
+    measured(looks(fly, BLOCK, eyes=eyes), (0.42, -0.24, 0.1))
+    down = next(its for its in memory(fly).grips if its.angles[1] == 90)
+    fly.ok("take", grip=down.number)
+    [goes] = [params for verb, params in chain(asked(fly)) if verb == "carry"]
+    return fly, goes
+
+
+def into_it(fly: Pilot, hangs: Any) -> float:
+    """How far in a thin board the arm behind the hand is, from below or from above, metres."""
+    (x, y, z), (long, wide, _), _ = hangs
+    arm = space.skin(fly.arm.q)
+    there = (abs(arm[:, 0] - x) < long / 2) & (abs(arm[:, 1] - y) < wide / 2)
+    return float((arm[:, 3] - ARM_IN_M - abs(arm[:, 2] - z))[there].max(initial=0.0))
+
+
+def deepest(fly: Pilot, hangs: Any) -> list[float]:
+    """How far in the arm is after each step from here on."""
+    deep, step = list[float](), fly.arm._step
+
+    def watched(target: np.ndarray) -> None:
+        step(target)
+        deep.append(into_it(fly, hangs))
+
+    fly.arm._step = watched  # type: ignore[method-assign]
+    return deep
+
+
+def test_where_the_arm_behind_the_hand_would_meet_a_board_over_a_place_it_goes_level_in() -> None:
+    """The hand alone has room under it. In a practice flight five carries of it ended there."""
+    fly, goes = in_hand()
+    looks(fly, board(ROOF), eyes=EYES)
+    deep = deepest(fly, board(ROOF))
+    said = fly.ok("carry", **goes)
+    assert "cm level in" in said, said
+    fly.ok("set_down", place=goes["place"])
+    assert max(deep) <= 0.01
+
+
+def test_and_where_it_does_not_get_in_under_that_either_a_grip_by_which_it_does_is_asked_for() -> (
+    None
+):
+    fly, goes = in_hand()
+    looks(fly, board(0.42), eyes=EYES)
+    deep = deepest(fly, board(0.42))
+    said = fly.no("carry", **goes)
+    assert re.search(r"over that place the arm behind the hand would stand in what stands at", said)
+    calls = chain(fly("room", **ready(said, "room")).summary)
+    assert [verb for verb, _ in calls][-4:] == ["take", "carry", "set_down", "observe"], calls
+    for verb, params in calls:
+        fly.ok(verb, **params)
+    assert max(deep) <= 0.01
+
+
+def test_a_carry_that_met_what_no_look_has_shown_names_the_look_that_does_and_then_goes() -> None:
+    """Its answers all said to go straight up first, and under a board that met it again. And where
+    the look has left the hand the arm has no way on to that place, but from the start pose it has:
+    `room` named the same call again, and that named `room`."""
+    fly = Pilot(SolvedArm("joint", kilos=0.2, thing_mm=36, stands=True, hand=True))
+    measured(looks(fly, BLOCK, eyes=LOW), (0.42, -0.24, 0.1))
+    down = next(its for its in memory(fly).grips if its.angles[1] == 90)
+    fly.ok("take", grip=down.number)
+    asked(fly)
+    goes = {"place": memory(fly).places[0].number}
+    fly.arm.wall = lambda at: at - into_it(fly, board(ROOF)) * np.array([1.0, 0.0, 0.0])
+    said = fly.no("carry", **goes)
+    assert re.search(r"above (or beside )?the arm, \d+( to \d+)? cm behind", said), said
+    assert "no look shows" in said.lower() and "straight up" not in said
+    assert said.index("sit askew") < said.index("`look_at`")
+    fly.ok("look_at", **ready(said, "look_at"))
+    looks(fly, board(ROOF), eyes=EYES)
+    said = fly.no("carry", **goes)
+    assert "By way of the start pose it goes: " in said and "`room`" not in said, said
+    calls = chain(said)
+    assert [verb for verb, _ in calls] == ["carry", "carry", "set_down", "observe"]
+    assert calls[1][1] == goes
+    answers = [fly.ok(verb, **params) for verb, params in calls]
+    assert "cm level in" in answers[1], answers

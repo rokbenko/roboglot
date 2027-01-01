@@ -50,8 +50,9 @@ than the hand is, and a look is not so good."""
 EDGE_M, FEW = 0.01, 2
 """So much at the edge of a part of the hand does not count where it is asked what hangs over it,
 and so few points neither: what stands right beside a hand looks as if it went into it a little."""
-IN_PARTS = 3
-"""The arm behind the hand is looked at in so many places of the level way."""
+IN_PARTS, ARM_STEP_M = 3, 0.02
+"""The arm behind the hand is looked at in so many places of the level way, and after so much each
+where it goes up or back."""
 BACK_STEPS = 8
 """So many steps the open hand draws back along its fingers before it goes level out, if it has
 room there: a finger that is inside of what it has let go of would take that along. Something hollow
@@ -99,10 +100,10 @@ def opens(
     points: np.ndarray, foot: np.ndarray, middle: np.ndarray, height: float, top: float, low: float
 ) -> float | None:
     """Towards which yaw a thing that stands in a place goes level out from under what hangs over
-    it, degrees, or None where by the looks it does not. `foot` are the cells that it stands on,
-    from that `middle` on, and it goes from that `height` up to `top`. From `low` on something hangs
-    over it. Between walls that is square to the opening, the middle of all ways side by side that
-    go, and where it is open to many sides it is the one that is towards the robot."""
+    it, or None where by the looks it does not. `foot` are the cells that it stands on, from that
+    `middle` on, and it goes from that `height` up to `top`. From `low` on something hangs over it.
+    Between walls that is square to the opening, the middle of all ways side by side that go, and
+    where it is open to many sides it is the one that is towards the robot."""
     up = min(max(low - top - CELL_M, CELL_M), max(UPS_M))  # it goes over a lip so high
     n = math.ceil((FAR_M + float(np.abs(foot).max())) / CELL_M) + 1
     at, z = np.rint((points[:, :2] - middle) / CELL_M).astype(int) + n, points[:, 2]
@@ -169,35 +170,65 @@ def outs(at: np.ndarray, turn: np.ndarray) -> list[np.ndarray]:
     return [nearer, -nearer]
 
 
-def _met(
-    points: np.ndarray, spheres: np.ndarray, needs: np.ndarray, out: np.ndarray, over: float = 0.0
-) -> np.ndarray:
-    """At which steps level out from there one of these spheres stands in something, or has
-    something `over` it, up to so high: every point is met over one stretch of the way, which is
-    what is worked out, for all of them at once."""
-    many, side = round(FAR_M / STEP_M) + 1, np.cross(v._Z, out)
-    axes = np.column_stack((out, side, v._Z))
-    p, c = points @ axes, spheres @ axes
-    most = float(needs.max())
-    low, high = c.min(axis=0) - most, c.max(axis=0) + most
-    high[0] += FAR_M
-    high[2] += over
-    p = p[((p > low) & (p < high)).all(axis=1)]
-    counts = np.zeros(many + 1, dtype=int)
-    for i in range(0, len(p), 2000):
-        off = p[i : i + 2000, None] - c
-        left = needs**2 - off[..., 1] ** 2
-        if over:
-            ok = (left > 0) & (off[..., 2] > 0) & (off[..., 2] < over)
-        else:
-            left -= off[..., 2] ** 2
-            ok = left > 0
-        half = np.sqrt(left[ok])
-        begins = np.ceil((off[..., 0][ok] - half) / STEP_M)
-        ends = np.floor((off[..., 0][ok] + half) / STEP_M) + 1
-        np.add.at(counts, np.clip(begins, 0, many).astype(int), 1)
-        np.add.at(counts, np.clip(ends, 0, many).astype(int), -1)
-    return np.asarray(np.cumsum(counts)[:many] > 0)
+class _Swath:
+    """What spheres come by on a level way out, wherever so high over where they are it begins: each
+    point over the stretch of the way on which it is met, for all that are no farther aside than a
+    sphere needs room. They are the same at every height, and so they are looked for once."""
+
+    def __init__(
+        self,
+        points: np.ndarray,
+        spheres: np.ndarray,
+        needs: np.ndarray,
+        out: np.ndarray,
+        low: float,
+        high: float,
+        over: float = 0.0,
+        far: float = FAR_M,
+    ) -> None:
+        """It is asked between these heights, `low` and `high`, so `far` out, and for what hangs up
+        to so much `over` them."""
+        axes, most = np.column_stack((out, np.cross(v._Z, out), v._Z)), float(needs.max())
+        p, c = points @ axes, spheres @ axes
+        a, b = c.min(axis=0) - most, c.max(axis=0) + most
+        a[2], b[0], b[2] = a[2] + low, b[0] + far, b[2] + high + over
+        p = p[((p > a) & (p < b)).all(axis=1)]
+        pairs = [np.empty((3, 0))]
+        for i in range(0, len(p), 2000):
+            some = p[i : i + 2000]
+            left = needs**2 - (some[:, None, 1] - c[:, 1]) ** 2
+            j, k = np.nonzero(left > 0)
+            pairs.append(np.stack((some[j, 0] - c[k, 0], some[j, 2] - c[k, 2], left[j, k])))
+        self.ahead, self.higher, self.left = np.concatenate(pairs, axis=1)
+        near = (self.higher > low - most) & (self.higher < high + most)
+        self.near = self.ahead[near], self.higher[near], self.left[near]
+
+    def stands(self, up: float) -> bool:
+        """Whether one of the spheres stands in something where it begins, so much higher."""
+        ahead, higher, left = self.near
+        return bool((left > (higher - up) ** 2 + ahead**2).any())
+
+    def met(self, up: float) -> np.ndarray:
+        """At which steps one of them does, on the way out from there."""
+        ahead, higher, left = self.near
+        half = left - (higher - up) ** 2
+        ok = half > 0
+        return self._steps(ahead[ok], half[ok])
+
+    def hangs(self, up: float, over: float) -> np.ndarray:
+        """And at which steps something hangs over one of them, up to so much higher."""
+        higher = self.higher - up
+        ok = (higher > 0) & (higher < over)
+        return self._steps(self.ahead[ok], self.left[ok])
+
+    @staticmethod
+    def _steps(ahead: np.ndarray, square: np.ndarray) -> np.ndarray:
+        many, half = round(FAR_M / STEP_M) + 1, np.sqrt(square)
+        ends = np.ceil((ahead - half) / STEP_M), np.floor((ahead + half) / STEP_M) + 1
+        begun, left = (
+            np.bincount(np.clip(one, 0, many).astype(int), minlength=many + 1) for one in ends
+        )
+        return np.asarray(np.cumsum(begun - left)[:many] > 0)
 
 
 def finds(
@@ -208,20 +239,28 @@ def finds(
     turn: np.ndarray,
     ups: Sequence[float] = UPS_M,
     near: np.ndarray | None = None,
+    over: float = OVER_M,
 ) -> Into | None:
     """The level way out from a pose of the tool point, for a hand and what it holds, which are
     `parts` round that point and need so much room each. `near`: the points that it is not to stand
-    in, where it stands right at some of the others already. None where it is free on none."""
+    in, where it stands right at some of the others already. `over`: so far up something hangs over
+    its way. None where it is free on none."""
     needs = np.maximum(needs, APART_M)
-    others = points if near is None else near
-    stood = at + parts @ matrix(turn).T
-    for up in _roomy(others, stood, needs, ups) if near is None else ups:
-        spheres, found = stood + up * v._Z, list[Into]()
-        for out in outs(at, turn):
-            free = ~_met(points, spheres, needs, out, OVER_M)
+    stood, ways = at + parts @ matrix(turn).T, outs(at, turn)
+    between = min(ups) - SPARE_M, max(ups) + SPARE_M
+    if near is None:  # most that do not go stand in something right there, which is soon told
+        here = _Swath(points, stood, needs, ways[0], *between, far=0.0)
+        if not (ups := _roomy(here, ups)):
+            return None
+    all_ = [_Swath(points, stood, needs, out, *between, over) for out in ways]
+    its = all_ if near is None else [_Swath(near, stood, needs, out, *between) for out in ways]
+    for up in ups:
+        found = list[Into]()
+        for out, hang, stand in zip(ways, all_, its, strict=True):
+            free = ~hang.hangs(up, over)
             if not free.any():
                 continue
-            goes = ~_met(others, spheres, needs, out)
+            goes = ~stand.met(up)
             if goes[: (first := int(free.argmax())) + 1].all():
                 more = 0
                 while first and more < MORE and (free & goes)[first + more + 1 :][:1].any():
@@ -232,21 +271,18 @@ def finds(
     return None
 
 
-def _roomy(
-    points: np.ndarray, spheres: np.ndarray, needs: np.ndarray, ups: Sequence[float]
-) -> list[float]:
+def _roomy(its: _Swath, ups: Sequence[float]) -> list[float]:
     """Those of these heights at which it stands in nothing, first those with the most room."""
-    most, room = float(needs.max()), dict[int, bool]()
+    room = dict[int, bool]()
 
     def free(mm: int) -> bool:
         if mm not in room:
-            far = s.nearest(points, spheres + mm / 1000 * v._Z, most)[0]
-            room[mm] = not bool((far < needs).any())
+            room[mm] = not its.stands(mm / 1000)
         return room[mm]
 
     spare = round(1000 * SPARE_M)
-    its = [round(1000 * up) for up in ups]
-    sides = {mm: free(mm - spare) + free(mm + spare) for mm in its if free(mm)}
+    some = [round(1000 * up) for up in ups]
+    sides = {mm: free(mm - spare) + free(mm + spare) for mm in some if free(mm)}
     return [mm / 1000 for mm in sorted(sides, key=lambda mm: -sides[mm]) if sides[mm]]
 
 
@@ -295,15 +331,47 @@ def is_low(points: np.ndarray, at: np.ndarray, turn: np.ndarray) -> bool:
     return room_over(points, *of_hand(), at, turn, LOW_M) < LOW_M
 
 
+def arm_goes(
+    points: np.ndarray,
+    q: Any,
+    closure: float,
+    at: np.ndarray,
+    turn: np.ndarray,
+    way: np.ndarray,
+    most: float,
+) -> float:
+    """How far the hand goes that way from there, up to so far, before the arm behind it comes into
+    something: a board may hang higher than the hand itself gets. What the arm is beside where that
+    begins does not count, and nor does how far it gets at all."""
+    ahead, q, deep = pad_forward(closure), kinematics.START_RAD if q is None else q, ARM_IN_M
+    steps = math.ceil(most / ARM_STEP_M)
+    for step in range(steps + 1):
+        to = base_for_point(at + min(step * ARM_STEP_M, most) * way, turn, ahead)
+        if isinstance(held := kinematics.inverse(to, q), kinematics.Unreachable):
+            break
+        q, into = held.q, arm_in(points, held.q)[0]
+        if not step:
+            deep = max(deep, into + NEARER_M)
+        elif into > deep:
+            return (step - 1) * ARM_STEP_M
+    return most
+
+
 def lets_go(
-    points: np.ndarray, q: Any, at: np.ndarray, turn: np.ndarray
+    points: np.ndarray,
+    q: Any,
+    at: np.ndarray,
+    turn: np.ndarray,
+    far: float = BACK_STEPS * STEP_M,
 ) -> tuple[float, Into] | None:
     """The way out for a hand that has just opened round something: how far back along its fingers,
-    which is as far as it has room there, and the level way from that. None where nothing hangs low
-    over it, or no such way is free."""
-    if not is_low(points, at, turn):
-        return None
+    which is as far as it has room there, and the level way from that. One that leaves room round
+    the arm behind it goes first, and then one on which that gets by at all: the hand stands up to
+    1 cm higher than it was sent once it has let go. None where nothing hangs low over it or over
+    that arm as it draws `far` back, or no such way is free."""
     (parts, needs), ahead = of_hand(), matrix(turn)[:, 0]
+    if not is_low(points, at, turn) and arm_goes(points, q, 0.0, at, turn, -ahead, far) >= far:
+        return None
     stood, back = at + parts @ matrix(turn).T, 0
     near = points[~s.near_any(points, np.column_stack((stood, needs)), NEAR_M)]
     most = float(needs.max()) + 2 * SPARE_M
@@ -313,14 +381,20 @@ def lets_go(
         if (s.nearest(points, next_, most)[0] < least).any():
             break
         back += 1
+    some = list[tuple[float, Into, list[tuple[np.ndarray, np.ndarray]]]]()
     for so_far in (step * STEP_M for step in range(back, -1, -1)):
         begins = at - so_far * ahead
         if so_far and not list(arms(points, q, 0.0, [(begins, turn)])):
             continue
         one = finds(points, parts, needs, begins, turn, (0.0,), near)
         if one is not None and (one.far or so_far):
-            return so_far, one
-    return None
+            ends = np.linspace(begins, begins + one.far * one.out, IN_PARTS)
+            some.append((so_far, one, [(to, turn) for to in ends]))
+    for more in (ARM_STEP_M, 0.0):
+        for so_far, one, goes in some:
+            if len(list(arms(points, q, 0.0, goes, more))) == len(goes):
+                return so_far, one
+    return some[0][:2] if some else None
 
 
 def others(free: Free, at: np.ndarray, turn: np.ndarray) -> np.ndarray:
@@ -332,10 +406,13 @@ def others(free: Free, at: np.ndarray, turn: np.ndarray) -> np.ndarray:
     return points[~s.near_any(points, np.column_stack((own, np.full(len(own), COLUMN_M))))]
 
 
-def to_place(free: Free, at: np.ndarray, turn: np.ndarray, now: Any) -> Into | None:
-    """The level way for what the hand holds to a place that something hangs over: `at` is where
-    the tool point is once it stands there, and `now` where it is, and how it is turned."""
-    return finds(others(free, *now), free.load.at, free.load.needs, at, turn)
+def to_place(
+    free: Free, at: np.ndarray, turn: np.ndarray, now: Any, over: float = OVER_M
+) -> Into | None:
+    """The level way for what the hand holds to a place that something hangs over, up to so far:
+    `at` is where the tool point is once it stands there, and `now` where it is, and how it is
+    turned."""
+    return finds(others(free, *now), free.load.at, free.load.needs, at, turn, over=over)
 
 
 def from_here(free: Free, at: np.ndarray, turn: np.ndarray) -> Into | None:
@@ -349,11 +426,20 @@ def from_here(free: Free, at: np.ndarray, turn: np.ndarray) -> Into | None:
     return finds(*its, (0.0,), load.points[load.points[:, 2] > low + SPARE_M])
 
 
-def over_it(free: Free, at: np.ndarray, turn: np.ndarray, most: float = OVER_M) -> float:
+def over_it(
+    free: Free,
+    at: np.ndarray,
+    turn: np.ndarray,
+    most: float = OVER_M,
+    arm: v.Arm | None = None,
+    now: Any = None,
+) -> float:
     """How far straight up the hand gets from there with what it holds before it comes upon what
-    hangs over it by the looks, up to so far."""
-    load, points = free.load, others(free, at, turn)
-    return room_over(points, load.at, load.needs, at, turn, most, load.hand)
+    hangs over it by the looks, up to so far. `arm`: as it is there, where that is to have room
+    behind the hand as well. `now`: where the tool point is, and how it is turned, if not there."""
+    load, points = free.load, others(free, *(now or (at, turn)))
+    most = room_over(points, load.at, load.needs, at, turn, most, load.hand)
+    return most if arm is None else arm_goes(points, arm.q, arm.closure, at, turn, v._Z, most)
 
 
 def arms(

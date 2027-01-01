@@ -438,7 +438,7 @@ async def put(
         body.goes(stood, spun)  # both before the thing is let go of
     under_, along, first_m = None, out, 0.0
     if around is not None:  # under something it comes level out, and not back up into that
-        under_ = await asyncio.to_thread(into.lets_go, around, body.arm.q, stood, spun)
+        under_ = await asyncio.to_thread(into.lets_go, around, body.arm.q, stood, spun, back)
     if under_ is not None:
         first_m, its = under_
         out, back = -its.out, its.far

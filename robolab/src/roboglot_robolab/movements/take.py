@@ -433,7 +433,7 @@ def _under(body: Body) -> float:
         return math.inf
     here, turn, _ = body.arm.leaves()
     most = MOST_CM / 100 + NOD_M
-    up = into.over_it(free, here, turn, most)
+    up = into.over_it(free, here, turn, most, body.arm)
     return math.inf if up >= most else up
 
 
@@ -491,9 +491,9 @@ async def _opens(body: Body) -> None:
     on counting. After 14 refusals for it the pilot opened the hand each time, and sent the same
     `take` again."""
     memory = v._memory(body.ctx)
-    known = memory.looks, memory.touched, memory.grip, memory.hopped
+    known = memory.looks, memory.older, memory.touched, memory.grip, memory.hopped
     await body.open()
-    memory.looks, memory.touched, memory.grip, memory.hopped = known
+    memory.looks, memory.older, memory.touched, memory.grip, memory.hopped = known
     body.done.append("opened the hand, which was shut on nothing")
 
 

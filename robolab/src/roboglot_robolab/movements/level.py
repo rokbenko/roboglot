@@ -44,12 +44,16 @@ FOLDS_M, ROOM_M = 0.02, 0.01
 """So much room is to be left on the level way in round the arm, and so much round the hand and the
 thing, if any grip leaves it. `carry` reckons that way anew, by what the looks show once the hand
 has the thing and from where the arm is then. What only just goes here may not go there."""
+TIGHT = 0.6
+"""And a grip by which it only just goes counts for so much of one that leaves that room."""
 WIDE_M, OFF_M = 0.05, 0.015
 """Something that is this wide between the pads is taken by its middle where the grip is no farther
 off that than this: the hand opens by 8.5 cm, and with so little room a finger comes down on it."""
 TIPS_M, WALL_M = (-0.01, 0.005, 0.02), 0.005
 """Where along a finger, back from the tool point, it is asked whether it would stand inside the
 thing, and how far in that begins."""
+UPPER = 0.7
+"""How far up a thing a hand has it that is asked after before any grip is."""
 TURNS_DEG = 45.0
 """Two grips for which the hand turns by no more than this more or less count as alike."""
 EACH, TRIED = 1, 24
@@ -111,9 +115,12 @@ class Level:
                 continue
             if not any(True for _ in into.arms(points, self.over.q, 0.0, [(at, turn)])):
                 continue
-            spare = (way := into.finds(points, parts, needs + ROOM_M, at, turn)) is not None
-            if way is None and (way := into.finds(points, parts, needs, at, turn)) is None:
+            if (way := into.finds(points, parts, needs, at, turn)) is None:
                 continue
+            roomier = into.finds(points, parts, needs + ROOM_M, at, turn)
+            spare, way = roomier is not None, roomier or way
+            if flies is not None and not into.gets_in(points, self.over.q, way, at, turn):
+                continue  # so the whole way, of which few are worked out, is left to those that may
             joints = [] if flies is None else flies(at, angles, way)
             if joints is None:
                 continue
@@ -127,6 +134,19 @@ class Level:
                 return 2
             sure = sure or int(goes)
         return sure
+
+    def passes(self, middle: np.ndarray, foot: float, high: float, opens: float) -> int:
+        """With how many of these leans (`PITCHES`) an open hand gets level in over a place from
+        the side to which that is open, as if it had something so high by its upper half: a quick
+        look at a place, before any grip is held against it."""
+        at, points = np.array([*middle, foot + UPPER * high]), self.over.points
+        points = points[np.abs(points[:, :2] - middle).max(axis=1) < into.FAR_M + ROUND_M]
+        turns = [v.rotation_of(opens + 180.0, pitch, 0.0) for pitch in PITCHES]
+        ways = [into.finds(points, self.at, self.needs, at, turn) for turn in turns]
+        return sum(
+            way is not None and into.gets_in(points, self.over.q, way, at, turn)
+            for way, turn in zip(ways, turns, strict=True)
+        )
 
     @staticmethod
     def _opens(out: np.ndarray, spot: placed.Spot) -> bool:
@@ -157,23 +177,27 @@ class Level:
         size: placed.Size,
         spot: placed.Spot,
         flies: Flies | None = None,
-    ) -> tuple[g.Rated, Grip] | None:
-        """The grip of a hand that leans that holds best, of those by which the thing comes up where
-        it stands and gets in to that place, and by which the arm `flies` there. One with room to
-        spare goes before all that only just get in, however well these hold."""
+        least: float = 0.0,
+    ) -> tuple[float, g.Rated, Grip] | None:
+        """The best grip of a hand that leans, of those by which the thing comes up where it stands
+        and gets in to that place, and by which the arm `flies` there: how well it holds, by `TIGHT`
+        less where it only just gets in. None where there is none better than `least`."""
         if spot.faces is None or not len(size.points):
             return None
-        tight: tuple[g.Rated, Grip] | None = None
+        best: tuple[float, g.Rated, Grip] | None = None
         some = self._grips(looks, size, list(_facing(size, spot)))[:TRIED]
         for one, both in sorted(some, key=partial(_comes, spot.faces)):
+            if one.rate <= least:
+                continue
             for to in filter(self._holds, both):  # the wrist may have turn left there for one alone
                 held = placed.Held(size, to.at, v.rotation_of(*to.angles))
                 sure = self.gets_in(held, spot, None if flies is None else partial(flies, to))
                 if sure == 2:
-                    return one, to
-                if sure:
-                    tight = tight or (one, to)
-        return tight
+                    return one.rate, one, to
+                if sure and TIGHT * one.rate > least:
+                    least = TIGHT * one.rate
+                    best = least, one, to
+        return best
 
     def other(
         self, looks: Any, size: placed.Size, reaches: Callable[[Grip], bool]

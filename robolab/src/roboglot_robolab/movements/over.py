@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from itertools import pairwise, product
 from typing import Any
 
@@ -96,6 +97,9 @@ it too. And its lowest point is so much lower than the lowest that a look shows.
 in the hand than it stood where a camera sees through such a share of its points, and through all
 that is no farther than the first from each of these: of those points that nothing hides from it,
 and at the least so many as here."""
+CLOSED_M = 0.06
+"""What older looks show so near to where the hand has closed since is the thing that it closed on,
+or stood right at it, and is where that is now."""
 MEETS_M, HIGHER_M, CLEAR_M = 0.005, 0.01, 0.03
 """What hangs from the hand meets a thing where a point of the one comes so near to one of the
 other, and that goes so much higher than the lower side of the first. And so far over it the hand
@@ -377,12 +381,12 @@ def stands(looks: Sequence[Any], at: np.ndarray, turn: np.ndarray) -> str:
     return each_stands(looks, [Grip(at, v.angles_of(turn), float(at[2]))])[0]
 
 
-def each_stands(looks: Sequence[Any], grips: Sequence[Grip]) -> list[str]:
-    """The same for each of some grips."""
+def each_stands(looks: Sequence[Any], grips: Sequence[Grip], over: Over | None = None) -> list[str]:
+    """The same for each of some grips. `over`: the map of these looks, where there is one."""
     looks = [seen for seen in looks if seen is not None and seen.state.readable]
     if not looks:
         return [""] * len(grips)
-    over = Over(looks)
+    over = over or Over(looks)
     met = [_stands(over, grip) for grip in grips]
     return [
         _words(grip, one) if isinstance(one, Meets) else ""
@@ -543,14 +547,16 @@ class _Load:
         *,
         known: Callable[[np.ndarray], np.ndarray] | None = None,
         by: float = WAY_M,
+        eyes: Sequence[Any] = (),
     ) -> None:
         """`points`: what is for sure of something else, of all that was `seen`. `hidden`: how far
         each point of what hangs there is under the lowest that is seen of it there. `ground`: how
         high that under it is. `known`: which places some look has seen (`space.Space.known`). `by`:
-        how much farther from it than it needs what is there already is left out."""
+        how much farther from it than it needs what is there already is left out. `eyes`: those of
+        the looks that have shown all this."""
         (at, turn, _), hand = arm.leaves(), s.Hand.of(arm.closure)
         self.seen, self.ground, self.others, self.known, self.by = seen, ground, points, known, by
-        self.hangs, self.held, self.hidden = hangs, held, hidden
+        self.hangs, self.held, self.hidden, self.eyes = hangs, held, hidden, eyes
         self.points, self.at, self.radii, self.hand = points, hand.at, hand.radii, len(hand.radii)
         self.needs = hand.radii - TIPS_IN_M
         if len(hangs):
@@ -672,6 +678,9 @@ class Found:
     """What keeps it from there on either way, in words. Nothing where it goes."""
     leg: int = 0
     """On which stretch of the straight way that is."""
+    older: Found | None = None
+    """What keeps it from there by looks from before something was last touched, where these know of
+    nothing."""
 
 
 @dataclass(frozen=True)
@@ -688,8 +697,11 @@ class Stopped:
 class Free:
     """The hand and the arm, held against what the looks show on a way that is to meet nothing."""
 
-    def __init__(self, load: _Load, arm: v.Arm) -> None:
+    def __init__(self, load: _Load, arm: v.Arm, more: Free | None = None) -> None:
+        """`more`: the same with what looks from before the last touch have shown as well, if they
+        have. That alone keeps the hand from nowhere, but it goes over it where it can."""
         self.load, self.parts, self.holds = load, s.Hand.of(arm.closure).parts, arm.holds
+        self.more = more
         self.beside = load.seen
         """What the arm may meet: all but what it is near to as it stands."""
         if arm.q is not None:
@@ -700,7 +712,9 @@ class Free:
     def of(cls, body: Body) -> Free | None:
         """The hand as `loaded` has it, or None where nobody knows what stands where."""
         load = loaded(body)
-        return None if load is None or not len(load.points) else cls(load, body.arm)
+        if load is None or not len(load.points):
+            return None
+        return cls(load, body.arm, _with_older(body, load))
 
     @classmethod
     def last(cls, body: Body) -> Free | None:
@@ -712,21 +726,26 @@ class Free:
             return None
         if arm.holds:
             load = loaded(body, old=True)
-            return None if load is None or not len(load.points) else cls(load, arm)
+            if load is None or not len(load.points):
+                return None
+            return cls(load, arm, _with_older(body, load))
         at, turn, q = arm.leaves()
         mount = base_for_point(at, turn, pad_forward(arm.closure))
         space = s.Space.seen([look], s.body_of(q, mount, arm.closure, s.lens_of(look)))
         none, points = np.empty((0, 3)), space.points
         if not len(points):
             return None
-        return cls(_Load(points, arm, none, [], points, np.empty(0), known=space.known), arm)
+        some = points, arm, none, [], points, np.empty(0)
+        load = _Load(*some, known=space.known, eyes=space.eyes)
+        return cls(load, arm, _with_older(body, load))
 
     def now(self, arm: v.Arm) -> Free:
         """The same looks, with the hand where it is by now and in it what hung there before. It
         stands against something, so what it does not go into counts, however near that is."""
         load = self.load
         some = load.others, arm, load.hangs, load.held, load.seen, load.hidden, load.ground
-        return Free(_Load(*some, known=load.known, by=0.0), arm)
+        more = None if self.more is None else self.more.now(arm)
+        return Free(_Load(*some, known=load.known, by=0.0, eyes=load.eyes), arm, more)
 
     def stopped(self, arm: v.Arm) -> Stopped:
         """What the looks know of what has stopped the hand or the arm behind it, by `arm` as it was
@@ -802,7 +821,21 @@ class Free:
         over what stands there (`over`), where `lay` finds that the arm goes that. `rows` are the
         arm's joints on the straight way, and `lay` gives back those on another. Without it there is
         the straight way alone, and for a hand that holds something, which is not sent elsewhere
-        than it was told."""
+        than it was told. A way that is free by all that older looks have shown too goes first."""
+        if self.more is None:
+            return self._finds(way, rows, lay)
+        if not (older := self.more._finds(way, rows, lay)).no:
+            return older
+        found = self._finds(way, rows, lay)
+        return found if found.no or found.way is not None else replace(found, older=older)
+
+    def _finds(
+        self,
+        way: Sequence[Pose],
+        rows: Rows,
+        lay: Callable[[Sequence[Pose]], Rows | None] | None = None,
+    ) -> Found:
+        """The same by these looks alone."""
         if (ends := self.stands_in(way[-1])) is not None:
             at, turn = way[-1]
             there = _words(Grip(at, v.angles_of(turn), float(at[2])), ends)
@@ -1037,7 +1070,59 @@ def loaded(body: Body, *, low: bool = False, old: bool = False) -> _Load | None:
                 hidden = np.append(hidden, below)
     ground = _ground(points[stands], at + hangs @ matrix(turn).T) if len(hangs) else None
     ground = -math.inf if ground is None else ground
-    return _Load(points[stands], arm, hangs, held, points, hidden, ground, known=space.known)
+    some = points[stands], arm, hangs, held, points, hidden, ground
+    return _Load(*some, known=space.known, eyes=space.eyes)
+
+
+def _with_older(body: Body, load: _Load) -> Free | None:
+    """A load held against what looks from before the last touch have shown as well."""
+    points = older(v._memory(body.ctx), load.eyes)
+    if not len(points):
+        return None
+    others, seen = (np.vstack((some, points)) for some in (load.others, load.seen))
+    some = others, body.arm, load.hangs, load.held, seen, load.hidden, load.ground
+    return Free(_Load(*some, known=load.known, by=load.by, eyes=load.eyes), body.arm)
+
+
+def older(memory: v._Memory, eyes: Sequence[Any]) -> np.ndarray:
+    """What the looks before something was last touched have shown and none since sees through,
+    those with these `eyes` neither. Once the hand closes on something all looks but the last used
+    to be forgotten, and what it holds is often before the lens in that one. Where the hand has
+    closed since a look nothing of that counts, nor anything of a thing that was measured there, and
+    nothing of what hung from the hand in a look."""
+    stood = memory.stood or s.Stood.none()
+
+    def stands(look: Any, points: np.ndarray) -> np.ndarray:
+        gap = pad_gap(float(look.state.gripper))
+        rest = _without(look, points.astype(np.float64), v._Taken(None, gap))
+        return points[:0] if rest is None else rest
+
+    for number, look in reversed(memory.older):
+        before = [grip for n, grip in memory.hands if n < number]
+        if look.state.readable:
+            held = bool(before) and before[-1] is not None
+            stood = stood.then(number, look, *([partial(stands, look)] if held else []))
+    memory.stood, memory.older = stood, ()
+    gone = np.zeros(len(stood.points), dtype=bool)
+    for number, grip in memory.hands if len(gone) else ():
+        if grip is None:
+            continue
+        its = np.linalg.norm(stood.points - grip[0], axis=1) < CLOSED_M
+        if (size := next((one for one in memory.measured if one.between(*grip)), None)) is not None:
+            its |= _inside(size, stood.points)
+        gone |= its & (stood.looks <= number)
+    return s.Stood(stood.points[~gone], stood.looks[~gone]).without(eyes).points.astype(np.float64)
+
+
+def _inside(size: placed.Size, points: np.ndarray) -> np.ndarray:
+    """Which points are in the box of a thing as it stood when it was measured, or right beside."""
+    c, d = math.cos(math.radians(size.yaw)), math.sin(math.radians(size.yaw))
+    x, y = (points[:, :2] - size.middle).T
+    off = np.abs(np.column_stack((c * x + d * y, c * y - d * x)))
+    inside = (off <= np.array([size.length, size.width]) / 2 + OF_IT_M).all(axis=1)
+    return np.asarray(
+        inside & (points[:, 2] > size.foot + MEETS_M) & (points[:, 2] < size.foot + size.high)
+    )
 
 
 def _taken(memory: v._Memory) -> tuple[v._Taken, ...] | None:
@@ -1213,14 +1298,8 @@ class Measured:
 
     def _beside(self, points: np.ndarray) -> np.ndarray:
         """Which points are for sure of something else, with it where it stood."""
-        size = self.its.size
-        c, d = math.cos(math.radians(size.yaw)), math.sin(math.radians(size.yaw))
-        x, y = (points[:, :2] - size.middle).T
-        off = np.abs(np.column_stack((c * x + d * y, c * y - d * x)))
-        inside = (off <= np.array([size.length, size.width]) / 2 + OF_IT_M).all(axis=1)
-        inside &= (points[:, 2] > size.foot + MEETS_M) & (points[:, 2] < size.foot + size.high)
         near = np.column_stack((self.own, np.full(len(self.own), OF_IT_M)))
-        return np.asarray(~(inside | s.near_any(points, near)))
+        return np.asarray(~(_inside(self.its.size, points) | s.near_any(points, near)))
 
 
 def _gone(camera: Any, own: np.ndarray) -> float:

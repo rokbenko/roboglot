@@ -38,6 +38,10 @@ TRIED, APART = 8, 12.0
 """So many other views are tried for one that goes, since one that does not takes half a second to
 work out, and up to 3. And none is tried that is so near to one that did not: by degrees between the
 ways they look, where a centimetre of distance counts as one."""
+SHOWN = 24
+"""And so many views of a place that no look has shown (`shows`), nearest to the hand first. Under
+something low the nearest ones are those that the arm cannot take up, for the ground or for a
+joint's limit, and each is known for one of these in about a tenth of a second."""
 
 FROM = (0, 45, -45, 90, -90, 180), (30, 0, 60, -30, -60), (0.3, 0.45, 0.6), (0.0, 0.1, 0.2)
 """From where a place is looked at that no look has shown (`shows`): so many degrees round from the
@@ -279,7 +283,7 @@ def shows(
             if not way_to(body, free, (view.at, view.turn), v.SPEED_M_S).how:
                 return call("look_at", **asked.model_dump(exclude={"anyway", "speed"}))
         tried += 1
-        if tried == TRIED:
+        if tried == SHOWN:
             break
     return ""
 
