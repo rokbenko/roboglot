@@ -22,11 +22,18 @@ AWAY_M, UNDER_M = 0.015, 0.025
 farther under the top of the thing than this."""
 UP, FACES = 0.5, 0.35
 """The wall there looks up, and towards the camera: the outline of a round is not where it ends."""
+RIM_M, LIP_M, HANDLE_M = 0.007, 0.003, 0.045
+"""But a rim may be rolled, and a handle may be the top of it. So where no camera sees a plain one
+open, so much is let pass as that stands beyond the fold where the wall ends by the looks, and as
+falls away before it ends, and the edge may be so far under the top. Of 30 hollow things that lay
+on our practice engine the open end was found in 18 before that and in 25 with it: of the 10 among
+them with a rolled rim in 1 and in 6."""
 STRAIGHT_M, LEAST_M, GAP_M = 0.0015, 0.022, 0.006
 """From above that edge is so straight, over the width of a finger or more, with no wider gap."""
 LEAN = 0.36
 """A closed end may lean in under its edge by up to 20 degrees. A camera that is farther in front of
-it than that sees its face, or, where it sees the wall end in the air instead, that it is open."""
+it than that sees its face, or, where it sees the wall end in the air instead, that it is open. If
+it sees no wall end so, what it sees in there has to be farther in than such a face."""
 IN_M, DEEP_M, PAST_M, SOME = 0.02, 0.015, 0.005, 8
 """What a camera sees in there is so far in from the edge and so far under it, as is where it looks
 in, at so many pixels. One closed end was hollow for 1 cm."""
@@ -67,11 +74,22 @@ class End:
 def open_end(
     parts: Mapping[str, Part], masks: Mapping[str, np.ndarray], points: np.ndarray
 ) -> End | None:
-    """The open end of a thing by its points, and by the pictures that show it."""
+    """The open end of a thing by its points, and by the pictures that show it: by the edge of a
+    plain wall, and where no camera sees one open, by that of a rim with a lip."""
+    plain = _open_end(parts, masks, points, 0.0)
+    if plain is not None and plain.seen:
+        return plain
+    rim = _open_end(parts, masks, points, LIP_M)
+    return rim if plain is None or (rim is not None and rim.seen) else plain
+
+
+def _open_end(
+    parts: Mapping[str, Part], masks: Mapping[str, np.ndarray], points: np.ndarray, lip: float
+) -> End | None:
     every = np.concatenate([part.at[part.seen] for part in parts.values()]).astype(float)
     shown = [(part, masks[name]) for name, part in parts.items() if masks[name].any()]
-    least = float(points[:, 2].max()) - UNDER_M
-    some = [_edge(part, mask, least) for part, mask in shown]
+    least = float(points[:, 2].max()) - (HANDLE_M if lip else UNDER_M)
+    some = [_edge(part, mask, least, lip) for part, mask in shown]
     edge, whose = np.concatenate(some), np.repeat(range(len(some)), [len(one) for one in some])
     off = STRAIGHT_M + max(part.pitch for part, _ in shown) / 2
     best, most = None, SOME - 1
@@ -94,6 +112,8 @@ def open_end(
         its = its[np.abs(across - top) < MID * half]
         ends = np.bincount(its, minlength=len(shown)).tolist()
         looks = [(part, n) for (part, _), n in zip(shown, ends, strict=True) if n >= SOME / 2]
+        if lip:  # another camera may see in there and too little of the rim, and of it none a wall
+            looks = [(part, 0) for part, _ in shown]
         pixels = sum(_looks_in(part, at, way, half, n) for part, n in looks)
         if pixels < SOME and not arched:
             continue
@@ -107,12 +127,14 @@ def open_end(
     return best
 
 
-def _edge(part: Part, mask: np.ndarray, least: float) -> np.ndarray:
-    """The points of a thing where its upper side ends in the air."""
+def _edge(part: Part, mask: np.ndarray, least: float, lip: float = 0.0) -> np.ndarray:
+    """The points of a thing where its upper side ends in the air, or a `lip` of its rim beyond
+    that."""
     looks, faces = _normals(part)
+    its = _grown(part, mask, RIM_M) if lip else mask
     with np.errstate(invalid="ignore"):
-        good = mask & (looks > UP) & (faces > FACES) & (part.at[..., 2] > least)
-    out = []
+        good = its & (looks > UP) & (faces > FACES) & (part.at[..., 2] > least)
+    good, out = _grown(part, good, lip), []
     for axis, joined in ((1, part.on), (0, part.below)):
         ends, goes, far, at = (np.moveaxis(x, axis, 0) for x in (good, joined, part.far, part.at))
         for one, other in ((np.s_[:-1], np.s_[1:]), (np.s_[1:], np.s_[:-1])):
@@ -120,6 +142,18 @@ def _edge(part: Part, mask: np.ndarray, least: float) -> np.ndarray:
                 last = ends[one] & ~goes[:-1] & (far[other] > far[one] + AWAY_M)
             out.append(at[one][last])
     return np.concatenate(out).astype(float)
+
+
+def _grown(part: Part, some: np.ndarray, by: float) -> np.ndarray:
+    """These pixels, with what goes on from them for so many metres without a step."""
+    out = some.copy()
+    for _ in range(math.ceil(by / part.pitch)):
+        for axis, joined in ((1, part.on), (0, part.below)):
+            its, goes = np.moveaxis(out, axis, 0), np.moveaxis(joined, axis, 0)
+            more = its[:-1] & goes[:-1], its[1:] & goes[:-1]
+            its[1:] |= more[0]
+            its[:-1] |= more[1]
+    return out
 
 
 def _normals(part: Part, n: int = 2) -> tuple[np.ndarray, np.ndarray]:
@@ -166,13 +200,15 @@ def _line(at: np.ndarray, off: float) -> np.ndarray | None:
 
 def _looks_in(part: Part, at: np.ndarray, out: np.ndarray, half: float, ends: int) -> int:
     """At how many pixels a camera looks past an edge and under it at what is further in, if it sees
-    the wall end in the air at so many."""
+    a plain wall end in the air at so many."""
     side, eye = np.array([-out[1], out[0]]), part.camera.pose[:3, 3] - at
     ahead = float(eye[:2] @ out)
-    if ahead <= 0 or ahead > LEAN * float(eye[2]) > 0:
+    before = ahead > LEAN * float(eye[2]) > 0
+    if ahead <= 0 or (ends and before):
         return ends if ahead > 0 else 0
     off = part.at[part.seen] - at
-    off = off[(off[:, :2] @ out < -IN_M) & (off[:, 2] < -DEEP_M)]
+    face = -LEAN * off[:, 2] if before else 0.0
+    off = off[(-off[:, :2] @ out > np.maximum(IN_M, face)) & (off[:, 2] < -DEEP_M)]
     deep = -off[:, :2] @ out
     through = off + (deep / (deep + ahead))[:, None] * (eye - off)
     return int(((through[:, 2] < -PAST_M) & (np.abs(through[:, :2] @ side) < MID * half)).sum())

@@ -14,7 +14,8 @@ import pytest
 pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab import verbs
-from roboglot_robolab.movements import hangs
+from roboglot_robolab.farend import geometry as g
+from roboglot_robolab.movements import hangs, placed, tilts
 from tests.test_robolab_held import DOWN, FLAT, looked
 from tests.test_robolab_measure import scene
 from tests.test_robolab_movements import above
@@ -131,3 +132,53 @@ def test_the_slant_of_what_is_short_or_stout_is_not_told() -> None:
     assert its.slant is None
     assert its.low == pytest.approx([0.035, 0.0, -0.039], abs=0.004)
     assert its.words == "Its lowest point is 4 cm under the tool point."
+
+
+@pytest.mark.parametrize(
+    ("long", "high", "opens", "turned", "said"),
+    [
+        (
+            0.1,
+            0.09,
+            True,
+            30,
+            "60 degrees off upright: where it is to stand, `stand_up` {} ",
+        ),
+        (
+            0.08,
+            0.09,
+            True,
+            0,
+            "90 degrees off upright, and the hand holds it too near to its ",
+        ),
+        (
+            0.16,
+            0.09,
+            True,
+            0,
+            "90 degrees off upright, and the hand holds it too near to its ",
+        ),
+        (0.06, 0.16, False, 40, "40 degrees off how it was: where it is to stand, `stand_up` {} "),
+        (0.06, 0.16, False, 10, ""),
+        (0.16, 0.06, False, 40, ""),
+        (0.06, 0.02, False, 40, ""),
+    ],
+    ids=[
+        "it lay open",
+        "the hand would end level and in the ground",
+        "it would have 1 mm of room, which a look does not tell",
+        "it stood",
+        "hardly",
+        "it lay closed, and may be to lie",
+        "it is low",
+    ],
+)
+def test_what_hangs_askew_is_told_with_the_call_that_turns_it_upright(
+    long: float, high: float, opens: bool, turned: float, said: str
+) -> None:
+    at, up = np.array([0.5, 0.0, 0.05]), np.array([-1.0, 0.0, 0.0]) if opens else None
+    own = np.array([[x, 0.0, z] for x in (0.5 - long / 2, 0.5 + long / 2) for z in (0.0, high)])
+    size = placed.Size(np.array([0.5, 0.0]), 0.0, long, 0.05, 0.0, high, own, False, 0.0, up)
+    by = g.matrix(g.turned([0.0, 1.0, 0.0], math.radians(turned)))
+    told = hangs.askew(tilts.Hung(placed.Held(size, at, DOWN), by, np.zeros(3)), at, DOWN)
+    assert told.startswith(f"It hangs {said}") if said else not told, told

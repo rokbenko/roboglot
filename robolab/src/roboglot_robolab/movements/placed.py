@@ -48,6 +48,9 @@ class Size:
     round_: bool
     t: float
     """The simulated time of the look that it is from."""
+    up: np.ndarray | None = None
+    """For what lies on its side with an open end: the level way to that, which is up once it
+    stands."""
 
     def between(self, at: np.ndarray, turn: np.ndarray) -> bool:
         """Whether some of it was between the pads there."""
@@ -96,7 +99,9 @@ def remember(memory: Any, thing: Any, t: float) -> Size:
     foot = thing.low if thing.stands is None else thing.stands
     yaw, high = math.degrees(thing.yaw), thing.top - foot
     box = thing.middle, yaw, thing.length, thing.width, foot, high
-    its = Size(*box, thing.points, thing.round_, t)
+    end = thing.end or thing.opens
+    up = None if end is None else np.array([*end.out, 0.0])
+    its = Size(*box, thing.points, thing.round_, t, up)
     memory.measured = (its, *memory.measured)[:MANY]
     return its
 

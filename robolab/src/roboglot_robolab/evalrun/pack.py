@@ -1330,7 +1330,9 @@ def _settled() -> dict[str, str]:
         "hand and the arm. How good each is follows from a formula that we fitted to closings of "
         "our practice flights. The LLM takes one or none. Of what is closed and too wide for the "
         "hand as it lies it names instead the call that brings it up on its side, if one goes by "
-        "the looks.",
+        "the looks. Of what lies on its side and would stand on an end it names the call that "
+        "stands it up too: one for each end that may come up, or the one for its open end. The LLM "
+        "sends one of them or none.",
         "room": f"It names up to {_word(room.TOLD)} places on the surface at the LLM's pixel, or "
         "on the floor inside what that shows, each by a number, and more only where the LLM asks "
         f"for them, up to {_word(room.MANY)}. It looks for the thing that the "
@@ -1428,15 +1430,26 @@ def _settled() -> dict[str, str]:
         "It turns a hand that leans level once the first of what it holds stands, before it opens. "
         "Where something stops that "
         "turn it ends there, the hand still closed, and the answer may name the two calls that can "
-        "go on from there.",
+        "go on from there. Before it goes down the code takes a picture by itself, which the "
+        "LLM is not shown, to say in its answer whether the thing hung askew.",
         "lay_down": "To which side the thing leans it tells by the push on the hand, and goes "
         "round its end that way. It does not set out, by our rule, where the cameras' depth shows "
         f"that what it comes to lie on is not level, {UNLESS} to go there even so. Where it ends "
         "too high to let go, the answer names the call that lets go there even so, which the LLM "
         "may send or not.",
-        "stand_up": "It turns the hand aside on its way, by as little as it needs, where the wrist "
-        "has no way without that. Where the foot presses on the ground meanwhile it gives way "
-        f"upwards, by up to {100 * stand_up.GIVES_M:g} cm.",
+        "stand_up": "By a number it goes to the grip that has it, closes there and goes round the "
+        "foot that was found with that grip as the thing was measured. Without one it works out "
+        "by how much what the hand holds is off upright, from how it was measured and from a "
+        "picture that it takes by itself and that the LLM is not shown. What was measured with an "
+        "open end gets that on top, what stood is turned back to how it stood, and of something "
+        "closed that lay the end that hangs lower is the foot, or the one farther from the hand, "
+        "unless the LLM names it. Either way it takes a picture before it lets go, which the LLM "
+        "is not shown either: that tells what still leans by more than "
+        f"{stand_up.LEANS_DEG:g} degrees, and that it does not let go. Where something ends its "
+        "way no farther than that from its end it lets the thing stand there. It turns the hand "
+        "aside on its way, by as little as it needs, where the wrist has no way without that. "
+        "Where the foot presses on the ground meanwhile it gives way upwards, by up to "
+        f"{100 * stand_up.GIVES_M:g} cm.",
         "hop": "It makes one hop a call. Where the way is longer than the LLM allows for one, or "
         f"than {hop.EACH_CM:g} cm where it says nothing of that, nothing moves, and the answer "
         "names the shorter hops that lead there, which the LLM may call or not. A hand that leans "

@@ -51,11 +51,16 @@ off."""
 
 
 async def to_grip(
-    body: Body, number: int, given: Sequence[float | None], anyway: bool = False
+    body: Body,
+    number: int,
+    given: Sequence[float | None],
+    anyway: bool = False,
+    either: bool = True,
 ) -> np.ndarray:
     """Take the open hand to where it comes in to a grip, and say where that is. `given` are the
     coordinates that the pilot names besides, which go before those of the grip. `anyway`: though
-    by the looks something stands there."""
+    by the looks something stands there. `either`: with its fingers changed over as well, if that is
+    less of a turn."""
     memory = v._memory(body.ctx)
     one = named.find(memory, number)
     if isinstance(one, str):
@@ -76,7 +81,7 @@ async def to_grip(
             "now."
         )
     free = await asyncio.to_thread(Free.of, body)
-    ways, no = await asyncio.to_thread(_ways_in, body, free, at, one.angles, anyway)
+    ways, no = await asyncio.to_thread(_ways_in, body, free, at, one.angles, anyway, either)
     if ways is None:
         others = [its for its in memory.grips if its.size is one.size and its.number != number]
         for its in sorted(others, key=lambda its: -its.share):
@@ -118,12 +123,18 @@ def _is_gone(memory: Any, one: named.Named) -> bool:
 
 
 def _ways_in(
-    body: Body, free: Free | None, at: np.ndarray, angles: v.Angles, anyway: bool = False
+    body: Body,
+    free: Free | None,
+    at: np.ndarray,
+    angles: v.Angles,
+    anyway: bool = False,
+    either: bool = True,
 ) -> tuple[list[v._Way] | None, str]:
     """The first way there that goes, in one part or by the start pose in two, or None and what
     keeps the hand from there."""
     memory, one = v._memory(body.ctx), Grip(at, angles, float(at[2]))
-    both, met = (one, one.half_round()), ["", ""]
+    both = (one, one.half_round()) if either else (one,)
+    met = [""] * len(both)
     if not (anyway or memory.touched):  # a touch may have moved what the looks show
         met = each_stands((memory.shown, *memory.looks), both)
     if all(met):
