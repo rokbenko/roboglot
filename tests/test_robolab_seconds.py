@@ -125,3 +125,25 @@ def test_by_the_looks_it_goes_down_fast_until_2_cm_over_what_is_there(
     met = int(np.argmin(np.array(seen)[:, 2]))
     assert fastest(seen[:met], stands + 0.06) == pytest.approx(0.2, rel=0.1)
     assert fastest(seen[:met], high=stands + 0.012) < 0.06
+
+
+@pytest.mark.parametrize(
+    ("kilos", "asked", "speed"),
+    [(0.3, {}, 0.3), (0.9, {}, 0.2), (0.3, {"speed": 0.15}, 0.15), (0.9, {"speed": 0.3}, 0.3)],
+)
+def test_what_is_known_to_be_light_is_carried_faster_unless_a_speed_is_named(
+    kilos: float, asked: dict[str, float], speed: float
+) -> None:
+    fly = above(kilos=kilos, thing_mm=36, stands=True)
+    fly.ok("take", z=0.04, lean=0)
+    fly.ok("carry", z=0.25, lean=0)
+    seen = points(fly)
+    fly.ok("carry", y=0.25, lean=0, **asked)
+    assert fastest(seen) == pytest.approx(speed, rel=0.1)
+
+
+def test_what_nobody_has_weighed_is_carried_as_if_it_were_heavy() -> None:
+    fly = holding(0.3)
+    seen = points(fly)
+    fly.ok("carry", y=0.2, z=0.25, lean=0)
+    assert fastest(seen) == pytest.approx(0.2, rel=0.1)

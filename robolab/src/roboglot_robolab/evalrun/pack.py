@@ -1397,7 +1397,9 @@ def _settled() -> dict[str, str]:
         "set out where the cameras' depth has shown something on its way, "
         f"{UNLESS} to go there even so, and the answer says from which height on it would go over "
         "that, if the arm gets so high. It takes something so heavy to have slid down in the hand "
-        f"by then, at the rate that we reckoned. A speed over {carry.MOST_M_S:g} m/s it takes for "
+        "by then, at the rate that we reckoned. Where the LLM names no speed, it goes "
+        f"{carry.LIGHT_M_S:g} m/s with what it knows to be lighter than that and "
+        f"{carry.SPEED_M_S:g} m/s with all else. A speed over {carry.MOST_M_S:g} m/s it takes for "
         "that. At its end the code takes a picture by itself, which the LLM is not shown and which "
         "takes none of the episode's time, to say how the thing hangs.",
         "set_down": "Where the LLM names the number of a place, it goes down to the height at "

@@ -66,10 +66,13 @@ from roboglot_robolab.movements.over import ANYWAY, Pose, in_the_way
 from roboglot_robolab.movements.set_down import goes_in
 from roboglot_robolab.movements.take import HEAVY_KG, unfit
 
-SPEED_M_S, MOST_M_S, DOWN_M_S = 0.2, 0.5, 0.1
-"""How fast it goes where nobody says, at the most, whatever is named, and on the way down at its
-end, where something may stand. In our practice flights 3 chains of calls were refused whole for a
-speed over that, and nothing of them went."""
+SPEED_M_S, LIGHT_M_S, MOST_M_S, DOWN_M_S = 0.2, 0.3, 0.5, 0.1
+"""How fast it goes where nobody says, and with what weighs less than `HEAVY_KG` as far as the arm
+knows, at the most, whatever is named, and on the way down at its end, where something may stand. In
+our flights on RoboLab's own simulator what was lighter than that began to slip from between the
+pads once in 180 s at about 0.2 m/s, in 62 grips, and never in 18 s at about 0.3, in 12. In our
+practice flights 3 chains of calls were refused whole for a speed over the most, and nothing of them
+went."""
 TOUCHES_N = 2.0
 """From how much push against its way a carry has touched something. On our practice engine it met
 26 things at 20 cm/s of which it had not been told, 24 of 0.05 to 1 kg and 2 thin boards. From 5 N
@@ -118,7 +121,7 @@ class Params(v._Params):
     yaw: float | None = Field(None, ge=-360, le=360)
     pitch: float | None = Field(None, ge=-90, le=180)
     roll: float | None = Field(None, ge=-180, le=180)
-    speed: float = Field(SPEED_M_S, ge=0.05, json_schema_extra={"maximum": MOST_M_S})
+    speed: float = Field(LIGHT_M_S, ge=0.05, json_schema_extra={"maximum": MOST_M_S})
     lean: float | None = Field(None, ge=0.0, le=45.0)
     anyway: bool = False
 
@@ -128,7 +131,7 @@ CARD = (
     "that it clears what the looks show. Without place: straight up to z, then to x, y, turning to "
     "yaw, pitch, roll, a lower z last; what you leave out stays. It stops at the first touch, but "
     "what is light gives way unfelt. If the looks show something in the way it stays, unless "
-    "anyway. speed: 0.2. lean: as `take` leaned if left out. Over 0.6 kg hop."
+    "anyway. speed: 0.3, heavy 0.2. lean: as `take` did if left out. Over 0.6 kg hop."
 )
 
 
@@ -296,6 +299,9 @@ def _too_heavy(body: Body, p: Params) -> str | None:
 
 async def run(body: Body, p: Params) -> str:
     here, memory = body.arm.leaves()[0], v._memory(body.ctx)
+    light = memory.weight is not None and memory.weight[1] < HEAVY_KG * v.G_M_S2
+    if "speed" not in p.model_fields_set and body.arm.holds and not light:
+        p = p.model_copy(update={"speed": SPEED_M_S})
     if p.lean is None and (heavy := await asyncio.to_thread(_too_heavy, body, p)) is not None:
         raise Short(heavy)
     if not (named := p.lean is not None):
