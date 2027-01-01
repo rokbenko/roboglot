@@ -27,6 +27,7 @@ BOX = SimpleNamespace(
 )
 """A box that stands 2 cm over the table, as `measure` has it."""
 BOX.low, BOX.stands, BOX.top = 0.02, 0.02, 0.11
+BOX.end = BOX.opens = None
 BOX.points = box([0.5, -0.1, 0.02], SIZE, 25.0)
 DOWN = (25.0, 90.0, 0.0)
 

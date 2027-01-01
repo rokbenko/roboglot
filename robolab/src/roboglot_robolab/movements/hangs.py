@@ -22,9 +22,9 @@ import numpy as np
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import as_pose, matrix, pad_gap
-from roboglot_robolab.movements import anew, bring
+from roboglot_robolab.movements import anew, bring, lies, tilts
 from roboglot_robolab.movements import space as s
-from roboglot_robolab.movements.body import Body, ways_of
+from roboglot_robolab.movements.body import Body, call, ways_of
 from roboglot_robolab.movements.over import Measured, _hangs, _stood
 
 MOST, FEW = 3000, 12
@@ -45,6 +45,9 @@ SWUNG = math.cos(math.radians(SLANTS_DEG))
 """What hangs otherwise in the hand than before by more than the first has swung there."""
 ASIDE_M = 0.02
 """And from how far beside the tool point on an answer says to which side that lower end is."""
+ASKEW_DEG = 15.0
+"""From so far off upright on an answer says so of what has an end to stand on: with less it comes
+to stand by itself where it is let go."""
 
 
 @dataclass(frozen=True)
@@ -181,10 +184,71 @@ async def how_it_hangs(body: Body, was: Was | None) -> str:
     that lies level."""
     if was is None or (look := await anew.picture(body)) is None:
         return ""
-    if (its := await asyncio.to_thread(as_measured, v._memory(body.ctx), look)) is None:
+    memory, (at, turn) = v._memory(body.ctx), _stood(look)
+    its, hung = await asyncio.to_thread(_by_measure, memory, look)
+    if its is None and hung is not None:
+        its = Hangs(hung.now(at, turn), np.empty((0, 3)), at, turn)
+    elif its is None:
         its = await asyncio.to_thread(seen, look)
         if its is None or not its.whole(was.sizes):
             return ""
-        if its.swung(was):
-            anew.counts(body, look)
-    return f" {its.words}" if its.words else ""
+    if (hung is None or hung.share < 1) and its.swung(was):
+        anew.counts(body, look)
+    said = [its.words, "" if hung is None else askew(hung, at, turn)]
+    return "".join(f" {one}" for one in said if one)
+
+
+def _by_measure(memory: Any, look: Any) -> tuple[Hangs | None, tilts.Hung | None]:
+    """How it hangs by how it was measured: as the hand closed on it, if it still hangs so, or as a
+    look shows that it has turned in the hand since."""
+    if (its := as_measured(memory, look)) is not None:
+        return its, tilts.as_closed(memory)
+    return None, tilts.hung(memory, look)
+
+
+def askew(hung: tilts.Hung, at: np.ndarray, turn: np.ndarray) -> str:
+    """How far off upright something hangs, or off how it stood, and the call that turns it so, or
+    what goes instead where the hand would end level and in the ground."""
+    if (off := _off(hung, at, turn)) is None:
+        return ""
+    if not hung.rights(at, turn, hung.line(at, turn), 0.0).clears():
+        return (
+            f"It hangs {off}, and the hand holds it too near to its foot to turn it up. Where it "
+            f"is to stand, {call('set_down')} and `measure` it there: the answer names the call "
+            "that stands it up."
+        )
+    turns = "upright" if hung.its.size.up is not None else "back"
+    return (
+        f"It hangs {off}: where it is to stand, {call('stand_up')} turns it {turns} and sets it "
+        "down under there."
+    )
+
+
+def _off(hung: tilts.Hung, at: np.ndarray, turn: np.ndarray) -> str | None:
+    """How far off upright it hangs, or off how it stood, in words, or None where that is little."""
+    off = math.degrees(math.acos(float(np.clip(hung.line(at, turn)[2], -1.0, 1.0))))
+    if not _stands(hung.its.size) or off < ASKEW_DEG:
+        return None
+    return f"{off:.0f} degrees off {'upright' if hung.its.size.up is not None else 'how it was'}"
+
+
+def _stands(size: Any) -> bool:
+    """Whether one end of a thing is its foot, and it is no slim or low one: what is closed and lay
+    may be meant to lie."""
+    return len(lies.uprights(size)) == 1 and (size.up is not None or size.high >= lies.FOOT_M)
+
+
+async def leans(body: Body) -> str:
+    """What is to be said of what the hand lets go of as it hangs now: that it may lie there then,
+    and how it comes to stand. Nothing where it hangs upright, or where that is not known."""
+    its = await asyncio.to_thread(bring.held, body) if body.arm.holds else None
+    if its is None or not _stands(its.size) or (look := await anew.picture(body)) is None:
+        return ""
+    _, hung = await asyncio.to_thread(_by_measure, v._memory(body.ctx), look)
+    off = None if hung is None else _off(hung, *_stood(look))
+    if off is None:
+        return ""
+    return (
+        f" It hung {off} before that: if it lies there now, `measure` it, and the answer names the "
+        "call that stands it up."
+    )

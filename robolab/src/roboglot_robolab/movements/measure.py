@@ -26,7 +26,7 @@ from roboglot_robolab import verbs as v
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import base_for_point, from_matrix, pad_forward, point_at
 from roboglot_robolab.farend.wirecodec import Camera
-from roboglot_robolab.movements import placed
+from roboglot_robolab.movements import lies, placed
 from roboglot_robolab.movements.earlier import Earlier, before, same
 from roboglot_robolab.movements.grips import CORNER_M, Cloud, Study, _filled, _map
 from roboglot_robolab.movements.named import FAIR
@@ -881,6 +881,8 @@ class Thing:
     """How far the sides lean in, radians, that the pads would only slide off from above."""
     end: End | None = None
     """The open end of what lies on its side, if one is seen and `along` is the hand in there."""
+    opens: End | None = None
+    """And that of one on which something stands, as its handle does: no hand in there is named."""
     balance: float = 0.0
     """How far along its length from the middle of its box it should balance, if the grip across it
     is there."""
@@ -997,6 +999,8 @@ def grow(
             out.end, out.along = end, [hold]
             if end.seen:
                 out.grips = []
+    if out.of_that:
+        out.opens = open_end(parts, masks, out.points)
     if out.grips and not out.of_that and out.end is None:
         round_ = out.middle if out.here and out.round_ else None
         slope, along = _leaned(out.grips[0], eyes, own, out.points, round_, low, first.pitch)
@@ -2100,6 +2104,8 @@ async def measure(ctx: VerbContext, p: Params) -> VerbResult:
         more = await asyncio.to_thread(whole_hand, looks, thing)
         if grips := await asyncio.to_thread(numbered, memory, looks, thing, size):
             more = told(grips, looks, thing)
+        ups = lies.words(await asyncio.to_thread(lies.name, memory, looks, thing, size))
+        more[-1:-1] = ups  # most of what lies is to go elsewhere, so the call for that stays last
         said = [f"{here}: {words(thing, grips=not grips)}", *more, left]
     if (age := state.t - seen.state.t) > v._step_s(ctx) / 2:
         said.insert(0, f"The picture is {age:.1f} s old: what moved since is no longer there.")

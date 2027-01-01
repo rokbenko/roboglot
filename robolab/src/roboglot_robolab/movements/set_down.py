@@ -25,7 +25,7 @@ from pydantic import Field
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import matrix, multiply, turned
-from roboglot_robolab.movements import bring
+from roboglot_robolab.movements import bring, hangs
 from roboglot_robolab.movements.body import (
     BEARS_KG,
     BLOCKED,
@@ -110,14 +110,15 @@ and to which height."""
 
 
 async def run(body: Body, p: Params) -> str:
+    leans = await hangs.leans(body)
     if p.place is None:
-        return await put(body, p)
+        return await put(body, p) + leans
     place = p.place
     z, fits = await bring.on_place(body, place)
     p = p.model_copy(update={"z": z} if p.z is None else {"place": None})
     said = await put(body, p, under=KNOWN_M, known=True, fits=fits)
     bring.use(v._memory(body.ctx), place)
-    return said
+    return said + leans
 
 
 async def _levelled(body: Body, at: np.ndarray, turn: np.ndarray, named: v.Angles, end: str) -> str:

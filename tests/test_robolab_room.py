@@ -671,6 +671,7 @@ def test_the_size_of_what_the_hand_holds_goes_before_what_was_measured_last() ->
     held = SimpleNamespace(
         middle=np.array([0.5, -0.1]), yaw=0.0, length=0.12, width=0.05, round_=False
     )
+    held.end = held.opens = None
     held.low = held.stands = 0.0
     held.top, held.points = 0.07, box([0.5, -0.1, 0.0], (0.12, 0.05, 0.07))
     other = SimpleNamespace(**vars(held) | {"middle": np.array([0.3, 0.2]), "length": 0.3})
