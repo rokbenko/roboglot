@@ -105,3 +105,23 @@ def test_only_what_is_very_light_goes_on_up_faster(kilos: float, speed: float) -
     assert "as an end of it still stood" in fly.ok("take", z=0.04)
     closed = int(np.argmin(np.array(seen)[:, 2]))
     assert fastest(seen[closed:], 0.1, 0.2) == pytest.approx(speed, rel=0.15)
+
+
+# ── set_down and carry ───────────────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("things", "stands", "asked"),
+    [((), 0.02, {"down_cm": 30}), ((STAND,), 0.12, {"down_cm": 30}), ((STAND,), 0.12, {"z": 0.02})],
+)
+def test_by_the_looks_it_goes_down_fast_until_2_cm_over_what_is_there(
+    things: tuple[Any, ...], stands: float, asked: dict[str, float]
+) -> None:
+    """It went all of that at 5 cm/s wherever nobody had named the height. And where that is lower
+    than what is there, it came down on it at 0.2 m/s."""
+    fly = over_there(*things, stopped=stands)
+    seen = points(fly)
+    assert fly("set_down", **asked).ok == ("z" not in asked)
+    met = int(np.argmin(np.array(seen)[:, 2]))
+    assert fastest(seen[:met], stands + 0.06) == pytest.approx(0.2, rel=0.1)
+    assert fastest(seen[:met], high=stands + 0.012) < 0.06
