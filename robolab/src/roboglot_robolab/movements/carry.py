@@ -311,8 +311,8 @@ async def run(body: Body, p: Params) -> str:
         heavy = await asyncio.to_thread(_heavy, body, p)
         if isinstance(heavy, str):
             raise Short(heavy)
-        leans = 0.0 if body.level() is None else abs(tilt(body.arm.leaves()[1]))
-        lean = math.degrees(leans) if heavy is None else heavy
+        lean = 0.0 if body.level() is None else abs(tilt(body.arm.leaves()[1]))
+        lean = math.degrees(lean) if heavy is None else heavy
         p = p.model_copy(update={"lean": float(round(lean))})
     if p.place is not None:
 

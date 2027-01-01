@@ -848,7 +848,7 @@ def _leans_under(
     or None where by the looks it would not bear it so, or has no way to."""
     if unfit(body, held, newtons) is not None or not fits_lean(held):
         return None
-    lean, here = Params(lean=LEAN_DEG), body.arm.leaves()[0]
+    lean, here = Params.model_validate({"lean": LEAN_DEG}), body.arm.leaves()[0]
     try:
         return _leant(body, lean, here, max(lift_cm, LEANS_CM), looks)
     except (Short, v._No):
