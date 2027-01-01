@@ -26,7 +26,7 @@ from roboglot_robolab import verbs as v
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import base_for_point, from_matrix, pad_forward, point_at
 from roboglot_robolab.farend.wirecodec import Camera
-from roboglot_robolab.movements import lies, placed
+from roboglot_robolab.movements import edges, lies, placed, relief
 from roboglot_robolab.movements.earlier import Earlier, before, same
 from roboglot_robolab.movements.grips import CORNER_M, Cloud, Study, _filled, _map
 from roboglot_robolab.movements.named import FAIR
@@ -35,6 +35,7 @@ from roboglot_robolab.movements.named import words as told
 from roboglot_robolab.movements.opening import End, open_end
 from roboglot_robolab.movements.over import NO_ROOM, whole_hand
 from roboglot_robolab.movements.own import Own
+from roboglot_robolab.movements.space import WORK_M
 from roboglot_robolab.movements.top import Top, top_of
 
 SPANS_M, FINE = (0.1, 0.2, 0.4), 100
@@ -162,6 +163,9 @@ them, have a top that is up to 2.8 degrees off level by itself."""
 COARSE, NEW, NEW_M = 4, 0.01, 0.01
 """Whether an earlier picture counts is seen at every so many pixels each way. It does if this share
 of what it shows is not in any later one, where something is in front of it by more than so far."""
+FULL = 0.4
+"""And so much of the box round what is a board is full, seen square to it: half of that where it
+lies aslant in there, and of a bow an eighth."""
 GROUND = -2
 
 
@@ -207,17 +211,20 @@ class Part:
         ground = depth**2 * np.float32(self.every**2 / k[0, 0] / k[1, 1])
         self.area = np.where(self.seen, ground / np.maximum(np.abs(rays[2]), 0.05), 0.0)
         """How much of a level surface each pixel shows, m2."""
-        self.on, self.below = self._goes_on(1), self._goes_on(0)
+        self.on, self.below = self.goes_on(self.near, self.seen)
 
     @property
     def look(self) -> int:
         """How many looks before the last it is of."""
         return 0 if self.earlier is None else self.earlier.look
 
-    def _goes_on(self, axis: int) -> np.ndarray:
-        """Whether each pixel and the next along an axis are of one surface: from one side or the
-        other the depth goes on as it went before."""
-        near, seen = np.moveaxis(self.near, axis, 0), np.moveaxis(self.seen, axis, 0)
+    def goes_on(self, near: np.ndarray, seen: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Whether each pixel and the next to its right, and the next under it, are of one surface:
+        from one side or the other the depth goes on as it went before. `near`: one over that."""
+        return self._goes_on(near, seen, 1), self._goes_on(near, seen, 0)
+
+    def _goes_on(self, near: np.ndarray, seen: np.ndarray, axis: int) -> np.ndarray:
+        near, seen = np.moveaxis(near, axis, 0), np.moveaxis(seen, axis, 0)
         slope = np.diff(near, axis=0)
         turn = np.abs(np.diff(slope, axis=0))
         none = np.full((1, *turn.shape[1:]), np.inf, dtype=np.float32)
@@ -229,7 +236,7 @@ class Part:
         out[:-1] = both & (size <= max(STEP_M, 1.5 * self.pitch))
         return np.moveaxis(out, 0, axis)
 
-    def _creased(self, over: float) -> np.ndarray:
+    def creases(self, over: float) -> np.ndarray:
         """Where the surface turns towards the camera, like the corner of a room."""
         out, least = np.zeros(self.seen.shape, dtype=bool), math.cos(math.radians(CREASE_DEG))
         far = max(1, round(over / self.pitch))
@@ -267,7 +274,7 @@ class Part:
         for height in lower:
             with np.errstate(invalid="ignore"):
                 ground |= np.abs(self.at[..., 2] - height) <= LEVEL_M
-        self.creased = creased = self._creased(over) & ~ground
+        self.creased = creased = self.creases(over) & ~ground
         label = _patches(self.seen & ~ground & ~creased, self.on, self.below).ravel()
         on, below, wide = self.on.ravel(), self.below.ravel(), self.seen.shape[1]
         # to each neighbour: how far on it is, and at which of the two the way between them is noted
@@ -698,11 +705,26 @@ def _scraps(part: Part, some: set[int]) -> set[int]:
 
 
 def _hangs(part: Part, small: set[int], big: set[int]) -> bool:
+    """Whether some patches are held up by others alone and stick out from their side, as a handle
+    does. What no hand could close round leans there, and is a thing of its own."""
     if GROUND in part.around(small):
         return False
     a, b = part.at[part.mask(small)], part.at[part.mask(big)]
     size = [float(np.ptp(x[:, :2], axis=0).max()) for x in (a, b)]
-    return len(a) <= 0.35 * len(b) and size[0] <= 0.6 * size[1] and _outside(a, b) >= 0.5
+    if len(a) > 0.35 * len(b) or size[0] > 0.6 * size[1] or _outside(a, b) < 0.5:
+        return False
+    return not _broad(a, part.pitch)
+
+
+def _broad(points: np.ndarray, pitch: float) -> bool:
+    """Whether something is wider than a hand opens both ways, and full, as a board is. A handle
+    that is bent like a bow may be as wide, but has little in its middle. `pitch`: how close its
+    points are."""
+    off = points.astype(float) - points.mean(axis=0)
+    flat = off @ np.linalg.eigh(off.T @ off)[1][:, 1:]
+    size, cell = np.ptp(flat, axis=0), max(2 * CELL_M, 3 * pitch)
+    full = len(np.unique(np.floor(flat / cell), axis=0)) * cell**2
+    return bool(size.min() > OPEN_M and full > FULL * size.prod())
 
 
 def _same(one: Part, mask: np.ndarray, two: Part) -> np.ndarray:
@@ -947,6 +969,11 @@ def grow(
     the arm in that look, and `looks` are the pictures of the looks before it."""
     camera, moved, whole = cameras[name], False, None
     deep = float(camera.depth[row, column])
+    if (ribbed := _relief(camera, column, row, deep)) is not None:
+        cameras = {n: ribbed.filled(eye) for n, eye in cameras.items()}
+        looks = [replace(one, camera=ribbed.filled(one.camera)) for one in looks]
+        camera = cameras[name]
+        deep = float(camera.depth[row, column])
     point = point_at(camera, column, row, deep)
     for span in SPANS_M:
         parts = {name: Part(camera, column, row, deep, span)}
@@ -960,6 +987,8 @@ def grow(
             if part := _part(one.camera, point, span, earlier=one):
                 parts[f"{one.camera.name}, {one.look} before"] = part
         heights, first = _levels(parts.values()), parts[name]
+        if ribbed is not None:
+            heights = [h for h in heights if not ribbed.bottoms(h)]
         r, c = np.searchsorted(first.rows, row), np.searchsorted(first.columns, column)
         lower = [h for h in heights if h < point[2] - LEVEL_M]
         if (taken := _taken(parts, first, (int(r), int(c)), lower)) is None:
@@ -1022,6 +1051,15 @@ def grow(
             if len(out.part.holds) > 1 and (out.here or out.part.alone):  # among these is that grip
                 out.grips, out.here, out.along, out.end = [], False, [], None
     return out
+
+
+def _relief(camera: Camera, column: int, row: int, deep: float) -> relief.Relief | None:
+    """The surface with grooves in it that a pixel is on, if it is on one."""
+    part = Part(camera, column, row, deep, SPANS_M[0])
+    if part.empty:
+        return None
+    r, c = np.searchsorted(part.rows, row), np.searchsorted(part.columns, column)
+    return relief.at(part, (int(r), int(c)))
 
 
 def _part(
@@ -2070,11 +2108,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "The thing under one pixel of the last look, from depth alone: length and width from above, "
-    "the yaw of its length, middle, top, how level that is, what it stands on, and how to grip it "
-    "with room: from above, along a leaning wall, or at the open end of what lies. Takes no time. "
-    "It ends at a step or crease: two that touch flush are one, a deep crease makes two. Says what "
-    "is hidden: looks from other sides add up until a touch. camera as in locate."
+    "The thing under a pixel of the last look, by depth: length, width from above, the yaw of its "
+    "length, middle, top, how level that is, what it stands on, and grips with room: from above, "
+    "over an edge, along a leaning wall, or at the open end of what lies. Takes no time. It ends "
+    "at a step or crease: two that touch flush are one, as are narrow pieces with grooves. Says "
+    "what is hidden: looks from other sides add up until a touch. camera as in locate."
 )
 
 
@@ -2108,6 +2146,9 @@ async def measure(ctx: VerbContext, p: Params) -> VerbResult:
     size = placed.remember(memory, thing, float(seen.state.t))
     if own is not None and own.holds:  # what is measured then is where that is to go
         said = [f"{here}: {words(thing, grips=False)}", left]
+    elif not ((thing.points > WORK_M[:, 0]) & (thing.points < WORK_M[:, 1])).all():
+        # on the floor beside the table, as a thing that has fallen off it
+        said = [f"{here}: {words(thing, grips=False)}", "The arm does not get to all of it.", left]
     elif up := await _on_its_side(ctx, thing):
         said = [f"{here}: {words(thing, grips=False)}", up, left]
     else:
@@ -2126,7 +2167,7 @@ def _shut(thing: Thing) -> bool:
     """Whether a thing that is seen whole is closed on top and too wide for the hand both ways, and
     has no rim, no handle and no narrower part that the pads would close on from above. What else
     `named` finds on such a thing is a corner of it or a part of a round: 0 of 5 called fair held in
-    our practice engine."""
+    our practice engine. What is flat and leans does not count: a hand gets round its edges."""
     ground = thing.low if thing.stands is None else thing.stands
     if min(thing.length, thing.width) <= GOES_M or thing.top - ground <= LEAST_HIGH_M:
         return False
@@ -2134,7 +2175,7 @@ def _shut(thing: Thing) -> bool:
         return False
     if thing.part is not None or thing.slides is not None:
         return False
-    if thing.on is not None or not thing.whole:
+    if thing.on is not None or not thing.whole or edges.leans(thing.points):
         return False
     study = Study(Cloud(thing.points, thing.rest, ground, thing.fine))
     if _dips(study.cloud) > DIPS_M:

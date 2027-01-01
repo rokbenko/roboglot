@@ -47,9 +47,9 @@ from roboglot_robolab.farend.geometry import (
 )
 from roboglot_robolab.farend.kinematics import link_points
 from roboglot_robolab.farend.wirecodec import Camera
+from roboglot_robolab.movements import edges, level, look_at, measure, named, placed
 from roboglot_robolab.movements import grips as g
 from roboglot_robolab.movements import into as level_in
-from roboglot_robolab.movements import level, look_at, measure, named, placed
 from roboglot_robolab.movements.body import Body, call
 from roboglot_robolab.movements.bring import OVER_M as ABOVE_M
 from roboglot_robolab.movements.bring import has_put_back, has_taken, puts_back
@@ -974,6 +974,9 @@ class Thing:
     """The same as it was measured, if it was."""
     sure: tuple[int, ...] = ()
     """The numbers of the `ways` that need no look from above before (`named.Named.look`)."""
+    drawn: dict[int, int] = field(default_factory=dict)
+    """By how many centimetres it is drawn up over what it leans in, after each grip over its edge
+    (`edges.Edge`), by their numbers."""
     back: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     """The calls that stand what the hand holds back where it was, for a grip to take it anew."""
     blind: bool = False
@@ -1008,13 +1011,16 @@ def meant(memory: Any, p: Params, point: np.ndarray) -> Thing | str:
             return "name length_cm and width_cm, or `measure` first what is to go there"
         high = HIGH_CM if p.height_cm is None else p.height_cm
         return Thing(told, high / 100, _size(told))
-    shape = told or Shape(size.length, None if size.round_ else size.width)
+    drawn = {one.number: cm for one in some if (cm := edges.by_cm(one.rated))}
+    lying = next((edges.lying(one.rated) for one in some if one.number in drawn), None)
+    shape = told or Shape(*(lying or (size.length, None if size.round_ else size.width)))
     high = size.high if p.height_cm is None else p.height_cm / 100
     x, y = (f"{round(float(a), 3) + 0.0:.3f}" for a in size.middle)
     which = "what the hand holds" if 0 in ways else f"what is at ({x}, {y})"
-    said = f"{which}, {_size(shape)} and {100 * high:.0f} high"
+    said = f"{which}, {_size(shape)}{' once it lies' if lying and not told else ''} and "
+    said += f"{100 * high:.0f} high"
     seen = {one.number for one in some if not one.look} | {0}
-    return Thing(shape, high, said, ways, size, tuple(n for n in ways if n in seen))
+    return Thing(shape, high, said, ways, size, tuple(n for n in ways if n in seen), drawn)
 
 
 def _is_so_large(size: placed.Size, told: Shape | None) -> bool:
@@ -1586,6 +1592,7 @@ def _brings(thing: Thing, one: Place) -> str:
     ):
         return ""
     steps = [*thing.back, ("take", {"grip": by})] if by else []
+    steps += [("pull", {"by_cm": thing.drawn[by]})] if by in thing.drawn else []
     steps += [(verb, {"place": one.number}) for verb in ("carry", "set_down")]
     chain: list[dict[str, Any]] = [{"verb": verb, "params": params} for verb, params in steps]
     look = [{"verb": "observe"}]

@@ -23,16 +23,21 @@ from pydantic import Field
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import matrix, multiply, turned
+from roboglot_robolab.movements import anew, bring, edges, tilts
 from roboglot_robolab.movements.body import (
     BLOCKED,
     LOST,
+    THERE,
     Body,
+    Lay,
     Place,
     Short,
     _one,
+    call,
     movement,
 )
-from roboglot_robolab.movements.over import loaded
+from roboglot_robolab.movements.hangs import Hangs
+from roboglot_robolab.movements.over import _stood, loaded
 
 GIVES = 1 / 3
 """How much of what it feels square to its way it lets go of in a step."""
@@ -82,11 +87,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "Pull or push what you hold and let it lead: a drawer goes straight, a door or a lid round its "
-    "hinge, wherever that is. It starts towards x, y, z (what you leave out stays) and follows the "
-    "thing: by_cm, or degrees round its hinge, or to the point. The hand turns with it if you give "
-    "degrees, or as turn_hand says. by_cm alone draws what is caught, too heavy to lift, or long "
-    "and under something out along its own length: 10 to 15. Gives up at most_n."
+    "Pull or push what you hold and let it lead: a drawer goes straight, a door or lid round its "
+    "hinge. It starts towards x, y, z (left out: stays) and follows the thing: by_cm, or degrees "
+    "round its hinge, or to the point. With degrees the hand turns with it, or as turn_hand says. "
+    "by_cm alone draws what is caught, too heavy or under something out along its length (10 to "
+    "15), and what is held over its edge up over what it leans in. Gives up at most_n."
 )
 
 
@@ -214,6 +219,9 @@ async def run(body: Body, p: Params) -> str:
     to = np.array([a if b is None else b for a, b in zip(start, (p.x, p.y, p.z), strict=True)])
     far = float(np.linalg.norm(to - start))
     # in a thread, so that a heartbeat need not wait for the sums
+    out = await asyncio.to_thread(edges.way_out, body) if far < v.ARRIVED_M else None
+    if out is not None and p.by_cm is not None and p.degrees is None:
+        return await _up_over(body, out, p)
     own = await asyncio.to_thread(_own, body)
     if far < v.ARRIVED_M and (p.by_cm is None or p.degrees is not None):
         raise Short("Not moved: the tool point is there already. Name a point it is to go towards.")
@@ -277,6 +285,56 @@ async def run(body: Body, p: Params) -> str:
         shut = "is shut on nothing" if body.arm.closed else "is open"
         raise Short(f"Nothing came along: the hand {shut} and went {said}.")
     return f"The hand went {said}.{stands}{'' if line else _ended(body, own, start)}"
+
+
+async def _up_over(body: Body, out: Lay, p: Params) -> str:
+    """Draw what the hand has over its edge up over what it leans in, and say how it hangs then and
+    which call comes next."""
+    assert p.by_cm is not None
+    where, metres, radians = out(body.arm.leaves())
+    far = p.by_cm / 100
+    share = 1.0 if far > metres - edges.NEARLY_M else far / metres
+    speed = p.speed if "speed" in p.model_fields_set else edges.SPEED_M_S
+    goes = [metres * share, radians * share]
+    end = await body.way(lambda so_far: where(so_far * share), *goes, speed=speed)
+    went = f"{100 * goes[0]:.0f} cm up over what it leans on, turned with it by "
+    went += f"{math.degrees(goes[1]):.0f} degrees"
+    if end == LOST:
+        raise Short(f"What the hand held is gone on the way: {went}, took {body.took:.1f} s.")
+    if end != THERE:
+        raise Short(f"{body.stopped(went)}.")
+    said = f"The hand went {went}, took {body.took:.1f} s."
+    if share < 1.0:
+        return f"{said} {await asyncio.to_thread(edges.comes_out, body)}".strip()
+    hangs, under = await _as_it_hangs(body)
+    said += f" {hangs.words}" if hangs.words else ""
+    if under > 0.0:
+        return (
+            f"{said} So that still is {100 * under:.0f} cm under the top of what it leaned on, and "
+            "pushes against it on the way across."
+        )
+    place = bring.next_place(v._memory(body.ctx))
+    brings = "" if place is None else f" {call('carry', place=place)} brings it there."
+    return (
+        f"{said} That is over what it leaned on. Let go of on that end it tips over, to the side "
+        f"of the hand.{brings}"
+    )
+
+
+async def _as_it_hangs(body: Body) -> tuple[Hangs, float]:
+    """What the hand has drawn up so, as a look shows it, or as the hand closed on it where no look
+    tells: so it is kept (`edges.keeps`). And how far its low end is under the top of what it leaned
+    on."""
+    memory, edge = v._memory(body.ctx), edges.closed_on(v._memory(body.ctx))
+    look, now = await anew.picture(body), tilts.as_closed(memory)
+    assert edge is not None and now is not None
+    (at, turn, _), t = body.arm.leaves(), body.arm.t
+    if look is not None:
+        now = await asyncio.to_thread(tilts.hung, memory, look) or now
+        (at, turn), t = _stood(look), float(look.state.t)
+        anew.counts(body, look)
+    points = edges.keeps(body, now, at, turn, t)
+    return Hangs(points, points[:0], at, turn), edge.rim - float(points[:, 2].min())
 
 
 def _ended(body: Body, own: _Own | None, start: np.ndarray) -> str:

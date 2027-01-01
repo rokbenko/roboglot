@@ -19,8 +19,9 @@ import numpy as np
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import from_matrix, matrix, pixel_of
+from roboglot_robolab.movements import edges, into
 from roboglot_robolab.movements import grips as g
-from roboglot_robolab.movements import into
+from roboglot_robolab.movements.body import call
 from roboglot_robolab.movements.over import Grip, Over
 
 TOLD, TRIED = 3, 12
@@ -145,10 +146,14 @@ def name(memory: Any, looks: Sequence[Any], thing: Any, size: Any = None) -> lis
     room = _Room(looks, thing.top)
     some = [*_known(thing, study), *study.down()]
     found = room.goes(sorted(some, key=lambda one: -one.order))
-    if not found or found[0][0].rate < ENOUGH:
+    over = room.goes(edges.grips(study, thing.points, thing.rest, room.over.points))
+    if max((one.rate for one, _ in (*found, *over)), default=0.0) < ENOUGH:
         away = math.atan2(float(study.middle[1]), float(study.middle[0]))
         found += room.goes(study.leaning(away, lambda some: [one for one, _ in room.free(some)]))
-        found = sorted(found, key=lambda its: -its[0].order)[:TOLD]
+    if over and isinstance(edge := over[0][0], edges.Edge):
+        # it leans: across its thickness the pads lie flat on it, and else they slide off it
+        found = [its for its in found if not edge.slides(its[0])] + over
+    found = sorted(found, key=lambda its: -its[0].order)[:TOLD]
     out, t = [], float(looks[0].state.t)
     for one, to in found:
         first = partial(_looks_first, looks=looks, thing=thing)
@@ -191,9 +196,10 @@ def _same(old: Named, to: Grip) -> bool:
 def why(one: g.Rated, whole: bool = True) -> str:
     """The worst about a grip, with its numbers, or nothing where nothing is bad. `whole`: whether
     all of the thing is seen, so that where it balances is known."""
-    m = one.marks
+    m, drawn = one.marks, edges.by_cm(one) > 0
+    line = "the line on which it comes out" if drawn else "where it should balance"
     parts = {
-        "beside": f"{1000 * m.beside:.0f} mm beside where it should balance" * whole,
+        "beside": f"{1000 * m.beside:.0f} mm beside {line}" * (whole or drawn),
         "touches": f"only {100 * m.touches:.0f} % of the pads touch it",
         "tips": "the pads hold it with their tips alone",
         "widens": "the pads close over a corner of it, which slips out",
@@ -218,8 +224,8 @@ def _looks_first(one: Named, looks: Sequence[Any], thing: Any) -> str:
     whether its fingers have room, or all of a long thing. Or nothing where they do. What stands
     under something shows from above only that, and is looked at from the side that is open."""
     blind = one.share < GOOD and g.worst(one.rated.marks)["unseen"] < -COUNTS
-    if not (blind or _goes_on(thing)):
-        return ""
+    if isinstance(one.rated, edges.Edge) or not (blind or _goes_on(thing)):
+        return ""  # what is under a thing that leans shows from no higher up
     some = [one for one in looks if one.state.readable]
     if (opens := into.stands_under(thing.top, thing.points, thing.rest)) is not None:
         return _from_the_side(some, thing, opens)
@@ -291,16 +297,24 @@ def words(some: Sequence[Named], looks: Sequence[Any], thing: Any) -> list[str]:
     for one in some:
         yaw, pitch, roll = (round(a) + 0 for a in one.angles)
         turned = f"yaw {yaw}" + f", pitch {pitch}, roll {roll}" * (pitch != 90)
-        good = one.share >= GOOD and not part  # it may balance far from there
+        edge, drawn = isinstance(one.rated, edges.Edge), edges.by_cm(one.rated) > 0
+        good = one.share >= GOOD and (drawn or not part)  # else it may balance far from there
         called = "good" if good else "fair" if one.share >= FAIR else "poor"
         reason = why(one.rated, not part)
         out.append(
             f"Grip {one.number}, {called}: {1000 * one.rated.marks.wide:.0f} mm between the pads "
-            f"at {v._numbers(one.at)}, {turned}"
+            f"at {v._numbers(one.at)}, {turned}{', over its edge' if edge else ''}"
             f"{f': {reason}' if reason and not good else ''}."
         )
     first = some[0]
-    if look := _looks_first(first, looks, thing):
+    if isinstance(first.rated, edges.Edge):
+        out.append(
+            "It leans, and flat between the pads it lies only over its edge"
+            + ". By that it is drawn up over what it leans on, as the next answer says"
+            * (edges.by_cm(first.rated) > 0)
+            + f": {call('take', grip=first.number)}."
+        )
+    elif look := _looks_first(first, looks, thing):
         since = "An end of it may be hidden, so where it balances is not known. " if part else ""
         where = "from above" if '"pitch": 90' in look else "in from the side that is open"
         since += "" if where == "from above" else "Something hangs over it. "

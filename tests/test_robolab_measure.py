@@ -85,6 +85,41 @@ def yaw_off(thing: measure.Thing, yaw: float) -> float:
     return abs((math.degrees(thing.yaw) - yaw + 90) % 180 - 90)
 
 
+def box_open_above(at: Any, size: Any, yaw: float, wall: float = 0.006) -> list[Box]:
+    """A floor and four walls round so much room."""
+    (long, wide, high), a = size, math.radians(yaw)
+    x, y = np.array([math.cos(a), math.sin(a), 0.0]), np.array([-math.sin(a), math.cos(a), 0.0])
+    middle, up = np.array([*at, 0.0]), np.array([0.0, 0.0, 1.0])
+    out = [(tuple(middle + wall / 2 * up), (long, wide, wall), yaw)]
+    for s in (-0.5, 0.5):
+        end, side = (
+            middle + high / 2 * up + s * (n + wall) * way for n, way in ((long, x), (wide, y))
+        )
+        out.append((tuple(end), (wall, wide + 2 * wall, high), yaw))
+        out.append((tuple(side), (long + 2 * wall, wall, high), yaw))
+    return out
+
+
+def test_a_board_that_leans_out_of_a_box_is_no_handle_of_it() -> None:
+    """It is held up by that alone and sticks out of its side, as a handle does. But a hand cannot
+    close round it: it is as wide as the box is, both ways, so it is a thing of its own."""
+    lean, yaw, (long, wide, thick) = math.radians(45.0), math.radians(140.0), (0.30, 0.20, 0.02)
+    level = np.array([math.cos(yaw), math.sin(yaw), 0.0])
+    up = math.cos(lean) * level + [0.0, 0.0, math.sin(lean)]
+    rim = np.array([0.52, -0.05, 0.13]) + 0.16 * level
+    foot = rim - (0.13 - 0.006) / math.sin(lean) * up
+    middle = (
+        foot
+        + long / 2 * up
+        + thick / 2 * (math.cos(lean) * np.array([0.0, 0.0, 1.0]) - math.sin(lean) * level)
+    )
+    board = (tuple(middle), (long, wide, thick), 140.0, 45.0)
+    box = box_open_above((0.52, -0.05), (0.32, 0.26, 0.13), 140.0)
+    thing = under(scene(*box, board, eyes=(SHOULDER,)), middle + long / 2 * up)
+    assert thing.part is None or thing.part.alone
+    assert thing.length == pytest.approx(wide, abs=0.01) and thing.width < 0.12
+
+
 @pytest.mark.parametrize("eye", ["eye0", "eye1"])
 @pytest.mark.parametrize("yaw", [0.0, 25.0, -60.0])
 def test_a_box_that_two_cameras_see_is_as_large_as_it_is_wherever_it_is_pointed_at(
@@ -1175,6 +1210,18 @@ def test_a_pilot_measures_what_it_points_at_and_nothing_moves() -> None:
     assert middle is not None, said
     assert [float(n) for n in middle.groups()] == pytest.approx([0.5, 0.1], abs=0.002)
     assert fly.arm.t == before and not fly.arm.sent
+
+
+def test_of_what_lies_where_the_arm_does_not_get_to_no_grip_is_looked_for() -> None:
+    """As of a thing that has fallen off the table. The answer still says where it is."""
+    fly = Pilot()
+    eye = (0.5, 0.6, 0.9), (0.5, 0.9, 0.0)
+    fly.arm.cameras = scene(((0.5, 0.92, 0.03), (0.06, 0.12, 0.06), 0.0), eyes=(eye,))
+    fly.ok("observe")
+    u, w = pixel(fly.arm.cameras["eye0"], (0.5, 0.92, 0.06))
+    said = fly.ok("measure", camera="eye0", u=u, v=w)
+    assert "middle (0.500, 0.920), top z 0.060" in said
+    assert "The arm does not get to all of it." in said and "Grip" not in said
 
 
 def test_a_pixel_of_the_close_up_is_the_one_it_shows() -> None:

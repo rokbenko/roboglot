@@ -29,7 +29,7 @@ from pydantic import Field
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import matrix, multiply, turned
-from roboglot_robolab.movements import anew, bring, into, placed
+from roboglot_robolab.movements import anew, bring, edges, into, placed
 from roboglot_robolab.movements.body import (
     FINGER_M,
     LOST,
@@ -250,6 +250,8 @@ async def run(body: Body, p: Params) -> str:
         raise Short(f"{short}{_again(body, grip)}") from None
     memory, at = v._memory(body.ctx), body.arm.at if grip.closed is None else grip.closed.at
     memory.missed = tuple(one for one in memory.missed if np.linalg.norm(one[0] - at) > AGAIN_M)
+    if draws := await asyncio.to_thread(edges.comes_out, body):
+        return f"{said} {draws}"
     if not body.arm.holds or memory.left is not None:
         return said
     if (place := bring.next_place(memory)) is not None:
@@ -379,6 +381,7 @@ async def _takes(body: Body, p: Params, grip: _Grip) -> str:
         raise Gone("", f"{why}, {up} further up")
     pushed, stays = await _pushes(body, closed) if there else (math.inf, True)
     light = _bears_n(body) < HEAVY_KG * v.G_M_S2 and (there or weighs_first)
+    light &= not edges.is_in(body)  # that comes up with the hand turning, as `pull` does it
     if pushed > FREE_N and light and body.joint and not beside:
         for metres in await asyncio.to_thread(_on_up, body, grip):
             if metres < SPARE_UP_M:
@@ -1038,6 +1041,8 @@ async def _stays(body: Body, grip: _Grip) -> str:
     closed, looks = grip.closed, grip.looks
     assert closed is not None
     count, took = _again(body, grip), f"Took {body.took:.1f} s."
+    if draws := await asyncio.to_thread(edges.comes_out, body):
+        return f"{took}{count} {draws}"
     was, now = closed.gap_mm, body.arm.gap_mm
     down = call("robot_run_verbs", steps=[{"verb": "set_down"}, {"verb": "observe"}])
     if now < TURNED * was:

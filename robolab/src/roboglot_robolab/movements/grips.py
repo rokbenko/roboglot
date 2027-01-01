@@ -244,14 +244,15 @@ def balance(cloud: Cloud) -> tuple[np.ndarray, float]:
                 if g.sum() > 2
             ]
         )
-        at, wide, across, z = slices.T
-        its = np.maximum(wide, cell) ** 1.5
-        where = float((its * at).sum() / its.sum())
-        thick = np.minimum(np.maximum(z - cloud.ground, cell), wide)
-        here = int(abs(at - where).argmin())
-        middle = where * long + across[here] * side
-        whole = float((np.maximum(wide, cell) * thick).sum()) * SLICE_M
-        return np.array([*middle, z[here] - thick[here] / 2]), MASS_KG + DENSE * whole
+        if len(slices):  # or so little of it is seen that no slice has more than two points
+            at, wide, across, z = slices.T
+            its = np.maximum(wide, cell) ** 1.5
+            where = float((its * at).sum() / its.sum())
+            thick = np.minimum(np.maximum(z - cloud.ground, cell), wide)
+            here = int(abs(at - where).argmin())
+            middle = where * long + across[here] * side
+            whole = float((np.maximum(wide, cell) * thick).sum()) * SLICE_M
+            return np.array([*middle, z[here] - thick[here] / 2]), MASS_KG + DENSE * whole
     low = own[:, :2].min(axis=0)
     size = np.ptp(own[:, :2], axis=0)
     shape = int(size[0] / cell) + 3, int(size[1] / cell) + 3
