@@ -48,6 +48,9 @@ ASIDE_M = 0.02
 ASKEW_DEG = 15.0
 """From so far off upright on an answer says so of what has an end to stand on: with less it comes
 to stand by itself where it is let go."""
+SPARE_M = 0.007
+"""So much room over the ground the hand that turns it upright has at the end, or an answer names
+another way: each look tells within that how low something hangs, and `stand_up` takes its own."""
 
 
 @dataclass(frozen=True)
@@ -211,7 +214,7 @@ def askew(hung: tilts.Hung, at: np.ndarray, turn: np.ndarray) -> str:
     what goes instead where the hand would end level and in the ground."""
     if (off := _off(hung, at, turn)) is None:
         return ""
-    if not hung.rights(at, turn, hung.line(at, turn), 0.0).clears():
+    if not hung.rights(at, turn, hung.line(at, turn), 0.0).clears(SPARE_M):
         return (
             f"It hangs {off}, and the hand holds it too near to its foot to turn it up. Where it "
             f"is to stand, {call('set_down')} and `measure` it there: the answer names the call "

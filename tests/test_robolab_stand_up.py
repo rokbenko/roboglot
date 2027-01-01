@@ -16,7 +16,7 @@ pytest.importorskip("roboglot_robolab")
 from roboglot_robolab import verbs
 from roboglot_robolab.farend import geometry as g
 from roboglot_robolab.farend import kinematics
-from roboglot_robolab.movements import grips, lies, named, placed, stand_up, tilts
+from roboglot_robolab.movements import grips, lies, named, placed, set_down, stand_up, tilts
 from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, floor, point_in
 
 __all__ = ["_loops_closed"]
@@ -343,6 +343,48 @@ def test_what_still_leans_by_the_look_after_that_is_not_let_go_of(
     ), said
 
 
+def test_what_did_not_come_up_with_the_hand_by_the_look_is_not_let_go_of(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The hand went round its foot by the number of a grip, and it turned back between the pads."""
+    fly, its = hanging(monkeypatch, 90)
+    fly.ok("gripper", action="open")
+    fly.arm.wall = lambda point: point
+    monkeypatch.setattr(tilts, "hung", lambda memory, look: its)
+    of = its.its.size
+    by_number(fly, grip(lies.Upright, 4, foot=FOOT, up=OUT, of=of))
+    said = fly.no("stand_up", grip=4)
+    assert re.match(
+        r"Not let go: by a look it is still (8\d|90) degrees off upright\. `stand_up` \{\} turns "
+        r"it by that\. Before that: went to grip 4; closed on 40 mm .*; went 90 degrees round its ",
+        said,
+    ), said
+    assert "gripper closed at 40 mm" in said
+
+
+def test_the_hand_goes_no_deeper_than_the_look_says_that_it_stands(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Something light stands before the hand feels it. That slid down along it, 3 cm far once,
+    until it lay on the ground itself and could not draw back."""
+    fly, its = hanging(monkeypatch, 0)
+    fly.ok("gripper", action="open")
+    low: list[float] = []
+
+    def wall(point: np.ndarray) -> np.ndarray:
+        if fly.arm.grips:
+            low.append(float(its.now(point, fly.arm.tool[3:])[:, 2].min()))
+        return point
+
+    fly.arm.wall = wall
+    monkeypatch.setattr(tilts, "hung", lambda memory, look: its)
+    by_number(fly, grip(lies.Upright, 4, foot=FOOT, up=OUT, of=its.its.size))
+    said = fly.ok("stand_up", grip=4)
+    assert re.search(r", by a look it is 0 degrees off upright, \S+ cm down it felt no touch", said)
+    assert "but stands by what was measured, opened to 85 mm" in said
+    assert low[-1] == pytest.approx(GROUND - set_down.KNOWN_M, abs=0.006)
+
+
 @pytest.mark.parametrize("opens", [True, False])
 def test_what_hangs_askew_as_it_is_set_down_may_lie_then_and_that_is_said(
     opens: bool, monkeypatch: pytest.MonkeyPatch
@@ -376,7 +418,11 @@ class Slips(SolvedArm):
 def test_what_slips_out_or_meets_something_on_the_way_round_is_said() -> None:
     fly, _, foot = lying(90, 0.15, Slips)
     said = fly.no("stand_up", **foot)
-    assert re.match(r"What the hand held is gone, \d\d of 90 degrees round\. ", said), said
+    assert re.match(
+        r"Nothing hangs in the hand: what it held is gone, \d\d of 90 degrees round\. The hand is "
+        r"open and \d+ cm from there, took \d+\.\d s\. Look what is there now: `",
+        said,
+    ), said
     fly, thing, foot = lying(90, 0.15)
 
     def under(point: np.ndarray) -> np.ndarray:

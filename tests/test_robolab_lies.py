@@ -43,11 +43,11 @@ def test_what_is_held_by_a_handle_on_top_near_its_foot_is_held_by_a_hand_that_le
     one = study.given(np.array([0.5, 0.0, 0.1]), lies.hand_of((0.0, 90.0, 0.0)))
     assert one is not None
     of = object()
-    memory: Any = SimpleNamespace(
-        grips=(SimpleNamespace(size=of, share=0.8, at=one.at, rated=one),)
-    )
+    both = [SimpleNamespace(size=of, share=share, at=one.at, rated=one) for share in (0.7, 0.8)]
+    memory: Any = SimpleNamespace(grips=both)
     foot, out = np.array([0.54, 0.0]), np.array([-1.0, 0.0])
     some = list(lies._by_side(memory, study, of, SimpleNamespace(foot=foot, out=out)))
+    assert [its is one for its, _ in some] == [True, True] + [False] * (len(some) - 2)
     line = np.cross(verbs._Z, [*out, 0.0])
     clears = []
     for its, slack in some:
@@ -55,6 +55,21 @@ def test_what_is_held_by_a_handle_on_top_near_its_foot_is_held_by_a_hand_that_le
         assert slack == 0 and abs(its.hand[:, 1] @ line) > 0.99, "it goes across the handle no more"
         clears.append(lies.Up(its.at, turn, np.array([*foot, 0.0]), line).clears())
     assert not clears[0] and clears[-1]
+
+
+@pytest.mark.parametrize("whose", ["", "points", "rest"])
+def test_no_finger_goes_to_a_wall_with_a_handle_over_it(whose: str) -> None:
+    """Whether `measure` takes that for a part of the thing or for another that stands on it."""
+    x, y = np.meshgrid(np.linspace(0.45, 0.55, 51), np.linspace(-0.02, 0.02, 21))
+    wall = np.column_stack((x.ravel(), y.ravel(), np.full(x.size, 0.09)))
+    line = np.linspace(0.51, 0.54, 16)
+    handle = np.array([[a, b, z] for a in line for b in (-0.006, 0.006) for z in (0.11, 0.12)])
+    thing: Any = SimpleNamespace(points=wall, rest=np.empty((0, 3)))
+    if whose:
+        setattr(thing, whose, np.concatenate((getattr(thing, whose), handle)))
+    study = lies.g.Study(lies.g.Cloud(thing.points, thing.rest, 0.0))
+    end: Any = SimpleNamespace(out=np.array([-1.0, 0.0]), wall=np.array([0.5, 0.0, 0.09]))
+    assert bool(list(lies._by_wall(thing, end, study, 0.0))) != bool(whose)
 
 
 @pytest.mark.parametrize("yaw", [0.0, 35.0, -70.0])

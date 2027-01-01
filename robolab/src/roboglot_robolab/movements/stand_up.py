@@ -95,12 +95,12 @@ CARD = (
 
 async def run(body: Body, p: Params) -> str:
     way: Up | tilts.Rights
-    first = None
+    first, had = None, take._Grip((), body.arm)
     if p.grip is not None and (foot := await asyncio.to_thread(_has_it, body, p.grip)) is not None:
         x, y, z = map(float, foot)
         p = p.model_copy(update={"grip": None, "x": x, "y": y, "z": z})
     if p.grip is not None:
-        way, first = await _takes(body, p)
+        way, first, had = await _takes(body, p)
     else:
         way = await _held(body, p)
     try:
@@ -125,7 +125,8 @@ async def run(body: Body, p: Params) -> str:
     whole, turns = math.degrees(way.whole), angle_between(way.turn, way.pose(spin)(1.0)[1])
     gone = whole * angle_between(begun.turn, body.arm.turn) / max(turns, 1e-6)
     if end == LOST:
-        raise Short(f"What the hand held is gone, {gone:.0f} of {whole:.0f} degrees round.")
+        how = f"what it held is gone, {gone:.0f} of {whole:.0f} degrees round"
+        raise await take._anew(body, had, how)
     if end != THERE and whole - gone > LEANS_DEG:
         hard = float(np.linalg.norm(body.felt))
         rest = f"{call('stand_up')} turns it by the rest, by a look at how it hangs now."
@@ -136,14 +137,17 @@ async def run(body: Body, p: Params) -> str:
         )
     far = f"{whole:.0f}" if end == THERE else f"{gone:.0f} of {whole:.0f}"
     aside = f", turning {abs(math.degrees(spin)):.0f} degrees aside" if spin else ""
-    stood, under = way.stands(spin) + up, set_down.UNDER_M
     if isinstance(way, tilts.Rights):
         body.done.append(f"turned it by {far} degrees{aside}")
-        stood = await _is_upright(body, p, way.ground) or stood
+        high = await _is_upright(body, p, way.ground)
     else:
         body.done.append(f"went {far} degrees round its foot{aside}")
-        if p.grip is None:  # what `take` lifted stays on top, and what has turned hangs higher
-            under = set_down.DOWN_CM / 100 - RISES_M
+        high = await _is_upright(body, p, float(way.foot[2]))
+    stood, under = way.stands(spin) + up, set_down.UNDER_M
+    if high is not None:  # so low its foot is by that look, and the hand need not feel it
+        stood, under = min(high, float(body.arm.at[2])), set_down.KNOWN_M
+    elif p.grip is None and isinstance(way, Up):  # what `take` lifted stays on top, and what has
+        under = set_down.DOWN_CM / 100 - RISES_M  # turned hangs higher
     down = set_down.Params.model_validate({"z": stood, "back_cm": p.back_cm})
     met, ups = touch(-v._Z, STANDS_N), deque[float](maxlen=round(STANDS_S / body.step_s))
 
@@ -151,7 +155,7 @@ async def run(body: Body, p: Params) -> str:
         ups.append(float(body.felt[2]))
         return met(body) or (len(ups) == ups.maxlen and float(np.median(ups)) > STANDS_N)
 
-    return await set_down.put(body, down, by=stands, under=under)
+    return await set_down.put(body, down, by=stands, under=under, known=high is not None)
 
 
 def _anew() -> str:
@@ -172,9 +176,9 @@ def _has_it(body: Body, number: int) -> np.ndarray | None:
     return its.foot if held is not None and held.size is its.of else None
 
 
-async def _takes(body: Body, p: Params) -> tuple[Up, float]:
-    """Go to the grip and close there: the way up from there, and the turn aside on that with which
-    it was named. Raises where nothing is in the hand then."""
+async def _takes(body: Body, p: Params) -> tuple[Up, float, take._Grip]:
+    """Go to the grip and close there: the way up from there, the turn aside on that with which it
+    was named, and what is known of the grip. Raises where nothing is in the hand then."""
     memory = v._memory(body.ctx)
     its = named.find(memory, p.grip or 0)
     if isinstance(its, str):
@@ -197,10 +201,12 @@ async def _takes(body: Body, p: Params) -> tuple[Up, float]:
     closed = body.arm
     if closed.holds:
         await body.tells()
+    had = take._Grip(looks, closed)
     if not body.arm.holds:
-        raise await take._anew(body, take._Grip(looks, closed), "it holds nothing there")
+        raise await take._anew(body, had, "it holds nothing there")
     body.done.append(f"closed on {closed.gap_mm:.0f} mm at {v._numbers(closed.at)}")
-    return Up(*closed.leaves()[:2], its.foot, np.cross(v._Z, its.up), its.slack), its.spin
+    way = Up(*closed.leaves()[:2], its.foot, np.cross(v._Z, its.up), its.slack)
+    return way, its.spin, had
 
 
 async def _held(body: Body, p: Params) -> Up | tilts.Rights:
@@ -297,8 +303,9 @@ def _lay(way: Up | tilts.Rights, spin: float) -> Lay:
 
 
 async def _is_upright(body: Body, p: Params, ground: float) -> float | None:
-    """How high the hand is once it stands, by a look at what it has turned upright, or None where
-    that does not show it. What still leans is not let go of."""
+    """How high the hand is once it stands, by a look at what it has turned up, or None where that
+    does not show it. What still leans is not let go of: it may have turned in the hand, or never
+    have come up with it."""
     look = await anew.picture(body)
     now = None if look is None else await asyncio.to_thread(tilts.hung, v._memory(body.ctx), look)
     if now is None:

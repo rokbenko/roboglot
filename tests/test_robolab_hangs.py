@@ -151,6 +151,13 @@ def test_the_slant_of_what_is_short_or_stout_is_not_told() -> None:
             0,
             "90 degrees off upright, and the hand holds it too near to its ",
         ),
+        (
+            0.16,
+            0.09,
+            True,
+            0,
+            "90 degrees off upright, and the hand holds it too near to its ",
+        ),
         (0.06, 0.16, False, 40, "40 degrees off how it was: where it is to stand, `stand_up` {} "),
         (0.06, 0.16, False, 10, ""),
         (0.16, 0.06, False, 40, ""),
@@ -159,6 +166,7 @@ def test_the_slant_of_what_is_short_or_stout_is_not_told() -> None:
     ids=[
         "it lay open",
         "the hand would end level and in the ground",
+        "it would have 1 mm of room, which a look does not tell",
         "it stood",
         "hardly",
         "it lay closed, and may be to lie",

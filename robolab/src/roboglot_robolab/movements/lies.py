@@ -50,8 +50,9 @@ tries and at 45 in 20 of 24. At 70 one in four did not even come up."""
 THIN_M, CLEAR_M = 0.006, 0.004
 """How thick such a wall is about, and how far over the ground the lower fingertip stays."""
 OVER_M, BESIDE_M, IN_M = 0.01, 0.015, (-0.03, 0.05)
-"""What of the thing itself is so much higher than that wall, so near beside the grip and so far in
-from there, is its handle, and in the way of the outer finger."""
+"""What is so much higher than that wall, so near beside the grip and so far in from there, is its
+handle, and in the way of the outer finger. `measure` may take that for something that stands on it.
+That finger closed on such a one each time, in 4 goes with one thing on our practice engine."""
 LONG, SLIM, WIDE_M = (0.06, 0.30), 6.0, 0.080
 """How long what is stood up is, metres, how many times as long as thick, and how wide between the
 pads at the most: anything slimmer does not stand."""
@@ -215,7 +216,7 @@ Some = Iterator[tuple[g.Rated, float]]
 def _by_wall(thing: Any, end: End, study: g.Study, ground: float) -> Some:
     """The ways to its upper wall at its open end, one finger in there: the thing turns by itself
     until that wall lies flat between the pads. None where its handle is on top there."""
-    off = thing.points - end.wall
+    off = np.concatenate((thing.points, thing.rest)) - end.wall
     into, beside = -off[:, :2] @ end.out, off[:, :2] @ np.array([-end.out[1], end.out[0]])
     near = (into > IN_M[0]) & (into < IN_M[1]) & (np.abs(beside) < BESIDE_M)
     if (near & (off[:, 2] > OVER_M)).sum() >= SEEN:
@@ -231,14 +232,13 @@ def _by_wall(thing: Any, end: End, study: g.Study, ground: float) -> Some:
 
 def _by_side(memory: Any, study: g.Study, size: Any, end: End) -> Some:
     """The grips that `measure` has named for it already, the best first, such as on a wall at its
-    side or across its handle, and those across it also with a hand that leans over its open end:
-    what they hold does not turn between the pads."""
-    own = (one for one in memory.grips if size is not None and one.size is size)
+    side or across its handle, and after them those across it with a hand that leans over its open
+    end: what they hold does not turn between the pads."""
+    own = [one for one in memory.grips if size is not None and one.size is size]
+    own = sorted((one for one in own if one.share >= FAIR), key=lambda one: -one.share)
     out = np.array([*end.out, 0.0])
-    for one in sorted(own, key=lambda one: -one.share):
-        if one.share < FAIR:
-            return
-        yield one.rated, 0.0
+    yield from ((one.rated, 0.0) for one in own)
+    for one in own:
         for degrees in LEANS_DEG[1:] if abs(float(one.rated.hand[:, 1] @ out)) < ACROSS else ():
             leans = matrix(turned(np.cross(v._Z, out), math.radians(degrees)))
             its = study.given(one.at, leans @ one.rated.hand)

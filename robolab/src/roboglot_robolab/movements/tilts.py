@@ -145,10 +145,10 @@ class Rights:
         at, _, thing, _ = self._goes(spin, 1.0)
         return float(at[2]) - thing + self.ground
 
-    def clears(self) -> bool:
-        """Whether the open hand is over the ground then."""
+    def clears(self, by: float = -IN_M) -> bool:
+        """Whether the open hand is over the ground then, by so much."""
         _, _, thing, hand = self._goes(0.0, 1.0)
-        return hand - thing > -IN_M
+        return hand - thing > by
 
 
 def as_closed(memory: Any) -> Hung | None:
