@@ -26,13 +26,14 @@ RIM_M, LIP_M, HANDLE_M = 0.007, 0.003, 0.045
 """But a rim may be rolled, and a handle may be the top of it. So where no camera sees a plain one
 open, so much is let pass as that stands beyond the fold where the wall ends by the looks, and as
 falls away before it ends, and the edge may be so far under the top. Of 30 hollow things that lay
-on our practice engine the open end was found in 18 before that and in 26 with it: of the 10 among
-them with a rolled rim in 1 and in 7."""
+on our practice engine the open end was found in 18 before that and in 25 with it: of the 10 among
+them with a rolled rim in 1 and in 6."""
 STRAIGHT_M, LEAST_M, GAP_M = 0.0015, 0.022, 0.006
 """From above that edge is so straight, over the width of a finger or more, with no wider gap."""
 LEAN = 0.36
 """A closed end may lean in under its edge by up to 20 degrees. A camera that is farther in front of
-it than that sees its face, or, where it sees the wall end in the air instead, that it is open."""
+it than that sees its face, or, where it sees the wall end in the air instead, that it is open. If
+it sees no wall end so, what it sees in there has to be farther in than such a face."""
 IN_M, DEEP_M, PAST_M, SOME = 0.02, 0.015, 0.005, 8
 """What a camera sees in there is so far in from the edge and so far under it, as is where it looks
 in, at so many pixels. One closed end was hollow for 1 cm."""
@@ -202,10 +203,12 @@ def _looks_in(part: Part, at: np.ndarray, out: np.ndarray, half: float, ends: in
     a plain wall end in the air at so many."""
     side, eye = np.array([-out[1], out[0]]), part.camera.pose[:3, 3] - at
     ahead = float(eye[:2] @ out)
-    if ahead <= 0 or (ends and ahead > LEAN * float(eye[2]) > 0):
+    before = ahead > LEAN * float(eye[2]) > 0
+    if ahead <= 0 or (ends and before):
         return ends if ahead > 0 else 0
     off = part.at[part.seen] - at
-    off = off[(off[:, :2] @ out < -IN_M) & (off[:, 2] < -DEEP_M)]
+    face = -LEAN * off[:, 2] if before else 0.0
+    off = off[(-off[:, :2] @ out > np.maximum(IN_M, face)) & (off[:, 2] < -DEEP_M)]
     deep = -off[:, :2] @ out
     through = off + (deep / (deep + ahead))[:, None] * (eye - off)
     return int(((through[:, 2] < -PAST_M) & (np.abs(through[:, :2] @ side) < MID * half)).sum())
