@@ -226,8 +226,8 @@ def long_thing(**its: Any) -> Any:
     """A thing 30 cm long along yaw 0, up to 5 cm high, whose end ahead may go on by 12 cm more."""
     sides = [SimpleNamespace(hidden=hidden) for hidden in (0.12, 0.0, 0.0, 0.0)]
     about = dict(middle=np.array([0.5, 0.1]), top=0.05, yaw=0.0, length=0.3, width=0.03)
-    seen = dict(points=np.array([[0.5, 0.1, 0.05]]), rest=np.empty((0, 3)))
-    return SimpleNamespace(**(about | seen | dict(sides=sides) | its))
+    shown = dict(points=np.array([[0.5, 0.1, 0.05]]), rest=np.empty((0, 3)))  # nothing over it
+    return SimpleNamespace(**(about | dict(sides=sides) | shown | its))
 
 
 def rated(rate: float) -> Any:
