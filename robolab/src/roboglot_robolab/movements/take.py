@@ -55,6 +55,13 @@ from roboglot_robolab.movements.hop import Params as Hop
 from roboglot_robolab.movements.over import ANYWAY, Between, Free, stands
 from roboglot_robolab.movements.tip_over import lays_down
 
+IN_M_S = 0.2
+"""How fast the open hand goes in where nobody says. In our flights on RoboLab's own simulator the
+arm was 2 mm short of its place as it stopped from about 0.2 m/s, in 86 stops, and 3.5 mm from about
+0.1, in 23. Past it it went by 3 mm at the most in nine of ten."""
+STANDS_STEPS = 1
+"""For so long it stands there before it closes: a step later those 2 mm were 1. What the arm still
+has to go reads as if something held the hand back, and a hand that closes gives way to that."""
 LIFT_M_S = 0.1
 LIFT_CM, LEANS_CM, MOST_CM = 3.0, 5.0, 20.0
 """How far up it goes where nobody says, straight and leaning. Of the latter up to 2.6 cm go to the
@@ -179,7 +186,7 @@ class Params(v._Params):
     y: float | None = None
     z: float | None = None
     lift_cm: float | None = Field(None, json_schema_extra={"minimum": LIFT_CM, "maximum": MOST_CM})
-    speed: float = Field(0.1, ge=v.SPEED_MIN_M_S, le=0.2)
+    speed: float = Field(IN_M_S, ge=v.SPEED_MIN_M_S, le=0.2)
     lean: float | None = Field(None, ge=0.0, le=45.0)
     anyway: bool = False
 
@@ -293,6 +300,8 @@ async def _takes(body: Body, p: Params, grip: _Grip) -> str:
                 f"Not closed: the hand is not at the point, but at {v._numbers(body.arm.at)}."
             )
         body.done.append(await _stopped(body, start, to, turn, looks))
+    elif off > v.ARRIVED_M and not has:
+        await body.stand(STANDS_STEPS)
     at = body.arm.at
     await body.close()
     closed = grip.closed = body.arm

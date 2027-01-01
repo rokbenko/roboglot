@@ -63,3 +63,15 @@ def test_a_hand_that_is_open_is_waited_for_no_longer() -> None:
     began, closure = fly.arm.steps, fly.arm.closure
     assert "Opened to 85 mm" in fly.ok("gripper", action="open")
     assert fly.arm.steps - began <= math.ceil(closure / 0.14) + 1
+
+
+# ── take ─────────────────────────────────────────────────────────────────────────────────────
+
+
+def test_the_open_hand_goes_in_at_a_fifth_of_a_metre_a_second_and_slower_where_asked() -> None:
+    for asked, speed in (({}, 0.2), ({"speed": 0.1}, 0.1)):
+        fly = above(kilos=0.3, thing_mm=36, stands=True)
+        fly.ok("move_tool", z=0.24)
+        seen = points(fly)
+        fly.ok("take", z=0.04, **asked)
+        assert fastest(seen, 0.05) == pytest.approx(speed, rel=0.1)

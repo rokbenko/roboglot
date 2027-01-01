@@ -1194,7 +1194,7 @@ def test_a_hand_that_is_stopped_before_its_point_closes_there_and_says_so() -> N
             "joint",
             {"y": -0.35},
             beside(-0.2),
-            r"15\.0 cm before the point, at \(0\.500, -0\.200, 0\.120\), with \d+ N",
+            r"15\.0 cm before the point, at \(0\.50\d, -0\.200, 0\.120\), with \d+ N",
             [0.5, -0.2, 0.22],
         ),
         (
