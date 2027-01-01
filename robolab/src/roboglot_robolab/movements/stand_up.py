@@ -98,7 +98,8 @@ CARD = (
 
 async def run(body: Body, p: Params) -> str:
     way: Up | tilts.Rights
-    first, spins, had = None, SPINS, take._Grip((), body.arm)
+    spins: Spins = SPINS
+    first, had = None, take._Grip((), body.arm)
     if p.grip is not None and (its := await asyncio.to_thread(_has_it, body, p.grip)) is not None:
         (x, y, z), spins = map(float, its.foot), its.spins
         p = p.model_copy(update={"grip": None, "x": x, "y": y, "z": z})

@@ -125,6 +125,14 @@ def test_a_way_is_reckoned_by_how_it_hangs_once_it_has_swung(
     assert said.startswith("Not moved: "), said
 
 
+@pytest.mark.parametrize("many", [1, 2])
+def test_of_what_a_look_shows_by_a_point_or_two_alone_nothing_is_told(many: int) -> None:
+    """In a practice flight it was an error instead, four times running."""
+    some = np.array([[0.5, 0.0, 0.2], [0.5, 0.01, 0.2]])[:many]
+    its = hangs.Hangs(some, some[:0], np.array([0.5, 0.0, 0.25]), DOWN)
+    assert its.slant is None and not its.whole((0.2, 0.05, 0.05))
+
+
 def test_the_slant_of_what_is_short_or_stout_is_not_told() -> None:
     rows = np.linspace(-0.05, 0.05, 21)
     one = np.array([[0.7 * a, b, -0.7 * a] for a in rows for b in np.linspace(-0.03, 0.03, 9)])

@@ -340,7 +340,7 @@ def _on_ground(room: _Room, thing: Any) -> Callable[[np.ndarray, np.ndarray], tu
         by = np.arange(left + s.CELL_M / 2, right, s.CELL_M)
         place = (by[:, None, None] * aside - on[:, None] * up).reshape(-1, 3)
         n = math.ceil(float(np.abs(place).max()) * math.sqrt(2) / s.CELL_M) + 2
-        cells = s.CELL_M * np.stack(np.mgrid[-n : n + 1, -n : n + 1, 0:1], axis=-1).reshape(-1, 3)
+        cells = s.CELL_M * np.mgrid[-n : n + 1, -n : n + 1, 0:1].reshape(3, -1).T
         past = cells[room.over.known(foot + cells - DROP_M * v._Z)]
         off = room.over.points - foot
         level = off[

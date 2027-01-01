@@ -85,7 +85,7 @@ class Hangs:
     @cached_property
     def _line(self) -> tuple[np.ndarray, float, float]:
         off = self.points - self.points.mean(axis=0)
-        _, _, axes = np.linalg.svd(off, full_matrices=False)
+        axes = np.linalg.eigh(off.T @ off)[1].T[::-1]  # three of them for a single point as well
         long, wide, _ = np.ptp(off @ axes.T, axis=0) + s.CELL_M / 2
         return (axes[0] if axes[0][2] <= 0 else -axes[0]), float(long), float(wide)
 
