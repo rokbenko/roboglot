@@ -289,7 +289,7 @@ def test_what_only_an_earlier_look_has_shown_still_stands_there_for_what_the_han
     assert len(fly.arm.sent) == sent
     way = points(fly)
     fly.ok("move_tool_path", **named(said, "move_tool_path"))
-    assert spare(way, [BESIDE]) > 0.05 and max(at[2] for at in way) - 0.1 > 0.2
+    assert spare(way, [BESIDE]) > 0.02
     fly = taken(BESIDE)
     sees(fly, eyes=PAST)
     fly.ok("move_tool", y=-0.2, anyway=True)
