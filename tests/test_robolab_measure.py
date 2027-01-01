@@ -1180,6 +1180,18 @@ def test_a_pilot_measures_what_it_points_at_and_nothing_moves() -> None:
     assert fly.arm.t == before and not fly.arm.sent
 
 
+def test_of_what_lies_where_the_arm_does_not_get_to_no_grip_is_looked_for() -> None:
+    """As of a thing that has fallen off the table. The answer still says where it is."""
+    fly = Pilot()
+    eye = (0.5, 0.6, 0.9), (0.5, 0.9, 0.0)
+    fly.arm.cameras = scene(((0.5, 0.92, 0.03), (0.06, 0.12, 0.06), 0.0), eyes=(eye,))
+    fly.ok("observe")
+    u, w = pixel(fly.arm.cameras["eye0"], (0.5, 0.92, 0.06))
+    said = fly.ok("measure", camera="eye0", u=u, v=w)
+    assert "middle (0.500, 0.920), top z 0.060" in said
+    assert "The arm does not get to all of it." in said and "Grip" not in said
+
+
 def test_a_pixel_of_the_close_up_is_the_one_it_shows() -> None:
     fly = Pilot()
     fly.ok("observe")

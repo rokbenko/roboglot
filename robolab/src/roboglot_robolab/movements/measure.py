@@ -35,6 +35,7 @@ from roboglot_robolab.movements.named import words as told
 from roboglot_robolab.movements.opening import End, open_end
 from roboglot_robolab.movements.over import NO_ROOM, whole_hand
 from roboglot_robolab.movements.own import Own
+from roboglot_robolab.movements.space import WORK_M
 from roboglot_robolab.movements.top import Top, top_of
 
 SPANS_M, FINE = (0.1, 0.2, 0.4), 100
@@ -2135,6 +2136,9 @@ async def measure(ctx: VerbContext, p: Params) -> VerbResult:
     size = placed.remember(memory, thing, float(seen.state.t))
     if own is not None and own.holds:  # what is measured then is where that is to go
         said = [f"{here}: {words(thing, grips=False)}", left]
+    elif not ((thing.points > WORK_M[:, 0]) & (thing.points < WORK_M[:, 1])).all():
+        # on the floor beside the table, as a thing that has fallen off it
+        said = [f"{here}: {words(thing, grips=False)}", "The arm does not get to all of it.", left]
     elif up := await _on_its_side(ctx, thing):
         said = [f"{here}: {words(thing, grips=False)}", up, left]
     else:
