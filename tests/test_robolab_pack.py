@@ -804,7 +804,7 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
         ("take", "the open hand goes there first: to 10 cm before it, or to 6, with either"),
         ("take", "If none does, or what the grip was on is no longer there, nothing moves"),
         ("take", "leans by 14 degrees or more already, and a lift outside 3 to 20 cm it takes for"),
-        ("take", "Where the fingers shut on by 3 mm or more as it weighs, it weighs once more"),
+        ("take", "and what it took for light it sets back at once if that turns out heavy later"),
         ("take", "opens, draws back along the fingers by up to 10 cm and ends. For its answer the"),
         ("measure", "it names instead the call that brings it up on its side"),
         ("room", "names up to three places"),

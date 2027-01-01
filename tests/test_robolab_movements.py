@@ -1353,8 +1353,8 @@ def test_what_slips_out_after_the_lift_was_not_taken(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(Body, "still", still)
     said = fly.no("take", z=0.04, lean=0)
     assert re.match(
-        r"Nothing hangs in the hand: closed on 36 mm at \(.*\), it slipped out after the lift, 4 "
-        r"cm further up\. The hand is open and (9|10) cm from there, took ",
+        r"Nothing hangs in the hand: closed on 36 mm at \(.*\), it slipped out after the lift, "
+        r"[45] cm further up\. The hand is open and (9|10) cm from there, took ",
         said,
     ), said
     monkeypatch.undo()

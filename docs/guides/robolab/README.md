@@ -111,9 +111,9 @@ The four that take a thing and bring it somewhere have some rules more:
   unless the pilot says so. Where something stops it 5 cm or more before its point it does not
   close, draws back by 1 cm, and says where that was and what the pictures show there. It is not for
   what is fixed, such as a handle.
-- **What `take` weighs.** Where the fingers shut on as it lifts it weighs once more, and what turns
-  out to be heavy on the way up it sets back at once. Something light whose far end still stands on
-  the ground comes free on the way straight up in most tries, and the answer gives that move.
+- **What `take` weighs.** It weighs what it has taken on its way up. What is heavy it sets back at
+  once, also where that shows only later on. Something light whose far end still stands on the
+  ground comes free on the way straight up in most tries, and the answer gives that move.
 - **What `set_down` lets go.** At a numbered place also what is too light to be felt, since the
   height was measured, and what has no room there, wherever something stops it. Nothing in a hand
   that something keeps from levelling. A hand that it finds empty it opens over the place all the

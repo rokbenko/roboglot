@@ -75,3 +75,33 @@ def test_the_open_hand_goes_in_at_a_fifth_of_a_metre_a_second_and_slower_where_a
         seen = points(fly)
         fly.ok("take", z=0.04, **asked)
         assert fastest(seen, 0.05) == pytest.approx(speed, rel=0.1)
+
+
+def test_what_is_light_is_weighed_on_its_way_up_without_a_stop() -> None:
+    """It stood still 1.5 cm up to be weighed, half a second in each take."""
+    fly = above(kilos=0.4, thing_mm=36, stands=True)
+    seen = points(fly)
+    assert "lifted 3 cm, carries about 0.4 kg" in fly.ok("take", z=0.04)
+    up = way_up(seen)
+    assert min(b - a for a, b in pairwise(up) if 0.045 < a < 0.07) > 0.003
+
+
+def test_what_is_heavy_is_set_back_before_it_is_all_the_way_up_and_so_again() -> None:
+    """The second time the hand is closed on it already, and weighs it as if for the first."""
+    fly = above(kilos=0.9, thing_mm=36, stands=True)
+    fly.ok("move_tool", z=0.05)
+    for _ in range(2):
+        seen = points(fly)
+        said = fly.ok("take", z=0.04)
+        assert "not lifted: it weighs about 0.9 kg" in said and "at first" not in said, said
+        assert 0.05 < max(at[2] for at in seen[5:]) < 0.065
+        assert fly.arm.grips and fly.arm.point[2] == pytest.approx(0.04, abs=0.004)
+
+
+@pytest.mark.parametrize(("kilos", "speed"), [(0.1, 0.2), (0.4, 0.1)])
+def test_only_what_is_very_light_goes_on_up_faster(kilos: float, speed: float) -> None:
+    fly = tipping(kilos=kilos)
+    seen = points(fly)
+    assert "as an end of it still stood" in fly.ok("take", z=0.04)
+    closed = int(np.argmin(np.array(seen)[:, 2]))
+    assert fastest(seen[closed:], 0.1, 0.2) == pytest.approx(speed, rel=0.15)
