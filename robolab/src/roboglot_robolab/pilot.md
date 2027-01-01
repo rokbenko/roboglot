@@ -19,7 +19,7 @@ Metres, degrees and seconds. x runs forward from the robot's base over the table
 # One thing to its place
 
 1. `robot_observe()`, and the verdict.
-2. In one reply `measure` on the middle of the thing, and then `room` on a free spot of what it is to go to: the bottom of something open, the top of what it is to stand on, the table beside what it is to stand beside. `room` knows the thing from the `measure` before it, so name no size.
+2. In one reply `measure` on the middle of the thing, and then `room` on a free spot of what it is to go to: the bottom of something open, the top of what it is to stand on, the table beside what it is to stand beside. Where it is to go to the middle of something, `room` says at which pixel that is: send it once more for that one. `room` knows the thing from the `measure` before it, so name no size.
 3. The chain with which `room` ends, for example `robot_run_verbs(steps=[{"verb": "take", "params": {"grip": 2}}, {"verb": "carry", "params": {"place": 5}}, {"verb": "set_down", "params": {"place": 5}}, {"verb": "observe"}])`. In the same reply, behind it, `measure` and `room` for the next thing, by the pixels of the pictures that you have, which still show it where it is. So each further thing takes one reply.
 
 `measure` numbers the grips on a thing, the best first, and `room` the places where that thing goes, the nearest to your pixel first. The numbers stay for good. `take` goes to its grip by itself from wherever the hand is, over what stands between, and straight in. `carry` brings what hangs in the hand over its place, turned as it goes there and high enough, and `set_down` lets it down as far as it stands there. None of them needs a `move_tool` before it.

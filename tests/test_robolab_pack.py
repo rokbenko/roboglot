@@ -820,7 +820,10 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
         ("hop", "lowers what hangs there until that stands, by up to 10 cm, unless the LLM has"),
         ("hop", "or 1.7 cm or more over its height, counts as failed, so that a chain of calls"),
         ("swing", "by up to 2 cm towards the line and 3 cm away from it"),
-        ("tip_over", "How hard it pushes and how far round it goes is the code's to find."),
+        (
+            "tip_over",
+            "How hard it pushes, how fast and how far round it goes is the code's to find.",
+        ),
         ("tip_over", "and the answer names the call that goes by what they show, the other way"),
         (
             "push",
