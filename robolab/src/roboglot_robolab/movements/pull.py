@@ -87,11 +87,11 @@ class Params(v._Params):
 
 
 CARD = (
-    "Pull or push what you hold and let it lead: a drawer goes straight, a door or a lid round its "
-    "hinge, wherever that is. It starts towards x, y, z (what you leave out stays) and follows the "
-    "thing: by_cm, or degrees round its hinge, or to the point. The hand turns with it if you give "
-    "degrees, or as turn_hand says. by_cm alone draws what is caught, too heavy to lift, or long "
-    "and under something out along its own length: 10 to 15. Gives up at most_n."
+    "Pull or push what you hold and let it lead: a drawer goes straight, a door or lid round its "
+    "hinge. It starts towards x, y, z (left out: stays) and follows the thing: by_cm, or degrees "
+    "round its hinge, or to the point. With degrees the hand turns with it, or as turn_hand says. "
+    "by_cm alone draws what is caught, too heavy or under something out along its length (10 to "
+    "15), and what is held over its edge up over what it leans in. Gives up at most_n."
 )
 
 

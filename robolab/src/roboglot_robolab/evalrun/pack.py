@@ -1311,12 +1311,14 @@ def _settled() -> dict[str, str]:
         anew,
         bring,
         carry,
+        edges,
         hop,
         into,
         level,
         named,
         pull,
         push,
+        relief,
         room,
         set_down,
         stand_up,
@@ -1330,7 +1332,14 @@ def _settled() -> dict[str, str]:
         "measure": f"It names up to {_word(named.TOLD)} ways to grip what is under the LLM's "
         "pixel, each by a number and the best first, by nothing but its shape and the room for the "
         "hand and the arm. How good each is follows from a formula that we fitted to closings of "
-        "our practice flights. The LLM takes one or none. Of what is closed and too wide for the "
+        "our practice flights. The LLM takes one or none. Of something flat whose largest face is "
+        f"{edges.LEANS_DEG[0]:g} to {edges.LEANS_DEG[1]:g} degrees off level it looks for grips "
+        "over its edges too, with the hand along that face, and leaves out those from above whose "
+        "fingers would close aslant on it. Where it is in what it leans on, such a grip counts as "
+        "bearing no more of its weight than pulls down along its slope. Narrow pieces side by side "
+        f"in one plane, with grooves of up to {1000 * relief.GROOVE_M:g} mm between them, it takes "
+        f"for one thing where there are at least {_word(relief.MANY)}, or {_word(relief.FEW)} if "
+        "the bottom of the grooves shows. Of what is closed and too wide for the "
         "hand as it lies it names instead the call that brings it up on its side, if one goes by "
         "the looks. Of what lies on its side and would stand on an end it names the call that "
         "stands it up too: one for each end that may come up, or the one for its open end. The LLM "
@@ -1357,10 +1366,11 @@ def _settled() -> dict[str, str]:
         "Something longer than a floor with walls is deep it has stick out at "
         f"the open side, by up to {100 * room.STICKS:g} % of its length. The answer names the "
         "calls that take the thing, carry it to the first place and set it down, which the LLM may "
-        "send or not. Where the hand holds the thing by a grip that does not get in, they first "
-        "put it back where it was taken. Where no picture shows what is over that place, or "
-        "whether what the pixel is on is open and has a floor inside, it names one look at that "
-        "instead.",
+        "send or not. If the grip is over an edge of something that leans in something, the call "
+        "that draws it out of that comes after the first of them. Where the hand holds the thing "
+        "by a grip that does not get in, they first put it back where it was taken. Where no "
+        "picture shows what is over that place, or whether what the pixel is on is open and has a "
+        "floor inside, it names one look at that instead.",
         "look_at": "It has the picture the right way up or turned by half, whichever turns the "
         "hand less, or the other where the arm has no way to that or something stands there, and "
         "says which. It gets there as a plain move does, so an empty hand goes over what the "
@@ -1411,8 +1421,10 @@ def _settled() -> dict[str, str]:
         f"the fingers by up to {100 * anew.BACK_TO_M:g} cm and ends. For its answer the code then "
         "takes a picture by itself, which the LLM is not shown and which takes none of the "
         "episode's time, looks for the thing in it, and names the call that measures it there. "
-        "After a lift it does so to say how the thing hangs. Where something is too heavy, or an "
-        "end of it still stands, the answer may name a call that can come next.",
+        "After a lift it does so to say how the thing hangs. What it has over its edge, and whose "
+        "low end still is in what it leans on, it lifts no further than it was to, and the answer "
+        "names the call that draws it out. Where something is too heavy, or an end of it still "
+        "stands, the answer may name a call that can come next.",
         "carry": "Where the LLM names the number of a place, the code reckons where the hand has "
         "to be for what it holds to hang over the middle of that place, turned as it goes there, "
         "and how high it goes over what the cameras' depth has shown, in the last look too where "
@@ -1518,7 +1530,16 @@ def _settled() -> dict[str, str]:
         "pull": "The way is the code's to find: it goes on the way that the thing went in its last "
         f"{100 * pull.BACK_M:g} cm, and gives way to what the hand feels beside that. Where the "
         "LLM names only how far, it goes along the length of the thing in the hand by the cameras' "
-        "depth, the nearer end first, and never down.",
+        "depth, the nearer end first, and never down. Where the hand has something flat over its "
+        "edge, by a grip that was named, and the low end of that still is in what it leans on by "
+        "the looks so far, it goes another way: up along its slope and turning with it, so that it "
+        "goes on leaning on the same point, until it is "
+        f"{edges.STEEP_DEG[0]:g} degrees off level, or {edges.STEEP_DEG[1]:g} or "
+        f"{edges.STEEP_DEG[2]:g} where the arm gets no further, and then straight up until its low "
+        f"end is {100 * edges.OVER_M:g} cm over that. For its answer the code then takes a picture "
+        "by itself, which the LLM is not shown and which takes none of the episode's time, to say "
+        "how the thing hangs. As it hangs then it is carried and set down, and the answer names "
+        "the call that carries it to its place, if it has one.",
         "twist": "It may close the hand several times in one call, by our rule: where the wrist "
         "runs out before the turn is done that the LLM asked for, it lets go, draws back, turns "
         "back and closes again. Where the thing stops turning it ends.",
