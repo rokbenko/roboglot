@@ -560,6 +560,8 @@ class Arm:
     (`wrist.py`), or None while it has yet to tell."""
     loose: bool = False
     """Whether it has little hold to the side as it stands (`sideways.py`), as far as is known."""
+    weak: bool = False
+    """Whether it is an arm that has that with joint 2 near 0, wherever it stands."""
     turns: float = 0.0
     """How fast it turned about its base there in the last step, radians a second, to its left above
     0."""
@@ -589,6 +591,7 @@ class Arm:
             load_n=state.extras.get("load_n"),
             pinches=state.extras.get("pinches", False),
             loose=bool(state.extras.get("loose")),
+            weak=bool(state.extras.get("weak")),
             turns=float(state.extras.get("turns") or 0.0),
             bare=bare,
         )

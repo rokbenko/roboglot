@@ -708,37 +708,53 @@ HASTE = 2.0
 """How the elbow makes for one of them: at each step by so many times the even share of what is
 left, so most of it is behind the arm half way. Of 65 lines between random poses that drifting did
 not follow, eight aims got to the end of 24 like this and of 19 in even shares."""
+LESS = (1.0, 0.5, 0.0)
+"""By so much less in a step in which the gripper would leave its line for that, where it goes
+gently."""
 
 
 def _along(
-    goals: Sequence[_Goal], start: Joints, *, aim: Joints | None = None, pace: float = 1.0
+    goals: Sequence[_Goal],
+    start: Joints,
+    *,
+    aim: Joints | None = None,
+    pace: float = 1.0,
+    drift: float = DRIFT,
+    gently: bool = False,
 ) -> list[Joints]:
     """Joints for one goal after another, for as many as the arm gets to in turn, no joint faster
     than `pace` times its limit between two of them. Without an `aim` the elbow drifts to its best
-    place; with one the arm makes for that posture."""
+    place, by so much; with one the arm makes for that posture, and `gently` no faster than its
+    joints can, and slower where the gripper would leave its line for that."""
     q, path = start, []
     for done, goal in enumerate(goals):
         if aim is None:
             _, metres, radians = _missing(goal, _walk(q))
-            most = DRIFT * math.hypot(metres, TURN_M * radians)
+            most = drift * math.hypot(metres, TURN_M * radians)
             toward = [
                 v + min(max(lead / (1.0 + DRAG * give), -most), most)
                 for v, lead, give in zip(q, *_pull(q), strict=True)
             ]
         else:
             share = min(1.0, HASTE / (len(goals) - done))
+            if gently:  # with two joints at their limit the pose is lost
+                far = max(abs(a - v) / (pace * d) for v, a, d in zip(q, aim, _STRIDE, strict=True))
+                share = min(share, 1.0 / max(far, 1e-9))
             toward = [v + share * (a - v) for v, a in zip(q, aim, strict=True)]
-        near = _settle(
-            goal,
-            q,
-            [max(a, v - pace * d) for a, v, d in zip(_LOW, q, _STRIDE, strict=True)],
-            [min(b, v + pace * d) for b, v, d in zip(_HIGH, q, _STRIDE, strict=True)],
-            toward=toward,
-            rounds=8,
-            fine_m=LINE_M / 50,
-            fine_rad=LINE_RAD / 50,
-        )
-        if not near.within(LINE_M, LINE_RAD):
+        for less in LESS if gently else LESS[:1]:
+            near = _settle(
+                goal,
+                q,
+                [max(a, v - pace * d) for a, v, d in zip(_LOW, q, _STRIDE, strict=True)],
+                [min(b, v + pace * d) for b, v, d in zip(_HIGH, q, _STRIDE, strict=True)],
+                toward=[v + less * (to - v) for v, to in zip(q, toward, strict=True)],
+                rounds=8,
+                fine_m=LINE_M / 50,
+                fine_rad=LINE_RAD / 50,
+            )
+            if near.within(LINE_M, LINE_RAD):
+                break
+        else:
             break
         q = near.q
         path.append(q)
@@ -799,11 +815,34 @@ def follow(poses: ArrayLike, seed: ArrayLike) -> Floats | Unreachable:
     return np.array(path)
 
 
-def along(poses: ArrayLike, seed: ArrayLike) -> Floats:
-    """`follow` as far as it goes: the joints for so many of the first of these poses."""
+def along(
+    poses: ArrayLike,
+    seed: ArrayLike,
+    aim: ArrayLike | None = None,
+    *,
+    pace: float = 1.0,
+    drift: float | None = None,
+) -> Floats:
+    """`follow` as far as it goes: the joints for so many of the first of these poses. With an `aim`
+    the arm makes for that posture of the last of them, and with a `drift` its elbow drifts by no
+    more than so many radians a metre: with 0 it stays where it is."""
     goals = [_goal(row) for row in np.asarray(poses, dtype=np.float64)]
     start = [min(max(v, a), b) for v, a, b in zip(_seven(seed), _LOW, _HIGH, strict=True)]
-    return np.array(_find(goals, start)).reshape(-1, 7)
+    if aim is None and drift is None:
+        path = _find(goals, start, pace=pace)
+    else:
+        to = None if aim is None else _seven(aim)
+        most = DRIFT if drift is None else drift
+        path = _along(goals, start, aim=to, pace=pace, drift=most, gently=to is not None)
+    return np.array(path).reshape(-1, 7)
+
+
+def postures(pose: ArrayLike) -> Floats:
+    """`(n, 7)`: the ways to fold the arm that hold this pose, less than 3 degrees of joint 7 apart.
+    None where no arm of this kind does."""
+    goal = _goal(pose)
+    found, over = _postures(matrix(goal.pose[3:]), goal.pose[:3], _SEVENTH)
+    return found[over <= 0.0]
 
 
 def _straight(here: Floats, there: Floats, steps: int | None = None) -> list[_Goal]:

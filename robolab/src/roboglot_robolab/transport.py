@@ -38,6 +38,8 @@ move of the pilot's. Where it is refused or the episode ends in it, the session 
                     arm itself: None in `abs_ik`, where nobody tells them
       pinches       whether the wrist tells that something thin is between fingers that read
                     wholly shut (`wrist.py`), and None while it has yet to tell: False in `abs_ik`
+      weak          whether the arm has little hold to the side with joint 2 near 0 (`sideways.py`),
+                    as far as is known
       loose         whether the arm has little hold to the side as it stands (`sideways.py`), as is
                     known of RoboLab's own or as it has shown: False in `abs_ik`
       turns         how fast it turned about its base there in the last step, radians a second: 0
@@ -1129,6 +1131,7 @@ class RoboLabTransport:
             "load_n": self._load if self.action_space == "joint" else None,
             "pinches": self._wrist.pinches if self.action_space == "joint" else False,
             "loose": self._loose(reading.q),
+            "weak": self.action_space == "joint" and self._sideways.loose,
             "turns": self._sideways.went if self._loose(reading.q) else 0.0,
             "time_limit_s": limit,
             "seconds_left": max(0.0, limit - self._clock),

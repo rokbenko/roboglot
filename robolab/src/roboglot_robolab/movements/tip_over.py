@@ -17,15 +17,20 @@ What lies flat is carried up by nothing but what rubs at its side. By the forces
 engine that goes well in a narrow band: with too little push the fingertips slip up along its side,
 and with too much it slides. Both hang on its weight and on what it lies on, which no picture shows.
 So the hand first pushes level, harder and harder, until the thing slides, and goes round with a
-share of that. On ground that rubs with 1.25 there 15 of 16 boxes came up so, of 0.15 to 2 kg, 9 to
+share of that. On ground that rubs with 1.25 there 16 of 16 boxes came up so, of 0.15 to 2 kg, 9 to
 15 cm wide and 3.5 to 6 high, where before a press had to be named that fits the weight. On ground
-that rubs with 1.0 it was 3 of 8, and with 0.75 none: there they slide away, whatever is tried.
+that rubs with 1.0 it was 8 of 8, and with 0.75 3 of 4: more of them slide away there.
+
+RoboLab's own arm has little hold to the side in the middle of the table, and pushes in blows there.
+Of 16 boxes put down at random 5 did not come up, all where it is so. Now the elbow goes out to one
+side on the way behind the thing (`elbow.py`), and the same 16 came up, and 16 others.
 """
 
 from __future__ import annotations
 
 import asyncio
 import math
+from collections import deque
 from contextlib import suppress
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
@@ -52,8 +57,9 @@ from roboglot_robolab.movements.body import (
     straight,
     touch,
 )
+from roboglot_robolab.movements.elbow import Folded, out
 from roboglot_robolab.movements.measure import _along, _box
-from roboglot_robolab.movements.over import in_the_way
+from roboglot_robolab.movements.over import ARM_IN_M, arm_in, in_the_way
 from roboglot_robolab.movements.push import far_side
 
 if TYPE_CHECKING:
@@ -157,8 +163,12 @@ STANDS_M = 0.015
 """What stands on its side then goes as high as it was wide, give or take this."""
 DRAGS_N, TELLS_N, LEFT_STEPS = 0.8, 3.0, 5
 """What leans on the fingertips drags on them by the first. In free air they read up to 0.6. After
-so many steps without it a thing has left them that had dragged with the second before. Of what
-drags with less nobody can tell: it goes all the way round with that."""
+so many steps without it a thing has left them that had dragged with the second before, by the
+middle one of as many readings, since one jolt is no weight. Of what drags with less nobody can
+tell: it goes all the way round with that."""
+STALLS_DEG, STALLS_STEPS = 1.0, 15
+"""It gives up where it has come no farther round by the first in so many steps, a second. In our
+practice engine it had waited for a light box for 7 s so, and nothing came of that."""
 SLIPS_M = 0.008
 """Where they were no higher than this under its top by then they did not slip off over that: the
 thing went ahead of them."""
@@ -319,9 +329,10 @@ async def run(body: Body, p: Params) -> str:
             raise Short(f"Not moved on: the hand closed on something, {body.arm.gap_mm:.0f} mm.")
         body.arm = await v._read(body.ctx)  # so that what comes after knows it shut on nothing too
     body.bare = True
-    if plan.comes:
-        await _goes(body, plan.comes, 1)
-        await _goes(body, plan.comes, 2)
+    if plan.comes and side is not None:
+        folded = await asyncio.to_thread(_folded, body, plan.comes, side)
+        await _goes(body, plan.comes, 1, folded)
+        await _goes(body, plan.comes, 2, folded)
     start, turn, _ = body.arm.leaves()
     front, feels = _corner(turn, way), touch(way, FEELS_N)
     its = math.inf if side is None else side.meets(float(start[2]) - v.TIP_M)
@@ -378,9 +389,20 @@ async def _stands(body: Body, way: _Round, side: _Side | None) -> bool | None:
     return None
 
 
-async def _goes(body: Body, ways: list[Way], i: int) -> None:
+def _folded(body: Body, ways: list[Way], side: _Side) -> Folded | None:
+    """How the arm gets its elbow out to one side on its way behind the thing, where it would have
+    little hold to the side as it goes round with that, and where by the looks it has the room."""
+    points = side.ahead.space.points
+    return out(body, ways[1:3], ways[3:], lambda q: arm_in(points, q)[0] > ARM_IN_M)
+
+
+async def _goes(body: Body, ways: list[Way], i: int, folded: Folded | None = None) -> None:
     """One of the ways up, across and down behind the thing. The last stops at what it touches."""
     lay, speed = ways[i]
+    on, fold = ways[i + 1 :], None
+    if folded is not None:
+        on, fold = [], folded.ends[i - 1]
+        speed /= folded.times if i == 1 else 1.0
     at, turn = lay(body.arm.leaves())[0](1.0)
     if i == 0:  # straight up, with the fingers as they are: they are not shut yet
         at = np.array([*body.arm.leaves()[0][:2], at[2]])
@@ -388,7 +410,7 @@ async def _goes(body: Body, ways: list[Way], i: int) -> None:
     if float(np.linalg.norm(way)) <= v.ARRIVED_M and i < 2:
         return
     stops = touch(way) if i == 2 else None
-    end = await body.line(at, turn, speed=speed, until=stops, on=ways[i + 1 :])
+    end = await body.line(at, turn, speed=speed, until=stops, on=on, fold=fold)
     if end != THERE:
         met = f"on its way {('up', 'across', 'down behind it')[i]} the hand met something"
         raise Short(f"Not tipped: {met} at {v._numbers(body.arm.at)}. Look what stands there.")
@@ -742,8 +764,10 @@ class _Round:
         """What the thing drags with, now and at the most, how far round the hand got, how far the
         thing was felt, both degrees, and how high the fingertips were there."""
         self.slid, self.left, self.hard, self.firm, self.ends = 0.0, 0, 0, False, ""
-        self.up = -math.inf
-        """How high the fingertips are."""
+        self.up, self.drags = -math.inf, deque[float](maxlen=LEFT_STEPS)
+        """How high the fingertips are, and the last readings of what the thing drags with."""
+        self.best, self.stalls = -math.inf, 0
+        """The farthest round that counted as farther, and for how many steps it has not since."""
 
     def __call__(self, body: Body) -> Place | None:
         circle, felt, at = self.circle, body.felt, body.arm.at + self.corner
@@ -814,11 +838,15 @@ class _Round:
         self.got, self.up = math.degrees(angle - self.circle.first), float(at[2])
         self.slid = max(self.slid, self.circle.radius - radius)
         self.hard = self.hard + 1 if hard > MOST_N else 0
+        farther = self.got >= self.best + STALLS_DEG
+        self.best, self.stalls = (self.got, 0) if farther else (self.best, self.stalls + 1)
         if numb and drag < self.drag:
             self.numb, self.left = True, 0
             return
         self.drag += SMOOTHS * (drag - self.drag)
-        self.most = max(self.most, self.drag)
+        self.drags.append(drag)
+        if len(self.drags) == LEFT_STEPS:
+            self.most = max(self.most, float(np.median(self.drags)))
         self.left = self.left + 1 if drag < DRAGS_N else 0
         if not self.left:
             self.felt, self.high, self.numb = self.got, self.up, False
@@ -833,6 +861,8 @@ class _Round:
             return True
         if self.hard >= HARD_STEPS:
             self.ends = f"it came to {self.got:.0f} degrees and does not give at {MOST_N:g} N"
+        elif self.stalls >= STALLS_STEPS and not (self.on or self.gone):
+            self.ends = f"it came to {self.got:.0f} degrees and no farther: it slides on instead"
         elif self.left >= LEFT_STEPS and self.stood_back:
             return True
         return bool(self.ends) or self.on >= ON_M or self.got >= self.falls + PAST_DEG

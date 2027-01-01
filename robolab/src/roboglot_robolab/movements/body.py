@@ -348,12 +348,14 @@ class Body:
         until: Callable[[Body], bool] | None = None,
         most_n: float | None = None,
         on: Sequence[Way] = (),
+        fold: np.ndarray | None = None,
     ) -> str:
         """Go straight to a point, with the hand as it is or turning to `turn` on the way. `until`
         is asked after every step, and ends the way where it says so. So does a push of more than
         `most_n` newtons, or where none is named, an arm that is 2 cm behind. Raises what the
         kinematics say where the arm cannot go there, before anything moves. `on`: the ways that
-        go on from there, for which the arm is to be folded by then."""
+        go on from there, for which the arm is to be folded by then. `fold`: the joints that it is
+        to come to by the end of it all, where it can."""
         start, begun, _ = self.arm.leaves()
         end = begun if turn is None else turn
         way = float(np.linalg.norm(at - start))
@@ -362,7 +364,9 @@ class Body:
             return start + share * (at - start), slerp(begun, end, share)
 
         turns = v.angle_between(begun, end)
-        return await self.way(where, way, turns, speed=speed, until=until, most_n=most_n, on=on)
+        return await self.way(
+            where, way, turns, speed=speed, until=until, most_n=most_n, on=on, fold=fold
+        )
 
     async def past(
         self,
@@ -525,10 +529,11 @@ class Body:
         until: Callable[[Body], bool] | None = None,
         most_n: float | None = None,
         on: Sequence[Way] = (),
+        fold: np.ndarray | None = None,
     ) -> str:
         """The same along any way: `where` says where the tool point is and how the hand is turned
         at each share of it, `metres` and `radians` how long it is."""
-        leg = await asyncio.to_thread(self._laid, where, metres, radians, speed, on=on)
+        leg = await asyncio.to_thread(self._laid, where, metres, radians, speed, on=on, fold=fold)
         self.takes(len(leg.parts) * self.step_s, metres, speed)
         if most_n is not None:  # it is to press on something, and may move that
             v._touched(self.ctx)
@@ -614,6 +619,7 @@ class Body:
         speed: float,
         begin: Begin | None = None,
         on: Sequence[Way] = (),
+        fold: np.ndarray | None = None,
     ) -> v._Leg:
         """A way as one row for every control step, with the joints, or `_No`. It begins where the
         arm is, or at `begin`. For one pose there are many ways to fold the arm, and from some it
@@ -647,7 +653,8 @@ class Body:
             ahead = pad_forward(self.arm.closure)
             rows = [base_for_point(p, r, ahead) for p, r in zip(points, turns, strict=True)]
             more = self._rows(on, (end_at, end_turn, None))
-            whole = kinematics.along([*rows, *more], q)[: len(rows)] if on else more
+            given = len(on) > 0 or fold is not None
+            whole = kinematics.along([*rows, *more], q, fold)[: len(rows)] if given else more
             joints = whole if len(whole) == len(rows) else kinematics.follow(np.array(rows), q)
             if not isinstance(joints, kinematics.Unreachable):
                 leg = replace(leg, joints=joints, q=joints[-1])

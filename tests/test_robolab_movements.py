@@ -962,6 +962,41 @@ def test_a_thing_that_the_hand_does_not_feel_there_has_not_left_it(numb: bool) -
     assert it.round.stood_back is not numb
 
 
+def test_one_jolt_is_not_taken_for_the_weight_of_the_thing() -> None:
+    """In our practice engine the arm met a box with 10 N as it came up to it. From then on every
+    lull was a box that had stood back, and a tip that went well was over at 17 degrees."""
+    it = Round()
+    it.slides()
+    for degrees, drags in (
+        (5.0, 1.0),
+        (6.0, 12.0),
+        (7.0, 1.0),
+        (8.0, 1.2),
+        (9.0, 1.0),
+        (10.0, 0.9),
+    ):
+        it.felt = np.array([0.0, 0.0, -drags])
+        assert it.stands(degrees) is not None
+    assert it.round.most == pytest.approx(1.0, rel=0.1)
+    it.felt = np.zeros(3)
+    assert all(it.stands(11.0 + n) is not None for n in range(tip_over.LEFT_STEPS + 1))
+    assert not it.round.stood_back
+
+
+@pytest.mark.parametrize("comes", [False, True])
+def test_it_gives_up_where_it_has_come_no_farther_round_for_a_second(comes: bool) -> None:
+    it = Round()
+    it.slides()
+    it.felt = np.array([0.0, 0.0, -2.0])
+    each = tip_over.STALLS_DEG / (tip_over.STALLS_STEPS - 2) if comes else 0.0
+    went = [it.stands(15.0 + each * n, 0.004) for n in range(3 * tip_over.STALLS_STEPS)]
+    if comes:
+        assert all(went) and not it.round.ends
+        return
+    assert went.index(None) == tip_over.STALLS_STEPS
+    assert it.round.ends == "it came to 15 degrees and no farther: it slides on instead"
+
+
 def test_where_the_hand_feels_no_push_what_it_was_sent_with_counts_until_it_goes_on() -> None:
     it = Round()
     it.aside = 1.0
