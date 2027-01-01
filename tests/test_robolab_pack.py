@@ -834,7 +834,10 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
         assert words in settled[name]
     # and each that asks the looks before it sets out says so
     own = Path(roboglot_robolab.__file__).parent / "movements"
-    asks = re.compile(r"to_thread\((?:in_the_way|Free\.of)|Ahead\.of\(|def ways\(|= loaded\(body\)")
+    asks = re.compile(
+        r"to_thread\((?:in_the_way|Free\.of)|= Free\.of\(body\)|Ahead\.of\(|def ways\(|"
+        r"= loaded\(body\)"
+    )
     asking = {path.stem for path in own.glob("*.py") if asks.search(path.read_text("utf-8"))}
     # `bring` does it for the two that go to a grip or a place by its number
     asking = asking & {one.name for one in MOVEMENTS} | {"take", "carry"}

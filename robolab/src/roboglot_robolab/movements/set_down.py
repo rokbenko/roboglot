@@ -400,12 +400,14 @@ async def put(
     spun = multiply(turned(out, math.radians(p.turn)), turn)
     if p.turn:
         body.goes(stood, spun)  # both before the thing is let go of
-    under_ = None
+    under_, along, first_m = None, out, 0.0
     if around is not None:  # under something it comes level out, and not back up into that
-        under_ = await asyncio.to_thread(into.lets_go, around, stood, spun)
+        under_ = await asyncio.to_thread(into.lets_go, around, body.arm.q, stood, spun)
     if under_ is not None:
-        out, back = -under_.out, under_.far
-    back, short = await asyncio.to_thread(_gets_back, body, stood, spun, out, back)
+        first_m, its = under_
+        out, back = -its.out, its.far
+    begins = stood - first_m * along
+    back, short = await asyncio.to_thread(_gets_back, body, begins, spun, out, back)
     lets_go = body.arm
     await body.open()
     body.done.append(f"opened to {body.arm.gap_mm:z.0f} mm{where}")
@@ -414,12 +416,16 @@ async def put(
         if await body.line(here, spun, speed=OUT_M_S) != THERE:
             raise Short("The open hand could not turn all the way.")
         body.done.append(f"turned {p.turn:g} degrees")
-    for to, speed in _out(here, out, back):  # a wall may hold a finger up at first: the end counts
+    draws, begins = _out(here, out, back), here - first_m * along
+    if first_m:
+        draws = [*_out(here, along, first_m), (begins - back * out, OUT_M_S)]
+    for to, speed in draws:  # a wall may hold a finger up at first: the end counts
         end = await body.line(to, speed=speed)
-    came = 100 * float((here - body.arm.at) @ out)
+    came = 100 * float((begins - body.arm.at) @ out)
     drew = f"drew back {came:z.0f} cm{short}"
     if under_ is not None:
-        drew = f"came {came:z.0f} cm level out from under what hangs there{short}"
+        drew = f"drew back {100 * first_m:.0f} cm, " * bool(first_m)
+        drew += f"came {came:z.0f} cm level out from under what hangs there{short}"
     said = v._capital(", ".join([*body.done, drew]))
     hung = await body.bears_kg()
     if hung or end != THERE:

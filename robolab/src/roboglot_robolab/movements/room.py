@@ -51,7 +51,8 @@ from roboglot_robolab.movements import into as level_in
 from roboglot_robolab.movements import level, look_at, measure, named, placed
 from roboglot_robolab.movements.body import Body, call
 from roboglot_robolab.movements.bring import OVER_M as ABOVE_M
-from roboglot_robolab.movements.bring import gets_to, puts_back
+from roboglot_robolab.movements.bring import has_put_back, has_taken, puts_back
+from roboglot_robolab.movements.carry import gets_level
 from roboglot_robolab.movements.over import (
     ARM_IN_M,
     IN_M,
@@ -918,8 +919,10 @@ CARD = (
 HIGH_CM, ALIKE_M = 15.0, 0.01
 """How much has to be free over a place where nobody knows how high the thing is. And a size no
 farther off than this from that of something measured is taken for a name of that."""
-ANEW = 3
-"""For so many places at the most another grip is looked for."""
+ANEW, FLOWN = 3, 12
+"""For so many places at the most another grip is looked for, and so many ways of the arm by a
+grip and level in to a place are worked out to their end for all of them: each takes up to a
+second, and the answer is waited for."""
 LEANS = 0.3
 """Where it has no room, so much of its length may be missing on a side for the answer to bring it
 there all the same: it lies on a rim then, or on what is there already."""
@@ -946,6 +949,9 @@ class Thing:
     """The numbers of the `ways` that need no look from above before (`named.Named.look`)."""
     back: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     """The calls that stand what the hand holds back where it was, for a grip to take it anew."""
+    blind: bool = False
+    """Whether the hand holds it and has touched more since the last look than anybody can tell:
+    then `carry` goes in under nothing before the next."""
 
 
 def meant(memory: Any, p: Params, point: np.ndarray) -> Thing | str:
@@ -1018,23 +1024,50 @@ class Hand:
     ) -> None:
         """`gives`: what gives a grip that is found here its number, and a place in the `ways`."""
         self.over, self.ways, self.like = Over(looks), ways, like
-        self.looks, self.gives = looks, gives
+        self.looks, self.gives, self.blind = looks, gives, False
         self.cameras = [one for look in looks for one in look.cameras.values() if v._placed(one)]
         if body is not None and body.arm.holds:  # what hangs from the hand goes along with it
             points, state, load = self.over.points, looks[0].state, loaded(body)
             tip = point_ahead(as_pose(state.tool), pad_forward(state.gripper))
             points = points[np.linalg.norm(points - tip, axis=1) > HAND_M]
             self.over.points = points if load is None else load.others
+            self.blind = load is None and Free.last(body) is None
         self.level = level.Level(self.over, like)
         self.sure = 2
         """How surely it has to get in somewhere level: 2 with room to spare for the arm."""
-        self.body = None if body is None or body.arm.closed else body
-        self.free = None if self.body is None else Free.of(self.body)
+        self.body = self.begins = body
+        """The arm as it is, and as it is for the next `take`: with the hand open."""
+        self.free = None if body is None or body.arm.closed else Free.of(body)
+        if body is not None and body.arm.closed:
+            opened = replace(body, arm=replace(body.arm, closure=0.0, closed=False))
+            self.begins = has_put_back(body, ways[0]) if 0 in ways else opened
+        self.took = dict[bytes, Body | None]()
+        """The arm once it has the thing by a grip, for each that was asked for."""
+        self.flown = dict[tuple[bytes, bytes, str], list[Any] | None]()
+        """And its joints on the whole way, for each grip and place."""
 
-    def _reaches(self, to: Grip) -> bool:
-        """Whether the hand gets to a grip from where it is, as `take` takes it there and the same
-        way round: with something in it that is not known yet."""
-        return self.body is None or gets_to(self.body, self.free, to, only=True)
+    def _flies(
+        self, to: Grip | None, at: np.ndarray, angles: v.Angles, way: level_in.Into
+    ) -> list[Any] | None:
+        """The joints of the arm as it goes level in to a place, as `carry` does, from where it has
+        the thing: to that grip it goes first, as `take` does and the same way round, if it does not
+        hold it already. None where it does not get all of that way. How it is folded once it has
+        the thing decides that, and not the place alone."""
+        if self.body is None:
+            return []
+        grip = b"" if to is None else to.at.tobytes() + str(to.angles).encode()
+        if (key := (grip, at.tobytes(), str(angles))) not in self.flown:
+            if len(self.flown) >= FLOWN:
+                return None
+            with kinematics.only_asked():
+                if to is not None and grip not in self.took:
+                    begins = self.begins
+                    took = None if begins is None else has_taken(begins, self.free, to)
+                    self.took[grip] = took
+                then = self.body if to is None else self.took[grip]
+                joints = None if then is None else gets_level(then, at, angles, way)
+            self.flown[key] = joints
+        return self.flown[key]
 
     def looks_up(self, one: Place, thing: Thing, height: float) -> None:
         """See from how high on something hangs over a place, and to which side it is open where
@@ -1059,7 +1092,7 @@ class Hand:
         where it does by none that is known: it is the one for that place from then on."""
         if one.opens is None or thing.size is None or self.gives is None:
             return False
-        its = self.looks, thing.size, self._spot(one, height, any_), self._reaches
+        its = self.looks, thing.size, self._spot(one, height, any_), self._flies
         if (found := self.level.anew(*its)) is None:
             return False
         one.hand, one.grips = True, (self.gives(*found),)
@@ -1089,10 +1122,10 @@ class Hand:
 
     def _goes_level(self, number: int, held: placed.Held, spot: placed.Spot) -> bool:
         """Whether the thing goes level in to a place by a grip, to which the hand gets now."""
-        if self.level.gets_in(held, spot) < self.sure:
+        to = Grip(held.at, v.angles_of(held.turn, self.like), float(held.at[2])) if number else None
+        if to is not None and self.level.in_it(held.size, to):
             return False
-        to = Grip(held.at, v.angles_of(held.turn, self.like), float(held.at[2]))
-        return number == 0 or (not self.level.in_it(held.size, to) and self._reaches(to))
+        return self.level.gets_in(held, spot, partial(self._flies, to)) >= self.sure
 
     def hangs(self, one: Place, thing: Thing, height: float, any_: bool) -> None:
         """Say of a place what the looks show over it, or that they do not. And how a hand gets in
@@ -1289,6 +1322,7 @@ def find(
     all_ = next(filter(None, (its(one) for one in grounds for its in (inside, outline))), None)
     if hand is not None and (best.places or isinstance(all_, Inside)):
         by, any_ = hand(), best.yaw is None
+        thing.blind = by.blind
         for one in best.places if best.goes else ():
             by.looks_up(one, thing, float(point[2]))
         if thing.ways or thing.size is not None:
@@ -1463,7 +1497,8 @@ def _brings(thing: Thing, one: Place, sticks: bool = False) -> str:
     steps = [*thing.back, ("take", {"grip": by})] if by else []
     steps += [(verb, {"place": one.number}) for verb in ("carry", "set_down")]
     chain: list[dict[str, Any]] = [{"verb": verb, "params": params} for verb, params in steps]
-    return call("robot_run_verbs", steps=[*chain, {"verb": "observe"}])
+    look = [{"verb": "observe"}]
+    return call("robot_run_verbs", steps=[*look * (one.under and thing.blind), *chain, *look])
 
 
 def _reach(free: float, kind: int, top: float) -> str:

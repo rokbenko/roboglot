@@ -1312,6 +1312,7 @@ def _settled() -> dict[str, str]:
         bring,
         carry,
         hop,
+        into,
         level,
         named,
         pull,
@@ -1343,14 +1344,18 @@ def _settled() -> dict[str, str]:
         "low for the arm behind a hand from above, those grips alone count that bring the thing in "
         "level from that side. If none that was named does, it works out one more by itself, for "
         f"one of up to {_word(room.ANEW)} places: the best by the same formula of those of a hand "
-        f"that leans, and first of those that leave {100 * level.FOLDS_M:g} cm round the arm on "
-        "the way in. Something longer than a floor with walls is deep it has stick out at the open "
-        f"side, by up to {100 * room.STICKS:g} % of its length. The answer names the calls that "
-        "take the thing, carry it to the first place and set it down, which the LLM may send or "
-        "not. Where the hand holds the thing by a grip that does not get in, they first put it "
-        "back where it was taken. Where no "
-        "picture shows what is over that place, or whether what the pixel is on is open and has a "
-        "floor inside, it names one look at that instead.",
+        "that leans, and of those that hold as well that for which the hand turns less from the "
+        f"thing to that side. One that leaves {100 * level.FOLDS_M:g} cm round the arm and "
+        f"{100 * level.ROOM_M:g} cm round the hand and the thing on the way in, with the arm as it "
+        "is folded by then, goes before all others. After "
+        f"{_word(room.FLOWN)} such ways it looks no further. "
+        "Something longer than a floor with walls is deep it has stick out at "
+        f"the open side, by up to {100 * room.STICKS:g} % of its length. The answer names the "
+        "calls that take the thing, carry it to the first place and set it down, which the LLM may "
+        "send or not. Where the hand holds the thing by a grip that does not get in, they first "
+        "put it back where it was taken. Where no picture shows what is over that place, or "
+        "whether what the pixel is on is open and has a floor inside, it names one look at that "
+        "instead.",
         "look_at": "It has the picture the right way up or turned by half, whichever turns the "
         "hand less, or the other where the arm has no way to that or something stands there, and "
         "says which. It gets there as a plain move does, so an empty hand goes over what the "
@@ -1365,14 +1370,13 @@ def _settled() -> dict[str, str]:
         f"{100 * bring.BACKS_M[0]:g} cm before it, or to {100 * bring.BACKS_M[1]:g}, with either "
         "of its fingers on either side, straight or by the fixed way of a plain move over what the "
         "cameras' depth has shown, or by the pose the arm started at. Of these it takes the first "
-        "that goes, worked out before anything moves, and first the way round that the grip has "
-        "where `room` has named that for a place under something. If none does, or what the grip "
-        "was on is no longer there, nothing moves, and the answer says why. If none does, it names "
-        "another "
-        "grip on the same thing to which the hand gets, which the LLM may send or not: one that "
-        "was named before, or else the best by the same formula of those of a hand that leans, "
-        "which it works out for that by itself. A hand that is shut on nothing "
-        "it opens first. Where the arm gets to the grip only so, it turns the hand half round, "
+        "that goes, worked out before anything moves, and first the way round that the grip has, "
+        "where that was named for a place under something. If none does, or what the grip was on "
+        "is no longer there, nothing moves, and the answer says why. If none does, it names "
+        "another grip on the same thing to which the hand gets, which the LLM may send or not: one "
+        "that was named before, or else the best by the same formula of those of a hand that "
+        "leans, which it works out for that by itself. A hand that is shut on nothing it opens "
+        "first. Where the arm gets to the grip only so, it turns the hand half round, "
         "which is the same grip with the two fingers changed over. Where the cameras' depth shows "
         f"that a finger would stand in something there, nothing moves, by our rule, {UNLESS} to go "
         "there even so. "
@@ -1433,8 +1437,9 @@ def _settled() -> dict[str, str]:
         "that goes on from there. A "
         "hand that is shut on nothing it opens over the place all the same. Where the arm does not "
         "get as far back as was asked it draws back by half of that, by 3 cm or not at all. "
-        "Where by the cameras' depth something hangs low over the hand it comes level out from "
-        "under that instead, and not up into it. "
+        "Where by the cameras' depth something hangs low over the hand it draws back along its "
+        f"fingers by {100 * into.BACK_STEPS * into.STEP_M:g} cm, or as long as it comes nearer to "
+        "nothing there, and then level out from under that. "
         "It turns a hand that leans level before it opens. Where something stops that "
         "turn it ends there, the hand still closed, and the answer may name the two calls that can "
         "go on from there.",

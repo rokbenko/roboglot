@@ -35,7 +35,7 @@ from roboglot_robolab.farend.geometry import (
     matrix,
     pad_forward,
 )
-from roboglot_robolab.movements import bring
+from roboglot_robolab.movements import bring, into
 from roboglot_robolab.movements.body import (
     BLOCKED,
     LOST,
@@ -205,12 +205,12 @@ def _planned(body: Body, p: Params) -> list[_Part]:
     raise refused
 
 
-def _gets_down(body: Body, p: Params, z: float, way: bring.Goes, free: Free | None) -> None:
+def _gets_down(body: Body, p: Params, z: float, way: bring.Goes, free: Free | None) -> list[Any]:
     """Raises `v._No` where the arm has no way to where the call takes the hand, or none straight
     down from there to so high, and back out: how it is folded by then decides that, and not the
     place alone. Of the first 7 numbered places that our practice flights reached, 1 could not be
     gone down to. On a level way in the arm is held against the looks as well: it comes in under
-    something behind the hand."""
+    something behind the hand. Returned are its joints on that."""
     begins = body if way.out is None else bring.stood_at(body, way.out)
     goal, speed = _goal(begins, p), min(p.speed, MOST_M_S)
     begin = begins.goes_by([part.lay for part in _planned(begins, p)], speed)
@@ -220,7 +220,7 @@ def _gets_down(body: Body, p: Params, z: float, way: bring.Goes, free: Free | No
         except v._No:
             low = f"over that place the arm does not get straight down to z {z:.2f}"
             raise v._No(low) from None
-        return
+        return []
     stands, rows = np.array([*way.inside[:2], z]), []
     shares = np.linspace(0.0, 1.0, LEVEL_PARTS)[:, None]
     for at in (*(way.front + shares * (way.inside - way.front)), stands):
@@ -231,6 +231,23 @@ def _gets_down(body: Body, p: Params, z: float, way: bring.Goes, free: Free | No
         rows.append((0, begin[2]))
     if free is not None and begin[2] is not None and (met := free.arm_meets(rows)) is not None:
         raise v._No(f"on the level way in {met}")
+    return [q for _, q in rows]
+
+
+def gets_level(body: Body, at: np.ndarray, angles: v.Angles, way: into.Into) -> list[Any] | None:
+    """The joints of the arm as it goes from where it stands in front of a place and by that way
+    level in, and down to where the thing stands with the tool point `at` and the hand turned so.
+    None where it does not get there."""
+    front, here = way.front(at), body.arm.leaves()[0]
+    asked = dict(zip("xyz", map(float, front), strict=True))
+    asked |= dict(zip(("yaw", "pitch", "roll"), map(float, angles), strict=True))
+    asked["z"] = max(asked["z"], float(here[2]))
+    goes = bring.Goes(asked, None, front, way.inside(at))
+    try:
+        p = Params.model_validate({**asked, "lean": 0.0})
+        return _gets_down(body, p, float(at[2]), goes, None)
+    except v._No:
+        return None
 
 
 def _way(body: Body, parts: Sequence[_Part]) -> list[Pose]:
@@ -380,7 +397,7 @@ async def run(body: Body, p: Params) -> str:
         # our practice flights, and the next call named the height that the hand had 24 times.
         lower, p = goal.at, p.model_copy(update={"z": float(here[2])})
         goal = _goal(body, p)
-    if lower is None and not _far(goal.at - here):
+    if lower is None and place.inside is None and not _far(goal.at - here):
         raise Short("Not moved: the tool point is there already. `move_tool` turns the hand there.")
     try:  # in a thread, so that a heartbeat need not wait for the sums
         begins = body if place.out is None else bring.stood_at(body, place.out)

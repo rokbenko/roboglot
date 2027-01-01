@@ -52,6 +52,14 @@ EDGE_M, FEW = 0.01, 2
 and so few points neither: what stands right beside a hand looks as if it went into it a little."""
 IN_PARTS = 3
 """The arm behind the hand is looked at in so many places of the level way."""
+BACK_STEPS = 8
+"""So many steps the open hand draws back along its fingers before it goes level out, if it has
+room there: a finger that is inside of what it has let go of would take that along. Something hollow
+that it had by the wall was tipped over so four times on our practice engine."""
+NEARER_M = 0.003
+"""On that way no part of the hand comes nearer than this to what it stood beside at the start, and
+`SPARE_M` stays free round it else. Once its back came up against what hung over it by so few
+millimetres that the looks had it free, and took the whole case along."""
 
 
 CELL_M, TURN_DEG = 0.01, 15
@@ -287,16 +295,32 @@ def is_low(points: np.ndarray, at: np.ndarray, turn: np.ndarray) -> bool:
     return room_over(points, *of_hand(), at, turn, LOW_M) < LOW_M
 
 
-def lets_go(points: np.ndarray, at: np.ndarray, turn: np.ndarray) -> Into | None:
-    """The level way out for a hand that has just opened round something, or None where nothing
-    hangs low over it, or that way is not free."""
+def lets_go(
+    points: np.ndarray, q: Any, at: np.ndarray, turn: np.ndarray
+) -> tuple[float, Into] | None:
+    """The way out for a hand that has just opened round something: how far back along its fingers,
+    which is as far as it has room there, and the level way from that. None where nothing hangs low
+    over it, or no such way is free."""
     if not is_low(points, at, turn):
         return None
-    parts, needs = of_hand()
-    now = np.column_stack((at + parts @ matrix(turn).T, needs))
-    near = points[~s.near_any(points, now, NEAR_M)]
-    one = finds(points, parts, needs, at, turn, (0.0,), near)
-    return one if one is not None and one.far else None
+    (parts, needs), ahead = of_hand(), matrix(turn)[:, 0]
+    stood, back = at + parts @ matrix(turn).T, 0
+    near = points[~s.near_any(points, np.column_stack((stood, needs)), NEAR_M)]
+    most = float(needs.max()) + 2 * SPARE_M
+    least = np.minimum(needs + SPARE_M, s.nearest(points, stood, most)[0]) - NEARER_M
+    while back < BACK_STEPS:
+        next_ = stood - (back + 1) * STEP_M * ahead
+        if (s.nearest(points, next_, most)[0] < least).any():
+            break
+        back += 1
+    for so_far in (step * STEP_M for step in range(back, -1, -1)):
+        begins = at - so_far * ahead
+        if so_far and not list(arms(points, q, 0.0, [(begins, turn)])):
+            continue
+        one = finds(points, parts, needs, begins, turn, (0.0,), near)
+        if one is not None and (one.far or so_far):
+            return so_far, one
+    return None
 
 
 def others(free: Free, at: np.ndarray, turn: np.ndarray) -> np.ndarray:

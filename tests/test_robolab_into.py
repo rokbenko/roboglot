@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 import re
+from functools import partial
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -13,7 +15,9 @@ pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import matrix
-from roboglot_robolab.movements import into
+from roboglot_robolab.movements import bring, carry, into, level, placed
+from roboglot_robolab.movements.body import Body
+from roboglot_robolab.movements.over import Over
 from tests.test_robolab_bring import chain, looks, path, ready
 from tests.test_robolab_grips import memory
 from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, pixel
@@ -200,10 +204,30 @@ def test_a_carry_to_such_a_place_names_the_calls_where_the_hand_has_the_thing_ot
     asked(fly)
     place = next(its.number for its in memory(fly).places if its.grip)
     down = next(its for its in memory(fly).grips if its.angles[1] == 90)
-    fly.ok("take", grip=down.number)
+    assert "carry" not in fly.ok("take", grip=down.number), "which would be refused"
     said = fly.no("carry", place=place)
     assert "something hangs low over that place" in said and "at pitch 90" in said
     assert chain(said)[-3][0] == "carry" and chain(said)[-3][1] == {"place": place}, said
+
+
+def test_a_hand_that_is_in_front_of_it_already_turns_there_and_goes_in() -> None:
+    fronts, over = list[bring.Goes](), bring.over_place
+
+    async def told(*given: Any) -> bring.Goes:
+        fronts.append(await over(*given))
+        return fronts[-1]
+
+    fly = flies(BLOCK, *case())
+    measured(fly)
+    (_, takes), (_, goes), *_ = chain(asked(fly, yaw=0.0))  # or else it may go in turned otherwise
+    fly.ok("take", **takes)
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(bring, "over_place", told)
+        fly.ok("carry", **goes)
+    there = {one: fronts[0].asked[one] for one in ("x", "y", "z", "yaw")}
+    fly.ok("carry", **{**there, "yaw": there["yaw"] + 30})
+    said = fly.ok("carry", **goes)
+    assert said.startswith("Turned there") and "level in" in said and "across" not in said, said
 
 
 def test_where_the_hand_gets_to_no_grip_that_was_named_the_answer_has_one_to_which_it_does() -> (
@@ -223,6 +247,75 @@ def test_where_the_hand_gets_to_no_grip_that_was_named_the_answer_has_one_to_whi
     assert fly.arm.held
 
 
+def test_where_nobody_knows_what_stands_where_a_look_goes_first() -> None:
+    """`room` named a `carry` that refused and named `room`, and so on till the time was up."""
+    fly = flies(BLOCK, *case())
+    measured(fly)
+    (_, takes), *_ = chain(asked(fly))
+    fly.ok("take", **takes)
+    with pytest.MonkeyPatch.context() as patched:  # as after it was put back twice without a look
+        for one in ("over", "room"):
+            patched.setattr(f"roboglot_robolab.movements.{one}.loaded", lambda *_, **__: None)
+        calls = chain(asked(fly))
+        said = fly.no("carry", **calls[1][1])
+    assert [verb for verb, _ in calls] == ["observe", "carry", "set_down", "observe"]
+    assert "nobody knows what stands where" in said and "`room`" not in said, said
+    assert chain(said) == calls[:2]
+
+
+def test_only_so_many_ways_of_the_arm_are_worked_out_for_one_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A call may take a minute, and one `room` was not done by then."""
+    monkeypatch.setattr("roboglot_robolab.movements.room.FLOWN", 0)
+    fly = flies(BLOCK, *case())
+    measured(fly)
+    said = asked(fly)
+    assert "No grip was found by which it gets in there" in said and "`take`" not in said, said
+
+
+def test_of_grips_that_hold_as_well_that_for_which_the_hand_turns_less_goes_first() -> None:
+    def grip(rate: float, yaw: float) -> Any:
+        return SimpleNamespace(rate=rate, hand=matrix(v.rotation_of(yaw, 45.0, 0.0))), []
+
+    some = [grip(0.95, 92.0), grip(0.9, -100.0), grip(0.85, 10.0), grip(0.7, 0.0)]
+    first = sorted(some, key=partial(level._comes, 0.0))
+    assert [one.rate for one, _ in first] == [0.85, 0.95, 0.9, 0.7]
+
+
+def test_a_way_in_with_room_to_spare_counts_for_more_than_one_that_only_just_goes() -> None:
+    """`carry` reckons it anew once the hand has the thing, and a little otherwise."""
+    sure = list[int]()
+    for high, pitches in ((0.33, (30.0, 45.0)), (0.28, (45.0,))):
+        fly = flies(BLOCK, *case(high))
+        measured(fly)
+        its = memory(fly)
+        ways = level.Level(Over((its.shown, *its.looks)), (0.0, 90.0, 0.0))
+        spot = placed.Spot(1, np.array(IN_IT[:2]), 0.0, 0.0, 0.0, under=True, faces=0.0)
+        for pitch in pitches:
+            turn = v.rotation_of(0.0, pitch, 0.0)
+            held = placed.Held(its.measured[0], np.array(BLOCK[0]), turn)
+            sure.append(ways.gets_in(held, spot))
+    assert sure == [2, 1, 0]
+
+
+@pytest.mark.parametrize(("grips", "goes"), [(-88, True), (0, True), (-45, False), (92, False)])
+def test_a_grip_counts_for_a_place_only_if_the_arm_gets_on_from_it(
+    grips: float, goes: bool
+) -> None:
+    """The arm holds the hand in both poses. But from some of these grips on the wrist runs out of
+    turn on the way, and there `carry` would refuse what `room` has promised."""
+    fly = Pilot(SolvedArm("joint"))
+    fly.ok("move_tool", x=0.485, y=0.053, z=0.1, yaw=grips, pitch=45)
+    arm = v.Arm.of(fly.run(fly.arm.get_state()))
+    ctx: Any = SimpleNamespace(transport=fly.arm, dry_run=False)
+    assert arm is not None
+    way = into.Into(np.array([-1.0, 0.0, 0.0]), 0.12, 0.02)
+    there = np.array([0.62, 0.06, 0.08]), (5.0, 45.0, 0.0), way
+    assert (carry.gets_level(Body(ctx, arm, arm, True), *there) is not None) is goes
+    assert Pilot(SolvedArm("joint")).ok("move_tool", x=0.62, y=0.06, z=0.1, yaw=5, pitch=45)
+
+
 def test_out_from_under_something_a_carry_goes_level_first() -> None:
     fly = flies(((0.62, 0.15, 0.05), (0.06, 0.036, 0.1), 0.0), *case())
     fly.ok("move_tool", x=0.45, y=0.15, z=0.12, yaw=0, pitch=30)
@@ -232,7 +325,21 @@ def test_out_from_under_something_a_carry_goes_level_first() -> None:
     way = np.array(seen)
     assert re.search(r"\d+ cm level out", said), said
     assert way[way[:, 0] > FRONT][:, 2].max() < 0.09, "not up under the roof"
+    aside = way[np.abs(way[:, 1] - 0.15) > 0.005][0]
+    assert aside[0] < FRONT - 0.075, "past the edges of what is beside it"
     assert fly.arm.point == pytest.approx([0.4, -0.2, 0.3], abs=0.01)
+
+
+def test_an_open_hand_draws_back_along_its_fingers_before_it_comes_level_out() -> None:
+    """Else a finger that is inside of a thing takes that along. But only as far as it has room."""
+    at, turn = np.array([0.65, 0.15, 0.07]), v.rotation_of(0.0, 45.0, 0.0)
+    out = [into.lets_go(surface(*case(high)), None, at, turn) for high in (0.3, 0.22)]
+    (high, way), (low, other) = (one for one in out if one is not None)
+    assert way.yaw in (180, -180) and other.yaw in (180, -180)
+    assert 0.01 < low < high <= 0.08, "less far under what hangs lower"
+    steep = into.lets_go(surface(*case(0.3)), None, at, v.rotation_of(0.0, 60.0, 0.0))
+    assert steep is not None and steep[0] == 0.0, "its back is right under that, and would lift it"
+    assert into.lets_go(surface(), None, at, turn) is None, "nothing hangs there"
 
 
 # ── what hangs over a hand ───────────────────────────────────────────────────────────────────
