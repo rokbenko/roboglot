@@ -197,7 +197,7 @@ with what was tried and left out.
 | `tip_over`, then `take` leaning, `carry` and `set_down` | a box of 1 kg that stands 18 cm high among other things, brought over the 19 cm wall of its bin in 8 of 12 tries by a script that was told which way is free. By one that was told nothing and began each time with the same way 7 of 12, and 4 of 12 with nothing asked of the looks. With four other boxes, in 12 places where mostly no way was free, 3 of 12 either way | 1 of 12 by `hop`. 6 of 12 with `feel` and `swing` for the push, which have to be told the line, which way round it and how far |
 | `carry`, leaning | 3 of 15 things of 0.6 to 1.5 kg lost on the way, for one number | 11 of 15 with the hand straight down, 3 with three angles that the pilot reckons |
 | `lay_down` | 8 of 9 long things that hung with an end down laid, 5 of them within 4 cm of their place and 3 at 4 to 9 cm | 2 of 9 within 5 cm, by `set_down`, in a practice engine whose fingers held things better |
-| `stand_up` | 19 of 19 things that lay | 7 of 12 by `take`, `carry` and `set_down`, 8 of 14 by a push with `swing` |
+| `stand_up` | 19 of 19 things that lay, held near one end by a script that knew where. By the calls that `measure` and its own answers name 34 of 42, half of them within 7.4 s | 7 of 12 by `take`, `carry` and `set_down`, 8 of 14 by a push with `swing`. Against the second count 45 of 70, by `take` and then `stand_up` |
 | `pull` | 21 of 24 drawers and doors opened, no hinge named | 17 of 24, with the hinge named to 3 cm |
 | `press` | the push held for its second on 10 of 10 tables | 2 of 10 |
 | `wipe` | in touch all of the way on 9 of 10 tables, near its push on 80% of it | 6 of 10, 36% |
