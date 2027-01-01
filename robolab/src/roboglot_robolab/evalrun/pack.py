@@ -1367,10 +1367,11 @@ def _settled() -> dict[str, str]:
         f"the open side, by up to {100 * room.STICKS:g} % of its length. The answer names the "
         "calls that take the thing, carry it to the first place and set it down, which the LLM may "
         "send or not. If the grip is over an edge of something that leans in something, the call "
-        "that draws it out of that comes after the first of them. Where the hand holds the thing "
-        "by a grip that does not get in, they first put it back where it was taken. Where no "
-        "picture shows what is over that place, or whether what the pixel is on is open and has a "
-        "floor inside, it names one look at that instead.",
+        "that draws it out of that comes after the first of them, and the place is as long as the "
+        "thing is once it lies. Where the hand holds the thing by a grip that does not get in, "
+        "they first put it back where it was taken. Where no picture shows what is over that "
+        "place, or whether what the pixel is on is open and has a floor inside, it names one look "
+        "at that instead.",
         "look_at": "It has the picture the right way up or turned by half, whichever turns the "
         "hand less, or the other where the arm has no way to that or something stands there, and "
         "says which. It gets there as a plain move does, so an empty hand goes over what the "

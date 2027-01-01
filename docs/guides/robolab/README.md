@@ -120,7 +120,8 @@ The four that take a thing and bring it somewhere have some rules more:
   edge, is taken over its own edge. `take` lifts it only a little, since its low end still stands in
   there, and the answer gives the `pull` that draws it out: up along its slope and turning with it,
   so that it goes on leaning on the same point, and straight up at the end. From then on it is
-  carried and set down aslant, as it hangs.
+  carried and set down aslant, as it hangs. It tips over there, so `room` finds it a place as long
+  as it is.
 - **What `set_down` lets go.** At a numbered place also what is too light to be felt, since the
   height was measured, and what has no room there, wherever something stops it. Nothing in a hand
   that something keeps from levelling. A hand that it finds empty it opens over the place all the
