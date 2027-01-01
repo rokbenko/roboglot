@@ -224,7 +224,7 @@ CARD = (
     "between, closes, and lifts by lift_cm (3 to 20), more only if an end still stands. Without "
     "grip: what is between the fingers at tool point x, y, z, as the hand is turned. Over 0.65 kg "
     "it leans by 30 as it lifts, or leaves it standing, hand closed, and says what fits; lean 0: "
-    "upright. Stopped or empty it draws back open. anyway: though a finger lacks room."
+    "no lean. Stopped or empty it draws back open. anyway: though a finger lacks room."
 )
 
 

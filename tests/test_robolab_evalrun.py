@@ -844,16 +844,15 @@ def test_the_prompt_does_not_say_what_ends_an_episode() -> None:
         assert word not in said, word
 
 
-def test_the_prompt_brings_what_is_heavy_up_onto_something_in_a_hand_that_leans() -> None:
+def test_the_prompt_says_what_leans_by_itself_and_hops_up_what_cannot() -> None:
     """On the hand that our practice flights have, one long hop jerked it down between the pads as
     it started, and it met the edge. What is only 2 or 3 cm thick slid out of the hand that leans
     though, in the flights and in 16 of 24 tries, and got up by hops in 17."""
-    up = cli.default_prompt().partition("Onto something higher")[2].partition("\n")[0]
-    flat, _, other = up.partition(" What is thinner, or stands tall, ")
-    calls = ("over 3 cm thick `take` with lean 30", "`carry` it", "`set_down`")
-    places = [flat.find(one) for one in calls]
-    assert -1 < places[0] < places[1] < places[2] and "each_cm" not in flat, flat
-    assert "then up in one, with each_cm 20" in other, other
+    up = cli.default_prompt().partition("- What weighs over 0.65 kg ")[2].partition("\n")[0]
+    leans, _, other = up.partition(" Onto something higher, what is thin or stands tall ")
+    assert leans.startswith("`take` lifts with the hand leaning by itself, "), up
+    assert "`carry` and `set_down` go on from there as ever. By any other grip it stays " in leans
+    assert "each_cm" not in leans and "then up in one, with each_cm 20" in other, other
 
 
 def test_the_prompt_has_a_pilot_go_round_until_the_episode_is_over() -> None:
