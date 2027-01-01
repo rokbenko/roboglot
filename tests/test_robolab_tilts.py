@@ -14,7 +14,7 @@ pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab import verbs
 from roboglot_robolab.farend import geometry as g
-from roboglot_robolab.movements import placed, tilts
+from roboglot_robolab.movements import over, placed, space, tilts
 from tests.test_robolab_held import DOWN, looked
 from tests.test_robolab_measure import SHOULDER, scene, under
 from tests.test_robolab_over import ABOVE, FRONT
@@ -49,7 +49,7 @@ def lifted(about: Any, degrees: float) -> tuple[Any, Any, np.ndarray]:
     so much about a line of the hand's own frame, and which way it is turned there, a matrix."""
     fly = Pilot(SolvedArm("joint"))
     fly.ok("move_tool", x=0.5, y=0.0, z=0.22)
-    memory = SimpleNamespace(measured=(), grips=(), closed=(GRIP, DOWN, 1.0), grip=None)
+    memory: Any = SimpleNamespace(measured=(), grips=(), closed=(GRIP, DOWN, 1.0), swung=None)
     placed.remember(memory, under(scene(*LAY, eyes=EYES), (0.5, 0.0, 0.06)), 0.5)
     hand = g.matrix(DOWN)
     by = g.matrix(g.turned(np.array(about, dtype=float), math.radians(degrees)))
@@ -85,6 +85,32 @@ def test_a_look_that_does_not_show_it_there_tells_nothing() -> None:
     fly = Pilot(SolvedArm("joint"))
     fly.ok("move_tool", x=0.5, y=0.0, z=0.22)
     assert tilts.hung(memory, looked(fly, eyes=EYES).arm.last_look) is None, "it is not there"
+
+
+CORNERS = np.array([[x, y, z] for x in (0.44, 0.56) for y in (-0.03, 0.03) for z in (0, 0.06)])
+
+
+@pytest.mark.parametrize("degrees", [-30, -55])
+def test_what_has_turned_is_carried_as_it_fits_a_look_that_shows_a_part_of_it(
+    monkeypatch: pytest.MonkeyPatch, degrees: float
+) -> None:
+    """As it was measured it goes 3 cm under the hand, and as it hangs now 7 and 9."""
+    memory, look, turn = lifted((0, 1, 0), degrees)
+    at, hand = tilts._stood(look)
+    mount, closure = g.as_pose(look.state.tool), float(look.state.gripper)
+    shown = space.Space.seen([look], space.body_of(look.state.q, mount, closure, None)).points
+    monkeypatch.setattr("roboglot_robolab.movements.hangs.Hangs.whole", lambda its, was: False)
+
+    def lowest() -> float:
+        its = over.Measured.of(memory)
+        assert its is not None
+        load = its.loads(memory, look, shown, at, hand, g.pad_gap(closure), True)[0]
+        return float((load @ g.matrix(hand).T)[:, 2].min())
+
+    its = float(((CORNERS - GRIP) @ turn.T)[:, 2].min())
+    assert its < -0.06 and lowest() == pytest.approx(its, abs=0.012)
+    monkeypatch.setattr(tilts, "hung", lambda *its: None)  # where not even that much is seen
+    assert lowest() == pytest.approx(-0.03, abs=0.01)
 
 
 def hangs(degrees: float) -> tilts.Hung:

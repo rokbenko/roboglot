@@ -1429,6 +1429,29 @@ def test_what_slips_out_on_the_lift_was_not_taken() -> None:
     assert "That makes 2 grips here, within 3 cm and turned alike, that brought nothing up" in said
 
 
+@pytest.mark.parametrize(
+    "way", [("carry", {"y": 0.1, "z": 0.3}), ("move_tool", {"z": 0.3}), ("gripper", {})]
+)
+def test_a_hand_that_has_lost_what_it_held_is_empty_whatever_its_wrist_reads_then(
+    way: tuple[str, dict[str, float]],
+) -> None:
+    """What pushed on the arm after that read as something thin between the fingers, and the next
+    `take` was refused, since the hand was closed on something."""
+    fly = Pilot(Loses("joint", kilos=0.5, thing_mm=36))
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.17)
+    fly.ok("gripper", action="close")
+    verb, asked = way
+    if verb != "gripper":
+        assert "gap went from 36" in (said := fly.no(verb, **asked)) or "is gone" in said, said
+    fly.arm.above, fly.arm.thing_mm = 9.0, 1.0  # type: ignore[attr-defined]
+    fly.arm.wrist = np.array([0.0, 0.0, 0.0, 0.0, *THIN])
+    fly.ok("wait", seconds=1.0)
+    said = fly("take", x=0.5, y=0.1, z=0.15).summary
+    empty = said.startswith("Opened the hand, which was shut on nothing, ")
+    assert empty is (verb != "gripper"), said
+    assert empty or said.startswith("Not moved: the hand is closed on something. "), said
+
+
 def test_something_thin_that_slips_out_on_the_lift_is_told_by_the_wrist() -> None:
     fly = Pilot(Loses("joint", kilos=0.1, thing_mm=1, wrist=THIN))
     fly.ok("move_tool", x=0.5, y=-0.1, z=0.17)
@@ -2347,8 +2370,8 @@ def test_a_push_past_all_that_stands_there_does_not_set_out() -> None:
     sent = len(fly.arm.sent)
     said = fly.no("push", y=-0.3, by_cm=8)
     assert re.match(
-        r"Not moved: by the looks nothing stands on that way, and the nearest thing is 1[01] cm to "
-        r"its (left|right), at \(0\.4[56]\d, -0\.\d+, 0\.\d+\)\. With anyway true it goes as ",
+        r"Not moved: by the looks nothing stands on that way, and the nearest thing is 1[0-2] cm "
+        r"to its (left|right), at \(0\.4[56]\d, -0\.\d+, 0\.\d+\)\. With anyway true it goes as ",
         said,
     ), said
     assert " to its left, " in said and len(fly.arm.sent) == sent

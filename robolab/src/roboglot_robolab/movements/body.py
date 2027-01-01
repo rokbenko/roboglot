@@ -625,9 +625,35 @@ class Body:
         fold: np.ndarray | None = None,
     ) -> v._Leg:
         """A way as one row for every control step, with the joints, or `_No`. It begins where the
-        arm is, or at `begin`. For one pose there are many ways to fold the arm, and from some it
-        cannot go on: so these are the joints of a way that goes `on`, as far as that goes."""
-        at, turn, q = self.arm.leaves() if begin is None else begin
+        arm is, or at `begin`, and ends a few millimetres beside its end where the arm has no hold
+        there to come to rest from the side (`verbs._beside`)."""
+        begin = self.arm.leaves() if begin is None else begin
+        leg = self._laid_to(where, metres, radians, speed, begin, on, fold)
+        if by := v._beside(leg):
+            to = by * v._outward(leg.goal.at)
+
+            def beside(share: float) -> tuple[np.ndarray, np.ndarray]:
+                at, turn = where(share)
+                return at + share * to, turn
+
+            with suppress(v._No):
+                leg = self._laid_to(beside, metres, radians, speed, begin, on, fold)
+        return leg
+
+    def _laid_to(
+        self,
+        where: Where,
+        metres: float,
+        radians: float,
+        speed: float,
+        begin: Begin,
+        on: Sequence[Way],
+        fold: np.ndarray | None,
+    ) -> v._Leg:
+        """The same right to its end. For one pose there are many ways to fold the arm, and from
+        some it cannot go on: so these are the joints of a way that goes `on`, as far as that
+        goes."""
+        at, turn, q = begin
         (begins, _), (end_at, end_turn) = where(0.0), where(1.0)
         if (off := float(np.linalg.norm(begins - at))) > v.ARRIVED_M:  # it would start with a jump
             raise v._No(f"its way begins {100 * off:.1f} cm from where the hand is")
@@ -816,6 +842,8 @@ class Body:
 
     async def _end(self, how: str) -> str:
         """The arm presses no more."""
+        if how == LOST:
+            v.is_bare(self.ctx, self.arm)
         self.pressed, self.arm = self.arm, await v._let_off(self.ctx)
         return how
 

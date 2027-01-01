@@ -1350,8 +1350,12 @@ def _settled() -> dict[str, str]:
         "hand holds or that was measured last, unless the LLM names a grip or a size, and names "
         "those places first where the hand has room by a grip that was named for the thing. Where "
         f"one within {100 * room.ASIDE_M:g} cm of a place has more room all round, up to "
-        f"{100 * room.AIRY_M[0]:g} cm, it names that one. It says how large that surface or that "
-        "inside is, and where its middle lies. Of "
+        f"{100 * room.AIRY_M[0]:g} cm, it names that one. If the hand holds the thing already, it "
+        f"works out for up to {_word(room.SETS_OUT)} of them whether the hand gets over the place "
+        "with it from where it is, names one first for which it does, and says of the others what "
+        "keeps the hand from there. Where it gets to none of them it names the calls that bring "
+        "the thing there by way of the start pose, if that goes. It says how large that surface or "
+        "that inside is, and where its middle lies. Of "
         "each it says, by what all looks so far have shown, whether something hangs over "
         "it, and if so how a hand gets in under that: turned otherwise, or leaning by the least of "
         "a small fixed set of leans that goes, and to which side it is open. Where that hangs too "
@@ -1371,9 +1375,12 @@ def _settled() -> dict[str, str]:
         "send or not. If the grip is over an edge of something that leans in something, the call "
         "that draws it out of that comes after the first of them, and the place is as long as the "
         "thing is once it lies. Where the hand holds the thing by a grip that does not get in, "
-        "they first put it back where it was taken. Where no picture shows what is over that "
-        "place, or whether what the pixel is on is open and has a floor inside, it names one look "
-        "at that instead.",
+        "they first put it back where it was taken. Where no picture shows what is over the first "
+        "place, as high as the arm goes up behind the hand, and the hand is empty, it names none "
+        "at first but the calls that look there and ask again. Where the hand holds something, or "
+        "that look has been named before, it names the look beside the place. And where no picture "
+        "shows whether what the pixel is on is open and has a floor inside, it names one look at "
+        "that instead.",
         "look_at": "It has the picture the right way up or turned by half, whichever turns the "
         "hand less, or the other where the arm has no way to that or something stands there, and "
         "says which. It gets there as a plain move does, so an empty hand goes over what the "
@@ -1435,7 +1442,11 @@ def _settled() -> dict[str, str]:
         "the arm has met something since, and in the looks before that as well where the arm gets "
         "over that. Of the ways round that the "
         "thing goes there it takes the first for which the arm has a way, also from there straight "
-        "down and back out, that of the least turn first. If there is none, nothing moves, and "
+        "down and back out, that of the least turn first. Where the arm does not get over the "
+        "place as high as the thing has to go on the way, it comes down aslant to there, by that "
+        "depth, from the last point of a fixed few on its way across from which that goes. If "
+        "there is none, nothing moves, the answer may name another of the places that were "
+        "numbered with that one, to which there is a way, and "
         "where something hangs over the hand the answer names the level way out from under that, "
         "which the LLM may send or not. Where the arm has no way from where it stands but would "
         "have one from the start pose, the answer names the calls that go by there, which the "
@@ -1462,7 +1473,9 @@ def _settled() -> dict[str, str]:
         f"{carry.LIGHT_M_S:g} m/s with what it knows to be lighter than that and "
         f"{carry.SPEED_M_S:g} m/s with all else. A speed over {carry.MOST_M_S:g} m/s it takes for "
         "that. At its end the code takes a picture by itself, which the LLM is not shown and which "
-        "takes none of the episode's time, to say how the thing hangs.",
+        "takes none of the episode's time, to say how the thing hangs. Where that is otherwise "
+        "than it was measured, the next way is reckoned by it, as it is by the one that is taken "
+        "once a thing was lifted.",
         "set_down": "Where the LLM names the number of a place, it goes down to the height at "
         "which the thing stood when it was measured, over that place, and lets go of it there "
         "although nothing was felt. Where the answer had said before that the thing has no room "
@@ -1911,8 +1924,8 @@ def _over() -> str:
         "the hand or the arm would stand in something at the end, or where a hand that holds "
         "something would meet it on the way. A path of several poses is never changed: where "
         f"something stands in it nothing moves. All this holds {UNLESS} to go there even so. Then "
-        "the hand goes as it was told, and the answer says what stands there. And it does not hold "
-        "for the way to the pose the arm started at.\n\n"
+        "the hand goes as it was told, and the answer says what stands there. It holds for the way "
+        "to the pose the arm started at as well.\n\n"
         "Where nothing moves the answer says what stands there, and may name one other call, which "
         "the LLM may send or not. What only looks from before the arm last met something have "
         "shown, and no later one has seen through, keeps the hand from its way only where such a "
@@ -1926,10 +1939,15 @@ def _over() -> str:
 
 def _reach(frozen: Mapping[str, Any]) -> str:
     """What is refused before anything moves, and what a refusal offers."""
+    from roboglot_robolab import verbs
+
     by, slower = (
         (
             "our inverse kinematics",
-            " One on which a joint could not keep up is flown slower than was asked.",
+            " One on which a joint could not keep up is flown slower than was asked. One to the "
+            f"side that would end with joint 2 within {verbs.LIMP_RAD:g} rad of 0, where RoboLab's "
+            f"arm has no hold to come to rest, ends up to {1000 * verbs.BESIDE_M:g} mm nearer to "
+            "the base than asked, or farther out, and the answer to a plain move says by how much.",
         )
         if _by_joints(frozen)
         else ("our own reckoning of that solver", "")

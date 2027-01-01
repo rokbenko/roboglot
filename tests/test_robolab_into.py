@@ -18,11 +18,11 @@ from roboglot_robolab.farend.geometry import matrix
 from roboglot_robolab.movements import bring, carry, into, level, placed, space
 from roboglot_robolab.movements.body import Body
 from roboglot_robolab.movements.over import ARM_IN_M, Over
-from tests.test_robolab_bring import chain, looks, path, ready
+from tests.test_robolab_bring import chain, looks, no_look_between, path, ready
 from tests.test_robolab_grips import memory
 from tests.test_robolab_verbs import Pilot, SolvedArm, _loops_closed, pixel
 
-__all__ = ["_loops_closed"]
+__all__ = ["_loops_closed", "no_look_between"]
 
 FRONT = 0.56
 """Where the case begins that all of this is about: it is open there, towards the robot."""
@@ -181,6 +181,7 @@ def test_the_answer_names_the_open_side_and_a_grip_that_gets_in_and_the_calls_do
     assert after[-1][0] < FRONT - 0.02 and after[after[:, 0] > FRONT][:, 2].max() < 0.2
 
 
+@pytest.mark.usefixtures("no_look_between")
 def test_what_is_held_so_that_it_does_not_get_in_is_put_back_and_taken_anew() -> None:
     fly = flies(BLOCK, *case())
     measured(fly)
@@ -335,6 +336,7 @@ def test_out_from_under_something_a_carry_goes_level_first(met: bool) -> None:
     assert fly.arm.point == pytest.approx([0.4, -0.2, 0.3], abs=0.01)
 
 
+@pytest.mark.usefixtures("no_look_between")
 def test_where_the_arm_does_not_get_down_to_a_place_the_way_out_from_under_something_is_left() -> (
     None
 ):
@@ -402,6 +404,7 @@ def under_a_roof(room: float) -> tuple[Pilot, str]:
     return fly, fly.ok("take", x=at[0], y=at[1], z=at[2])
 
 
+@pytest.mark.usefixtures("no_look_between")
 def test_under_something_a_take_lifts_no_higher_than_there_is_room_and_names_the_way_out() -> None:
     fly, said = under_a_roof(0.03)
     assert "as far as it goes under what hangs over it" in said, said

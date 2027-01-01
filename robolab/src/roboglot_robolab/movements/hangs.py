@@ -41,8 +41,6 @@ AS_LONG, AS_WIDE, OFF_M = 0.2, 0.3, 0.025
 than it was before: past that the look shows a part of it, or something else with it."""
 SLANTS_DEG, DOWN_DEG = 15.0, 75.0
 """From how far off level on that is said, and from where on it hangs straight down."""
-SWUNG = math.cos(math.radians(SLANTS_DEG))
-"""What hangs otherwise in the hand than before by more than the first has swung there."""
 ASIDE_M = 0.02
 """And from how far beside the tool point on an answer says to which side that lower end is."""
 ASKEW_DEG = 15.0
@@ -51,16 +49,6 @@ to stand by itself where it is let go."""
 SPARE_M = 0.007
 """So much room over the ground the hand that turns it upright has at the end, or an answer names
 another way: each look tells within that how low something hangs, and `stand_up` takes its own."""
-
-
-@dataclass(frozen=True)
-class Was:
-    """What the hand holds, as it was known before."""
-
-    sizes: tuple[float, ...]
-    """How long, how wide and, where it stood, how high, metres."""
-    along: np.ndarray
-    """The way along which it is longest, as the hand is turned."""
 
 
 @dataclass(frozen=True)
@@ -115,11 +103,6 @@ class Hangs:
             for now, then, share in zip(self.sizes, was, (AS_LONG, AS_WIDE), strict=True)
         )
 
-    def swung(self, was: Was) -> bool:
-        """Whether something long hangs otherwise in the hand than it did."""
-        now = self.longest @ matrix(self.turn)
-        return self.slant is not None and abs(float(was.along @ now)) < SWUNG
-
     @property
     def words(self) -> str:
         """How it hangs, in one sentence, or nothing where that is no more than the fingertips."""
@@ -162,40 +145,38 @@ def as_measured(memory: Any, look: Any) -> Hangs | None:
     return Hangs(its.now(at, turn), its.own[:0], at, turn)
 
 
-def known(body: Body) -> Was | None:
-    """What the hand holds, as it was before: as it hung there in the last look, if nothing was
-    touched since, or as it was measured where the hand has closed on it."""
+def known(body: Body) -> tuple[float, ...] | None:
+    """How long, how wide and, where it stood, how high what the hand holds was before, metres: as
+    it was measured where the hand has closed on it, or else as it hung there in the last look, if
+    nothing was touched since."""
     memory = v._memory(body.ctx)
     if not body.arm.holds:
         return None
-    if not memory.touched:
-        hung = seen(memory.shown)
-        return None if hung is None else Was(hung.sizes, hung.longest @ matrix(hung.turn))
-    if (its := bring.held(body)) is None:
-        return None
-    size, yaw = its.size, math.radians(its.size.yaw)
-    level = np.array([math.cos(yaw), math.sin(yaw), 0.0])
-    along = v._Z if size.high > size.length else level
-    return Was((size.length, size.width, size.high), along @ matrix(its.turn))
+    if (its := bring.held(body)) is not None:
+        return its.size.length, its.size.width, its.size.high
+    hung = None if memory.touched else seen(memory.shown)
+    return None if hung is None else hung.sizes
 
 
-async def how_it_hangs(body: Body, was: Was | None) -> str:
+async def how_it_hangs(body: Body, was: tuple[float, ...] | None) -> str:
     """The sentence for an answer, by a look at the hand as it is now: as it was measured if it
     still hangs so, else by that look if it shows the whole of what the hand held before, and
-    nothing where it does not. What has swung in the hand meanwhile goes by this look from here on:
-    a way with it is reckoned by the last one, and a bar that hangs down needs other room than one
-    that lies level."""
+    nothing where it does not. What hangs otherwise than as it was measured goes by this look from
+    here on, since a way with it is reckoned by the last one: a bar that hangs down needs other room
+    than one that lies level, and so does something flat that has turned about its rim. In a
+    practice flight such a thing of 16 cm hung 9 cm under the hand, went as high as if that were 4,
+    and pushed a box off the table."""
     if was is None or (look := await anew.picture(body)) is None:
         return ""
     memory, (at, turn) = v._memory(body.ctx), _stood(look)
     its, hung = await asyncio.to_thread(_by_measure, memory, look)
-    if its is None and hung is not None:
-        its = Hangs(hung.now(at, turn), np.empty((0, 3)), at, turn)
-    elif its is None:
-        its = await asyncio.to_thread(seen, look)
-        if its is None or not its.whole(was.sizes):
-            return ""
-    if (hung is None or hung.share < 1) and its.swung(was):
+    if its is None:
+        if hung is not None:
+            its = Hangs(hung.now(at, turn), np.empty((0, 3)), at, turn)
+        else:
+            its = await asyncio.to_thread(seen, look)
+            if its is None or not its.whole(was):
+                return ""
         anew.counts(body, look)
     said = [its.words, "" if hung is None else askew(hung, at, turn)]
     return "".join(f" {one}" for one in said if one)

@@ -153,20 +153,26 @@ def keep(
     is whether the pilot has said which way the length is to run."""
     out = []
     for one in some:
-        yaw = float(one.yaw) if given or one.turns is not None or not fits else None
-        spot = Spot(0, np.asarray(one.middle), height, yaw, t, of, fits)
-        spot = replace(
-            spot,
-            under=bool(getattr(one, "under", False)),
-            faces=getattr(one, "faces", None),
-            grip=next(filter(None, getattr(one, "grips", ())), 0),
-        )
+        spot = as_spot(one, height, given, t, of, fits)
         old = next((its.number for its in memory.places if _same(its, spot)), None)
         number = 1 + max((its.number for its in memory.places), default=0) if old is None else old
         others = (its for its in memory.places if its.number != number)
         memory.places = (*others, replace(spot, number=number))
         out.append(number)
     return out
+
+
+def as_spot(
+    one: Any, height: float, given: bool, t: float = 0.0, of: Size | None = None, fits: bool = True
+) -> Spot:
+    """A place that `room` has found, as it is kept (`keep`), but with no number yet."""
+    yaw = float(one.yaw) if given or one.turns is not None or not fits else None
+    return replace(
+        Spot(0, np.asarray(one.middle), height, yaw, t, of, fits),
+        under=bool(getattr(one, "under", False)),
+        faces=getattr(one, "faces", None),
+        grip=next(filter(None, getattr(one, "grips", ())), 0),
+    )
 
 
 def _same(one: Spot, other: Spot) -> bool:

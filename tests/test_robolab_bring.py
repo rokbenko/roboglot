@@ -16,7 +16,7 @@ pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend import geometry as g
-from roboglot_robolab.movements import carry, named, placed, take
+from roboglot_robolab.movements import anew, bring, carry, named, placed, room, take
 from tests.test_robolab_grips import memory
 from tests.test_robolab_measure import scene
 from tests.test_robolab_verbs import (
@@ -109,6 +109,16 @@ def taken(*things: Any, **arm: Any) -> Pilot:
     fly = flies(BLOCK, *things, **arm)
     fly.ok("take", grip=measures(fly)[0].number)
     return fly
+
+
+@pytest.fixture
+def no_look_between(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No movement takes one by itself: the drawn pictures show a thing where it was before."""
+
+    async def picture(body: Any) -> None:
+        return None
+
+    monkeypatch.setattr(anew, "picture", picture)
 
 
 # ── to a grip ────────────────────────────────────────────────────────────────────────────────
@@ -229,6 +239,7 @@ def test_what_stops_the_hand_on_its_way_to_a_grip_is_told_by_the_looks() -> None
     assert "closed" not in said and not fly.arm.grips
 
 
+@pytest.mark.usefixtures("no_look_between")
 def test_what_has_been_taken_away_is_not_looked_for_where_it_was() -> None:
     fly = taken()
     spot = rooms(fly)[0]
@@ -392,15 +403,123 @@ def test_something_tall_is_carried_so_high_that_all_of_it_passes_over_its_neighb
     assert over and min(over) > 0.17 + 0.01, min(over)
 
 
+def test_what_hangs_far_down_comes_down_aslant_to_a_place_that_is_too_far_out_up_there() -> None:
+    """Over what stands between it has to go so high that the arm does not reach out as far."""
+    tall, beside = (0.05, 0.036, 0.26), ((0.45, -0.02, 0.12), (0.3, 0.03, 0.24), 0.0)
+    fly = flies(((0.5, -0.2, 0.13), tall, 0.0), beside)
+    fly.ok("take", grip=measures(fly, (0.5, -0.2, 0.26))[0].number)
+    spot, its = rooms(fly, (0.62, 0.27, 0.0))[0], placed.held(memory(fly))
+    assert its is not None
+    under, before = float(its.at[2]), path(fly)
+    said = fly.ok("carry", place=spot.number)
+    assert "down aslant" in said, said
+    over = [at[2] - under for at in before if abs(at[1] + 0.02) < 0.02]
+    assert over and min(over) > 0.24 + 0.01, min(over)
+    assert fly.arm.point[2] < max(at[2] for at in before) - bring.SLANT_M
+    fly.ok("set_down", place=spot.number)
+
+
+def test_no_more_than_some_other_places_are_worked_out_to_name_one_that_goes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each takes a second or more, and one answer took minutes."""
+    fly, tried = taken(), list[int]()
+    spots = rooms(fly, many=8)
+    assert len(spots) == 8
+
+    def none_goes(body: Any, free: Any, spot: Any, *_: Any, **__: Any) -> tuple[None, str]:
+        tried.append(spot.number)
+        return None, "it does not go"
+
+    monkeypatch.setattr(bring, "_over_it", none_goes)
+    monkeypatch.setattr(bring, "_by_start", lambda *_: "")
+    fly.no("carry", place=spots[0].number)
+    assert tried == [one.number for one in spots[: bring.OTHERS + 1]]
+    tried.clear()
+    monkeypatch.setattr(bring, "_holds_over", lambda body, its, spot: spot is spots[-1])
+    fly.no("carry", place=spots[0].number)
+    assert tried == [spots[0].number, spots[-1].number], "the arm cannot hold the hand over others"
+
+
 def test_it_does_not_set_out_for_a_place_where_the_arm_gets_no_way_down() -> None:
     """One thing hung over its place so in our practice flights, and could not be set down there."""
     fly = taken()
-    spot = rooms(fly, (0.26, 0.06, 0.0))[0]
+    said = asks(fly, (0.26, 0.06, 0.0), many=1)
+    low = "over that place the arm does not get straight down to z 0.02 with the hand at"
+    if (stays := re.search(r"^Place (\d+): .* From here `carry` does not", said, re.M)) is None:
+        assert ready_place(said) is not None, said
+        said = asks(fly, (0.26, 0.06, 0.0), many=8)
+        stays = re.search(r"^Place (\d+): .* From here `carry` does not", said, re.M)
+    assert stays is not None and low in said, said
     before = path(fly)
-    said = fly.no("carry", place=spot.number)
-    low = "Not moved: over that place the arm does not get straight down to z 0.02 with the hand at"
-    assert said.startswith(low), said
+    said = fly.no("carry", place=int(stays[1]))
+    assert said.startswith(f"Not moved: {low}"), said
     assert not before
+
+
+def ready_place(said: str) -> int | None:
+    """The place for which an answer of `room` has the calls ready, if it has any."""
+    return next((its["place"] for verb, its in chain(said) if verb == "carry"), None)
+
+
+def test_the_first_place_that_is_named_is_one_to_which_the_hand_gets_with_what_it_holds(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In our practice flights 10 of 18 calls that `room` had ready for what the hand held were
+    refused, 5 times the same one running."""
+    fly, over, refused = taken(), bring._over, list[placed.Spot]()
+
+    def not_those(body: Any, free: Any, spot: Any, *more: Any, **last: Any) -> Any:
+        if len(refused) < 2:
+            refused.append(spot)
+            return None, "the point is 0.03 m past the arm's reach"
+        return over(body, free, spot, *more, **last)
+
+    monkeypatch.setattr(bring, "_over", not_those)
+    said = asks(fly)
+    lines = re.findall(r"^Place (\d+): (.*)$", said, re.M)
+    assert len(lines) == room.TOLD and ready_place(said) == int(lines[0][0]), said
+    stays = "From here `carry` does not set out for it: the point is 0.03 m past the arm's reach."
+    assert [stays in line for _, line in lines] == [False, True, True], said
+    # those two are the nearest to the pixel
+    spots = {one.number: one for one in memory(fly).places}
+    far = [float(np.hypot(*(spots[int(n)].middle - FREE[:2]))) for n, _ in lines]
+    assert far[0] >= max(far[1:]) - 0.001, far
+    fly.ok("carry", place=int(lines[0][0]))
+    fly.ok("set_down", place=int(lines[0][0]))
+
+
+@pytest.mark.parametrize("home", [True, False])
+def test_where_it_gets_to_none_of_them_no_call_is_ready_but_one_by_way_of_the_start_pose(
+    monkeypatch: pytest.MonkeyPatch, home: bool
+) -> None:
+    fly, tried = taken(), list[int]()
+
+    def none_goes(*_: Any, **__: Any) -> tuple[None, str]:
+        tried.append(1)
+        return None, "the point is 0.03 m past the arm's reach"
+
+    monkeypatch.setattr(bring, "_over", none_goes)
+    monkeypatch.setattr(
+        bring, "_by_start", lambda *_: "By way of the start pose it goes: it" * home
+    )
+    said = asks(fly, many=8)
+    assert len(tried) == room.SETS_OUT, "each takes a second or more"
+    assert said.count("From here `carry` does not set out for it: ") == room.SETS_OUT, said
+    assert not chain(said) and ("By way of the start pose it goes: it." in said) is home, said
+
+
+def test_an_open_hand_is_asked_for_no_way_with_what_it_does_not_hold_yet(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fly = flies(BLOCK)
+    measures(fly)
+
+    def fails(*_: Any, **__: Any) -> None:
+        raise AssertionError("nobody knows yet how it will sit in the hand")
+
+    monkeypatch.setattr(bring, "_over", fails)
+    assert [verb for verb, _ in chain(asks(fly))] == ["take", "carry", "set_down", "observe"]
 
 
 def test_a_number_that_the_pilot_names_goes_before_that_of_the_place() -> None:
@@ -431,6 +550,7 @@ def test_a_hand_that_holds_nothing_carries_nothing_and_an_unknown_place_is_none(
     assert "there is no place 7: `room` names them" in fly.no("carry", place=7)
 
 
+@pytest.mark.usefixtures("no_look_between")
 def test_under_what_is_heavy_a_carry_leans_the_hand_by_itself() -> None:
     """`take` was told to lift it upright. What is known to hold in a hand that leans goes on so."""
     fly = flies(BLOCK, kilos=0.9)
@@ -587,8 +707,8 @@ def test_what_is_to_be_looked_at_from_above_first_is_not_taken_before() -> None:
 
 @pytest.mark.parametrize("hand", [True, False])
 def test_what_is_over_a_place_is_looked_at_before_a_thing_is_brought_there(hand: bool) -> None:
-    """Where the arm has to go up higher than any picture shows, that look is the one call that is
-    ready. With no camera on the hand nothing can look there, and the thing goes there as it is."""
+    """Where the arm has to go up higher than any picture shows, that look comes before any place is
+    named. With no camera on the hand nothing can look there, and the thing goes there as it is."""
     fly = flies(BLOCK, hand=hand)
     measures(fly)
     brings = ["take", "carry", "set_down", "observe"]
@@ -598,10 +718,12 @@ def test_what_is_over_a_place_is_looked_at_before_a_thing_is_brought_there(hand:
     fly.ok("observe")
     memory(fly).looks = ()  # as after something else was touched
     said = asks(fly)
-    assert "No look shows what is over z 0." in said, said
-    assert [verb for verb, _ in chain(said)] == ([] if hand else brings), said
+    assert ("no look shows what is over z 0." in said) == hand, said
+    assert ("Place " in said) == ("No look shows what is over z 0." in said) == (not hand), said
+    first = ["look_at", "observe", "room"]
+    assert [verb for verb, _ in chain(said)] == (first if hand else brings), said
     if hand:
-        fly.ok("look_at", **ready(said, "look_at"))
+        fly.ok("look_at", **chain(said)[0][1])
 
 
 def test_what_goes_far_over_its_place_is_not_brought_there_and_what_lies_on_its_rim_is() -> None:

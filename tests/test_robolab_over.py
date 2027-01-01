@@ -299,6 +299,37 @@ def carries(*things: Any, wide: float = 0.05, z: float = 0.3, **memory: Any) -> 
     return SimpleNamespace(ctx=verbs._Memory(**seen), arm=arm)
 
 
+@pytest.mark.parametrize("most", [0.01, 0.05, 0.3])
+def test_what_is_far_above_all_points_is_left_out_and_the_rest_is_measured_as_before(
+    most: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ways over a place were worked out in minutes, most of that for a hand far above all."""
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    free = over.Free.of(carries(HELD, WALL))
+    assert free is not None
+    load, dice = free.load, np.random.default_rng(5)
+    at = np.vstack(
+        [
+            dice.uniform((0.2, -0.5, -0.1), (0.9, 0.6, 0.9), (4000, 3)),
+            load.points[dice.integers(len(load.points), size=500)] + dice.normal(0, most, (500, 3)),
+            [[5.0, 5.0, 0.1], [-5.0, 0.0, 0.1], [0.5, 0.0, 5.0]],
+        ]
+    )
+    (far, which), (its, theirs) = load.nearest(at, most), space.nearest(load.points, at, most)
+    assert far == pytest.approx(its, abs=1e-9)
+    near = its < most
+    assert near.sum() > 100 and (which[near] == theirs[near]).all()
+    counted, plain = list[int](), space.nearest
+
+    def counts(points: np.ndarray, at: np.ndarray, most: float) -> Any:
+        counted.append(len(at))
+        return plain(points, at, most)
+
+    monkeypatch.setattr(space, "nearest", counts)
+    load.nearest(at, most)
+    assert sum(counted) < 0.75 * len(at)
+
+
 def across(z: float) -> list[tuple[np.ndarray, np.ndarray]]:
     """Up or down to a height and over the wall on it."""
     return [(np.array(at), g.DOWN) for at in ((0.5, 0.25, 0.3), (0.5, 0.25, z), (0.5, -0.25, z))]

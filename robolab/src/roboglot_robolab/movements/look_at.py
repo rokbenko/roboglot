@@ -29,7 +29,7 @@ from roboglot_robolab.farend.geometry import (
 from roboglot_robolab.farend.wirecodec import Camera
 from roboglot_robolab.movements import space as s
 from roboglot_robolab.movements.body import Body, Short, call, movement
-from roboglot_robolab.movements.over import ANYWAY, Free, go_by, way_to
+from roboglot_robolab.movements.over import ANYWAY, Free, go_by, way_home, way_to
 
 ON_HAND_M = 0.15
 """A camera farther than this from the hand's mount does not ride on it."""
@@ -50,6 +50,9 @@ since a hand that cannot rise there has it in the upper part of its picture."""
 INTO = (0, 45, -45, 90, -90, 180), (90, 70), (0.3, 0.45, 0.6), (0.0,)
 """And from where something is looked into that may be open: from straight above, if that goes,
 before any that is slanted, which a wall of it may hide the inside from."""
+OVER = FROM[0], (-60, -30, 0), FROM[2], FROM[3]
+"""And from where the space over a place is looked at: from below, if that goes, before any that is
+level, since a board shows such a camera no more than its front edge."""
 
 
 class Params(v._Params):
@@ -206,14 +209,15 @@ def _instead(body: Body, free: Free | None, p: Params, on_hand: np.ndarray, *, s
         if len(failed) == TRIED:
             break
     home = kinematics.inverse(base_for_point(v.START_AT, DOWN, ahead), kinematics.START_RAD)
-    if not stands and isinstance(home, kinematics.Solved):
+    to_start, told = way_home(body, free)
+    if not stands and to_start and isinstance(home, kinematics.Solved):
         arm = replace(body.arm, at=v.START_AT, turn=DOWN, q=home.q)
         there = replace(body, arm=replace(arm, sent_at=arm.at, sent_turn=arm.turn, q_sent=arm.q))
         if any(goes(view, there) for view in _ways(body, p, on_hand)):
-            way = f"from the start pose: go to {v._named(v.START)}, then ask for this again"
+            way = f"from the start pose: {to_start}, then ask for this again"
             said = f"{said}, or {way}" if said else f"It goes {way}"
     if not said:
-        return f"Nothing near it goes from here. The start pose always does: {v._named(v.START)}."
+        return f"Nothing near it goes from here. {told}"
     return f"{said}."
 
 
@@ -228,23 +232,35 @@ async def standing(ctx: VerbContext) -> Body | None:
     return Body(ctx, arm, arm, arm.q is not None and joint)
 
 
-def showing(body: Body, place: np.ndarray, *, into: bool = False) -> str:
-    """What `shows` says of a place where nothing has stopped the hand."""
+def showing(body: Body, place: np.ndarray, by: Any = FROM) -> tuple[str, dict[str, Any]] | None:
+    """What `shows` names for a place where nothing has stopped the hand, by these views of it."""
     free = Free.of(body) or Free.last(body)
-    return "" if free is None else shows(body, free, place, np.zeros(3), into=into)
+    return None if free is None else _view(body, free, place, np.zeros(3), by)
 
 
-def shows(
-    body: Body, free: Free, place: np.ndarray, push: np.ndarray, *, into: bool = False
-) -> str:
+def shows(body: Body, free: Free, place: np.ndarray, push: np.ndarray) -> str:
     """A call ready to send that shows a place which no look has: a look from here, if the camera on
     the hand sees it now, or else the nearest view of it to which the hand gets straight from here,
-    and not on into what it was to be `push`ed through. Or nothing. `into`: whether it may be inside
-    of something, for a view by `INTO`."""
+    and not on into what it was to be `push`ed through. Or nothing."""
+    found = _view(body, free, place, push, FROM)
+    return "" if found is None else call(found[0], **found[1])
+
+
+def rides(seen: Any) -> str:
+    """The name of the camera that rides on the hand, or nothing where none is known to."""
+    with contextlib.suppress(Short):
+        return _hands_camera(seen)[0].name
+    return ""
+
+
+def _view(
+    body: Body, free: Free, place: np.ndarray, push: np.ndarray, by: Any
+) -> tuple[str, dict[str, Any]] | None:
+    """The call of `shows`, by its verb and what goes with that."""
     try:
         camera, on_hand = _hands_camera(v._memory(body.ctx).shown)
     except Short:
-        return ""
+        return None
     arm, ahead = body.arm, pad_forward(body.arm.closure)
     high, wide = camera.depth.shape
 
@@ -257,23 +273,25 @@ def shows(
     now = pose_matrix(base_for_point(arm.at, arm.turn, ahead)) @ on_hand
     hand, line = s.Hand.of(arm.closure), np.linspace(now[:3, 3], place, 40)[2:]
     own = np.column_stack((hand.stands(arm.at[None], matrix(arm.turn)[None])[0], hand.radii))
-    if not into and sees(now) and not s.near_any(line, own).any():
-        return call("observe")
+    if by is not INTO and sees(now) and not s.near_any(line, own).any():
+        return "observe", {}
     out, asks = math.degrees(math.atan2(place[1], place[0])), list[Params]()
-    for by, pitch, far, under in product(*(INTO if into else FROM)):
+    for round_, pitch, far, under in product(*by):
         aim = dict(zip("xyz", (round(float(a), 2) for a in place - under * v._Z), strict=True))
-        yaw = round(v._wrapped(math.radians(out + by)))
+        yaw = round(v._wrapped(math.radians(out + round_)))
         asks.append(Params.model_validate({**aim, "yaw": yaw, "pitch": pitch, "distance": far}))
     seen = [(asked, view) for asked in asks for view in views(asked, on_hand, arm.closure)]
     seen = [one for one in seen if float((one[1].at - arm.at) @ push) <= 0.0]
     if not seen:
-        return ""
+        return None
     hands = np.array([base_for_point(view.at, view.turn, ahead) for _, view in seen])
     holds = kinematics._which_hold(np.array([matrix(hand[3:]) for hand in hands]), hands[:, :3])
     some = [one for one, ok in zip(seen, holds, strict=True) if ok]
 
     def first(one: tuple[Params, View]) -> tuple[float, float]:
-        return -one[0].pitch * into, float(np.linalg.norm(one[1].at - arm.at))
+        pitch = one[0].pitch
+        sort = -pitch if by is INTO else float(pitch >= 0) if by is OVER else 0.0
+        return sort, float(np.linalg.norm(one[1].at - arm.at))
 
     tried = 0
     for asked, view in sorted(some, key=first):
@@ -281,11 +299,11 @@ def shows(
             continue
         with contextlib.suppress(v._No, v._InTheWay):
             if not way_to(body, free, (view.at, view.turn), v.SPEED_M_S).how:
-                return call("look_at", **asked.model_dump(exclude={"anyway", "speed"}))
+                return "look_at", asked.model_dump(exclude={"anyway", "speed"})
         tried += 1
         if tried == SHOWN:
             break
-    return ""
+    return None
 
 
 def _apart(one: Params, other: Params) -> float:

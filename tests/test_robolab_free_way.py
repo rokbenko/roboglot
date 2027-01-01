@@ -99,7 +99,7 @@ def test_an_open_hand_leaves_a_container_over_its_wall_from_wherever_its_tips_ar
 def test_a_free_way_is_gone_straight_and_nothing_is_said_of_it() -> None:
     fly = shown(*container(0.5, 0.25), at={"x": 0.5, "y": 0.25, "z": RIM + 0.07})
     way = points(fly)
-    said = fly.ok("move_tool", x=0.45, y=-0.2)
+    said = fly.ok("move_tool", x=0.45, y=-0.3)
     assert re.match(r"Reached, took \d\.\d s\. Tool point ", said), said
     assert np.ptp([at[2] for at in way]) < 0.005
 
@@ -187,8 +187,30 @@ def test_with_no_room_to_rise_it_stays_says_both_and_names_a_way_out_and_over() 
     assert spare(way, [BOARD, UPRIGHT], pitch=20.0) > 0.005
 
 
-def test_the_start_pose_is_refused_from_nowhere_whatever_stands_in_the_way() -> None:
-    assert under_a_board().ok("move_tool", **verbs.START).startswith("Reached, took ")
+def test_the_start_pose_is_held_against_the_looks_like_every_other() -> None:
+    """It went once although they showed a container right over the arm, and took that along."""
+    fly = under_a_board()
+    sent, said = len(fly.arm.sent), fly.no("move_tool", **verbs.START)
+    assert said.startswith("Not moved: what stands at ") and len(fly.arm.sent) == sent, said
+    assert "With anyway true it goes there even so." in said
+    other, way = named(said, "move_tool_path"), points(fly)
+    fly.ok("move_tool_path", **other)
+    assert fly.arm.point == pytest.approx(verbs.START_AT, abs=verbs.ARRIVED_M)
+    assert spare(way[: len(way) // 2], [BOARD, UPRIGHT], pitch=20.0) > 0.005
+    said = under_a_board().ok("move_tool", **verbs.START, anyway=True)
+    assert " It went anyway, though by the looks " in said
+
+
+def test_an_answer_names_the_start_pose_only_by_a_way_that_is_free() -> None:
+    far = {"x": 1.4, "y": 0.0, "z": 0.02, "yaw": 180.0, "pitch": 20.0}
+    fly = shown(UPRIGHT, at={"x": 0.55, "y": 0.2, "z": 0.3}, hand=True)
+    said = fly.no("look_at", **far)
+    found = re.search(r"Nothing near it goes from here\. (.*?)\. Tool point", said)
+    assert found is not None, said
+    called = re.search(r"`(\w+)` (\{.*\})", found[1])
+    assert called is not None, said
+    fly.ok(called[1], **json.loads(called[2]))
+    assert fly.arm.point == pytest.approx(verbs.START_AT, abs=verbs.ARRIVED_M)
 
 
 def test_a_hand_that_holds_something_is_sent_nowhere_else_and_told_what_goes() -> None:

@@ -63,7 +63,7 @@ through `robot_observe`, which brings the pictures:
 | `zoom` | sets a close-up that the next `observe` brings, that one alone | no |
 | `report_state` | where the gripper's tip is and how it is turned, and what the gripper reads | no |
 | `measure` | says how large the thing under one pixel is, where its middle is and which way it lies, from depth alone, what of it no camera sees, and how far off level its flat top or rim is. Looks from several sides add up until something is touched. It names up to three grips with room for the whole hand, each by a number that `take` goes by, good, fair or poor by how such grips have held. What lies on its side and would stand on an end gets one more for each end that may come up, by which `stand_up` stands it up. Something flat that leans gets them over its edges, with the hand along its slope. Else it says what stands in the way, or which call brings something closed and too wide up on its side. Narrow pieces side by side in one plane, with grooves between them, it takes for one thing | no |
-| `room` | says where a thing goes on the surface under one pixel, or inside what that shows: what the hand holds, what was measured last, or a size. It numbers up to eight places, for `carry` and `set_down`, those first where the hand has room. It says what hangs over each, to which side that is open, and how far a hand must lean there, and where no known grip gets in it finds one. Without room it names what is missing. It ends in the calls that bring it there, or in a look at what no picture shows | no |
+| `room` | says where a thing goes on the surface under one pixel, or inside what that shows: what the hand holds, what was measured last, or a size. It numbers up to eight places, for `carry` and `set_down`, those first where the hand has room, and with the thing in the hand one over which `carry` gets it. It says what hangs over each, to which side that is open, and how far a hand must lean there, and where no known grip gets in it finds one. Without room it names what is missing. It ends in the calls that bring it there, or in a look at what no picture shows | no |
 | `move_tool` | one move of the tip, in a straight line, to a pose the pilot chose. Where the pictures show something in the way of an empty hand it goes over that instead: straight up, level across, straight down. Where that is not free either, or the hand would stand in something at the end, it does not move: it says what stands there and gives a call that goes, if it finds one. The pilot can have it go there all the same | yes |
 | `move_tool_path` | up to six such poses in turn, opening or closing the gripper on arrival. It goes as it was told, or not at all where the pictures show something in the way | yes |
 | `gripper` | opens or closes it, and reads it once it has settled. If something still hangs on the open hand it says how heavy that is, with the call that may free the hand of it | yes |
@@ -152,8 +152,14 @@ public recordings of that arm. By it the transport sends joints 1 and 3 farther 
 arm keeps to its line.
 
 That is known of RoboLab's own arm from the first step on. Another engine's arm has to run on there
-first, and one with hold is sent what it was. No push from the side is felt in the ring, and in its
-middle 8 mm nothing stops the arm. An answer says so.
+first, and one with hold is sent what it was. No push from the side is felt in the ring, and an
+answer says so.
+
+In the middle of it nothing stops a hand that comes from the side. So a move that would come to rest
+there from the side comes to rest up to 14 mm beside that, nearer to the base or farther out, where
+the arm has hold, and the answer to `move_tool` says by how much. On our practice engine 23 of 90
+such moves came to rest before, and all 90 since. A move straight up, down, in or out ends right
+where it was told.
 
 A job is then a chain of movements that the LLM puts together, and no program is written for a job.
 What is asked of each of them:

@@ -31,7 +31,7 @@ from roboglot_robolab.farend.geometry import (
 )
 from roboglot_robolab.movements import edges, placed
 from roboglot_robolab.movements import space as s
-from roboglot_robolab.movements.body import Body, Short
+from roboglot_robolab.movements.body import Body, Short, call
 from roboglot_robolab.movements.earlier import GONE_M
 from roboglot_robolab.movements.own import Own
 
@@ -567,6 +567,7 @@ class _Load:
             self.at, none = np.vstack((hand.at, hangs)), np.zeros(len(hangs))
             self.radii = np.append(hand.radii, none)
             self.needs = np.append(self.needs, none + MEETS_M)
+        self._squares = dict[float, tuple[np.ndarray, np.ndarray]]()
         # what is as near as that already is not met on the way
         now = at + self.at @ matrix(turn).T
         here = np.column_stack((now, self.needs))
@@ -579,6 +580,33 @@ class _Load:
             under = np.linalg.norm((was - now)[:, :2], axis=1) < WAY_M
             self.since = np.where(under, np.minimum(self.since, was[:, 2]), self.since)
         self.since[self.hand :] += hidden  # and what hides that hides the foot of others too
+
+    def nearest(self, at: np.ndarray, most: float) -> tuple[np.ndarray, np.ndarray]:
+        """`space.nearest` of the points. Most of a hand with something tall in it is far above all
+        that it goes over, and there none of them is looked for."""
+        far, which = np.full(len(at), most), np.zeros(len(at), dtype=int)
+        some = np.flatnonzero(at[:, 2] < self._tops(at[:, :2], most) + most)
+        far[some], which[some] = s.nearest(self.points, at[some], most)
+        return far, which
+
+    def _tops(self, over: np.ndarray, most: float) -> np.ndarray:
+        """How high the points go at the most that are no farther than `most` beside each of these.
+        Some that are a little farther off count too."""
+        if not len(self.points):
+            return np.full(len(over), -math.inf)
+        if most not in self._squares:  # the highest in each square as wide, and then of nine
+            low = self.points[:, :2].min(axis=0)
+            i, j = np.floor((self.points[:, :2] - low) / most).astype(int).T + 2
+            highest = np.full((int(i.max()) + 3, int(j.max()) + 3), -math.inf)
+            np.maximum.at(highest, (i, j), self.points[:, 2])
+            for axis in (0, 1):
+                beside = [np.roll(highest, by, axis=axis) for by in (-1, 0, 1)]
+                highest = np.max(beside, axis=0)
+            self._squares[most] = low, highest
+        low, highest = self._squares[most]
+        ends = np.array(highest.shape) - 1
+        cells = np.clip(np.floor((over - low) / most) + 2, 0, ends).astype(int)
+        return np.asarray(highest[cells[:, 0], cells[:, 1]])
 
     def unseen(self, places: np.ndarray) -> np.ndarray:
         """Which of these places no look has seen, where that is known of any."""
@@ -875,7 +903,7 @@ class Free:
         # what is under it counts for a hand so much lower, and what is over it for this one
         at, more = np.stack((spheres, spheres - lower)), np.array([by, 0.0])[:, None, None]
         needs = np.maximum(load.needs + np.minimum(more, ends), APART_M)
-        found = s.nearest(load.points, at.reshape(-1, 3), float(needs.max()))
+        found = load.nearest(at.reshape(-1, 3), float(needs.max()))
         far, which = (one.reshape(needs.shape) for one in found)
         near = far < needs
         which = np.where(near[0], which[0], which[1])
@@ -998,6 +1026,23 @@ def way_to(
     return v._freely(free, body.arm, [asked], v._Way(goals, legs, how), work, anyway=anyway)
 
 
+def way_home(body: Body, free: Free | None) -> tuple[str, str]:
+    """The call that takes the hand to the start pose, from where most goes again, and what an
+    answer says of that where nothing goes that is near to what was asked for: no call, and what
+    stands in the way, where by the looks neither that nor another way there is free."""
+    start = [v.MoveToolParams.model_validate(v.START)]
+    work = (v._memory(body.ctx).angles, body.step_s, body.joint)
+    try:
+        way = v._Way(*v._worked_out(body.arm, start, *work))
+        v._freely(free, body.arm, start, way, work, instead=v.OTHER_ROUNDS)
+    except v._InTheWay as no:
+        if no.call:
+            return no.call, f"To the start pose this does: {no.call}."
+        return "", f"Nor does the way to the start pose: {no.no}."
+    go = call("move_tool", **v.START)
+    return go, f"The start pose does: {go}."
+
+
 async def go_by(body: Body, way: v._Way) -> v.Arm | None:
     """Take the hand along such a way, with the weight of what it holds. None where it got to the
     end, else the arm as it was where it went no further, before it was let off."""
@@ -1056,7 +1101,7 @@ def loaded(body: Body, *, low: bool = False, old: bool = False) -> _Load | None:
             return None
         gap, most = arm.gap_mm / 1000, STANDING if low else MOST
         if (its := Measured.of(memory)) is not None:
-            hangs, stands, hidden = its.loads(looks[0], points, *held[0], gap, had)
+            hangs, stands, hidden = its.loads(memory, looks[0], points, *held[0], gap, had)
         elif (told := _hangs(looks[0], points, *held[0], gap, had, most)) is not None:
             (hangs, stands), hidden = told, np.zeros(len(told[0]))
         else:
@@ -1276,14 +1321,22 @@ class Measured:
         return any(_gone(camera, own) > SWUNG for camera in cameras)
 
     def loads(
-        self, look: Any, points: np.ndarray, at: np.ndarray, turn: np.ndarray, gap: float, had: bool
+        self,
+        memory: v._Memory,
+        look: Any,
+        points: np.ndarray,
+        at: np.ndarray,
+        turn: np.ndarray,
+        gap: float,
+        had: bool,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """As `_hangs` has it: what hangs from the hand, and which of all points are for sure of
         something else. And how far each of the first is under what was seen of it. A look that
         shows it in the hand seldom shows all of it, or takes what stands beside it for a part of
-        it. So it says how it hangs only where that is otherwise than it stood, and all of it is
-        seen."""
-        from roboglot_robolab.movements.hangs import Hangs  # which asks `_hangs`
+        it. So it says how it hangs only where that is otherwise than it stood, and by itself only
+        where all of it is seen: else by the turn with which what was measured fits it."""
+        from roboglot_robolab.movements import tilts  # which asks `_ground`
+        from roboglot_robolab.movements.hangs import Hangs  # and this `_hangs`
 
         if not had:
             return self.hangs, self._beside(points), self.hidden
@@ -1295,6 +1348,9 @@ class Measured:
             now = Hangs(at + seen[0] @ matrix(turn).T, points[:0], at, turn)
             if now.whole(self.sizes):
                 return *seen, np.zeros(len(seen[0]))
+        if (hung := tilts.hung(memory, look)) is not None:
+            own = s._thinned(hung.now(at, turn))
+            return (own - at) @ matrix(turn), _apart(points, own), np.zeros(len(own))
         return self.hangs, _apart(points, self.now(at, turn)), self.hidden
 
     def _beside(self, points: np.ndarray) -> np.ndarray:

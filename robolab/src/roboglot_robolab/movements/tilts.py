@@ -159,9 +159,17 @@ def as_closed(memory: Any) -> Hung | None:
 
 def hung(memory: Any, look: Any) -> Hung | None:
     """How it is turned in the hand in this look, or None where nobody has measured it, or where the
-    look does not show enough of it."""
+    look does not show enough of it. That takes half a second, so the last one is kept."""
     if (its := placed.held(memory)) is None or look is None or not look.state.readable:
         return None
+    asked, last = (look, memory.closed, its.size), memory.swung
+    if last is None or any(one is not other for one, other in zip(asked, last[0], strict=True)):
+        last = memory.swung = asked, _fitted(its, look)
+    found: Hung | None = last[1]
+    return found
+
+
+def _fitted(its: placed.Held, look: Any) -> Hung | None:
     with np.errstate(all="ignore"):
         own = (s._thinned(its.size.points) - its.at) @ matrix(its.turn)
         if len(own) < 2 * FEW:

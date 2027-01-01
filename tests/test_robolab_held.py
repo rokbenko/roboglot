@@ -189,7 +189,7 @@ def test_pads_too_high_over_where_it_balances_are_sent_further_in_before_the_han
     """From 7.3 cm over that a box of 1 kg slipped out in 1 of 3 tries on our practice engine, and
     from 6.5 cm in none."""
     fly = flies(TALL, kilos=0.9)
-    fly.ok("move_tool", x=0.5, y=-0.2, z=0.26, yaw=0)
+    fly.ok("move_tool", x=0.5, y=-0.2, z=0.34, yaw=0)
     said = fly.ok("take", z=0.17)
     assert "not lifted: it weighs about 0.9 kg, " in said, said
     lower = "It balances 8 cm lower than the pads have it. From deeper a finger partly under "

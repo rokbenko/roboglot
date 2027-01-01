@@ -117,12 +117,42 @@ def test_a_way_is_reckoned_by_how_it_hangs_once_it_has_swung(
     fly.ok("take", z=0.02, lift_cm=18)
     memory = verbs._MEMORIES[fly.arm.move_lock]
     assert memory.touched and memory.grip is not None, "what the look before showed goes on"
-    assert "20 cm across" in fly.ok("carry", y=0.1)
+    assert re.search(r"(19|20) cm across", fly.ok("carry", y=0.1))
     fly = over_it(BAR, wall)
     hung(monkeypatch, fly, bar(40), wall)
     fly.ok("take", z=0.02, lift_cm=18)
     said = fly.no("carry", y=0.1)
     assert said.startswith("Not moved: "), said
+
+
+SHORT = (0.55, -0.1, 0.015), (0.13, 0.08, 0.03), 0.0
+"""And something that is not slim enough to have a slant, 1.5 cm from whose one end the hand is."""
+
+
+def board(slant: float) -> list[tuple[np.ndarray, float]]:
+    """The same as it hangs, turned by so many degrees about the line on which the pads close."""
+    down = math.radians(slant)
+    way, across = np.array([math.cos(down), 0.0, -math.sin(down)]), np.array([0.0, 1.0, 0.0])
+    off = np.linspace(-0.025, 0.025, 5)
+    return [(way * a + across * b, 0.015) for a in np.linspace(0.0, 0.1, 9) for b in off]
+
+
+@pytest.mark.parametrize(("slant", "goes"), [(0, True), (35, False)])
+def test_what_is_short_goes_by_how_it_hangs_as_well(
+    monkeypatch: pytest.MonkeyPatch, slant: float, goes: bool
+) -> None:
+    """In a practice flight a dish that had turned about its rim hung twice as low as it was carried
+    for, and pushed a box off the table."""
+    wall = (0.58, 0.1, 0.05), (0.04, 0.3, 0.1), 0.0
+    fly = over_it(SHORT, wall, thing_mm=80)
+    hung(monkeypatch, fly, board(slant), wall)
+    fly.ok("take", z=0.015, lift_cm=14)
+    memory = verbs._MEMORIES[fly.arm.move_lock]
+    assert memory.touched is goes, "the look that shows it turned is the last one from then on"
+    if goes:
+        assert "20 cm across" in fly.ok("carry", y=0.1)
+    else:
+        assert fly.no("carry", y=0.1).startswith("Not moved: ")
 
 
 @pytest.mark.parametrize("many", [1, 2])

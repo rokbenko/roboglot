@@ -584,21 +584,32 @@ def test_a_pilot_asks_for_room_and_nothing_moves() -> None:
 
 
 def test_a_pilot_gets_the_look_at_what_is_over_a_place_and_then_the_hand_that_gets_in() -> None:
+    """And no place before that: told both, a pilot went to one. But only once: where that look does
+    not show it either, the places are named with that said."""
     fly = shown(*board(0.42), at={"x": 0.4, "y": -0.2, "z": 0.3}, eyes=[LOW_EYE], hand=True)
     u, w = pixel(fly.arm.cameras["eye0"], (0.62, 0.1, 0.0))
     asked = {"camera": "eye0", "u": u, "v": w, "length_cm": 10, "width_cm": 6}
-    said = fly.ok("room", **asked)
-    found = re.search(
-        r"\n`look_at` (\{.*\}) shows what is over place (\d+)\. Then ask again\.", said
-    )
-    assert found is not None and "No look shows what is over z 0." in said, said
-    look = json.loads(found[1])
+    said = fly.no("room", **asked)
+    assert "there is room for 10 by 6 cm, " in said and "\nPlace " not in said, said
+    found = re.search(r"But no look shows what is over z (\S+) there, .* `robot_run_verbs` ", said)
+    assert found is not None and 0.2 < float(found[1]) < 0.42, said
+    steps = json.JSONDecoder().raw_decode(said[found.end() :])[0]["steps"]
+    assert [one["verb"] for one in steps] == ["look_at", "observe", "room"]
+    look, again = steps[0]["params"], steps[2]["params"]
+    assert again == asked
     fly.ok("look_at", **look)
+    eyes = fly.arm.cameras
     fly.arm.cameras = scene(*board(0.42), eyes=[LOW_EYE, hand_eye(look)])
     fly.ok("observe")
+    line = next(one for one in fly.ok("room", **again).splitlines() if one.startswith("Place "))
+    assert re.search(r"Something hangs over it from z 0\.4\d on, .* it gets in\.", line), line
+    fly.arm.cameras = eyes
+    fly.ok("move_tool", x=0.4, y=-0.2, z=0.3, yaw=0, pitch=90)
+    fly.ok("observe")
+    v._MEMORIES[fly.arm.move_lock].looks = ()
     said = fly.ok("room", **asked)
-    line = next(line for line in said.splitlines() if line.startswith(f"Place {found[2]}:"))
-    assert re.search(r"Something hangs over it from z 0\.4\d on, .* it gets in\.", line), said
+    assert "No look shows what is over z 0." in said, said
+    assert re.search(r"\n`look_at` \{.*\} shows what is over place \d+\. Then ask again\.", said)
 
 
 @pytest.mark.parametrize("holds", [True, False])

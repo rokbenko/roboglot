@@ -26,6 +26,7 @@ from collections.abc import Callable, Mapping, Sequence
 from copy import copy
 from dataclasses import dataclass, field, replace
 from functools import partial
+from itertools import takewhile
 from typing import Any
 
 import numpy as np
@@ -53,7 +54,8 @@ from roboglot_robolab.movements import into as level_in
 from roboglot_robolab.movements.body import Body, call
 from roboglot_robolab.movements.bring import OVER_M as ABOVE_M
 from roboglot_robolab.movements.bring import has_put_back, has_taken, puts_back
-from roboglot_robolab.movements.carry import gets_level
+from roboglot_robolab.movements.carry import by_start, first_gets, gets_level
+from roboglot_robolab.movements.held import pixel
 from roboglot_robolab.movements.over import (
     ARM_IN_M,
     IN_M,
@@ -125,6 +127,9 @@ ARM_UP_M, STEP_M, HIDDEN_M, ROUND_DEG = 0.33, 0.01, 0.05, 45
 finely the looks tell what is over a place. Where so much and more of that height is in no picture
 the answer says so. What is behind something in a picture does not count: that is mostly the arm.
 And where a thing goes with any turn, a hand is tried this often round it."""
+AGAIN_M = 0.15
+"""A look at what is over a place goes before any place is named there, but not twice so near to
+each other."""
 FREE, HIGH, EDGE, UNSEEN, APART = range(5)
 """What a cell is: free; under something; where the surface has ended; what no camera sees; or as
 high and free, but not hanging together with the pixel."""
@@ -212,7 +217,9 @@ class Place:
     by: str = ""
     """How it has to hold the thing for that, in words, where a grip was found for it."""
     unseen: np.ndarray | None = None
-    """The middle of the height over it that is outside of all pictures."""
+    """The upper end of the height over it that is outside of all pictures."""
+    seen_to: float = math.inf
+    """And from how high on it is."""
 
     @property
     def faces(self) -> float | None:
@@ -223,6 +230,8 @@ class Place:
     """Whether the answer ends in the look at that, and not in the calls that bring it there."""
     sticks: bool = False
     """Whether the thing goes in there by one end alone, the other out at the side that is open."""
+    stays: str = ""
+    """What keeps `carry` from it with what the hand holds, from where the arm stands."""
 
 
 @dataclass
@@ -944,6 +953,10 @@ ANEW, TAKEN = 12, 24
 """For so many places at the most another grip is looked for, and for so many grips it is worked out
 for all of them how the arm gets to one and is folded then: each takes up to a second, and the
 answer is waited for."""
+SETS_OUT = 4
+"""And of so many places it asks whether `carry` sets out for them with what the hand holds already:
+each takes a second or two. In our practice flights 10 of 18 such calls that an answer had ready
+were refused."""
 LEANS = 0.3
 """Where it has no room, so much of its length may be missing on a side for the answer to bring it
 there all the same: it lies on a rim then, or on what is there already."""
@@ -1185,6 +1198,24 @@ class Hand:
                     break
         return tuple(out) if gets else None
 
+    def first_gets(
+        self, some: Sequence[Place], height: float, given: bool, fits: bool
+    ) -> list[Place]:
+        """These places, and first of them one for which `carry` sets out with what the hand holds,
+        where it does for any of the first few: the answer names the calls for the first. Of each
+        that it was asked of before it is said what keeps the hand from there. Where a look goes
+        first, since nobody knows what stands where, it is not asked."""
+        with_it = (one for one in some if 0 in one.grips)
+        asks = [*takewhile(lambda one: not (one.under and self.blind), with_it)][:SETS_OUT]
+        if self.body is None or not self.body.arm.holds or not asks:
+            return [*some]
+        spots = [placed.as_spot(one, height, given, fits=fits) for one in asks]
+        first, kept = first_gets(self.body, spots, self.ways[0])
+        for one, why in zip(asks, kept, strict=False):
+            one.stays = why
+        front = [] if first is None else [asks[first]]
+        return [*front, *(one for one in some if all(one is not its for its in front))]
+
     def _goes_level(self, number: int, held: placed.Held, spot: placed.Spot) -> int:
         """How surely the thing goes level in to a place by a grip, to which the hand gets now."""
         to = Grip(held.at, v.angles_of(held.turn, self.like), float(held.at[2])) if number else None
@@ -1199,7 +1230,7 @@ class Hand:
         there has to lean as much where it grips."""
         up, low = height + thing.high, one.low
         tool = max(up - UNDER_M, height + OVER_M)
-        said, heights = list[str](), np.arange(up, min(low, tool + ARM_UP_M), STEP_M)
+        said, heights = list[str](), np.arange(up, min(low, tool + ARM_UP_M + ABOVE_M), STEP_M)
         if math.isfinite(low):
             said.append(f"Something hangs over it from z {low:.2f} on.")
         if one.under and one.opens is not None:
@@ -1209,8 +1240,8 @@ class Hand:
         column = np.column_stack((np.tile(one.middle, (len(heights), 1)), heights))
         out = column[~self.over.known(column) & self._outside(column)]
         if len(out) * STEP_M >= HIDDEN_M:
-            one.unseen = out.mean(axis=0)
-            said.append(f"No look shows what is over z {out[0, 2]:.2f} there.")
+            one.unseen, one.seen_to = out[-1], float(out[0, 2])
+            said.append(f"No look shows what is over z {one.seen_to:.2f} there.")
         if not one.grips and one.under and thing.size is not None and self.gives is not None:
             said.append("No grip was found by which it gets in there.")
         elif not one.grips:
@@ -1316,20 +1347,68 @@ async def room(ctx: VerbContext, p: Params) -> VerbResult:
         middle = _pixel(camera, window, np.array([*found.all_.middle, found.ground.height]))
     if isinstance(found, Found) and found.hidden is not None and seen.state.readable:
         look = named.look_down((seen, *memory.looks), found.hidden)
-    for one in found.places[:1] if isinstance(found, Found) and body is not None else ():
-        if one.unseen is not None and body is not None:
-            above = await asyncio.to_thread(look_at.showing, body, one.unseen)
-            one.first_look = bool(above)
-            above += f" shows what is over place {one.number}. Then ask again." if above else ""
-            break
-    if isinstance(found, Found) and found.aside is not None and body is not None:
-        above, into = "", await asyncio.to_thread(look_at.showing, body, found.aside, into=True)
-    said = [f"{here}: {words(p, thing, found, look, into, middle)}", *([above] if above else [])]
-    said.append(f"{v._capital(v._left(state))}.")
+    places = found.places if isinstance(found, Found) else ()
+    if isinstance(found, Found) and body is not None and found.aside is not None:
+        # before what is over the floor in there, which is another place
+        inside = await asyncio.to_thread(look_at.showing, body, found.aside, look_at.INTO)
+        into = "" if inside is None else call(inside[0], **inside[1])
+    elif (
+        isinstance(found, Found)
+        and body is not None
+        and places
+        and (unseen := (one := places[0]).unseen) is not None
+    ):
+        view = await asyncio.to_thread(look_at.showing, body, unseen, look_at.OVER)
+        empty = not body.arm.closed or body.arm.bare
+        anew = all(np.hypot(*(one.middle - at)) > AGAIN_M for at in memory.overs)
+        if view is not None and empty and anew:
+            memory.overs = (*memory.overs, one.middle)
+            asks = p, (camera.name, a, b), look_at.rides(seen)
+            said = f"{here}: {_looks_first(thing, found.ground.height, one, view, cameras, *asks)}"
+            return VerbResult.fail(f"{said} {v._capital(v._left(state))}.")
+        if view is not None:
+            one.first_look, go = True, call(view[0], **view[1])
+            above = f"{go} shows what is over place {one.number}. Then ask again."
+    if not above and not into and body is not None and places and places[0].stays:
+        its_ = body, places[0].number, thing.ways[0]
+        start = await asyncio.to_thread(by_start, *its_)
+        above = f"{start}." if start else ""
+    lines = [f"{here}: {words(p, thing, found, look, into, middle)}", *([above] if above else [])]
+    lines.append(f"{v._capital(v._left(state))}.")
     if (age := state.t - seen.state.t) > v._step_s(ctx) / 2:
-        said.insert(0, f"The picture is {age:.1f} s old: what moved since is no longer there.")
+        lines.insert(0, f"The picture is {age:.1f} s old: what moved since is no longer there.")
     goes = isinstance(found, Found) and found.goes
-    return VerbResult(ok=goes, summary="\n".join(said))
+    return VerbResult(ok=goes, summary="\n".join(lines))
+
+
+def _looks_first(
+    thing: Thing,
+    height: float,
+    one: Place,
+    view: tuple[str, dict[str, Any]],
+    cameras: Mapping[str, Camera],
+    p: Params,
+    at: tuple[str, float, float],
+    hand: str,
+) -> str:
+    """What to send before any place is named where the arm behind the hand would go up into what no
+    look shows. Such places were named with that said of each and the look below them all. The pilot
+    went to one of them, and in more than one practice flight the arm met a board up there. `at` is
+    the pixel in the picture of a camera, and that of the `hand` shows something else after the
+    look."""
+    name, u, w = at
+    if name == hand:
+        others = {name: camera for name, camera in cameras.items() if name != hand}
+        name, u, w = pixel(others, np.array([[*one.middle, height]])) or ("", 0, 0)
+    asked = p.model_dump(exclude_unset=True) | {"camera": name, "u": round(u), "v": round(w)}
+    steps: list[dict[str, Any]] = [{"verb": view[0], "params": view[1]}] if view[1] else []
+    steps += [{"verb": "observe"}, *([{"verb": "room", "params": asked}] if name else [])]
+    return (
+        f"there is room for {thing.said}, on what is level at z {height:.3f}. But no look shows "
+        f"what is over z {one.seen_to:.2f} there, and behind the hand the arm goes up higher: a "
+        "board would stop it. Look there before a place is named, and ask again: "
+        f"{call('robot_run_verbs', steps=steps)}."
+    )
 
 
 def _gives(memory: Any, thing: Thing, t: float, one: g.Rated, to: Grip) -> int:
@@ -1391,7 +1470,10 @@ def find(
         for one in best.places if best.goes else ():
             by.looks_up(one, thing, float(point[2]))
         if thing.ways or thing.size is not None:
-            _placed(best, all_, clear, thing, by, float(point[2]), any_, p.many)
+            many = max(p.many, SETS_OUT) if 0 in thing.ways else p.many
+            _placed(best, all_, clear, thing, by, float(point[2]), any_, many)
+            some = by.first_gets(best.places, float(point[2]), not any_, best.goes)
+            best.places = some[: p.many]
         for one in best.places if best.goes else ():
             by.hangs(one, thing, float(point[2]), any_ and one.turns is None)
     if best.how == TOO_LARGE:
@@ -1566,7 +1648,9 @@ def words(
             line += f". No room for the open hand{whose}"
         elif one.hand is None and thing.ways:
             line += f". The arm does not get there{whose or ' as it holds it'}"
-        lines.append(f"{line}.{one.over and ' '}{one.over}")
+        line = f"{line}.{one.over and ' '}{one.over}"
+        stays = f" From here `carry` does not set out for it: {one.stays}." if one.stays else ""
+        lines.append(f"{line}{stays}")
     if found.aside is not None:
         lines.append(
             "What the pixel is on may be open, and no picture shows a floor in it. If it is to go "
@@ -1588,6 +1672,7 @@ def _brings(thing: Thing, one: Place) -> str:
     if (
         by is None
         or one.first_look
+        or one.stays
         or (not one.sticks and min(free for free, *_ in one.rooms) < -LEANS * thing.shape.length)
     ):
         return ""

@@ -1908,13 +1908,21 @@ def test_what_was_lost_is_not_lost_once_more_in_the_next_call() -> None:
     assert "Reached" in said and "gripper closed at 2 mm, " in said and "thin" not in said, said
 
 
-def test_something_thin_that_is_left_after_a_loss_is_held() -> None:
+def test_a_hand_that_has_run_shut_after_a_loss_is_empty_and_one_on_something_else_is_not() -> None:
+    """In our practice flights a hand that had lost what it held was called closed on something
+    thin, and the next `take` was refused for that 13 times."""
     fly = holding(0.5, Loses)
-    fly.arm.left = (0.1, 1.0)  # type: ignore[attr-defined]
     fly.ok("move_tool", z=0.1)
     assert "the gap went from 36 to 2 mm" in fly.no("move_tool", z=0.4)
-    fly.arm.wrist[4:] = 0, 6, 0
-    assert "gripper closed at 2 mm, on something thin, " in fly("move_tool", y=0.1).summary
+    fly.arm.wrist[4:] = 0, 6, 0  # as it reads where something thin is between the pads
+    assert "thin" not in fly("move_tool", y=0.1).summary
+    assert verbs._MEMORIES[fly.arm.move_lock].bare
+    # a part of it may be left between the pads, and the hand holds that
+    fly = holding(0.5, Loses)
+    fly.arm.left = (0.1, 12.0)  # type: ignore[attr-defined]
+    fly.ok("move_tool", z=0.1)
+    assert "the gap went from 36 to 12 mm" in fly.ok("move_tool", z=0.4)
+    assert not verbs._MEMORIES[fly.arm.move_lock].bare
 
 
 def test_a_hand_that_was_shut_on_nothing_holds_what_it_closes_on_next() -> None:

@@ -75,7 +75,9 @@ def test_the_elbow_goes_out_on_the_way_there_and_the_hand_goes_where_it_was_to_g
 ) -> None:
     body = standing(np.array([0.40, 0.0, 0.35]))
     comes, goes = behind(out, yaw)
-    by_itself = laid(body, [*comes, *goes], [None] * 4)
+    with pytest.MonkeyPatch.context() as patched:  # nor does it rest beside where it was to go
+        patched.setattr(verbs, "_beside", lambda leg: 0.0)
+        by_itself = laid(body, [*comes, *goes], [None] * 4)
     folded = elbow.out(body, comes, goes)
     if folded is None:
         assert nearest(by_itself) >= elbow.FIRM_RAD
