@@ -62,7 +62,7 @@ through `robot_observe`, which brings the pictures:
 | `locate` | turns pixels of a camera into points in the robot's frame, from that camera's depth | no |
 | `zoom` | sets a close-up that the next `observe` brings, that one alone | no |
 | `report_state` | where the gripper's tip is and how it is turned, and what the gripper reads | no |
-| `measure` | says how large the thing under one pixel is, where its middle is and which way it lies, from depth alone, what of it no camera sees, and how far off level its flat top or rim is. Looks from several sides add up until something is touched. It names up to three grips with room for the whole hand, each by a number that `take` goes by, good, fair or poor by how such grips have held. What lies on its side and would stand on an end gets one more for each end that may come up, by which `stand_up` stands it up. Something flat that leans gets them over its edges, with the hand along its slope. Else it says what stands in the way, or which call brings something closed and too wide up on its side. Narrow pieces side by side in one plane, with grooves between them, it takes for one thing | no |
+| `measure` | says how large the thing under one pixel is, where its middle is and which way it lies, from depth alone, what of it no camera sees, and how far off level its flat top or rim is. Looks from several sides add up until something is touched. It names up to three grips with room for the whole hand, each by a number that `take` goes by, good, fair or poor by how such grips have held. What lies on its side and would stand on an end gets one more for each end that may come up, by which `stand_up` stands it up, also where it is too wide for the hand and only that end is narrower. Something flat that leans gets them over its edges, with the hand along its slope. Else it says what stands in the way, or which call brings something closed and too wide up on its side. Narrow pieces side by side in one plane, with grooves between them, it takes for one thing | no |
 | `room` | says where a thing goes on the surface under one pixel, or inside what that shows: what the hand holds, what was measured last, or a size. It numbers up to eight places, for `carry` and `set_down`, those first where the hand has room, and with the thing in the hand one over which `carry` gets it. It says what hangs over each, to which side that is open, and how far a hand must lean there, and where no known grip gets in it finds one. Without room it names what is missing. It ends in the calls that bring it there, or in a look at what no picture shows | no |
 | `move_tool` | one move of the tip, in a straight line, to a pose the pilot chose. Where the pictures show something in the way of an empty hand it goes over that instead: straight up, level across, straight down. Where that is not free either, or the hand would stand in something at the end, it does not move: it says what stands there and gives a call that goes, if it finds one. The pilot can have it go there all the same | yes |
 | `move_tool_path` | up to six such poses in turn, opening or closing the gripper on arrival. It goes as it was told, or not at all where the pictures show something in the way | yes |
@@ -104,12 +104,12 @@ the hand is to lean, and then that is what it does.
 
 The four that take a thing and bring it somewhere have some rules more:
 
-- **A lean.** `take` leans the hand over one finger as it lifts, so that something heavy does not
-  slide out, and to the side where the pictures show room for it. It does so if asked to, and by
-  itself under over 0.65 kg where its grip bears that by the pictures: near where the thing
-  balances, and with enough of the pads on it. A hand that leans goes on leaning as it carries, and
-  `carry` leans one by the same rule. With what is as heavy and gripped otherwise neither goes,
-  unless a lean is named, 0 too, and the answer says what does.
+- **A lean.** `take` leans the hand over one finger as it lifts, so that nothing heavy slides out,
+  to the side where the pictures show room. It does so if asked to, and by itself with more than
+  0.65 kg where the grip bears that by the pictures: near where the thing balances, with enough of
+  the pads on it. A leaning hand goes on leaning as it carries, and `carry` leans one by the same
+  rule. With what is as heavy and gripped otherwise neither goes, unless a lean is named, 0 too,
+  and the answer says what does.
 - **What `take` meets.** Where a finger would stand in something by the pictures it does not go in,
   unless the pilot says so. Where something stops it 1 cm or more before its point it does not
   close, draws back by 1 cm, and says where that was and what the pictures show there. It is not for
@@ -210,7 +210,7 @@ with what was tried and left out.
 | `tip_over`, then `take` leaning, `carry` and `set_down` | a box of 1 kg that stands 18 cm high among other things, brought over the 19 cm wall of its bin in 8 of 12 tries by a script that was told which way is free. By one that was told nothing and began each time with the same way 7 of 12, and 4 of 12 with nothing asked of the looks. With four other boxes, in 12 places where mostly no way was free, 3 of 12 either way | 1 of 12 by `hop`. 6 of 12 with `feel` and `swing` for the push, which have to be told the line, which way round it and how far |
 | `carry`, leaning | 3 of 15 things of 0.6 to 1.5 kg lost on the way, for one number | 11 of 15 with the hand straight down, 3 with three angles that the pilot reckons |
 | `lay_down` | 8 of 9 long things that hung with an end down laid, 5 of them within 4 cm of their place and 3 at 4 to 9 cm | 2 of 9 within 5 cm, by `set_down`, in a practice engine whose fingers held things better |
-| `stand_up` | 19 of 19 things that lay, held near one end by a script that knew where. By the calls that `measure` and its own answers name 34 of 42, half of them within 7.4 s | 7 of 12 by `take`, `carry` and `set_down`, 8 of 14 by a push with `swing`. Against the second count 45 of 70, by `take` and then `stand_up` |
+| `stand_up` | 19 of 19 things that lay, held near one end by a script that knew where. By the calls that `measure` and its own answers name 34 of 42, half of them within 7.4 s. Of what is too wide for the hand, by its narrower end, 34 of 36 | 7 of 12 by `take`, `carry` and `set_down`, 8 of 14 by a push with `swing`. Against the second count 45 of 70, by `take` and then `stand_up` |
 | `pull` | 21 of 24 drawers and doors opened, no hinge named | 17 of 24, with the hinge named to 3 cm |
 | `press` | the push held for its second on 10 of 10 tables | 2 of 10 |
 | `wipe` | in touch all of the way on 9 of 10 tables, near its push on 80% of it | 6 of 10, 36% |

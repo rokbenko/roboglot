@@ -177,6 +177,54 @@ def test_what_is_nearly_as_wide_as_the_hand_opens_is_held_less_deep() -> None:
         assert all(one.rated.marks.wide > 0.05 for one in some)
 
 
+@pytest.mark.parametrize("yaw", [0.0, -30.0])
+def test_what_is_too_wide_for_the_hand_comes_up_by_the_end_where_it_is_narrower(yaw: float) -> None:
+    """As something with a neck does, and by that alone: its other end goes between no pads."""
+    c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+
+    def part(begins: float, long: float, wide: float) -> Any:
+        at = begins + long / 2
+        return (0.5 + at * c, at * s, 0.05), (long, wide, wide), yaw
+
+    shoulder = [part(0.08 + 0.006 * n, 0.006, 0.09 - 0.01 * n) for n in range(5)]
+    body, neck = part(-0.08, 0.16, 0.1), part(0.11, 0.04, 0.045)
+    said, [one] = measured(body, *shoulder, neck, at=(0.5, 0.0, 0.1))
+    assert one.up == pytest.approx([c, s, 0.0], abs=0.03)
+    assert one.foot == pytest.approx([0.5 - 0.08 * c, -0.08 * s, 0.0], abs=0.006)
+    deep = float((one.at[:2] - [0.5, 0.0]) @ [c, s])
+    assert 0.09 < deep < 0.14 and 0.04 < one.rated.marks.wide < 0.07
+    assert f'To stand it up: `stand_up` {{"grip": {one.number}}} with its end at (' in said
+
+
+def _with_a_handle(length: float, wide: float, high: float, round_: bool) -> Any:
+    """Something wide, seen from above, with a handle at one end that the pads go round."""
+    x, y = np.meshgrid(np.arange(-length / 2, length / 2, 0.003), np.arange(-0.15, 0.15, 0.003))
+    x, y = x.ravel(), y.ravel()
+    over = wide / 2 - length / 2  # where the middle of the body is
+    its = np.hypot(x - over, y) < wide / 2 if round_ else (np.abs(y) < wide / 2) & (x < over * -1)
+    grip = (np.abs(y) < 0.015) & (x > length / 2 - 0.06)
+    on = np.column_stack((x + 0.5, y, np.where(its, high, 0.6 * high)))[its | grip]
+    return SimpleNamespace(
+        points=on, rest=np.empty((0, 3)), length=length, width=wide, yaw=0.0, top=high, whole=True,
+        middle=np.array([0.5, 0.0]),
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("wide", "high", "round_", "comes_up"),
+    [(0.14, 0.12, False, True), (0.14, 0.12, True, False), (0.14, 0.06, False, False)],
+    ids=["its foot is flat", "it is round across from there", "it lies flat"],
+)
+def test_what_stands_with_a_handle_to_one_side_is_not_taken_for_one_that_lies(
+    wide: float, high: float, round_: bool, comes_up: bool
+) -> None:
+    thing = _with_a_handle(0.2, wide, high, round_)
+    study = lies.g.Study(lies.g.Cloud(thing.points, thing.rest, 0.0))
+    ends = [(way[0], list(some)) for _, way, some, _ in lies._ends(thing, study, 0.0)]
+    assert any(way > 0 and some for way, some in ends) is comes_up
+    assert not any(some for way, some in ends if way < 0), "the body goes between no pads"
+
+
 def test_what_lies_open_is_held_by_the_upper_wall_there_and_turns_by_itself_first() -> None:
     said, some = measured(*hollow(175), at=(0.5, 0.0, 0.0975))
     [one] = some

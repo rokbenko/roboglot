@@ -983,6 +983,24 @@ def test_an_open_end_that_nobody_sees_is_guessed_only_on_what_is_as_high_as_it_i
     assert measure._opens({}, {}, lies) is end
 
 
+@pytest.mark.parametrize("neck", [0, 1, -1], ids=["none", "beyond that edge", "at its other end"])
+def test_nor_is_an_open_end_guessed_on_what_has_a_neck(
+    monkeypatch: pytest.MonkeyPatch, neck: int
+) -> None:
+    """Its shoulder ends in the air too, and so does the edge of its foot."""
+    x, y = np.meshgrid(np.arange(0.4, 0.6, 0.004), np.arange(-0.048, 0.049, 0.004))
+    its = np.column_stack((x.ravel(), y.ravel(), np.full(x.size, 0.098)))
+    if neck:
+        its = its[(neck * (its[:, 0] - 0.5) < 0.05) | (np.abs(its[:, 1]) < 0.018)]
+    rim = 0.55 if neck > 0 else 0.6
+    wall, foot = np.array([rim - 0.022, 0.0, 0.098]), np.array([0.4, 0.0])
+    end = opening.End(np.array([1.0, 0.0]), wall, foot, wall[None], False, 0.098)
+    monkeypatch.setattr(measure, "open_end", lambda *_: end)
+    lies = measure.Thing(its, ["wrist_cam"])
+    lies.stands, lies.width = 0.0, 0.1
+    assert (measure._opens({}, {}, lies) is end) is (neck == 0)
+
+
 def test_what_lies_and_goes_well_between_the_pads_is_taken_from_above() -> None:
     thing = under(scene(*hollow(143, 0.03), eyes=(SHOULDER, ABOVE)), (0.5, 0.0, 0.066))
     assert thing.end is None and thing.grips and thing.slides is None

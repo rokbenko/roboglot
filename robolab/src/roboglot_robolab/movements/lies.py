@@ -77,11 +77,16 @@ of what is nearly as wide as the hand opens are in their way there."""
 CLEARS_M = 0.01
 """A way after which the open hand is so far over the ground goes before one that only just is: a
 level hand reaches 2 cm lower with its camera under it than with that on top."""
-SHARE, WIDE = 0.75, 0.5
+SHARE, WIDE, THICK_M = 0.75, 0.5, 0.03
 """What share of such grips has to hold, balance left out, for the first of them to do: what stands
 on its foot meanwhile needs no more. And how wide the thing is there at the least, as a share of its
 width: by a thin edge on that end, 6 to 20 mm wide, the hand lost one on its way up in 3 of 3 goes
-on our practice engine. Where one narrowed between the pads (`CORNER_M`) it slid out both times."""
+on our practice engine. Where one narrowed between the pads (`CORNER_M`) it slid out both times. So
+wide is enough for each."""
+FLAT, FULL = 0.75, 0.6
+"""What is wider than the hand opens comes up by a narrower half, as by a neck. Its foot is seen to
+be so wide then, as a share of its width, and it is so many times as high as wide. What stands, with
+a handle or a spout to one side, is round across from that, and what is lower lies flat."""
 RISES_M = 0.01
 """How much higher the whole of it is at the end of the way round, so that a foot named too near by
 as much is not pressed on the ground."""
@@ -273,8 +278,10 @@ def _ends(
 ) -> Iterator[tuple[np.ndarray, np.ndarray, Some, str]]:
     """Both ends of what lies and is closed: the foot, which way the other end is, the grips there
     from straight above, square across it, and where that end is."""
-    long, high = thing.length, thing.top - ground
-    if not _on_side(long, thing.width, high) or thing.width > WIDE_M or thing.cut:
+    long, high, neck = thing.length, thing.top - ground, thing.width > WIDE_M
+    if not (_on_side(long, thing.width, high) and thing.whole):
+        return
+    if neck and high < FULL * thing.width:
         return
     ahead = np.array([math.cos(thing.yaw), math.sin(thing.yaw)])
     aside, hand = np.array([-ahead[1], ahead[0]]), hand_of((math.degrees(thing.yaw), 90.0, 0.0))
@@ -283,8 +290,11 @@ def _ends(
     for way in (1.0, -1.0):
         if _foot(thing, along, across, -way, ground) < FOOT_M:
             continue
+        last = -way * along > (-way * along).max() - NEAR_M
+        if neck and np.ptp(across[last]) < FLAT * thing.width:
+            continue
         some = list[tuple[float, g.Rated]]()
-        for from_end in np.arange(ENDS_M, long - LEVEL_M, STEP_M):
+        for from_end in np.arange(ENDS_M, long / 2 if neck else long - LEVEL_M, STEP_M):
             off_m = way * (long / 2 - from_end)
             if (here := np.abs(along - off_m) < g.PAD_M).sum() < SEEN:
                 continue
@@ -293,10 +303,10 @@ def _ends(
             half = max((top + ground) / 2, top - DEEP_M, ground + v.TIP_M + g.OVER_M)
             for z in dict.fromkeys((half, max(half, top - LESS_M))):
                 at = np.array([*(thing.middle + off_m * ahead + middle * aside), z])
-                if (one := study.given(at, hand)) is not None:
+                if (one := study.given(at, hand)) is not None and one.marks.wide <= WIDE_M:
                     some.append((replace(one.marks, beside=0.0).holds, one))
-        its = [one.marks for _, one in some]
-        well = [k.wide >= WIDE * thing.width and k.widens <= g.CORNER_M[0] for k in its]
+        its, least = [one.marks for _, one in some], min(WIDE * thing.width, THICK_M)
+        well = [k.wide >= least and k.widens <= g.CORNER_M[0] for k in its]
         good = [
             one for (share, one), wide in zip(some, well, strict=True) if wide and share >= SHARE
         ]

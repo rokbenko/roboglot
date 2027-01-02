@@ -141,5 +141,5 @@ def test_what_one_picture_cuts_off_and_another_has_whole_is_seen_whole() -> None
     cameras = scene(LIES, eyes=(EYES[0], ((0.5, 0.0, 0.2), (0.5, 0.001, 0.0))))
     column, row = pixel(cameras["eye0"], (0.5, 0.0, 0.05))
     thing = measure.grow(cameras, "eye0", column, row)
-    assert isinstance(thing, measure.Thing) and thing.cut and thing.whole
+    assert isinstance(thing, measure.Thing) and not thing.cut and thing.whole
     assert measure._shut(thing)

@@ -32,10 +32,10 @@ from roboglot_robolab.movements.grips import CORNER_M, Cloud, Study, _filled, _m
 from roboglot_robolab.movements.named import FAIR
 from roboglot_robolab.movements.named import name as numbered
 from roboglot_robolab.movements.named import words as told
-from roboglot_robolab.movements.opening import End, open_end
+from roboglot_robolab.movements.opening import HOLD_M, End, open_end
 from roboglot_robolab.movements.over import NO_ROOM, whole_hand
 from roboglot_robolab.movements.own import Own
-from roboglot_robolab.movements.space import WORK_M
+from roboglot_robolab.movements.space import WORK_M, nearest
 from roboglot_robolab.movements.top import Top, top_of
 
 SPANS_M, FINE = (0.1, 0.2, 0.4), 100
@@ -130,10 +130,15 @@ SLIDES_DEG, ROUND_M, SURE_M = 30.0, 0.08, 0.075
 farther apart than this: too far for the open hand to go round them. Where they are nowhere farther
 apart than the last of these a grip from above is as good as any. Two hollow rounds that lay, 82 and
 92 mm thick, came up from above in 4 of 60 tries, and by the wall at their open end in 56 of 56."""
-ROUND = 0.7
+ROUND, NECK_M, NECK = 0.7, (0.03, 0.008), 0.5
 """What is round and lies is no lower than so much of the circle through its edge. One that lay, 98
 mm high, had a circle of 96, and something closed with flat sides and blunt corners, 57 mm high, of
-132 and 142."""
+132 and 142. It has no neck either: nothing of it goes on so far beyond that edge, and so near to
+its other end it is as wide as so much of its width."""
+ALONG = 1.5, 0.7
+"""What is so many times as long as wide is open along that, by this cosine at the least."""
+OVER_IT_M = 0.01
+"""What is no farther than this beside a place, seen from above, is right over it or under it."""
 INTO_DEG = (55.0, 45.0, 30.0, 15.0)
 """How far down a hand points that takes the upper wall at an open end, the best first: at 28 to 55
 others held such a thing in 19 of 20 tries, and any other way in 8 of 30. From 55 on `stand_up` set
@@ -1133,12 +1138,21 @@ def _opens(parts: Mapping[str, Part], masks: Mapping[str, np.ndarray], out: Thin
     """The open end of a thing that lies. Where no camera looks in there it is only guessed, for a
     round that lies. Such a one has no plane on top (`top.py`), so what has one stands, if only on
     its head: one that did was told as one that lies. And it is as high as the circle is across that
-    goes through its edge (`ROUND`)."""
+    goes through its edge (`ROUND`), and has no neck at either end. What is long is open at an end
+    of its length, and not at its side, where a camera looks through a handle."""
     end = open_end(parts, masks, out.points)
-    if end is None or end.seen:
+    ahead = np.array([math.cos(out.yaw), math.sin(out.yaw)])
+    if end is None or (out.length > ALONG[0] * out.width and abs(end.out @ ahead) < ALONG[1]):
+        return None
+    if end.seen:
         return end
     flat = out.stands is not None and end.wall[2] - out.stands < ROUND * end.across
-    return None if flat or out.level is not None else end
+    off = out.points[:, :2] - end.foot
+    along, across = off @ end.out, off @ [-end.out[1], end.out[0]]
+    beyond = float(along.max() - (end.wall[:2] - end.foot) @ end.out) - HOLD_M
+    foot = float(np.ptp(across[along < along.min() + NECK_M[1]]))
+    neck = beyond > NECK_M[0] or foot < NECK * out.width
+    return None if flat or neck or out.level is not None else end
 
 
 def _level(parts: Mapping[str, Part], masks: Mapping[str, np.ndarray]) -> Top | None:
@@ -1269,13 +1283,17 @@ def _both(some: np.ndarray) -> tuple[float, float, np.ndarray, float, float]:
 
 
 def _cut(name: str, parts: Mapping[str, Part], masks: Mapping[str, np.ndarray]) -> bool:
-    """Whether the thing goes on outside a picture, and no other shows how."""
+    """Whether the thing goes on outside a picture, and no other shows how: that place itself, or
+    what of the thing is right over it."""
     at = parts[name].at[masks[name] & parts[name].border(whole=True)]
-    shown = np.zeros(len(at), dtype=bool)
+    shown, flat = np.zeros(len(at), dtype=bool), np.array([1.0, 1.0, 0.0])
     for other, part in parts.items():
         if other != name:
             pixel, ok = part.shows(at)
-            shown |= ok & ~part.border(whole=True, wide=3).ravel()[pixel]
+            inner = ~part.border(whole=True, wide=3)
+            shown |= ok & inner.ravel()[pixel]
+            its, left = part.at[masks[other] & inner], np.flatnonzero(~shown)
+            shown[left] = nearest(flat * its, flat * at[left], 2 * OVER_IT_M)[0] < OVER_IT_M
     return not shown.all()
 
 
@@ -2157,7 +2175,9 @@ async def measure(ctx: VerbContext, p: Params) -> VerbResult:
     elif not ((thing.points > WORK_M[:, 0]) & (thing.points < WORK_M[:, 1])).all():
         # on the floor beside the table, as a thing that has fallen off it
         said = [f"{here}: {words(thing, grips=False)}", "The arm does not get to all of it.", left]
-    elif up := await _on_its_side(ctx, thing):
+    elif (up := await _on_its_side(ctx, thing)) and not (
+        await asyncio.to_thread(lies.name, memory, looks, thing, size)  # by an end that goes
+    ):
         said = [f"{here}: {words(thing, grips=False)}", up, left]
     else:
         more = await asyncio.to_thread(whole_hand, looks, thing)
