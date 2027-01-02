@@ -120,10 +120,11 @@ is asked every so often as that one says, until `--wait` is over, and then the s
 December 2026 Nebius turned one request of Kimi's down for 44 minutes on end. A session that ended
 meanwhile had a new robot's server when it went on, which had no verdict and had shown nothing: in 9
 of 9 such cases it refused the pilot's next call."""
-WRONG_TRIES = 2
+WRONG_TRIES, WRONG_S = 2, 600.0
 """How often a request goes out again that the service will not have, and that it did not find too
-long or too full of pictures. The same words will hardly be right later, and a service in trouble
-may say so all the same."""
+long or too full of pictures: the same words will hardly be right later. And for so long, seconds,
+where it has answered before: one that cannot load a picture for a while says so of each that it is
+sent. An episode waits meanwhile, and is lost with its session."""
 FULL_TRIES = 5
 """After so many refusals of one request by a service that is full, every other try is without the
 pictures from before the last look at the whole. On 29 December 2026 Nebius turned Kimi's request
@@ -269,7 +270,8 @@ class Tries:
             return 0.0  # one alone says nothing of the service
         if e.error == "invalid_request":
             self.wrong += 1
-            if self.wrong > WRONG_TRIES:
+            soon = self.served and time.monotonic() - self.since < WRONG_S
+            if self.wrong > WRONG_TRIES and not soon:
                 return None
         elif e.error not in WAITED_OUT and not self.served:
             return None

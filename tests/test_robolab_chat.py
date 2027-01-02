@@ -654,6 +654,26 @@ def test_a_key_is_wrong_from_the_start_or_the_service_has_trouble_with_it(
         assert (ending.kind, len(service.asked)) == (("done", 2) if served else ("operator", 1))
 
 
+@pytest.mark.parametrize(
+    ("served", "within_s", "asks"), [(True, 600.0, 9), (True, 0.0, 3), (False, 600.0, 3)]
+)
+def test_a_request_that_the_service_will_not_have_is_sent_for_a_while_where_it_has_answered(
+    served: bool,
+    within_s: float,
+    asks: int,
+    seats: Callable[..., Seat],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A service that has answered says eight times that it cannot load what it is sent. One that
+    never has is asked three times in all, and so is one that says so for longer than that."""
+    monkeypatch.setattr(chat, "RETRIES_S", (0.01,))
+    monkeypatch.setattr(chat, "WRONG_S", within_s)
+    wrong = refuses(400, "Failed to load the input")
+    with Chat(*[wrong] * 8, says("Done.")) as service:
+        [ending] = seats(service, wait_s=600.0).here(served=served)
+        assert (ending.kind, len(service.asked)) == ("done" if asks == 9 else "error", asks)
+
+
 def test_a_request_that_hangs_goes_out_again_at_once_and_then_with_more_time(
     seats: Callable[..., Seat], monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -58,9 +58,9 @@ it. How a pilot did there is not a result on RoboLab, and is given as none.
 5. **There is one scored run, declared here before it starts,** with the tag, the LLM, the effort
    and the way of paying. It flies all 120 tasks, ten episodes each, on the default layouts with the
    default instructions. No episode is dropped and none is flown twice. If it is broken off, that is
-   told, with the episodes it had. It may be flown on two machines at once. Then one flies every
-   second task of the list and the other the rest, which is settled before the first episode, and
-   the report says what was flown where.
+   told, with the episodes it had. It may be flown in six parts, on up to three machines
+   at once. Each part is every sixth task of the list, which is settled before the first episode,
+   and the report says what was flown where.
 6. **Success is given for all 120 tasks and for the three groups apart,** so that everybody can see
    what practice was worth.
 
