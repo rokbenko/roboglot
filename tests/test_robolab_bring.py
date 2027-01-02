@@ -167,7 +167,7 @@ def test_what_a_take_has_only_weighed_the_same_grip_lifts_wherever_the_hand_was_
 ) -> None:
     """In a practice flight something stopped the hand before the grip. It closed there and weighed,
     and the call that its answer named was refused: the hand was closed on something."""
-    monkeypatch.setattr(take, "fits_lean", lambda held: False)
+    monkeypatch.setattr(take, "fits_lean", lambda *_: False)
     fly = flies(BLOCK, kilos=0.9)
     one = measures(fly)[0]
     fly.arm.wall = lambda at: np.array([*at[:2], max(at[2], one.at[2] + 0.008)])
@@ -566,7 +566,7 @@ def test_under_what_is_heavy_a_carry_leans_the_hand_by_itself() -> None:
 
 
 def test_what_is_too_heavy_to_carry_is_hopped_to_its_place(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(carry, "fits_lean", lambda held: False)
+    monkeypatch.setattr(carry, "fits_lean", lambda *_: False)
     fly = flies(BLOCK, kilos=0.9)
     fly.ok("take", grip=measures(fly)[0].number, lean=0)
     near = rooms(fly, (0.5, -0.05, 0.0))[0]

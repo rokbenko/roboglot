@@ -59,6 +59,7 @@ from roboglot_robolab.movements.body import (
     turning,
     ways_of,
 )
+from roboglot_robolab.movements.grips import HEAVY_KG, LEAN_DEG
 from roboglot_robolab.movements.hangs import how_it_hangs, known
 from roboglot_robolab.movements.held import between
 from roboglot_robolab.movements.hop import Params as Hop
@@ -72,7 +73,7 @@ from roboglot_robolab.movements.over import (
     way_home,
 )
 from roboglot_robolab.movements.set_down import goes_in
-from roboglot_robolab.movements.take import HEAVY_KG, LEAN_DEG, fits_lean, unfit
+from roboglot_robolab.movements.take import fits_lean, unfit
 
 SPEED_M_S, LIGHT_M_S, MOST_M_S, DOWN_M_S = 0.2, 0.3, 0.5, 0.1
 """How fast it goes where nobody says, and with what weighs less than `HEAVY_KG` as far as the arm
@@ -392,7 +393,7 @@ def _heavy(body: Body, p: Params) -> float | str | None:
         held = between((memory.shown,), *memory.grip, body.arm.gap_mm / 1000)
         if (known := unfit(body, held, weight[1], p.place)) is not None:
             return f"Not moved: {known[0]}. {known[1]} {goes}"
-        if held is not None and fits_lean(held):
+        if held is not None and fits_lean(held, weight[1]):
             return LEAN_DEG
     x, y = (float(now if to is None else to) for now, to in zip(here, (p.x, p.y), strict=False))
     to = {"x": x, "y": y}

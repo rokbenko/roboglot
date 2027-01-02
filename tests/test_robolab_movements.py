@@ -24,7 +24,7 @@ from roboglot_robolab.farend.geometry import (
     multiply,
     turned,
 )
-from roboglot_robolab.movements import MOVEMENTS, pull, tip_over
+from roboglot_robolab.movements import MOVEMENTS, pull, take, tip_over
 from roboglot_robolab.movements.body import Body, Short, movement, straight
 from tests.test_robolab_hop import ready
 from tests.test_robolab_measure import scene
@@ -1321,6 +1321,8 @@ def test_a_hand_that_is_stopped_before_its_point_does_not_close(
         said,
     ), said
     assert "gripper open at 85 mm" in said and "grips here" not in said
+    ((at, _),) = verbs._MEMORIES[fly.arm.move_lock].missed  # where it was to close: no grip there
+    assert at == pytest.approx(list((dict(x=0.5, y=-0.1, z=0.12) | to).values()))
     fly.arm.wall = lambda point: point
     fly.ok("wait", seconds=1)
     assert fly.arm.point == pytest.approx(back, abs=0.004), "it had gone on pressing"
@@ -3126,7 +3128,7 @@ HEAD = (0.56, -0.1, 0.018), (0.03, 0.14, 0.036), 0.0
 @pytest.mark.parametrize("weighed", [False, True])
 @pytest.mark.parametrize("lift", [{}, {"lift_cm": 5}])
 def test_what_goes_on_beside_the_hand_is_not_pressed_down_as_that_leans(
-    lift: dict[str, float], weighed: bool
+    monkeypatch: pytest.MonkeyPatch, lift: dict[str, float], weighed: bool
 ) -> None:
     """A tool with a wide head that lies there. The hand went up by what its own lower finger went
     down, so one end of the head was pressed on the table and drew the handle out of the fingers: in
@@ -3138,7 +3140,9 @@ def test_what_goes_on_beside_the_hand_is_not_pressed_down_as_that_leans(
     fly.arm.cameras = scene(HANDLE, HEAD, eyes=(FRONT, ABOVE))
     fly.ok("observe")
     if weighed:
-        assert "not lifted: it weighs about 0.9 kg" in fly.ok("take", z=0.02)
+        with monkeypatch.context() as no_lean:
+            no_lean.setattr(take, "fits_lean", lambda *_: False)
+            assert "not lifted: it weighs about 0.9 kg" in fly.ok("take", z=0.02)
     seen = tilts(fly)
     said = fly.ok("take", z=0.02, lean=30, **lift)
     assert "leaning 30 degrees" in said, said

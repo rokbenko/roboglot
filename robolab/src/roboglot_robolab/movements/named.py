@@ -30,11 +30,13 @@ ENOUGH = 0.75
 """From what share on, of such grips that hold, nobody looks for one of a hand that leans."""
 GOOD, FAIR = 0.8, 0.6
 """And from which on a grip is called good, and fair: of the closings that `grips` was fitted to
-some 95 in 100 held with 0.8 and more, 72 with 0.6 to 0.8, and 23 with less."""
+90 in 100 held with 0.8 and more, 72 with 0.6 to 0.8, and 27 with less."""
 BEGINS_M = 0.10
 """How far back along its fingers the hand begins to come straight in."""
 COUNTS, TELLS = 0.25, 2
 """What a mark has to take from the odds of a grip to be told as a reason, and how many are."""
+ON_IT_M = 0.015
+"""A point no farther than this beside a thing, over it or under it counts as on it."""
 SAME_M, SAME = 0.004, math.cos(math.radians(4.0))
 """Grips no farther apart than this, and the hand turned no farther than so, are the same one."""
 STEEP, LOOKS_M, SPARE = 0.87, (0.3, 0.5), 1.15
@@ -116,14 +118,13 @@ class _Room:
         return out
 
     def goes(self, some: Sequence[g.Rated]) -> list[tuple[g.Rated, Grip]]:
-        """The best of these, no two of them alike, to which the arm gets too: they come the best
-        first. One from straight above for which the arm would have to fold over on the last way
-        counts if there is no other, since the hand may come there folded so from the start."""
+        """The best of these, no two of them alike, to which the arm gets too (`_next`). One from
+        straight above for which the arm would have to fold over on the last way counts if there is
+        no other, since the hand may come there folded so from the start."""
         out, else_ = list[tuple[g.Rated, Grip]](), list[tuple[g.Rated, Grip]]()
-        tried = 0
-        for one, both in self.free(some):
-            if len(out) == TOLD or tried == TRIED:
-                break
+        left, tried = self.free(some), 0
+        while left and len(out) < TOLD and tried < TRIED:
+            one, both = _next(left, out)
             if any(g.alike(one, other) for other, _ in out):
                 continue
             tried += 1
@@ -135,6 +136,16 @@ class _Room:
         return out or else_[:1]
 
 
+def _next[T](
+    left: list[tuple[g.Rated, T]], out: Sequence[tuple[g.Rated, Any]]
+) -> tuple[g.Rated, T]:
+    """Take from these the best grip for when those that are out already have brought nothing up.
+    The best three by themselves often sit on one part of a thing, and fail there all three for the
+    same reason: in a test each of 14 such was on one rim, and none held."""
+    failed = [one.at for one, _ in out]
+    return left.pop(max(range(len(left)), key=lambda n: left[n][0].after(failed).order))
+
+
 def name(memory: Any, looks: Sequence[Any], thing: Any, size: Any = None) -> list[Named]:
     """Rate the grips on a thing, keep those that by these looks go, the newest first, and give the
     best of them numbers."""
@@ -142,23 +153,41 @@ def name(memory: Any, looks: Sequence[Any], thing: Any, size: Any = None) -> lis
     if not looks or not len(thing.points):
         return []
     ground = thing.low if thing.stands is None else thing.stands
-    study = g.Study(g.Cloud(thing.points, thing.rest, ground, thing.fine))
+    study = g.Study(g.Cloud(thing.points, thing.rest, ground, thing.fine), _weighs(memory, thing))
     room = _Room(looks, thing.top)
-    some = [*_known(thing, study), *study.down()]
-    found = room.goes(sorted(some, key=lambda one: -one.order))
-    over = room.goes(edges.grips(study, thing.points, thing.rest, room.over.points))
+    failed = [at for at, _ in memory.missed]
+
+    def after(some: Sequence[g.Rated]) -> list[g.Rated]:
+        return [one.after(failed) for one in some]
+
+    found = room.goes(after([*_known(thing, study), *study.down()]))
+    over = room.goes(after(edges.grips(study, thing.points, thing.rest, room.over.points)))
     if max((one.rate for one, _ in (*found, *over)), default=0.0) < ENOUGH:
         away = math.atan2(float(study.middle[1]), float(study.middle[0]))
-        found += room.goes(study.leaning(away, lambda some: [one for one, _ in room.free(some)]))
+        leans = study.leaning(away, lambda some: [one for one, _ in room.free(some)])
+        found += room.goes(after(leans))
     if over and isinstance(edge := over[0][0], edges.Edge):
         # it leans: across its thickness the pads lie flat on it, and else they slide off it
         found = [its for its in found if not edge.slides(its[0])] + over
-    found = sorted(found, key=lambda its: -its[0].order)[:TOLD]
+    told = list[tuple[g.Rated, Grip]]()
+    while found and len(told) < TOLD:
+        told.append(_next(found, told))
     out, t = [], float(looks[0].state.t)
-    for one, to in found:
+    for one, to in told:
         first = partial(_looks_first, looks=looks, thing=thing)
         out.append(keep(memory, one, to, t, ground, size, first))
     return out
+
+
+def _weighs(memory: Any, thing: Any) -> float | None:
+    """How many kilograms a thing weighs, if the last heavy one that the arm has weighed is where
+    this is."""
+    if memory.kilos is None:
+        return None
+    at, kg = memory.kilos
+    beside = np.hypot(*(np.asarray(thing.points)[:, :2] - at[:2]).T).min()
+    on_it = beside <= ON_IT_M and thing.low - ON_IT_M <= at[2] <= thing.top + ON_IT_M
+    return float(kg) if on_it else None
 
 
 def keep(
@@ -205,7 +234,9 @@ def why(one: g.Rated, whole: bool = True) -> str:
         "widens": "the pads close over a corner of it, which slips out",
         "tilts": f"the hand leans {m.tilts:.0f} degrees",
         "wide": f"{1000 * m.wide:.0f} mm is nearly as wide as the hand opens",
+        "along": f"it balances {1000 * m.along:.0f} mm off to one side of both pads, so it tips",
         "unseen": "no camera sees whether a finger has room",
+        "after": "a grip so near has just brought nothing up",
     }
     costs = sorted(g.worst(m).items(), key=lambda its: its[1])
     bad = [parts[name] for name, cost in costs if parts.get(name) and cost < -COUNTS]

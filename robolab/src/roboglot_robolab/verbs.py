@@ -827,9 +827,13 @@ class _Memory:
     weighed: bool = False
     """Whether what the hand holds has shown a weight that an answer tells, since it closed. That
     stays so where `weight` is forgotten: with a move that ends on something."""
+    kilos: tuple[np.ndarray, float] | None = None
+    """Where the last heavy thing is that the arm has weighed, the tool point of a hand that had it,
+    and how many kilograms it weighs."""
     missed: tuple[tuple[np.ndarray, np.ndarray], ...] = ()
-    """Where the hand closed for a `take` that brought nothing up, the tool point and its turn,
-    but for places from where one has brought something up since."""
+    """Where the hand closed for a `take` that brought nothing up, or was to close and something
+    stopped it before that: the tool point and its turn, but for places from near which one has
+    brought something up since."""
     level: tuple[np.ndarray, Angles, np.ndarray] | None = None
     """How a hand that leans for what is heavy is to be turned where it lets go of that, which name
     that turn goes by, and how the hand leans now. `take` and `carry` lean it, `set_down` levels
@@ -883,15 +887,25 @@ def _touched(ctx: VerbContext, grip: Pose | None = None, *, opened: bool = False
 
 def _let_go(ctx: VerbContext, arm: Arm) -> None:
     """The hand opens, which is `arm` before it does: what it has closed on is where nobody knows,
-    until somebody says that it stands (`_set_down`)."""
+    until somebody says that it stands (`_set_down`). But what a `take` only weighed there stands
+    where it did."""
     memory = _memory(ctx)
+    left = memory.left is not None and np.linalg.norm(arm.at - memory.left[0]) <= ARRIVED_M
     _touched(ctx, opened=True)
     if memory.taken is None:
         return
     *before, last = memory.taken or (_Taken(None),)
     if last.gap_m is None and (arm.holds or last.grip is not None):
-        opens = replace(last, gap_m=arm.gap_mm / 1000.0, empty=not arm.holds)
+        stands = last.grip if left else None
+        opens = replace(last, gap_m=arm.gap_mm / 1000.0, empty=not arm.holds, stands=stands)
         memory.taken = (*before, opens)
+
+
+def _as_shown(memory: _Memory) -> bool:
+    """Whether all stands where the last look has it, if the hand has closed on some of it since as
+    well: it only weighed that, and opened there."""
+    taken = memory.taken if memory.touched else ()
+    return taken is not None and all(one.stands and one.stands is one.grip for one in taken)
 
 
 def _set_down(ctx: VerbContext, taken: tuple[_Taken, ...] | None, arm: Arm) -> None:
@@ -2666,6 +2680,10 @@ async def _grip(ctx: VerbContext, arm: Arm, *, opened: bool) -> Arm:
     if arm.closed is not opened and (arm.closed or arm.gap_mm > OPEN_MM):
         return arm
     memory = _memory(ctx)
+    if opened and arm.holds and memory.kilos is not None and memory.closed is not None:
+        at, kg = memory.kilos
+        if np.linalg.norm(at - memory.closed[0]) <= MET_M:  # it is what the hand holds
+            memory.kilos = arm.at, kg
     memory.weight, memory.level = None, None
     memory.weighed = memory.bare = memory.asks = False
     if opened:

@@ -6,18 +6,22 @@ for any turn of the hand and any place one can read off where the two pads would
 over how much of them, and how its sides lean there, and whether something stands where a finger
 goes. Nothing of that asks what the thing is.
 
-What parts a grip that holds from one that slips was counted on 384 closings of our practice flights
-and of a test on RoboLab's own simulator, by the true shapes. Before all it is how much of the pads
-touches the thing once they stop at its widest: of light things 95 in 100 held where that was seven
-tenths and more, and 46 where it was less than three. Then whether they close over a corner of it,
-how heavy it is and how far beside the point where it balances they hold it, whether they do so with
-their tips alone, how wide it is there, and how far off straight down the hand comes (`holds`)."""
+What parts a grip that holds from one that slips was counted on 654 closings of our practice flights
+and of a test on RoboLab's own simulator, by the true shapes, and on 663 tries on our practice
+engine at grips that are found here, by what the looks show. Before all it is how much of the pads
+touches the thing once they stop at its widest: in the flights 97 in 100 held of things under 0.3 kg
+where that was seven tenths and more, and 45 where it was less than three. What weighs over 0.65 kg
+needs more of them yet: with less than three tenths 1 of 58 held. Then whether they close over a
+corner of it, how heavy it is and how far beside the point where it balances they hold it, whether
+they do so with their tips alone, how wide it is there, and how far off straight down the hand comes
+(`holds`). And it tips out of them if it balances far to one side of both (`LEVER`)."""
 
 from __future__ import annotations
 
 import math
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
+from typing import Any, Self
 
 import numpy as np
 
@@ -75,20 +79,63 @@ things that fill so much of the outline: what lies in the bend of a long one is 
 APART_M, APART_DEG = 0.03, 35.0
 """Grips nearer to each other than this, and turned alike, are one: the best of them is told."""
 
-BASE, TOUCHES, TIPS, BESIDE, TORQUE = 3.00, -0.71, -0.92, -0.25, -0.60
-CORNER, WEIGHS, WIDE, OFF, TILTS = -1.0, -2.12, -0.75, -0.57, -0.91
-"""The fit over those 384 closings (`holds`). Fitted to the other tasks alone, 97 in 100 held of
-those that it gave 9 in 10 and more, 90 of those with 8 to 9 in 10, 73 of those with 6 to 8 in 10,
-and 15 of those with less than 4 in 10. What a corner costs is set by hand: there were only 19 light
-things that got wider by 2 cm and more, the fit gave them 49 in 100, and 21 held."""
+BASE, TOUCHES, TIPS, BESIDE, TORQUE = 3.08, -0.50, -1.19, -0.42, -0.24
+CORNER, WEIGHS, WIDE, OFF, TILTS = -1.77, -2.46, -0.58, -0.62, -1.02
+LACKS = -2.61
+"""The fit over those 1,317 closings (`holds`), that from before over 384 of them having been its
+prior. `LACKS` is what each kilogram costs besides where the pads touch the thing with nothing.
+Fitted to all other things alone, 90 in 100 held of those that it gave 8 in 10 and more, 72 of those
+with 6 to 8 in 10, and 27 of the rest."""
+MOST, TURNS_NMM = 2.0, 600.0
+"""What is heavier than so many kilograms costs no more than that, and what turns in the pads with
+more than so many newton millimetres no more than with that. A hand that leans bears nothing that
+turns any harder, though: in our practice engine it lifted a box of 0.9 kg 3, 4.5 and 6 cm beside
+where that balances, and brought it half a metre on, in 12 of 12 goes, and 7.5 cm beside it in none
+of 4. Of level hands 3 of 16 held from 300 on, and none of 8 over 600."""
 CORNER_M = 0.015, 0.035
 """From where to where that comes to count, by how much wider a thing gets over the pads."""
+LEVER, LEVER_NM, LEAST_KG = -1.84, (0.3, 0.6), 0.5
+"""What it costs that a thing balances off to one side of both pads, along the line on which they
+close: no friction holds that, only how high they are, so it tips out between them. By how hard its
+weight turns it there, newton metres. By the true shapes and weights of 654 closings it made no odds
+under 0.35; of those with 0.45 to 0.6 held 4 of 18, and above that 1 of 31. Flat things with a heavy
+head show it best: the pads fit no part of one as well as an end of that head, yet by what balances
+7 cm and more off to one side none of 39 held, of which the looks alone had called 14 good, while
+within 1.5 cm of where it balances 18 of 23 did. And a thing counts there for so many kilograms at
+the least, since many a tool is heavier than it looks."""
+AFTER, AFTER_M = -1.3, (0.03, 0.08)
+"""What it costs that a grip near it has just brought nothing up, and how near that has to be to
+count for all of that, and for nothing. Of 208 closings on things that one had failed on before 27
+in 100 held within 3 cm of that one, 35 from 3 to 8 cm off and 50 farther off, and of the 554 before
+which none had 70. By their other marks it should have been 36, 31, 38 and 63."""
 HIGH, HIGH_M, ENOUGH_M = 1.5, 0.1, 0.036
 """Of two grips that are about as good the one that has the thing nearer over where it balances
 comes first. So much of a grip's rate each metre over that costs, up to so far, which is 2 in 100
 for 1.5 cm: how deep the pads went made no odds in 208 closings on things over 4.5 cm high, but a
-hand that leans under something heavy bears it only from near there (`take.UNDER_M`). Deeper than
+hand that leans under something heavy bears it only from near there (`UNDER_M`). Deeper than
 the last costs as much again, for from 4 cm on the palm stands on the thing."""
+
+HEAVY_KG = 0.65
+"""From how much on an upright hand goes no further, where nobody says whether to lean. Of 63 things
+of over 0.6 kg that others carried in RoboLab's own hand pointing straight down 17% came to their
+end. In our practice engine, once its hand held as RoboLab's own does, such a hand brought a box of
+0.7 kg, which the arm reads as 0.6 to 0.7, half a metre on in 3 of 3 goes, one of 0.8 kg in none of
+3 and one of 1 kg in none of 8. After a take that failed the next held in 19 of 98. The lift ends as
+soon as it bears so much, and the arm gives way by 1 mm to a newton: the thing has come up by 1 to 2
+cm then."""
+LEAN_DEG, THICK_M = 30.0, 0.03
+"""How far a hand leans that is to bear something heavy with one finger partly under it, and how
+thick that is at the least. Onto something 8 to 16 cm higher, on the hand that our practice flights
+have, such a hand brought 20 of 24 made things of 0.6 to 1.2 kg that lie flat, with upright sides,
+2.5 to 5 cm thick and gripped up to 8 mm off their balance, and hops 14: a hop starts with a jerk
+that pulls 0.9 kg and more 1 to 4 cm down between the pads, and that meets the edge then. Of things
+2 to 3 cm thick it brought 8 of 24, and hops 16: `take` closes straight down and leans as it lifts,
+and there the pads hold too little of what is thin."""
+UNDER_M = -0.01, 0.065
+"""From where to where under the pads something heavy balances that a hand bears that leans. In our
+practice engine a box of 1 kg that was gripped so was brought half a metre on with the hand leaning
+by 30 degrees in 28 of 28 goes: 0 to 3 cm over where it balances in 16, 4.5 to 6.5 cm over it in 9,
+and 2 cm beside it in 3. From 7.3 cm over it 1 of 3 slipped out."""
 
 
 @dataclass(frozen=True)
@@ -154,12 +201,30 @@ class Marks:
     high: float = 0.0
     """How far over where the thing balances they hold it, back along the fingers, and twice as much
     as they go deeper than `ENOUGH_M`."""
+    along: float = 0.0
+    """How far past the side of what is between them it balances, level and along the line on which
+    they close."""
+    after: float = 0.0
+    """How near one that has just brought nothing up it is, from 0 to 1 (`AFTER_M`)."""
+    leans: bool = False
+    """Whether the hand leans as it lifts (`Study.leant`)."""
 
     @property
     def holds(self) -> float:
-        """What share of such grips should hold, by the closings counted above."""
+        """What share of such grips should hold, by the closings counted above. Under what a hand
+        lifts that leans one finger is partly: then how heavy that is takes nothing from a grip by
+        itself any more, and how little of the pads touches it, and how far off it balances, as much
+        as ever, up to `TURNS_NMM`."""
+        if not self.leans:
+            return 1 / (1 + math.exp(-self._sum()))
+        if 1000 * self.kg * v.G_M_S2 * self.beside > TURNS_NMM:
+            return 0.0
+        return 1 / (1 + math.exp(WEIGHS * min(self.kg, MOST) - self._sum()))
+
+    def _sum(self) -> float:
         its = self.touches, self.tips, self.widens, self.wide, self.off, self.beside, self.tilts
-        return 1 / (1 + math.exp(-float(_sums(*(np.array([x]) for x in (*its, self.kg)))[0])))
+        some = (np.array([x]) for x in (*its, self.kg, self.along))
+        return float(_sums(*some)[0]) + AFTER * self.after
 
 
 @dataclass(frozen=True)
@@ -182,6 +247,15 @@ class Rated:
         """What it is ranked by."""
         return self.rate - HIGH * self.marks.high
 
+    def after(self, failed: Iterable[np.ndarray]) -> Self:
+        """The same grip once others have brought nothing up, with their tool points here."""
+        full, none = AFTER_M
+        gaps = (float(np.linalg.norm(at - self.at)) for at in failed)
+        near = max(((none - gap) / (none - full) for gap in gaps), default=0.0)
+        if (near := min(near, 1.0)) <= self.marks.after:
+            return self
+        return replace(self, marks=replace(self.marks, after=near))
+
 
 def _sums(
     touches: np.ndarray,
@@ -192,37 +266,42 @@ def _sums(
     beside: np.ndarray,
     tilts: np.ndarray,
     kg: np.ndarray,
+    along: np.ndarray,
 ) -> np.ndarray:
     """What the marks of many grips add up to, for `Marks.holds`."""
     begins, full = CORNER_M
+    bears, tips_out = LEVER_NM
+    turns = np.maximum(kg, LEAST_KG) * v.G_M_S2 * along
     return np.asarray(
         BASE
-        + TOUCHES * (1 - touches)
+        + (TOUCHES + LACKS * np.minimum(kg, MOST)) * (1 - touches)
         + TIPS * np.clip(1000 * tips, 0, 12) / 10
         + CORNER * np.clip((widens - begins) / (full - begins), 0, 1)
         + BESIDE * np.minimum(1000 * beside, 100) / 50
-        + TORQUE * np.minimum(1000 * kg * v.G_M_S2 * beside, 300) / 100
-        + WEIGHS * np.minimum(kg, 2.0)
+        + TORQUE * np.minimum(1000 * kg * v.G_M_S2 * beside, TURNS_NMM) / 100
+        + WEIGHS * np.minimum(kg, MOST)
         + WIDE * np.maximum(0.0, 1000 * wide - 70) / 10
         + OFF * np.minimum(1000 * abs(off), 25) / 20
         + TILTS * tilts / 50
+        + LEVER * np.clip((turns - bears) / (tips_out - bears), 0, 1)
     )
 
 
 def worst(m: Marks) -> dict[str, float]:
     """What each mark takes from a grip, by how much the odds that it holds fall: of its nature and
     not of the thing's, so without the weight."""
-    others = "tips", "widens", "wide", "off", "beside", "tilts"
+    others = "tips", "widens", "wide", "off", "beside", "tilts", "along"
     good = {"touches": 1.0} | dict.fromkeys(others, 0.0)
     its = {name: getattr(m, name) for name in good}
 
     def added(changes: dict[str, float]) -> float:
         now = its | changes
-        some = (np.array([x]) for x in (*(now[name] for name in good), m.kg))
-        return float(_sums(*some)[0])
+        *first, along = (now[name] for name in good)
+        return float(_sums(*(np.array([x]) for x in (*first, m.kg, along)))[0])
 
     out = {name: added({}) - added({name: best}) for name, best in good.items()}
-    return out | {"unseen": math.log(1 - UNKNOWN * min(m.unseen, 0.99))}
+    unseen = math.log(1 - UNKNOWN * min(m.unseen, 0.99))
+    return out | {"unseen": unseen, "after": AFTER * m.after}
 
 
 def balance(cloud: Cloud) -> tuple[np.ndarray, float]:
@@ -429,12 +508,22 @@ def _closings(
     free, z, some = np.stack(frees), np.stack(heights), np.concatenate(places, axis=1)
     if not some.shape[1]:
         return
-    its = _rates(mine, all_, (some[1], some[2], z[tuple(some)]), on)[0]
-    best_ = some[:, np.argsort(-its)[:most]]
+    its, at, *_ = _rates(mine, all_, (some[1], some[2], z[tuple(some)]), on)
+    best_ = some[:, _spread(its, at, most)]
     more = (best_[:, :, None] + np.array(ROUND).T[:, None]).reshape(3, -1)
     more = more[:, ((more >= 0) & (more < np.array(free.shape)[:, None])).all(axis=0)]
     more = np.unique(more[:, free[tuple(more)]], axis=1)
     yield from _rated(mine, all_, (more[1], more[2], z[tuple(more)]), on, most)
+
+
+def _spread(rate: np.ndarray, at: np.ndarray, most: int) -> list[int]:
+    """Which of them are the best, and none that is no farther than `APART_M` from a better one:
+    else all would sit on one part of the thing. `at`: 3 by n."""
+    left, out = np.where(np.isfinite(rate), rate, -np.inf), list[int]()
+    while len(out) < most and len(left) and np.isfinite(left[n := int(left.argmax())]):
+        out.append(n)
+        left[np.linalg.norm(at - at[:, [n]], axis=0) <= APART_M] = -np.inf
+    return out
 
 
 def _rated(
@@ -443,10 +532,9 @@ def _rated(
     """The best of the grips at these places of the plane: rows, columns from the first that a hand
     fits at, and heights."""
     rate, at, marks, tilts = _rates(mine, all_, places, on)
-    for n in np.argsort(-rate)[:most]:
-        if np.isfinite(rate[n]):
-            its = {name: float(one[n]) for name, one in marks.items()}
-            yield Rated(on.back @ at[:, n], on.hand, Marks(**its, tilts=tilts, kg=on.kg))
+    for n in _spread(rate, at, most):
+        its: dict[str, Any] = {name: float(one[n]) for name, one in marks.items()}
+        yield Rated(on.back @ at[:, n], on.hand, Marks(**its, tilts=tilts, kg=on.kg))
 
 
 def _rates(
@@ -468,14 +556,18 @@ def _rates(
     gap = along[:, None] * back[:, 0] + deep[:, None] * back[:, 2]
     gap -= (gap @ hand[:, 1])[:, None] * hand[:, 1]
     beside = np.hypot(gap[:, 0], gap[:, 1])
+    # and how far past the side of what they hold, level and along that line
+    past = gap + (t + off - on.weight[1])[:, None] * hand[:, 1]
+    past = np.maximum(0.0, abs(past[:, :2] @ hand[:2, 1]) - wide / 2)
     tilts = math.degrees(math.acos(min(1.0, max(-1.0, -hand[2, 0]))))
-    same = (np.full(len(i), x) for x in (tilts, on.kg))
-    rate = _sums(touches, tips, widens, wide, off, beside, *same)
+    leans, kg = (np.full(len(i), x) for x in (tilts, on.kg))
+    rate = _sums(touches, tips, widens, wide, off, beside, leans, kg, past)
     high = np.clip(deep, 0, HIGH_M) + 2 * np.clip(reach - ENOUGH_M, 0, HIGH_M)
     rate += np.log1p(-UNKNOWN * unseen) - 8 * HIGH * high  # so much the odds move for the share
     rate[(covered < LEAST) | (wide > WIDEST_M)] = -np.inf
     marks = dict(touches=touches, tips=tips, widens=widens, wide=wide, off=off, beside=beside)
-    return rate, np.stack((s, t, z)), marks | {"unseen": unseen, "high": high}, tilts
+    marks |= {"unseen": unseen, "high": high, "along": past}
+    return rate, np.stack((s, t, z)), marks, tilts
 
 
 def _marks(
@@ -485,14 +577,9 @@ def _marks(
     thing between, how much touches and how far on from the tool point, how much wider the thing
     gets over them, how far apart they stop, how far its middle is off, and how far back from the
     tool point it reaches there."""
-    half, pad, _ = _in_cells(on.cell)
-    lane, across = np.arange(-pad, pad + 1), np.arange(-half, half + 1)
-    patch = mine[i[:, None, None] + lane[:, None], j[:, None, None] + across]
+    half, _, _ = _in_cells(on.cell)
     levels = np.arange(ROWS[0], ROWS[1] + 1) * LEVEL_M
-    solid = patch[:, None] >= (z[:, None] + levels)[:, :, None, None].astype(np.float32)
-    met = solid.any(axis=-1)
-    a = np.where(met, solid.argmax(axis=-1), 2 * half).astype(np.float32)
-    b = np.where(met, 2 * half - solid[..., ::-1].argmax(axis=-1), 0).astype(np.float32)
+    met, a, b, lane, reach = _sides(mine, i, j, z, on.cell)
     first, last = a.min(axis=(1, 2)), b.max(axis=(1, 2))
     touches, ahead = [], []
     for gap in (a - first[:, None, None], last[:, None, None] - b):
@@ -502,11 +589,14 @@ def _marks(
         ahead.append(-(many @ levels) / np.maximum(many.sum(axis=1), 1e-6))
     n = np.maximum(met.sum(axis=(1, 2)), 1)
     middle = ((a + b) * met).sum(axis=(1, 2)) / n / 2
-    # how the width changes from lane to lane: a straight line through all of them
-    of_lane = lane - ((met * lane).sum(axis=(1, 2)) / n)[:, None, None]
-    slope = (met * of_lane * (b - a)).sum(axis=(1, 2)) / np.maximum(
-        (met * of_lane**2).sum(axis=(1, 2)), 1e-6
-    )
+    slope = _slope(met, a, b, lane)
+    # where it ends between the pads, by how it goes on from there over all of their width
+    has, end = np.asarray(met.any(axis=1)), len(lane) - 1
+    begins, ends = has.argmax(axis=1), end - has[:, ::-1].argmax(axis=1)
+    farther = np.where(ends == end, begins, 0) - np.where(begins == 0, end - ends, 0)
+    if (some := np.nonzero(farther)[0]).size:
+        its = _sides(mine, i[some] + farther[some], j[some], z[some], on.cell)
+        slope[some] = _slope(*its[:4])
     return (
         met.mean(axis=(1, 2)),
         np.minimum(*touches),
@@ -514,8 +604,34 @@ def _marks(
         abs(slope) * len(lane) * on.cell,
         np.maximum(last - first, 0.5) * on.cell,
         (middle - half) * on.cell,
-        patch.max(axis=(1, 2)) - z,
+        reach - z,
     )
+
+
+def _sides(
+    mine: np.ndarray, i: np.ndarray, j: np.ndarray, z: np.ndarray, cell: float
+) -> tuple[np.ndarray, ...]:
+    """For each of these places, level and lane along the pads: whether there is any of the thing
+    between them, and the cells at which that begins and ends. Then the lanes, and how high the
+    thing reaches there."""
+    half, pad, _ = _in_cells(cell)
+    lane, across = np.arange(-pad, pad + 1), np.arange(-half, half + 1)
+    rows = np.clip(i[:, None, None] + lane[:, None], 0, mine.shape[0] - 1)
+    patch = mine[rows, j[:, None, None] + across]
+    levels = np.arange(ROWS[0], ROWS[1] + 1) * LEVEL_M
+    solid = patch[:, None] >= (z[:, None] + levels)[:, :, None, None].astype(np.float32)
+    met = solid.any(axis=-1)
+    a = np.where(met, solid.argmax(axis=-1), 2 * half).astype(np.float32)
+    b = np.where(met, 2 * half - solid[..., ::-1].argmax(axis=-1), 0).astype(np.float32)
+    return met, a, b, lane, patch.max(axis=(1, 2))
+
+
+def _slope(met: np.ndarray, a: np.ndarray, b: np.ndarray, lane: np.ndarray) -> np.ndarray:
+    """How the width changes from lane to lane: a straight line through all of them."""
+    n = np.maximum(met.sum(axis=(1, 2)), 1)
+    of_lane = lane - ((met * lane).sum(axis=(1, 2)) / n)[:, None, None]
+    sums = (met * of_lane * (b - a)).sum(axis=(1, 2)), (met * of_lane**2).sum(axis=(1, 2))
+    return np.asarray(sums[0] / np.maximum(sums[1], 1e-6))
 
 
 def _mean(some: np.ndarray, i: np.ndarray, begins: np.ndarray, pad: int, thick: int) -> np.ndarray:
@@ -572,13 +688,28 @@ class Study:
         self.cloud = cloud.thinned()
         self.middle, looks = balance(self.cloud)
         self.kg = min(looks, MOST_KG) if kg is None else kg  # unless somebody has weighed it
+        self.heavy = kg is not None and kg >= HEAVY_KG
+
+    def leant(self, one: Rated) -> Rated | None:
+        """The same for a hand that leans by `LEAN_DEG` as it lifts, or None where none that does
+        bears much: under something too thin, or too far from where that balances."""
+        thick, under = self.cloud.own[:, 2].max() - self.cloud.ground, one.at[2] - self.middle[2]
+        least, most = UNDER_M
+        if thick < THICK_M or not least <= under <= most:
+            return None
+        return replace(one, marks=replace(one.marks, leans=True))
+
+    def _lifted(self, some: Iterable[Rated]) -> list[Rated]:
+        """The same as `take` lifts the thing by them, the best first."""
+        if self.heavy:
+            some = [self.leant(one) or one for one in some]
+        return sorted(some, key=lambda one: -one.order)
 
     def down(self, most: int = 6) -> list[Rated]:
         """The best grips straight from above for each turn of the hand, the best first."""
         yaws = np.pi * np.arange(YAWS) / YAWS
         its = self.middle, self.kg
-        some = _one_way(self.cloud, DOWN, yaws.tolist(), *its, most, MANY)
-        return sorted(some, key=lambda one: -one.order)
+        return self._lifted(_one_way(self.cloud, DOWN, yaws.tolist(), *its, most, MANY))
 
     def leaning(
         self, away: float, goes: Callable[[list[Rated]], list[Rated]] = lambda some: some
@@ -603,7 +734,7 @@ class Study:
                 about = math.atan2(-shuts[0], shuts[1])
                 near = [about + math.radians(x) for x in (-12, 0, 12)]
                 out += _one_way(self.cloud, to, near, *its, 1)
-        return sorted(out, key=lambda one: -one.order)
+        return self._lifted(out)
 
     def given(self, at: np.ndarray, hand: np.ndarray) -> Rated | None:
         """One grip that somebody else names, rated as the ones that are found here: its tool point,
@@ -620,4 +751,5 @@ class Study:
         if not half + thick <= j < mine.shape[1] - half - thick:
             return None
         place = np.array([i]), np.array([j - half - thick]), np.array([z])
-        return next(_rated(mine, np.maximum(mine, others), place, on, 1), None)
+        its = self._lifted(_rated(mine, np.maximum(mine, others), place, on, 1))
+        return its[0] if its else None

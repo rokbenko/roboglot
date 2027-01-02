@@ -69,6 +69,8 @@ class End:
     seen: bool = True
     """Whether a camera looks in there. Else it is the one end of a round of which nobody sees
     whether it is open."""
+    across: float = 0.0
+    """How wide the circle is that goes through its edge, metres, and 0 where none does."""
 
 
 def open_end(
@@ -105,7 +107,7 @@ def _open_end(
             way = -way
         side = np.array([-way[1], way[0]])
         across = line[:, :2] @ side
-        top, high, arched = _top(across, line[:, 2])
+        top, high, radius = _top(across, line[:, 2])
         at = np.array([*(way * (middle @ way) + side * top), high])
         half = float(np.ptp(across)) / 2
         # at the corners of a closed end the wall ends in the air too, where its sides fall away
@@ -115,13 +117,13 @@ def _open_end(
         if lip:  # another camera may see in there and too little of the rim, and of it none a wall
             looks = [(part, 0) for part, _ in shown]
         pixels = sum(_looks_in(part, at, way, half, n) for part, n in looks)
-        if pixels < SOME and not arched:
+        if pixels < SOME and not radius:
             continue
         end = _taken_by(every, points, at, way, half)
         if pixels > most:
             best, most = end, pixels
         elif pixels < SOME and end is not None and _faced(points, end.foot, at[2], way):
-            maybe.append(replace(end, seen=False))
+            maybe.append(replace(end, seen=False, across=2 * radius))
     if most < SOME and maybe and all(float(end.out @ maybe[0].out) > 0 for end in maybe):
         return maybe[0]  # none is seen to be open, and the end across from this one is closed
     return best
@@ -214,9 +216,9 @@ def _looks_in(part: Part, at: np.ndarray, out: np.ndarray, half: float, ends: in
     return int(((through[:, 2] < -PAST_M) & (np.abs(through[:, :2] @ side) < MID * half)).sum())
 
 
-def _top(across: np.ndarray, high: np.ndarray) -> tuple[float, float, bool]:
-    """Where along an edge its top is and how high, by the circle that goes through it, and whether
-    it is a round one: else its middle."""
+def _top(across: np.ndarray, high: np.ndarray) -> tuple[float, float, float]:
+    """Where along an edge its top is and how high, by the circle that goes through it, and the
+    radius of that: else its middle, and 0."""
     lie = np.column_stack((2 * across, 2 * high, np.ones(len(high))))
     (at, up, more), *_ = np.linalg.lstsq(lie, across**2 + high**2, rcond=None)
     radius = math.sqrt(max(float(more + at**2 + up**2), 0.0))
@@ -225,8 +227,8 @@ def _top(across: np.ndarray, high: np.ndarray) -> tuple[float, float, bool]:
         off = np.hypot(across - at, high - up) - radius
         straight = high - np.polyval(np.polyfit(across, high, 1), across)
         if straight.std() > BENDS * off.std():
-            return float(at), float(up) + radius, True
-    return float(across.min() + across.max()) / 2, float(high.max()), False
+            return float(at), float(up) + radius, radius
+    return float(across.min() + across.max()) / 2, float(high.max()), 0.0
 
 
 def _faced(points: np.ndarray, foot: np.ndarray, top: float, out: np.ndarray) -> bool:

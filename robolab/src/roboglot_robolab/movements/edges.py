@@ -65,7 +65,7 @@ STEEP_DEG, BENDS = (60.0, 50.0, 40.0), 24
 """How steep something gets as it comes out, off level: the first of these for which the arm gets
 there. The steeper it hangs the less it turns between the pads, but the one under it has to bear
 some of it, or it slides out between them: so that leans by 30 degrees at the least, as a hand does
-that lifts something heavy (`take.LEAN_DEG`). And in so many parts that way is laid out."""
+that lifts something heavy (`grips.LEAN_DEG`). And in so many parts that way is laid out."""
 SPEED_M_S, NEARLY_M, END_M = 0.15, 0.03, 0.01
 """How fast the hand goes on that way, if nobody says. Who names no less than all of it but for the
 second has it go to its end. And what is no higher than the last over the lowest of a thing is of
@@ -493,7 +493,8 @@ def _over(
                 if its is not None:
                     marks, beside = its.marks, abs(float((its.at - face.balances) @ line))
                     if on is not None:
-                        marks = replace(marks, beside=beside, tilts=0.0, kg=slides * study.kg)
+                        kg = slides * study.kg
+                        marks = replace(marks, beside=beside, tilts=0.0, kg=kg, along=0.0)
                     yield Edge(its.at, its.hand, marks, face, deep, abs(a), *out)
 
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from itertools import islice
 from typing import Any
@@ -20,6 +20,7 @@ import numpy as np
 from roboglot_robolab import verbs as v
 from roboglot_robolab.farend.geometry import matrix
 from roboglot_robolab.farend.wirecodec import Camera
+from roboglot_robolab.movements import grips
 from roboglot_robolab.movements.body import call
 from roboglot_robolab.movements.earlier import Earlier
 from roboglot_robolab.movements.measure import Thing, grow
@@ -180,6 +181,27 @@ class Held:
     @property
     def upright(self) -> bool:
         return self.leans is not None and self.leans < LEANS_DEG
+
+    @cached_property
+    def study(self) -> grips.Study:
+        """The thing as `grips` rates what is asked of it."""
+        its = self.thing
+        foot = float(its.low if its.stands is None else its.stands)
+        return grips.Study(grips.Cloud(its.points, its.rest, foot, its.fine))
+
+    def rated(self, kg: float | None = None) -> grips.Rated | None:
+        """This grip as the named ones are rated, but that its fingers have room, since they are
+        there, or None where by the looks the pads have nothing of the thing between them. `kg`:
+        what that weighs, if the arm knows it, and then for a hand that leans as it lifts."""
+        if (one := self.study.given(self.at, matrix(self.turn))) is None:
+            return None
+        marks = replace(one.marks, unseen=0.0)
+        return replace(one, marks=marks if kg is None else replace(marks, kg=kg, leans=True))
+
+    @property
+    def over_m(self) -> float:
+        """How far over where it should balance the tool point is."""
+        return float(self.at[2] - self.study.middle[2])
 
     @property
     def way(self) -> np.ndarray:

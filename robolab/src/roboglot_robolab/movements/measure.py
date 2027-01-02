@@ -130,6 +130,10 @@ SLIDES_DEG, ROUND_M, SURE_M = 30.0, 0.08, 0.075
 farther apart than this: too far for the open hand to go round them. Where they are nowhere farther
 apart than the last of these a grip from above is as good as any. Two hollow rounds that lay, 82 and
 92 mm thick, came up from above in 4 of 60 tries, and by the wall at their open end in 56 of 56."""
+ROUND = 0.7
+"""What is round and lies is no lower than so much of the circle through its edge. One that lay, 98
+mm high, had a circle of 96, and something closed with flat sides and blunt corners, 57 mm high, of
+132 and 142."""
 INTO_DEG = (55.0, 45.0, 30.0, 15.0)
 """How far down a hand points that takes the upper wall at an open end, the best first: at 28 to 55
 others held such a thing in 19 of 20 tries, and any other way in 8 of 30. From 55 on `stand_up` set
@@ -1128,9 +1132,13 @@ def _taken(
 def _opens(parts: Mapping[str, Part], masks: Mapping[str, np.ndarray], out: Thing) -> End | None:
     """The open end of a thing that lies. Where no camera looks in there it is only guessed, for a
     round that lies. Such a one has no plane on top (`top.py`), so what has one stands, if only on
-    its head: one that did was told as one that lies."""
+    its head: one that did was told as one that lies. And it is as high as the circle is across that
+    goes through its edge (`ROUND`)."""
     end = open_end(parts, masks, out.points)
-    return None if end is not None and not end.seen and out.level is not None else end
+    if end is None or end.seen:
+        return end
+    flat = out.stands is not None and end.wall[2] - out.stands < ROUND * end.across
+    return None if flat or out.level is not None else end
 
 
 def _level(parts: Mapping[str, Part], masks: Mapping[str, np.ndarray]) -> Top | None:

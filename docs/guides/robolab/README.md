@@ -106,9 +106,10 @@ The four that take a thing and bring it somewhere have some rules more:
 
 - **A lean.** `take` leans the hand over one finger as it lifts, so that something heavy does not
   slide out, and to the side where the pictures show room for it. It does so if asked to, and by
-  itself under over 0.65 kg that it has by upright sides, near where that balances. A hand that
-  leans goes on leaning as it carries, and `carry` leans one by the same rule. With what is as heavy
-  and gripped otherwise neither goes, unless a lean is named, 0 too, and the answer says what does.
+  itself under over 0.65 kg where its grip bears that by the pictures: near where the thing
+  balances, and with enough of the pads on it. A hand that leans goes on leaning as it carries, and
+  `carry` leans one by the same rule. With what is as heavy and gripped otherwise neither goes,
+  unless a lean is named, 0 too, and the answer says what does.
 - **What `take` meets.** Where a finger would stand in something by the pictures it does not go in,
   unless the pilot says so. Where something stops it 1 cm or more before its point it does not
   close, draws back by 1 cm, and says where that was and what the pictures show there. It is not for

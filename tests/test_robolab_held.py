@@ -16,7 +16,7 @@ pytest.importorskip("roboglot_robolab")
 from roboglot_robolab import verbs
 from roboglot_robolab.farend.geometry import point_at
 from roboglot_robolab.movements import held, take
-from tests.test_robolab_bring import chain, flies, measures, rooms
+from tests.test_robolab_bring import chain, flies, looks, measures, rooms
 from tests.test_robolab_measure import lying, scene
 from tests.test_robolab_movements import above, stays, tilts, tipping
 from tests.test_robolab_over import ABOVE, FRONT
@@ -118,8 +118,9 @@ def test_nothing_is_known_of_what_no_look_shows_between_the_pads() -> None:
 
 @pytest.fixture
 def no_lean(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Something that no hand bears by leaning, by what the looks show, such as what is round."""
-    monkeypatch.setattr(take, "fits_lean", lambda held: False)
+    """Something that no hand bears by leaning, by what the looks show, by whatever grip."""
+    monkeypatch.setattr(take, "fits_lean", lambda *_: False)
+    monkeypatch.setattr(take, "_better", lambda *_: "")
 
 
 LEANS = ", heavy, so the hand leans, lifted 5 cm, leaning 30 degrees "
@@ -178,10 +179,13 @@ def test_what_did_not_come_along_is_leaned_under_too_where_nothing_is_seen_to_ho
     assert "pitch 60" in said and named(said, "take") == [], said
 
 
-def test_no_lean_is_named_for_what_did_not_come_along_right_beside_something_else() -> None:
+def test_what_begins_right_beside_it_does_not_keep_the_hand_from_leaning() -> None:
+    """Of 168 such places in four rounds of our practice flights 76 were surely a part of the same
+    thing, and 17 surely of another. Once no hand leaned there."""
     beside = (0.575, -0.1, 0.04), (0.05, 0.1, 0.08), 0.0
-    said = looked(stays(0.006), FLAT, beside).ok("take", z=0.02)
-    assert "or it is caught: something begins right beside it, at (" in said, said
+    said = looked(stays(0.006), FLAT, beside).no("take", z=0.02)
+    assert "or it is caught, where something begins right beside it, at (" in said, said
+    assert "Before that: " in said and "heavy, so the hand leans" in said, said
     assert named(said, "take") == [] and "`hop` {" in said, said
 
 
@@ -204,18 +208,74 @@ def test_pads_too_high_over_where_it_balances_are_sent_further_in_before_the_han
     assert "leaning 30 degrees" in fly.ok("take", **takes[1])
 
 
-def test_no_lean_is_named_for_sides_that_lean_in_and_the_answer_says_by_how_much() -> None:
-    """In our practice flights and in a test none of 20 takes of something so heavy came up by such
-    sides, and the answer had named a lean each time."""
-    said = seen(BALL, thing_mm=44).ok("take", z=0.022)
-    told = re.search(
-        r"not lifted: it weighs about 0\.9 kg, and its sides lean in here by (\d+) degrees: by "
-        r"such sides nothing so heavy has come up, in 20 takes\. It is back where it was, in ",
+def test_under_what_is_round_and_held_by_its_middle_the_hand_leans_too() -> None:
+    """It gets wider there from the upper end of the pads to their middle, which once kept the hand
+    from leaning. On our practice engine bottles on their side and a power tool held so."""
+    assert LEANS in seen(BALL, thing_mm=44).ok("take", z=0.022)
+
+
+TIPS = "only 1[5-9] % of the pads touch it and the pads hold it with their tips alone"
+
+
+def test_no_lean_is_named_where_the_pads_have_too_little_and_the_answer_says_how_little() -> None:
+    said = seen(BALL, thing_mm=30).ok("take", z=0.042)
+    assert re.search(
+        r"not lifted: it weighs about 0\.9 kg, and so heavy it slides out of such a grip though "
+        rf"the hand leans: {TIPS}\. It is back where it was, in ",
         said,
-    )
-    assert told is not None and 25 <= int(told[1]) <= 37, said
+    ), said
     assert "lean 30" not in said and named(said, "take") == [], said
     assert "with two upright sides. It can be set over by `hop` {" in said
+
+
+def test_another_numbered_grip_that_bears_it_is_named_by_its_number() -> None:
+    """The pilot knows it already, and the thing stands where it stood: no new look is needed."""
+    bar = (0.5, -0.2, 0.02), (0.3, 0.036, 0.04), 0.0
+    fly = flies(bar, kilos=0.9)
+    good = measures(fly, (0.5, -0.2, 0.04))[0]
+    fly.ok("move_tool", x=0.37, y=-0.2, z=0.14, yaw=0)
+    said = fly.ok("take", z=0.02)
+    assert "though the hand leans: " in said and f"Grip {good.number} should bear that: " in said, (
+        said
+    )
+    opens, takes, last = chain(said)
+    assert opens == ("gripper", {"action": "open"}) and last == ("observe", {})
+    assert takes == ("take", {"grip": good.number})
+    for verb, params in (opens, takes):
+        answer = fly.ok(verb, **params)
+    assert LEANS in answer, answer
+
+
+def test_a_numbered_grip_that_has_brought_nothing_up_is_not_named_for_it() -> None:
+    bar = (0.5, -0.2, 0.02), (0.3, 0.036, 0.04), 0.0
+    fly = flies(bar, kilos=0.9)
+    good = measures(fly, (0.5, -0.2, 0.04))[0]
+    fly.ok("move_tool", x=0.37, y=-0.2, z=0.14, yaw=0)
+    verbs._MEMORIES[fly.arm.move_lock].missed = ((np.array(good.at), DOWN),)
+    said = fly.ok("take", z=0.02)
+    assert "though the hand leans: " in said and f"Grip {good.number} " not in said, said
+
+
+def test_the_grips_on_what_the_arm_has_weighed_are_rated_by_that_wherever_it_stands_by_now() -> (
+    None
+):
+    """By its size it was taken for lighter. And any other thing is rated by its own size still."""
+
+    def bar(x: float, y: float) -> Any:
+        return (x, y, 0.02), (0.3, 0.036, 0.04), 0.0
+
+    fly = flies(bar(0.5, -0.2), kilos=0.9)
+    before = measures(fly, (0.5, -0.2, 0.04))[0]
+    assert before.rated.marks.kg < 0.4 and not before.rated.marks.leans
+    assert LEANS in fly.ok("take", grip=before.number)
+    fly.ok("carry", x=0.5, y=0.1, z=0.1)
+    fly.ok("set_down")
+    fly.ok("move_tool", z=0.3)
+    looks(fly, bar(0.5, 0.1), bar(0.5, -0.2))
+    after, other = (measures(fly, (0.5, y, 0.04)) for y in (0.1, -0.2))
+    assert other[0].rated.marks.kg == before.rated.marks.kg and not other[0].rated.marks.leans
+    assert after[0].rated.marks.kg == pytest.approx(0.9, abs=0.1) and after[0].rated.marks.leans
+    assert after[0].share > 0.8, "since `take` has the hand lean"
 
 
 def laid_down(said: str) -> dict[str, Any]:
@@ -275,13 +335,14 @@ def test_what_is_too_heavy_is_hopped_to_its_place_if_it_has_one() -> None:
 
 
 def test_a_part_with_two_upright_sides_is_named_where_a_look_shows_one() -> None:
-    """A round one with a flat end: the pilot is sent there by a call that needs no thought."""
+    """A round one with a flat end, taken by the top of its round: the pilot is sent to the end by a
+    call that needs no thought."""
     round_ = lying(0.0, 0.0, 0.02, 0.1)
     round_ = [((x, y - 0.1, z), *more) for (x, y, z), *more in round_]
     flat = (0.575, -0.1, 0.02), (0.05, 0.036, 0.04), 0.0
-    fly = seen(*round_, flat, thing_mm=40)
-    said = fly.ok("take", z=0.02)
-    assert re.search(r"its sides lean in here by \d+ degrees: ", said), said
+    fly = seen(*round_, flat, thing_mm=28)
+    said = fly.ok("take", z=0.039)
+    assert "slides out of such a grip though the hand leans: " in said, said
     assert "Two flat, upright sides hold it, and it has such a part: `measure` {" in said, said
     [call] = named(said, "measure")
     camera = fly.arm.last_look.cameras[call["camera"]]
@@ -383,6 +444,21 @@ def test_it_goes_on_up_as_high_as_its_far_end_is_away_by_the_looks() -> None:
         said
     )
     assert fly.arm.grips
+
+
+@pytest.mark.parametrize(("free", "ends"), [(0.13, "held"), (1.0, "stands")])
+def test_something_heavy_goes_on_up_so_too_in_a_hand_that_leans(free: float, ends: str) -> None:
+    """It bears nearly all of it by then. And as high up as its far end is away the pads have slid
+    on what still pushes, so there it ends."""
+    fly = looked(tipping(free=free, kilos=0.9), BAR)
+    said = fly("take", z=0.03).summary
+    if ends == "held":
+        assert re.search(r", lifted 1[0-3] cm, leaning .*, as an end of it still stood ", said) or (
+            re.search(r", lifted 1[0-3] cm, as an end of it still stood \d cm up, leaning ", said)
+        ), said
+    else:
+        assert "does not hang free: up to " in said and "heavy, so the hand leans" in said, said
+    assert fly.arm.point[2] < 0.18, "and not as high as something light goes"
 
 
 def test_it_goes_on_up_no_higher_than_what_hangs_over_it() -> None:

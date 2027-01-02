@@ -79,6 +79,22 @@ def test_over_a_corner_little_of_the_pads_touches_and_that_holds_worse() -> None
     assert flat.marks.widens < 0.015 and over.rate < flat.rate - 0.2
 
 
+def test_the_tip_of_a_corner_counts_as_one_though_only_the_side_of_the_pads_gets_to_it() -> None:
+    """What lies between them there is narrow as yet. An end of a bar that they get no more of is
+    no corner."""
+    far = 0.1 / math.sqrt(2)
+    corner = study(box((0.5, 0.0, 0.0), (0.1, 0.1, 0.05), 45.0))
+    end = study(box((0.5, 0.0, 0.0), (2 * far, 0.008, 0.05)))
+    tip, straight = (
+        one.given(np.array([0.5 + far + 0.004, 0.0, 0.03]), FROM_ABOVE) for one in (corner, end)
+    )
+    assert tip is not None and straight is not None
+    for one in (tip, straight):
+        assert one.marks.wide < 0.02 and 0.1 < one.marks.touches < 0.5
+    assert tip.marks.widens > g.CORNER_M[1] and straight.marks.widens < 0.005
+    assert tip.rate < named.FAIR and tip.rate < straight.rate - 0.2
+
+
 def test_what_the_tips_alone_hold_holds_worse() -> None:
     head, neck = box((0.5, 0.0, 0.0), (0.05, 0.05, 0.05)), box((0.5, 0.0, 0.05), (0.02, 0.02, 0.02))
     its = study(np.concatenate((head, neck)))
@@ -113,6 +129,30 @@ def test_a_long_thing_balances_nearer_to_its_wide_end_and_is_held_there() -> Non
     assert its.down()[0].at[0] == pytest.approx(its.middle[0], abs=0.02)
 
 
+def test_something_with_a_head_is_not_held_by_an_end_of_that_far_from_where_it_balances() -> None:
+    """There the pads have as much of it, and its weight turns it about the line that runs level
+    and square to the one on which they close: no friction holds that."""
+    head = box((0.6, 0.0, 0.0), (0.03, 0.14, 0.035))
+    its = study(np.concatenate((head, box((0.385, 0.0, 0.0), (0.40, 0.03, 0.035)))))
+    balance, first = its.middle, its.down()[0]
+    assert 0.44 < balance[0] < 0.52 and abs(balance[1]) < 0.005
+    assert first.at[0] == pytest.approx(balance[0], abs=0.03) and first.marks.along == 0.0
+    crosswise = np.array([[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0]])
+    of_head = its.given(np.array([0.6, 0.055, 0.021]), crosswise)
+    assert of_head is not None and of_head.marks.beside < 0.06
+    assert of_head.marks.along == pytest.approx(0.6 - balance[0] - 0.015, abs=0.006)
+    assert of_head.rate < first.rate - 0.2
+    assert "off to one side of both pads, so it tips" in named.why(of_head)
+    assert replace(of_head.marks, along=0.0).holds > of_head.marks.holds + 0.2
+
+
+def test_what_reaches_as_far_as_the_pads_does_not_tip_out_of_them() -> None:
+    """Its weight is between them, and what they hold is wide."""
+    its = study(box((0.5, 0.0, 0.0), (0.05, 0.08, 0.10)))
+    one = its.given(np.array([0.5, 0.01, 0.07]), FROM_ABOVE)
+    assert one is not None and one.marks.along == 0.0
+
+
 def test_under_a_roof_a_level_hand_goes_where_one_from_above_does_not() -> None:
     own = box((0.6, 0.0, 0.10), (0.05, 0.04, 0.06))
     floor = box((0.65, 0.0, 0.0), (0.2, 0.4, 0.10))
@@ -142,7 +182,8 @@ def test_a_grip_that_is_named_is_rated_as_one_that_was_found() -> None:
 def test_each_mark_takes_from_a_grip_and_none_from_a_perfect_one() -> None:
     good = g.Marks(1.0, 0.0, 0.0, 0.03, 0.0, 0.0, 0.0, 0.2)
     assert good.holds > 0.9 and set(g.worst(good).values()) == {0.0}
-    worse = dict(touches=0.2, tips=0.01, widens=0.04, wide=0.083, off=0.02, beside=0.08, tilts=60.0)
+    worse = dict(touches=0.2, tips=0.01, widens=0.04, wide=0.083, off=0.02, beside=0.08)
+    worse |= dict(tilts=60.0, along=0.12)
     for name, value in worse.items():
         bad = replace(good, **{name: value})
         assert bad.holds < good.holds, name
@@ -174,6 +215,51 @@ def test_alike_grips_are_one_and_the_best_of_them_stays() -> None:
     out = g.best(some)
     assert out[0].order == max(one.order for one in some) and len(out) < len(some)
     assert not any(g.alike(a, b) for i, a in enumerate(out) for b in out[:i])
+
+
+def test_what_is_known_to_be_heavy_is_rated_for_a_hand_that_leans_where_that_bears_it() -> None:
+    """By its weight alone an upright hand loses it. Under something thinner, and too far beside
+    where it balances, no lean helps."""
+    bar, thin = (box((0.5, 0.0, 0.0), (0.30, 0.04, high)) for high in (0.04, 0.024))
+    unknown, known, flat = study(bar), study(bar, kg=0.9), study(thin, kg=0.9)
+    middle, near, far = (np.array([0.5 + x, 0.0, 0.02]) for x in (0.0, 0.05, 0.08))
+    by_size, its = unknown.given(middle, FROM_ABOVE), known.given(middle, FROM_ABOVE)
+    assert by_size is not None and its is not None
+    assert its.marks.leans and not by_size.marks.leans and its.rate > 0.85
+    upright = replace(its, marks=replace(its.marks, leans=False))
+    assert upright.rate < 0.75
+    beside, too_far = known.given(near, FROM_ABOVE), known.given(far, FROM_ABOVE)
+    assert beside is not None and too_far is not None
+    assert 0.5 < beside.rate < its.rate and too_far.rate == 0.0
+    assert re.search(r"^[78]\d mm beside where it should balance", named.why(too_far))
+    low = flat.given(np.array([0.5, 0.0, 0.01]), FROM_ABOVE)
+    assert low is not None and not low.marks.leans and low.rate < 0.75
+
+
+def test_a_grip_near_one_that_has_just_failed_is_worth_less_and_one_farther_off_is_not() -> None:
+    one = study(box((0.5, 0.0, 0.0), (0.05, 0.05, 0.05))).down()[0]
+    full, none = g.AFTER_M
+    beside = [one.at + np.array([by, 0.0, 0.0]) for by in (full - 0.005, none - 0.02, none + 0.001)]
+    near, farther = (one.after([at]) for at in beside[:2])
+    assert near.marks.after == 1.0 and 0.0 < farther.marks.after < 0.5
+    assert near.rate < farther.rate < one.rate and near.order < farther.order < one.order
+    assert one.after([beside[2]]) is one and one.after([]) is one
+    assert near.after([beside[1]]) is near  # the nearest of them counts
+    assert named.why(near) == "a grip so near has just brought nothing up"
+
+
+def test_each_further_grip_is_the_best_for_when_those_before_it_have_failed() -> None:
+    """And not one right beside the best, which would fail for the same reason."""
+    some = study(box((0.5, 0.0, 0.0), (0.30, 0.03, 0.03))).down()
+    left, out = [(one, n) for n, one in enumerate(some)], list[tuple[g.Rated, int]]()
+    while len(out) < 3:
+        out.append(named._next(left, out))
+    first, *others = (one for one, _ in out)
+    assert first is max(some, key=lambda one: one.order) and len(left) == len(some) - 3
+    gaps = [float(np.linalg.norm(a.at - b.at)) for a in others for b in (first, *others)]
+    assert min(gap for gap in gaps if gap) > g.AFTER_M[0]
+    assert min(one.rate for one in others) > 0.65
+    assert all(one.marks.after == 0.0 for one in others)  # none has failed: each is told as it is
 
 
 # ── by number ────────────────────────────────────────────────────────────────────────────────
@@ -213,6 +299,20 @@ def test_the_same_grip_keeps_its_number_and_another_things_go_on_from_there() ->
     assert named.find(memory(fly), last + 1) == (
         f"there is no grip {last + 1}: `measure` names them, the last was {last}"
     )
+
+
+def test_after_a_grip_that_brought_nothing_up_others_come_first() -> None:
+    fly = Pilot()
+    fly.ok("observe")
+    told(fly)
+    first = memory(fly).grips[0]
+    memory(fly).missed = ((first.at, np.array([0.0, 1.0, 0.0, 0.0])),)
+    said = told(fly)
+    share = min(one.share for one in memory(fly).grips if one.number == first.number)
+    assert share < first.share, said
+    now = re.findall(r"^Grip (\d+), (good|fair|poor): .*", said, re.M)
+    gaps = {one.number: np.linalg.norm(one.at - first.at) for one in memory(fly).grips}
+    assert now and gaps[int(now[0][0])] >= gaps[first.number]
 
 
 def test_a_grip_that_nobody_has_given_is_none() -> None:

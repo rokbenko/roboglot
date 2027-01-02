@@ -13,7 +13,7 @@ pytest.importorskip("roboglot_robolab")
 
 from roboglot_robolab.farend.geometry import point_at
 from roboglot_robolab.movements.body import Body
-from tests.test_robolab_held import BALL, FLAT, looked, named, seen
+from tests.test_robolab_held import FLAT, looked, named, seen
 from tests.test_robolab_measure import scene
 from tests.test_robolab_movements import above, stays
 from tests.test_robolab_over import ABOVE, FRONT
@@ -108,9 +108,11 @@ def test_the_thing_itself_is_named_and_not_another_that_is_nearer_now() -> None:
     assert shows(fly, said)[1] == pytest.approx(-0.18, abs=0.02)
 
 
-def test_how_its_sides_lean_and_where_it_balances_say_why_it_slid_out() -> None:
-    said = loses(BALL, thing_mm=44).no("take", z=0.022)
-    assert re.search(r"\. By the looks so far its sides lean in there by [23]\d degrees\. ", said)
+def test_how_little_the_pads_had_and_where_it_balances_say_why_it_slid_out() -> None:
+    big = (0.5, -0.1, 0.05), 0.05
+    said = loses(big, over=0.08, thing_mm=52).no("take", z=0.086)
+    few = r"only [12]\d % of the pads touch it and the pads hold it with their tips alone"
+    assert re.search(rf"\. By the looks so far {few}[, ]", said), said
     fly = loses(((0.58, -0.1, 0.02), (0.3, 0.036, 0.04), 0.0))
     said = fly.no("take", z=0.02)
     assert ". By the looks so far it balances 8 cm further forward. The hand is open " in said, said

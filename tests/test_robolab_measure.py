@@ -958,12 +958,29 @@ def test_the_edge_of_a_closed_box_is_no_round_one_though_a_circle_goes_near_it()
     across = np.linspace(-0.021, 0.021, 29)
     # as level as the upper edge of a box whose corners are a little worn, over 42 mm
     edge = 0.2 - 0.0009 * (np.abs(across) > 0.018)
-    top, high, arched = opening._top(across, edge)
-    assert not arched and (top, high) == pytest.approx((0.0, 0.2), abs=1e-6)
+    top, high, radius = opening._top(across, edge)
+    assert radius == 0.0 and (top, high) == pytest.approx((0.0, 0.2), abs=1e-6)
     # and one of a round that lies, 9 cm wide, of which less is seen, with as much noise
     round_ = 0.155 + np.sqrt(0.045**2 - across**2) + 0.0004 * np.sin(1000 * across)
-    top, high, arched = opening._top(across, round_)
-    assert arched and (top, high) == pytest.approx((0.0, 0.2), abs=0.0015)
+    top, high, radius = opening._top(across, round_)
+    assert radius == pytest.approx(0.045, abs=0.006)
+    assert (top, high) == pytest.approx((0.0, 0.2), abs=0.0015)
+
+
+@pytest.mark.parametrize(("across", "seen", "told"), [(0.1, False, True), (0.14, False, False)])
+def test_an_open_end_that_nobody_sees_is_guessed_only_on_what_is_as_high_as_it_is_round(
+    monkeypatch: pytest.MonkeyPatch, across: float, seen: bool, told: bool
+) -> None:
+    """Something closed that is flat has blunt corners too, and a wide circle goes through those.
+    Where a camera looks in, the end is open whatever its edge is like."""
+    at = np.array([0.5, 0.0, 0.083])
+    end = opening.End(np.array([1.0, 0.0]), at, at[:2], at[None], seen, across)
+    monkeypatch.setattr(measure, "open_end", lambda *_: end)
+    lies = measure.Thing(at[None], ["wrist_cam"])
+    lies.stands = 0.003
+    assert (measure._opens({}, {}, lies) is end) is told
+    monkeypatch.setattr(end, "seen", True)
+    assert measure._opens({}, {}, lies) is end
 
 
 def test_what_lies_and_goes_well_between_the_pads_is_taken_from_above() -> None:

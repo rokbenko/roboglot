@@ -1312,6 +1312,7 @@ def _settled() -> dict[str, str]:
         bring,
         carry,
         edges,
+        grips,
         hop,
         into,
         level,
@@ -1332,7 +1333,13 @@ def _settled() -> dict[str, str]:
         "measure": f"It names up to {_word(named.TOLD)} ways to grip what is under the LLM's "
         "pixel, each by a number and the best first, by nothing but its shape and the room for the "
         "hand and the arm. How good each is follows from a formula that we fitted to closings of "
-        "our practice flights. The LLM takes one or none. Of something flat whose largest face is "
+        "our practice flights. Near where the hand has just brought nothing up it counts a grip "
+        "for less, up to "
+        f"{100 * grips.AFTER_M[1]:g} cm off, and so it does, as it names the next, near those that "
+        "it has named. What the arm has felt to weigh "
+        f"{grips.HEAVY_KG:g} kg or more it rates by that weight from then on, and for a hand that "
+        f"leans by {grips.LEAN_DEG:g} degrees where one would as it lifts that. "
+        "The LLM takes one or none. Of something flat whose largest face is "
         f"{edges.LEANS_DEG[0]:g} to {edges.LEANS_DEG[1]:g} degrees off level it looks for grips "
         "over its edges too, with the hand along that face, and leaves out those from above whose "
         "fingers would close aslant on it. Where it is in what it leans on, such a grip counts as "
@@ -1406,16 +1413,18 @@ def _settled() -> dict[str, str]:
         f"that a finger would stand in something there, nothing moves, by our rule, {UNLESS} to go "
         "there even so. "
         "It weighs what it has gripped as it begins to lift. What weighs "
-        f"{take.HEAVY_KG:g} kg or more it lets down again at once where it stood, by our rule, "
-        f"{UNLESS} how far the hand is to lean. Where by the cameras' depth it has that by two "
-        "upright sides and near where it balances, it lifts it from there with the hand leaning by "
-        f"{take.LEAN_DEG:g} degrees, so that one finger is partly under it. Else it stays closed "
+        f"{grips.HEAVY_KG:g} kg or more it lets down again at once where it stood, by our rule, "
+        f"{UNLESS} how far the hand is to lean. Where by the cameras' depth such a grip bears "
+        "that, by how much of the pads touches it and how far off it balances, it lifts it from "
+        "there with the hand leaning by "
+        f"{grips.LEAN_DEG:g} degrees, so that one finger is partly under it. Else it stays closed "
         "on it as it stands, and the LLM is told the weight and decides what comes next. The hand "
         "leans to the side where there is room, before it lifts or on the way up, and lifts as far "
         "as that needs if the LLM names no height. "
         f"It lifts by {100 * take.NOD_M:g} cm more than it "
         "is to and goes down again by that, to feel whether the thing hangs free. Where something "
-        "light does not, it goes straight on up, for an end of it may still stand: as high as that "
+        "light does not, or what it lifts leaning, it goes straight on up, for an end of it may "
+        "still stand: as high as that "
         "end is away from the hand by the cameras' depth, and then, if it still does not, to "
         f"{take.MOST_CM:g} cm over where the hand closed, or as high as the arm gets or as nothing "
         "hangs over it. Where something hangs over the hand by that depth, or over the arm behind "
@@ -1459,8 +1468,8 @@ def _settled() -> dict[str, str]:
         "sets out and is in its way. To a height under the hand's it goes across at the height it "
         "has and then down, until it is there or touches something. "
         "It leans the hand, where the LLM asks for that, over the finger with which the "
-        f"arm has a way. Under {take.HEAVY_KG:g} kg or more it leans one that does not lean by "
-        f"{take.LEAN_DEG:g} degrees, by our rule, {UNLESS} how far to lean, which may be not at "
+        f"arm has a way. Under {grips.HEAVY_KG:g} kg or more it leans one that does not lean by "
+        f"{grips.LEAN_DEG:g} degrees, by our rule, {UNLESS} how far to lean, which may be not at "
         "all. Where the grip would not bear that by the cameras' depth it does not set out, and "
         "the answer names the short hops that lead there, which the LLM may call or not. Nor does "
         "it set out where the cameras' depth has shown something on its way, "
@@ -1579,7 +1588,7 @@ def _settled() -> dict[str, str]:
 
 def _nearest(frozen: Mapping[str, Any]) -> str:
     """What a strict reader of "No scripted actions" would stop at first, by the contract."""
-    from roboglot_robolab.movements import anew, take
+    from roboglot_robolab.movements import anew, grips, take
 
     ours, settled = _movements(frozen), _settled()
     again = [f"`{name}`" for name in ours if AGAIN in settled.get(name, "")]
@@ -1591,7 +1600,7 @@ def _nearest(frozen: Mapping[str, Any]) -> str:
         "our code begins none anew that has failed."
     ]
     near = {
-        "take": f"`take`, which lets down again what weighs {take.HEAVY_KG:g} kg or more as it "
+        "take": f"`take`, which lets down again what weighs {grips.HEAVY_KG:g} kg or more as it "
         "begins to lift that, and lifts it from there with the hand leaning or leaves it there, "
         "unless the LLM has said how far the hand is to lean, draws back by up to "
         f"{100 * take.BACK_M:g} cm where "
