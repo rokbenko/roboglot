@@ -87,6 +87,15 @@ TOOLS = (
 """What the robot's server offers, and below it what a session has once the runner's flags have
 kept the others back."""
 OFFERED = ("robot_assess_task", "robot_run_verb", "robot_run_verbs", "robot_observe")
+OVER = (
+    "the episode is over: nothing sent from here does anything. Write one closing sentence and "
+    "call no more tools"
+)
+ENDED = (
+    "the episode is over: it ended during this call. Write one closing sentence and call no more "
+    "tools"
+)
+"""What the real server says of a verb once the episode has ended, and of the one that ran then."""
 BUILT_IN = ["Bash", "Edit", "Glob", "Grep", "Read", "Task", "WebFetch", "Write"]
 
 
@@ -749,18 +758,24 @@ def robot(argv: Sequence[str]) -> int:
 
     pilot = Pilot(argv[argv.index("--address") + 1]) if "--address" in argv else None
 
+    def refused(header: Mapping[str, Any]) -> str:
+        """Why the far end would not have it, in the real server's words where that is the end."""
+        return OVER if header.get("code") == "episode_over" else json.dumps(header)
+
     def play(params: Mapping[str, Any]) -> tuple[bool, str]:
-        """Whether the far end took it, and what it said."""
+        """Whether a verb did what it was asked, and what the server reports of it."""
         assert pilot is not None
         if pilot.tool is None:
             said = pilot.ask("observe", {"episode": pilot.episode, "cameras": None})
             if said.kind == "refused":
-                return False, json.dumps(said.header)
+                return False, f"cannot move: {refused(said.header)}"
             pilot.tool = State.from_row(said.arrays["state"]).tool
         row = [*pilot.tool, float(bool(params.get("closed")))]
         targets = np.array([row] * int(params.get("steps", 5)))
         said = pilot.ask("act", {"episode": pilot.episode}, {"targets": targets})
-        return said.kind != "refused", json.dumps(said.header)
+        if said.kind == "refused":
+            return False, f"cannot move: {refused(said.header)}"
+        return (False, ENDED) if said.header["over"] else (True, json.dumps(said.header))
 
     def run_verbs(steps: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         """The real one's report on a chain, which ends at the first step that is refused."""
@@ -777,7 +792,8 @@ def robot(argv: Sequence[str]) -> int:
         assert pilot is not None
         said = pilot.ask("observe", {"episode": pilot.episode, "cameras": None})
         if said.kind == "refused":
-            return [{"type": "text", "text": json.dumps(said.header)}]
+            why = refused(said.header)
+            return [{"type": "text", "text": f"arm: cannot observe: {why}"}]
         shade = int(said.arrays["front.rgb"][0, 0, 0])
         picture = base64.b64encode(png(64, 48, shade)).decode()
         return [
@@ -797,7 +813,8 @@ def robot(argv: Sequence[str]) -> int:
         given = params.get("arguments") or {}
         content = [{"type": "text", "text": "{}"}]
         if params["name"] == "robot_run_verb":
-            content = [{"type": "text", "text": play(given.get("params") or {})[1]}]
+            ok, words = play(given.get("params") or {})
+            content = [{"type": "text", "text": json.dumps({"ok": ok, "summary": words})}]
         elif params["name"] == "robot_run_verbs":
             said = json.dumps(run_verbs(given["steps"]), separators=(",", ":"))
             content = [{"type": "text", "text": said}]

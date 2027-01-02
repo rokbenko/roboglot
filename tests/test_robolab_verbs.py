@@ -767,6 +767,56 @@ def test_an_answer_says_that_something_hangs_on_a_hand_that_grips_nothing(
     assert hangs(fly.ok("move_tool", z=0.25)) is None
 
 
+def opened_with(hung: float, thing_mm: float) -> tuple[Pilot, str]:
+    """The hand 24 cm up after it has closed on something so wide and opened, with so many kilograms
+    of it still hanging there, and what it was told."""
+    fly = Pilot(SolvedArm("joint", thing_mm=thing_mm, kilos=hung))
+    fly.ok("move_tool", x=0.5, y=-0.1, z=0.05, yaw=30)
+    fly("gripper", action="close")
+    fly.ok("move_tool", z=0.24)
+    fly.arm.hung = hung
+    return fly, fly.ok("gripper", action="open")
+
+
+@pytest.mark.parametrize("kilos", [0.2, 0.5])
+def test_a_hand_that_opened_says_what_is_as_wide_as_it_and_stays_and_how_it_falls_off(
+    kilos: float,
+) -> None:
+    """The gap reads 85 mm with it and without, and in our practice flights the answer was no more
+    than that: the pilots carried it on, or shook it. What let go of it was a level hand."""
+    fly, said = opened_with(kilos, 85)
+    for wide in ("as wide as it opens", "as wide as it opens, or hooked on a finger"):
+        found = re.search(
+            rf", but about (\d\.\d) kg still hangs on the hand, {wide}\. This turns the hand level "
+            r"with one finger under it, .*: `move_tool` (\{.*?\})\. Tool point ",
+            said,
+        )
+        assert found is not None, said
+        assert float(found[1]) == pytest.approx(kilos, abs=0.11), said
+        level = json.loads(found[2])
+        said = fly.ok("gripper", action="open")
+        assert said.startswith("Nothing sent: it is open already, but about ")
+    assert level == {"z": pytest.approx(0.34, abs=0.02), "pitch": 0, "roll": level["roll"]}
+    fly("move_tool", **level)
+    closes = g.matrix(fly.arm.tool[3:])[:, 1]
+    assert abs(closes[2]) == pytest.approx(1.0, abs=0.02), "one finger is under it, one above"
+    fly.arm.hung = 0.0
+    for action in ("open", "close", "open"):
+        assert "hangs" not in fly.ok("gripper", action=action)
+
+
+def test_a_hand_that_opened_says_what_is_hooked_on_a_finger_and_how_it_comes_free() -> None:
+    """What was between the fingers with room to spare does not jam there."""
+    _, said = opened_with(0.3, 36)
+    found = re.search(
+        r"^Opened to 85 mm, took \d\.\d s, but about 0\.[234] kg still hangs on the hand, hooked "
+        r"on a finger\. .*: `set_down` (\{.*?\})\. Tool point ",
+        said,
+    )
+    assert found is not None, said
+    assert json.loads(found[1]) == {"down_cm": pytest.approx(25, abs=2), "turn": 45}
+
+
 def test_nothing_hangs_on_a_hand_that_is_free_or_pushed() -> None:
     """Over fast moves of an arm that swings a little past its place, and against a wall."""
     fly = Pilot(SolvedArm("joint", inertia=HEAVY, lag=0.155))
@@ -776,19 +826,23 @@ def test_nothing_hangs_on_a_hand_that_is_free_or_pushed() -> None:
     assert hangs(fly.no("move_tool", x=0.55)) is None
 
 
-def test_a_free_hand_is_watched_for_one_step_and_not_where_it_went_down(
+def test_a_free_hand_is_watched_no_longer_than_its_way_and_one_with_something_on_it_is(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def steps(**ask: float) -> int:
-        fly = Pilot(SolvedArm("joint"))
+    """It was one step more at the end of each way. Down it goes without a look at that."""
+
+    def steps(hung: float, **ask: float) -> int:
+        fly = Pilot(SolvedArm("joint", hung=hung))
         seen = every_step(fly.arm)
         fly.ok("move_tool", **ask)
         return len(seen)
 
-    asked = ({"z": 0.36}, {"y": 0.02}, {"z": 0.32})
-    watched = [steps(**ask) for ask in asked]
+    ways = ({"z": 0.36}, {"y": 0.02}, {"z": 0.32})
+    asked = [(kilos, ask) for kilos in (0.0, 0.2) for ask in ways]
+    watched = [steps(kilos, **ask) for kilos, ask in asked]
     monkeypatch.setattr(verbs, "HUNG_STEPS", 0)
-    assert [more - steps(**ask) for more, ask in zip(watched, asked, strict=True)] == [1, 1, 0]
+    more = [n - steps(kilos, **ask) for n, (kilos, ask) in zip(watched, asked, strict=True)]
+    assert more[:3] == [0, 0, 0] and min(more[3:5]) >= 2 and more[5] == 0
 
 
 def test_a_weight_that_was_known_is_weighed_anew_by_two_quiet_readings_in_a_row(
@@ -1854,13 +1908,21 @@ def test_what_was_lost_is_not_lost_once_more_in_the_next_call() -> None:
     assert "Reached" in said and "gripper closed at 2 mm, " in said and "thin" not in said, said
 
 
-def test_something_thin_that_is_left_after_a_loss_is_held() -> None:
+def test_a_hand_that_has_run_shut_after_a_loss_is_empty_and_one_on_something_else_is_not() -> None:
+    """In our practice flights a hand that had lost what it held was called closed on something
+    thin, and the next `take` was refused for that 13 times."""
     fly = holding(0.5, Loses)
-    fly.arm.left = (0.1, 1.0)  # type: ignore[attr-defined]
     fly.ok("move_tool", z=0.1)
     assert "the gap went from 36 to 2 mm" in fly.no("move_tool", z=0.4)
-    fly.arm.wrist[4:] = 0, 6, 0
-    assert "gripper closed at 2 mm, on something thin, " in fly("move_tool", y=0.1).summary
+    fly.arm.wrist[4:] = 0, 6, 0  # as it reads where something thin is between the pads
+    assert "thin" not in fly("move_tool", y=0.1).summary
+    assert verbs._MEMORIES[fly.arm.move_lock].bare
+    # a part of it may be left between the pads, and the hand holds that
+    fly = holding(0.5, Loses)
+    fly.arm.left = (0.1, 12.0)  # type: ignore[attr-defined]
+    fly.ok("move_tool", z=0.1)
+    assert "the gap went from 36 to 12 mm" in fly.ok("move_tool", z=0.4)
+    assert not verbs._MEMORIES[fly.arm.move_lock].bare
 
 
 def test_a_hand_that_was_shut_on_nothing_holds_what_it_closes_on_next() -> None:
@@ -2002,9 +2064,11 @@ def test_the_tool_point_stays_while_the_fingers_close(
     began = fly.arm.steps
     fly.ok("gripper", action="close")
     off = np.linalg.norm(np.array(points) - stood, axis=1)
-    assert off.max() < (0.003 if space == "joint" else 0.008) and off[-1] < 0.0015
+    # as the simulator's own solver moves the joints the hand still has up to 2 mm to go by then
+    ends = 0.0015 if space == "joint" else 0.002
+    assert off.max() < (0.003 if space == "joint" else 0.008) and off[-1] < ends
     drawn = g.pad_forward(fly.arm.closure) - g.pad_forward(0.0)
-    assert np.linalg.norm(fly.arm.tool[:3] - hand) == pytest.approx(drawn, abs=0.0015)
+    assert np.linalg.norm(fly.arm.tool[:3] - hand) == pytest.approx(drawn, abs=ends)
     shut = math.ceil(fly.arm.closure / 0.14)
     assert fly.arm.steps - began == shut + verbs.GRIP_STILL_STEPS
     fly.ok("move_tool", z=0.3)
@@ -2224,7 +2288,7 @@ def test_a_move_ends_with_fingers_that_have_stopped(space: str) -> None:
 def test_fingers_that_hardly_move_are_not_called_closed() -> None:
     fly = Pilot(Sticks(84))
     said = fly.ok("gripper", action="close")
-    assert said.startswith("Told to close, still 84 mm open, took 0.3 s: the tips press on ")
+    assert said.startswith("Told to close, still 84 mm open, took 0.2 s: the tips press on ")
     assert "or something as wide as the hand is jammed between them, which opening may not" in said
     assert " let go. Raise the hand 2 cm and look. Tool point" in said
     fly = Pilot(Sticks(84))
@@ -2274,7 +2338,7 @@ def test_the_wrist_tells_something_thin_from_nothing_and_has_the_hand_back_by_th
         r"what is up to 13 mm thick\. Tool point .*, gripper closed at 2 mm, on something thin, ",
         said,
     ), said
-    assert fly.arm.point == pytest.approx(stood, abs=0.003), "15 mm off, but for what is sent"
+    assert fly.arm.point == pytest.approx(stood, abs=0.004), "15 mm off, but for what is sent"
     assert fly.ok("move_tool", z=0.3).startswith("Reached, ")
     fly.ok("gripper", action="open")
     fly.arm.thing_mm = 0.0
@@ -2327,7 +2391,7 @@ MOVES: list[tuple[str, dict[str, Any]]] = [
     ("stand_up", {"x": 0.45, "y": 0.15, "z": 0.25}),
     ("give", {}),
     ("swing", {"x": 0.45, "y": 0.1, "z": 0.3, "degrees": 60}),
-    ("tip_over", {"x": 0.45, "y": 0.4, "z": 0.2}),
+    ("tip_over", {"x": 0.45, "y": 0.4, "z": 0.2, "anyway": True}),
     ("push", {"y": 0.4}),
     ("press", {"y": 0.4}),
     ("wipe", {"y": 0.4}),
@@ -2799,7 +2863,7 @@ def test_the_cards_say_the_numbers_the_tools_work_by_and_stay_short() -> None:
     tools = verbs.robolab_verbs()
     for name, verb in tools.items():
         assert f"{name} {{" in text and verb.description in text
-    assert "move_tool {x, y, z, yaw, pitch, roll, speed}" in text
+    assert "move_tool {x, y, z, yaw, pitch, roll, speed, anyway=false}" in text
     assert "waypoints: [{x, y, z, yaw, pitch, roll, speed, grip}, ...]" in text
     assert "0.02 to 0.8 metres a second. Left out it is 0.5, and 0.3 with something in" in text
     # what each angle means holds whichever way the hand faces

@@ -28,7 +28,7 @@ from roboglot_robolab.evalrun.figures import wilson
 from roboglot_robolab.evalrun.ledger import HOW
 from roboglot_robolab.evalrun.pilot import KEPT_BACK, OFFERED
 from roboglot_robolab.evalrun.rows import NAME
-from roboglot_robolab.movements import MOVEMENTS
+from roboglot_robolab.movements import MOVEMENTS, over
 
 LLM = "claude-opus-5-6"
 ROBOGLOT, ROBOLAB, CODE = "a" * 40, "b" * 40, "2" * 64
@@ -136,13 +136,15 @@ class Flown:
         moves: Sequence[Sequence[int]] = ((1, 14), (15,)),
         grounded: Sequence[str] = (),
         waits: Sequence[tuple[str, float]] = (),
+        inside: Sequence[tuple[str, float]] = (),
         row_lost: bool = False,
         score: float | None = 0.5,
         **told: Any,
     ) -> None:
         """One episode, from its session's start to its row. `moves` are the control steps of each
         part of each, `grounded` why earlier sessions could not act, `waits` why and for how long
-        this one was broken off, and `told` what its record adds up to besides."""
+        this one was broken off, `inside` the same of what it waited by itself, and `told` what its
+        record adds up to besides."""
         if task not in self.rows:
             self.begin(task)
         at, env = {"task": task, "run": run}, f"{task}Env"
@@ -153,6 +155,10 @@ class Flown:
         self.say("begin", **begin, session=f"{task}-{run}")
         for reason, seconds in waits:
             self.say("wait", **at, why=reason, for_s=seconds)
+            self.now += seconds - 1
+            self.say("resume", **at)
+        for reason, seconds in inside:
+            self.say("wait", **at, why=reason, inside=True, since=self.now)
             self.now += seconds - 1
             self.say("resume", **at)
         self.logs[task] += played(moves, run + 1)
@@ -668,10 +674,36 @@ def test_the_way_of_control_is_the_one_that_was_flown(
     for of in weight:
         for name, told in zip(("whats_new", "whats_new", "lm_context"), weight[of], strict=True):
             assert (told in answers[name]) is (of == space), (of, name)
-    for told in ("Such a move avoids no obstacle", "Our code sends none again that was refused"):
+    for told in ("There is no search for a way.", "Our code sends none again that was refused"):
         assert told in new
-    # the one way that no LLM chose is told where the straight ones are, and once
+    # the two ways that no LLM chose are told where the straight ones are, and once
+    assert new.count("that goes over it by one fixed way") == 1
     assert new.count("every joint turns back to where it began") == 1
+
+
+def test_the_other_way_of_a_plain_move_is_told_as_the_code_has_it(scored: SimpleNamespace) -> None:
+    """No LLM asks for it, and a refusal that names another call is a rule of ours too. So its
+    numbers are the code's own, and so is what it is not used for."""
+    new = scored.told["answers"]["whats_new"]
+    for words in (
+        f"would meet something on the straight line, or pass less than {100 * over.CLEAR_M:g} cm "
+        "over it, it goes to the same pose by one other way, which is the same for every task: "
+        "straight up, level across, where it turns as well, and straight down, so high that it "
+        f"passes {100 * over.CLEAR_M:g} cm over what is shown.",
+        f"the hand goes straight if it passes by {1000 * over.CLOSE_M:g} mm or more, and else "
+        "nothing moves.",
+        "A path of several poses is never changed: where something stands in it nothing moves.",
+        f"All this holds {pack.UNLESS} to go there even so.",
+        "may name one other call, which the LLM may send or not.",
+    ):
+        assert words in new, words
+    few = new.split("out of a fixed few: ", 1)[1].split("\n", 1)[0]
+    for number in (*verbs.OTHER_ROUND, verbs.HIGHER_CM, *(100 * by for by in over.ASIDE_M[::2])):
+        assert re.search(rf"\b{number:g}\b", few), number
+    [box] = [one for one in scored.told["boxes"] if one["box"].startswith("No scripted")]
+    ways = "a straight line, one fixed way over what the cameras' depth has shown in that, or home"
+    assert ways in box["what_there_is"]
+    assert pack.WAYS in told_of(scored.told, "What the tools do by themselves.")
 
 
 def test_what_the_arm_is_sent_beside_the_line_is_told(scored: SimpleNamespace) -> None:
@@ -706,17 +738,17 @@ def test_what_the_arm_is_sent_beside_the_line_is_told(scored: SimpleNamespace) -
         assert words in new
 
 
-def test_the_second_that_the_arm_is_held_still_is_told(scored: SimpleNamespace) -> None:
+def test_the_half_second_that_the_arm_is_held_still_is_told(scored: SimpleNamespace) -> None:
     """Nobody asks for it, and the form wants to know of every such thing."""
-    assert transport.SETTLE_STEPS == 15, "the form says one second"
+    assert transport.SETTLE_STEPS == 8, "the form says half a second"
     answers = scored.told["answers"]
     assert f" {pack.STILL}\n\nLooking: " in answers["whats_new"]
     [box] = [one for one in scored.told["boxes"] if one["box"].startswith("No scripted")]
-    held = "For the first second of an episode the arm was held still, which no LLM asked for."
+    held = "For the first half second of an episode the arm was held still, which no LLM asked for."
     assert held in box["what_there_is"]
     tools = told_of(scored.told, "What the tools do by themselves.")
-    assert " For the first second of an episode the arm is held still. Nothing moves " in tools
-    assert "the arm had been held still for its second;" in answers["timing_notes"]
+    assert " For the first half second of an episode the arm is held still. Nothing moves " in tools
+    assert "the arm had been held still at the start;" in answers["timing_notes"]
 
 
 def test_a_path_planner_is_told_wherever_the_form_asks_for_it(tmp_path: Path) -> None:
@@ -766,30 +798,67 @@ def test_what_a_movement_settles_by_itself_is_told(scored: SimpleNamespace) -> N
         assert re.search(rf"^- `{name}`.*: {re.escape(said)}$", new, re.MULTILINE), name
         assert "`" not in said, f"{name} is told by another's name, which may be left out"
     for name, words in (
-        ("take", "From 0.6 kg on it puts it back and stays closed on it, by our rule, unless the"),
+        ("take", "0.65 kg or more it lets down again at once where it stood, by our rule, unless"),
+        ("take", "it lifts it from there with the hand leaning by 30 degrees, so that one finger"),
+        ("take", "Else it stays closed on it as it stands, and the LLM is told the weight and"),
         ("take", "lifts by 1 cm more than it is to and goes down again by that"),
-        ("take", "stops the open hand 5 cm or more before the point, it draws back by up to 1 cm"),
+        ("take", "stops the open hand 1 cm or more before the point, it draws back by up to 1 cm"),
+        ("take", "the open hand goes there first: to 10 cm before it, or to 6, with either"),
+        ("take", "If none does, or what the grip was on is no longer there, nothing moves"),
+        ("take", "leans by 14 degrees or more already, and a lift outside 3 to 20 cm it takes for"),
+        ("take", "and what it took for light it sets back at once if that turns out heavy later"),
+        ("take", "opens, draws back along the fingers by up to 10 cm and ends. For its answer the"),
+        ("measure", "it names instead the call that brings it up on its side"),
         ("room", "names up to three places"),
+        ("room", "and more only where the LLM asks for them, up to eight"),
+        ("room", "works out for up to four of them whether the hand gets over the place with it"),
+        ("room", "leaning by the least of a small fixed set of leans that goes"),
+        ("carry", "the code reckons where the hand has to be for what it holds to hang over the"),
+        ("carry", "Under 0.65 kg or more it leans one that does not lean by 30 degrees, by our"),
+        ("carry", "down and back out, that of the least turn first. Where the arm does not get"),
+        ("carry", "goes 0.3 m/s with what it knows to be lighter than that and 0.2 m/s with all"),
+        ("carry", "A speed over 0.5 m/s it takes for that. At its end the code takes a picture by"),
+        ("set_down", "over that place, and lets go of it there although nothing was felt"),
+        ("set_down", "It goes quickly until 2 cm over that height or the one that was named"),
+        ("set_down", "turns a hand that leans level once the first of what it holds stands"),
+        ("set_down", "over 5 cm above that height, or above the one that the LLM named, it does"),
         ("stand_up", "it gives way upwards, by up to 4 cm"),
         ("hop", "or than 8 cm where it says nothing of that, nothing moves"),
         ("hop", "lowers what hangs there until that stands, by up to 10 cm, unless the LLM has"),
+        ("hop", "or 1.7 cm or more over its height, counts as failed, so that a chain of calls"),
         ("swing", "by up to 2 cm towards the line and 3 cm away from it"),
+        (
+            "tip_over",
+            "How hard it pushes, how fast and how far round it goes is the code's to find.",
+        ),
+        ("tip_over", "and the answer names the call that goes by what they show, the other way"),
+        (
+            "push",
+            "that the fingertips would pass over it or that nothing stands on the way, unless",
+        ),
         ("push", "gives way up and down, by up to 2 cm"),
         ("wipe", "ends after four control steps without one"),
         ("pull", "the way that the thing went in its last 8 cm"),
+        ("pull", "it goes along the length of the thing in the hand by the cameras' depth, the"),
     ):
         assert words in settled[name]
     # and each that asks the looks before it sets out says so
     own = Path(roboglot_robolab.__file__).parent / "movements"
-    asks = re.compile(r"to_thread\(in_the_way|Ahead\.of\(|def ways\(")
+    asks = re.compile(
+        r"to_thread\((?:in_the_way|Free\.of)|= Free\.of\(body\)|Ahead\.of\(|def ways\(|"
+        r"= loaded\(body\)"
+    )
     asking = {path.stem for path in own.glob("*.py") if asks.search(path.read_text("utf-8"))}
+    # `bring` does it for the two that go to a grip or a place by its number
+    asking = asking & {one.name for one in MOVEMENTS} | {"take", "carry"}
     assert asking == {name for name, said in settled.items() if "the cameras' depth" in said}
     # and each whose answer has a call ready to send
     sends = re.compile(r"(?<!def )\b(?:call|ready)\(")
     offers = {path.stem for path in own.glob("*.py") if sends.search(path.read_text("utf-8"))}
-    offers -= {"body"}
+    offers &= {one.name for one in MOVEMENTS}
     told = {name for name, said in settled.items() if re.search(r"answer (?:may )?names?", said)}
-    assert offers == told == {"take", "carry", "set_down", "lay_down", "hop"}
+    assert offers == told, offers ^ told
+    assert {"look_at", "room", "take", "carry", "set_down", "lay_down", "hop"} <= offers
     # only of what the contract allows
     few = pack._whats_new(settings(verbs=["observe", "take", "press", "stop"]))
     assert few.count("SETTLED BY OUR CODE: ") == 1 and settled["take"] in few
@@ -827,7 +896,7 @@ def test_a_movement_that_grips_more_than_once_says_so(tmp_path: Path) -> None:
         assert (levels in how) == ("set_down" in allows)
         assert "and our code does not start it again" in how
         assert "Our code sends none again that was refused or not done" in how
-        assert "puts it back and stays closed on it, by our rule, unless the LLM has said" in how
+        assert "it lets down again at once where it stood, by our rule, unless the LLM has " in how
 
 
 def scored_verbs() -> list[str]:
@@ -848,9 +917,10 @@ def test_what_comes_nearest_to_a_scripted_action_is_told_by_the_contract(tmp_pat
         "No movement that the contract allows closes the hand a second time by itself, and our "
         "code begins none anew that has failed. "
     )
-    heavy = "`take`, which puts back what weighs 0.6 kg or more unless the LLM has said how far"
+    heavy = "`take`, which lets down again what weighs 0.65 kg or more as it begins to lift that"
     opens = "`hop`, which opens the hand again where it sees something in its way once it has"
-    keeps = "a rule of ours keeps `take`, `carry`, `hop`, `tip_over` and `push` from what was asked"
+    keeps = "a rule of ours keeps `move_tool`, `move_tool_path`, `look_at`, `take`, `carry`, "
+    keeps += "`set_down`, `lay_down`, `hop`, `tip_over` and `push` from what was asked"
     for number, allows in enumerate((scored, whole, ["observe", "twist", "stop"], ["press"])):
         told = pack.pack(
             Flown(tmp_path / f"run{number}", tasks=TASKS[:1], episodes=1, verbs=allows).land(),
@@ -1058,8 +1128,8 @@ ACT = {"kind": "act", "episode": 1, "who": "roboglot", "wall": 1_800_000_000.0}
 def test_a_move_is_what_one_decision_brings_about() -> None:
     log = [
         {"kind": "begin", "episode": 1},
-        # no LLM asked for the second in which the arm is held still at the start
-        {**ACT, "stood_s": 9.0, "played": 15, "why": "settling"},
+        # no LLM asked for the half second in which the arm is held still at the start
+        {**ACT, "stood_s": 9.0, "played": 8, "why": "settling"},
         {"kind": "observe", "episode": 1, "who": "roboglot", "stood_s": 5.0, "took_s": 3.0},
         *played([[1, 2, 2], [7]], 1),
         # the pictures' own time is no thinking, so this goes on with the move before it

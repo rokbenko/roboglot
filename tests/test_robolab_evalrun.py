@@ -70,6 +70,8 @@ from roboglot_robolab.evalrun.runner import (
 )
 from roboglot_robolab.evalrun.stream import Expected, Record, ending_of
 from roboglot_robolab.farend.wirecodec import Status, encode, receive
+from tests.robolab_fake_claude import ENDED as OUR_ENDED
+from tests.robolab_fake_claude import OVER as OUR_OVER
 from tests.robolab_fake_claude import VERSION, Events, calls, png
 
 FAKE = Path(__file__).with_name("robolab_fake_claude.py")
@@ -640,6 +642,7 @@ def test_a_step_of_a_chain_that_ran_is_a_call_of_its_verb(tmp_path: Path) -> Non
     # what the episode's end ended did not end early, and the arm's verbs say both in these words
     assert figures.cut_short(said["chains"]) == 2
     assert DURING.startswith(stream.OVER) and EPISODE_OVER.startswith(stream.OVER)
+    assert (DURING, EPISODE_OVER) == (OUR_ENDED, OUR_OVER), "the stand-in says the same"
     assert said["acted"] == [[100.0, 140.0], [140.0, 160.0], [160.0, 180.0], [180.0, 200.0]]
     record.forget()
     assert [record.totals()[name] for name in ("verbs", "chains", "acted")] == [{}, [], []]
@@ -841,22 +844,15 @@ def test_the_prompt_does_not_say_what_ends_an_episode() -> None:
         assert word not in said, word
 
 
-def test_the_prompt_brings_what_is_heavy_up_onto_something_in_a_hand_that_leans() -> None:
+def test_the_prompt_says_what_leans_by_itself_and_hops_up_what_cannot() -> None:
     """On the hand that our practice flights have, one long hop jerked it down between the pads as
     it started, and it met the edge. What is only 2 or 3 cm thick slid out of the hand that leans
-    though, in the flights and in 16 of 24 tries, and got up by hops in 17. `take` says the same
-    where it has weighed something."""
-    from roboglot_robolab.movements.take import HOPS
-
-    up = cli.default_prompt().partition("Onto something higher")[2].partition("\n")[0]
-    flat, _, other = up.partition(" What is thinner, or stands tall, ")
-    calls = ("over 3 cm thick `take` with lean 30", "`carry` it", "`set_down` with z")
-    places = [flat.find(one) for one in calls]
-    assert -1 < places[0] < places[1] < places[2] and "each_cm" not in flat, flat
-    assert "then up in one, with each_cm 20" in other, other
-    assert HOPS.endswith(
-        " What lies flat and is over 3 cm thick goes up surer by `take` with lean 30."
-    )
+    though, in the flights and in 16 of 24 tries, and got up by hops in 17."""
+    up = cli.default_prompt().partition("- What weighs over 0.65 kg ")[2].partition("\n")[0]
+    leans, _, other = up.partition(" Onto something higher, what is thin or stands tall ")
+    assert leans.startswith("`take` lifts with the hand leaning by itself, "), up
+    assert "`carry` and `set_down` go on from there as ever. By any other grip it stays " in leans
+    assert "each_cm" not in leans and "then up in one, with each_cm 20" in other, other
 
 
 def test_the_prompt_has_a_pilot_go_round_until_the_episode_is_over() -> None:
@@ -886,9 +882,20 @@ def test_the_prompt_has_a_pilot_go_round_until_the_episode_is_over() -> None:
 
 
 def test_the_prompt_puts_what_is_too_wide_first_only_where_the_order_is_open() -> None:
-    """Where a pilot may choose which things to take at all, "the choice" named the hardest."""
+    """Where a pilot may choose which things to take at all, "the choice" named the hardest. Such a
+    thing goes in once that lies on its side, and what is in there by then falls out."""
     said = cli.default_prompt()
-    assert "Where the order is yours, begin with what is too wide for the hand, since" in said
+    first = "Where the order is yours, begin with what is too wide for the hand on every side, "
+    assert f"{first}while what it goes into is still empty." in said
+
+
+def test_the_chain_that_the_prompt_shows_is_the_one_that_room_writes_out() -> None:
+    said = cli.PROMPT.read_text("utf-8")
+    shown = said.partition("The chain with which `room` ends, for example `robot_run_verbs(steps=")
+    steps = json.JSONDecoder().raw_decode(shown[2])[0]
+    assert [one["verb"] for one in steps] == ["take", "carry", "set_down", "observe"]
+    assert [set(one.get("params", {})) for one in steps] == [{"grip"}, {"place"}, {"place"}, set()]
+    assert steps[1]["params"] == steps[2]["params"]
 
 
 def test_the_prompt_has_the_cards_of_what_the_contract_allows(tmp_path: Path) -> None:
@@ -999,8 +1006,11 @@ def test_the_command_line_of_a_session_without_claude_code(
         *("--most-answers", "300"),
     ]
     program = [sys.executable, "-m", "roboglot_robolab.evalrun.chat"]
-    where = ["--folder", str(air.config)]
+    where = ["--folder", str(air.config), "--wait", "21600"]
     assert first == [*program, "--session-id", "an-id", *where, *flags, "--", "Do it."]
+    known = told.command(air, "Do it.", "an-id", resume=False, served=True)
+    assert known == [*first[:9], "--served", *first[9:]]
+    assert chat.parser().parse_args(known[len(program) :]).served
     resumed = told.command(air, pilot.RESUME_PROMPT, "an-id", resume=True)
     assert resumed == [*program, "--resume", "an-id", *where, *flags, "--", pilot.RESUME_PROMPT]
     on = dataclasses.replace(told, send_on=True).command(air, "Do it.", "an-id", resume=False)
@@ -1009,6 +1019,7 @@ def test_the_command_line_of_a_session_without_claude_code(
     for line in (first, resumed, on):
         asked = chat.parser().parse_args(line[len(program) :])  # and it takes every one of them
         assert (asked.llm, asked.folder, asked.pictures) == (OPEN_LLM, air.config, 8)
+        assert (asked.wait, asked.served) == (recipe.wait_s, False)
         assert asked.words == (None if line is on else line[-1])
     elsewhere = dataclasses.replace(told, api="http://127.0.0.1:8000/v1")
     assert "http://127.0.0.1:8000/v1" in elsewhere.flags("robot.json")
@@ -1207,7 +1218,7 @@ def test_a_decision_is_the_time_the_robot_waited_less_the_simulators_own() -> No
     assert found.left_out == 2
 
 
-def test_the_second_that_the_arm_is_held_still_is_no_decision() -> None:
+def test_the_half_second_that_the_arm_is_held_still_is_no_decision() -> None:
     """Our own code asks for it as it connects, before the LLM has seen anything. It would else be a
     first decision of no time at all in every episode, and the LLM's own first one a later one."""
     log = [
@@ -1769,8 +1780,11 @@ class SimSession:
     `limit`, `outage`, `error`, `odd error`, which names no cause, `crash`, `slow N`, which is an
     `act` that takes N looks, `mute N`, which is one that nothing is said in, `cut N`, which is an
     outage with a move in the air for N more looks that ends the episode, `hang N`, which is a
-    request of our own loop's that brings nothing for N looks and is then sent again, and a stop by
-    itself after the last.
+    request of our own loop's that brings nothing for N looks and is then sent again, `busy N` and
+    `unpaid N`, which are one that the service turns down for N looks and that goes out again every
+    minute, and a stop by itself after the last. `heard` ends its turn as our own loop does where a
+    tool has said that the episode is over, and `give up` says an outage's last words with its
+    process still there.
 
     Where it is sent on, its process waits once a turn has ended. After `leave` it does not, and
     before `deaf` it goes as it is told more. `down` has the turn that begins there open without the
@@ -1810,9 +1824,13 @@ class SimSession:
         """An opening event that is still to come, while its server sits at the robot already."""
         self.mute = False
         self.hung = 0
+        self.asks_at = 0.0
+        """When the service is asked again that turns it down."""
         self.running = False
         self.code: int | None = None
         self.starts: list[bool] = []
+        self.served: list[bool] = []
+        """What each of its processes was told: whether the service has answered in this run."""
         air.robot_json.write_text("{}", "utf-8")
         sim.sessions.append(self)
 
@@ -1830,9 +1848,10 @@ class SimSession:
     def waits(self) -> bool:
         return self.idle and self.runs
 
-    def start(self, *, resume: bool = False, words: str = "") -> None:
+    def start(self, *, resume: bool = False, words: str = "", served: bool = False) -> None:
         self.sim.instant()
         self.starts.append(resume)
+        self.served.append(served)
         self.running, self.code, self.idle = True, None, False
         self.sim.session = self
         words = words or (pilot.RESUME_PROMPT if resume else self.instruction)
@@ -1925,19 +1944,31 @@ class SimSession:
             else:
                 self.feed({**self.events.retry(0.0), "failed_after_ms": 1000 * self.hung})
                 self.hung = 0
+        elif what.startswith(("busy ", "unpaid ")):
+            how, _, looks = what.partition(" ")
+            if time.time() >= self.asks_at:
+                self.asks_at = time.time() + 60.0
+                self.feed({**self.events.retry(60.0), **TURNED_DOWN[how]})
+            if int(looks) > 1:
+                self.plan.insert(0, f"{how} {int(looks) - 1}")
         elif what.startswith("cut "):
             engine.in_the_air = int(what.removeprefix("cut "))
             self.end("outage")
+        elif what == "give up":
+            self.feed(self.events.failed("overloaded", "HTTP 529: it is full"))
+            self.feed(self.events.broke(529, "HTTP 529: it is full"))
         else:
             self.end(what)
 
     def end(self, what: str) -> None:
-        self.code = 0 if what in ("stop", "leave", "refuse") else 1
+        self.code = 0 if what in ("stop", "leave", "refuse", "heard") else 1
         self.idle = self.sent_on and what not in ("leave", "crash")
         if not self.idle:
             self.go(self.code)
         if what in ("stop", "leave"):
             self.feed(self.events.result("Done."))
+        elif what == "heard":
+            self.feed(self.events.result("It is over.", terminal_reason=stream.HEARD_OVER))
         elif what == "refuse":
             self.feed(self.events.result("I can't.", is_error=True, stop_reason="refusal"))
         elif what == "limit":
@@ -1966,6 +1997,13 @@ class SimSession:
 
     def ending(self) -> stream.Ending:
         return ending_of(self.record, self.code, "")
+
+
+TURNED_DOWN = {
+    "busy": {"error": "overloaded", "error_status": 529, "words": "HTTP 529: it is full"},
+    "unpaid": {"error": "billing_error", "error_status": 402, "words": "HTTP 402: no money"},
+}
+"""What our own loop says of a request that it sends again."""
 
 
 class Sim:
@@ -2356,6 +2394,53 @@ def test_nothing_but_a_pilot_that_stops_is_sent_on(
         assert flight.why == "the LLM declined to answer: I can't."
 
 
+@pytest.mark.parametrize("session", [frozen()["session"], SENT_ON], ids=["as scored", "sent on"])
+def test_that_an_episode_is_over_is_for_the_far_end_to_say(
+    sims: Callable[..., Sim], session: dict[str, Any]
+) -> None:
+    """Our own loop ends once a tool says so. Where the far end says that the episode runs, the
+    pilot has not stopped, and its session goes on: that would be an error of ours, and it is to
+    cost no episode."""
+    sim = sims(episodes=1, steps=30, plans=[[None, "act", "win", "heard"]], session=session)
+    assert sim.fly() == DONE
+    flight = sim.flight(0)
+    assert (flight.how, flight.why, flight.success) == ("episode_over", stream.HEARD_OVER, True)
+    assert (sim.sessions[0].told, flight.waits) == (["Do it."], [])
+    plan = [None, "act", "heard", "act", "win", "heard"]
+    sim = sims(episodes=1, steps=30, plans=[plan], session=session)
+    assert sim.fly() == DONE
+    sim.check()
+    flight = sim.flight(0)
+    assert (flight.how, flight.success, flight.steps, flight.tries) == ("episode_over", True, 3, 1)
+    again = told_on(29 / 15) if session["send_on"] else pilot.RESUME_PROMPT
+    assert sim.sessions[0].told == ["Do it.", again]
+    whys = [wait["why"] for wait in flight.waits]
+    assert len(whys) == (0 if session["send_on"] else 1)
+    assert all(why.endswith("and the far end says that it runs") for why in whys)
+
+
+def test_a_turn_is_held_to_what_the_far_end_says_after_its_end(
+    sims: Callable[..., Sim], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last move came, was played and won right after the far end had said that the robot stands
+    and waits. Our own loop ends its turn at once then, and by that older word its pilot would be
+    told that the episode is still running."""
+    plain = SimEngine.status
+
+    def status(engine: SimEngine) -> Status:
+        said = plain(engine)
+        while engine.sim.sessions and engine.sim.sessions[-1].plan[:1] in (["win"], ["heard"]):
+            engine.advance()
+        return said
+
+    monkeypatch.setattr(SimEngine, "status", status)
+    sim = sims(episodes=1, steps=30, plans=[[None, "act", "win", "heard"]], session=SENT_ON)
+    assert sim.fly() == DONE
+    flight = sim.flight(0)
+    assert (flight.how, flight.why, flight.success) == ("episode_over", stream.HEARD_OVER, True)
+    assert (sim.sessions[0].told, flight.told["sent_on"]) == (["Do it."], 0)
+
+
 def test_a_turn_is_not_judged_by_the_one_before(sims: Callable[..., Sim]) -> None:
     """The first turn ended well, and in the second the process died, and died again each time it
     was resumed. What it came to is counted from its answers then, since the last account knows
@@ -2511,6 +2596,73 @@ def test_a_limit_and_an_outage_are_waited_out_in_the_same_session(
     assert flight.tries == 1
     assert [wait["why"].split(":")[0] for wait in flight.waits] == ["rate_limit", "overloaded"]
     assert flight.success
+
+
+def test_a_long_wait_of_the_sessions_own_is_told_of_and_is_nobodys_time(
+    sims: Callable[..., Sim], looks: list[str]
+) -> None:
+    """Our own loop asks its service again in the same process, and nothing has to be done for it.
+    Two minutes of that are ups and downs. What is longer is a wait in the ledger, so that `status`
+    says it while it lasts and the times leave it out. The last one ends with the process, and the
+    wait after that begins there."""
+    plan = [None, "act", "busy 10", "act", "busy 40", "act", "unpaid 40", "crash", "win"]
+    sim = sims(episodes=1, plans=[plan], steps=9)
+    assert sim.fly(poll_s=10.0, session_s=300.0) == DONE
+    sim.check()
+    [session] = sim.sessions
+    assert (session.starts, session.served) == ([False, True], [False, True])
+    flight = sim.flight(0)
+    assert (flight.how, flight.success, flight.tries) == ("episode_over", True, 1)
+    full, unpaid, broken = flight.waits
+    assert full["why"] == "overloaded: HTTP 529: it is full"
+    assert unpaid["why"] == "billing_error: HTTP 402: no money"
+    assert "it ended as it waited to try again" in broken["why"]
+    assert [bool(wait.get("inside")) for wait in flight.waits] == [True, True, False]
+    assert all(390 <= wait["s"] <= 420 for wait in (full, unpaid)) and 30 <= broken["s"] <= 60
+    each = [(wait["since"], wait["since"] + wait["s"]) for wait in flight.waits]
+    assert timing.waits_of(flight) == each and each[1][1] == pytest.approx(broken["since"])
+    began, resumed = "wait", "resume"
+    said = [e["event"] for e in sim.events() if e.get("run") == 0]
+    assert said == ["begin", began, resumed, began, began, resumed, "ended", "closed"]
+    share = "0 of 1 episodes are done (0%)"
+    for line in (
+        f"it waits, and goes on by itself: {full['why']}. {share}",
+        f"something is wrong, and it goes on by itself once that is right: {unpaid['why']}. "
+        f"{share}",
+    ):
+        assert line in looks
+    assert "A run 0: the service answers again" in "\n".join(sim.said)
+
+
+def test_a_session_that_gives_up_is_no_service_that_answers(sims: Callable[..., Sim]) -> None:
+    """Its last words are heard before its process has ended. The runner's own wait goes on from
+    there, and nobody is told that the service answers again."""
+    sim = sims(episodes=1, plans=[[None, "act", "busy 20", "give up", "crash", "win"]])
+    assert sim.fly(poll_s=10.0) == DONE
+    sim.check()
+    [session] = sim.sessions
+    inside, broken = sim.flight(0).waits
+    assert session.starts == [False, True]
+    assert [bool(wait.get("inside")) for wait in (inside, broken)] == [True, False]
+    assert inside["since"] + inside["s"] == pytest.approx(broken["since"]) and broken["s"] > 0
+    assert "answers again" not in "\n".join(sim.said)
+
+
+def test_an_outage_from_the_first_request_on_costs_no_episode(sims: Callable[..., Sim]) -> None:
+    """The LLM had no answer to its first request for as long as may be waited, so its pilot had
+    begun nothing. The run stops, and the next start flies the episode as if that had not been. A
+    start takes nothing for granted that an earlier one had heard of the service."""
+    sim = sims(episodes=1, plans=[[None, "busy 999"]])
+    assert sim.fly(wait_s=600.0, poll_s=10.0) == WRONG
+    flight = sim.flight(0)
+    assert (flight.state, flight.tries) == (OPEN, 1)
+    assert flight.grounded == ["it had waited 10 minutes"]
+    assert "A run 0 was given up" in sim.events("runner_end")[0]["why"]
+    sim.plans = [[None, "act", "win"]]
+    assert sim.fly() == DONE
+    sim.check()
+    assert (sim.flight(0).tries, sim.flight(0).waits) == (2, [])
+    assert [session.served for session in sim.sessions] == [[False], [False]]
 
 
 def test_an_error_that_names_no_cause_is_tried_again_and_not_for_ever(
@@ -2693,10 +2845,10 @@ while the runner still waits for the far end's word. On a slow machine that took
 had stopped too early, and it was sent on (23 December 2026)."""
 
 
-HELD = pytest.mark.parametrize("held", [0, 15], ids=["", "held still"])
-"""Without and with the second for which the robot's server has the arm held still as it sits down,
-before the LLM has said a word. Taken for a move of the pilot's, it had an episode count as flown
-that no LLM had seen, and the run stop."""
+HELD = pytest.mark.parametrize("held", [0, 8], ids=["", "held still"])
+"""Without and with the half second for which the robot's server has the arm held still as it sits
+down, before the LLM has said a word. Taken for a move of the pilot's, it had an episode count as
+flown that no LLM had seen, and the run stop."""
 
 
 @HELD

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import math
 import re
 from pathlib import Path
@@ -12,6 +13,7 @@ import numpy as np
 import pytest
 
 from roboglot.verbs.registry import STOPPED, VerbContext
+from roboglot_robolab import verbs
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.geometry import DOWN, base_for_point, pad_forward, point_ahead
 from roboglot_robolab.movements.body import Body, movement
@@ -283,12 +285,70 @@ async def test_a_push_in_that_ring_does_not_say_that_nothing_was_there() -> None
     ), said
 
 
+IN_IT = (0.1, 0.4312), (0.3, 0.5519)
+"""How far out the middle of that ring is, at two heights."""
+
+
+async def ends_there(up: float, out: float) -> list[tuple[str, float, float]]:
+    """Moves from the side to places up to 3 mm off the middle of the ring: what each answered, how
+    far off 0 joint 2 is then, and how far from the place the hand is."""
+    found = []
+    for off, degrees, speed in itertools.product((-0.003, 0.0, 0.003), (-35, 50), (0.25, 0.5)):
+        a, arm = math.radians(degrees), Loose((0.5, 0.1, up + 0.1))
+        at = round((out + off) * math.cos(a), 4), round((out + off) * math.sin(a), 4), up
+        verb, asked = to(*at)
+        [(said, _)] = await moves(arm, (verb, asked | {"speed": speed}), known=True)
+        found.append((said, abs(float(arm.q[1])), float(np.linalg.norm(arm.point - at))))
+    return found
+
+
+@pytest.mark.parametrize(("up", "out"), IN_IT)
+async def test_a_hand_that_comes_from_the_side_rests_a_few_millimetres_beside_that_ring(
+    monkeypatch: Any, up: float, out: float
+) -> None:
+    """With joint 2 at 0 as it ends nothing stops it there, and most of these moves ran on."""
+    assert abs(joints_at(out, 0.0, up)[1]) < 0.002
+    for said, off, beside in await ends_there(up, out):
+        told = re.match(
+            r"Reached, took \d\.\d s; it rests (\d+) mm (?:farther out|nearer to the base): right "
+            r"there the arm has no hold to the side\. ",
+            said,
+        )
+        assert told is not None, said
+        assert off > 0.8 * verbs.LIMP_RAD and beside < int(told[1]) / 1000 + 0.004 < 0.017
+    monkeypatch.setattr(verbs, "_beside", lambda leg: 0.0)
+    some = [said.startswith("Reached") for said, _, _ in await ends_there(up, out)]
+    assert sum(some) < len(some) / 2
+
+
+async def test_a_hand_that_goes_straight_down_in_that_ring_comes_to_rest_right_there() -> None:
+    (up, out), way = IN_IT[0], Loose((IN_IT[0][1], 0.0, 0.2))
+    [(said, _)] = await moves(way, to(out, 0.0, up), known=True)
+    assert said.startswith("Reached, took ") and " rests " not in said, said
+    assert abs(way.q[1]) < verbs.LIMP_RAD
+    assert way.point == pytest.approx((out, 0.0, up), abs=verbs.ARRIVED_M)
+
+
+async def test_the_next_way_begins_where_the_hand_came_to_rest_beside_that_ring() -> None:
+    (up, out), arm = IN_IT[1], Loose((0.5, 0.1, 0.4))
+    a = math.radians(-35)
+    there = {"x": round(out * math.cos(a), 4), "y": round(out * math.sin(a), 4), "z": up}
+    path = [{**there, "grip": "open"}, {**there, "z": 0.2}]
+    [(said, _)] = await moves(arm, ("move_tool_path", {"waypoints": path}), known=True)
+    assert "All 2 reached" in said and "at 1 it rests " in said and "at 2 it" not in said, said
+    assert arm.point == pytest.approx((there["x"], there["y"], 0.2), abs=verbs.ARRIVED_M)
+
+
 RUNS_ON = "It is weak to the side at this reach, and 2 cm nearer or farther it holds."
 
 
 @pytest.mark.parametrize("verb", ["move_tool", "carry"])
-async def test_no_place_counts_as_reached_while_the_arm_runs_on_past_it(verb: str) -> None:
-    """To the middle of that ring, where nothing stops the arm, and to 1 cm beside it."""
+async def test_no_place_counts_as_reached_while_the_arm_runs_on_past_it(
+    monkeypatch: Any, verb: str
+) -> None:
+    """To the middle of that ring, where nothing stops an arm that goes right there, and to 1 cm
+    beside it."""
+    monkeypatch.setattr(verbs, "_beside", lambda leg: 0.0)
 
     async def goes(out: float) -> tuple[bool, str, Loose, np.ndarray]:
         begin, end = ((out * math.cos(a), out * math.sin(a), 0.1) for a in (-0.35, 0.2))
@@ -344,7 +404,11 @@ async def test_what_goes_to_and_fro_about_its_place_has_arrived(
     assert np.linalg.norm(arm.point - end) < 0.015
 
 
-async def test_what_has_done_its_job_is_ok_and_says_that_the_arm_still_turns() -> None:
+async def test_what_has_done_its_job_is_ok_and_says_that_the_arm_still_turns(
+    monkeypatch: Any,
+) -> None:
+    monkeypatch.setattr(verbs, "_beside", lambda leg: 0.0)
+
     def into(share: float) -> tuple[np.ndarray, np.ndarray]:  # the middle of the ring, and on in it
         out, angle = 0.4312 + 0.08 * max(0.0, 1 - 2 * share), 0.8 * share - 0.4
         return np.array([out * math.cos(angle), out * math.sin(angle), 0.1]), DOWN

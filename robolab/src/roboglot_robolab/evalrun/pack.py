@@ -1201,9 +1201,9 @@ def _policy(
             f"Other: depth of {_listed(names)}",
         ]
     eyes = "an RGB-D camera" if len(names) == 1 else f"{_word(len(names))} RGB-D cameras"
-    moved = "straight end-effector moves and the gripper"
+    moved = "end-effector moves and the gripper"
     if _movements(frozen):
-        moved = "straight end-effector moves, the gripper and a library of small movements in code"
+        moved = "end-effector moves, the gripper and a library of small movements in code"
     return {
         "name": _fill(
             SUBMITTER,
@@ -1271,22 +1271,27 @@ def _slides() -> str:
     )
 
 
-HOME = (
-    "One way of a plain move is not a straight line, and it is our code's: to the pose the arm "
-    "started at, where no straight line leads there, every joint turns back to where it began."
+WAYS = (
+    "Two ways of a plain move are not a straight line, and both are our code's. Where the cameras' "
+    "depth has shown something in the line of an empty hand, that goes over it by one fixed way. "
+    "And to the pose the arm started at, where no straight line leads there, every joint turns "
+    "back to where it began."
 )
-"""`verbs.py` has it so that no arm is stuck where only refusals are left (`_by_joints`)."""
+"""`verbs.py` has the first so that the hand shifts nothing on its way (`_freely`), and the second
+so that no arm is stuck where only refusals are left (`_by_joints`)."""
 
 STILL = (
     "Some things still fall into their place when an episode begins. So our server first has the "
-    "arm hold still for one second, by a rule of ours. That second counts against the episode's "
-    "time, and the LLM's first picture comes after it."
+    "arm hold still for half a second, by a rule of ours. That counts against the episode's time, "
+    "and the LLM's first picture comes after it."
 )
 """What our code has the arm do before the LLM has said anything. `_boxes` and `_its_tools` name it,
 too, and `timing.notes`."""
 NEVER = (
-    "None picks an object, a grasp or a place by itself, or changes a number that it was given. "
-    "One that fails ends there and says why, and our code does not start it again. A movement may "
+    "None picks an object, a grasp or a place by itself. A number that it was given it changes "
+    "only where that one does not go and the nearest does, as is told of each that does so, and "
+    "its answer says it. One that fails ends there and says why, and our code does not start it "
+    "again. One that has closed on nothing opens the hand and draws it back first. A movement may "
     "go slower than the speed it was given, as where it lifts what was just gripped."
 )
 """What holds of each of them. How slowly it lifts that is `OFF_M_S` in `movements/body.py`."""
@@ -1303,74 +1308,278 @@ def _settled() -> dict[str, str]:
     movement's name. A strict reader of the form has to find it there. So what its card does not
     tell the LLM, or not in so many words, has its sentence here."""
     from roboglot_robolab.movements import (
+        anew,
+        bring,
+        carry,
+        edges,
+        grips,
         hop,
+        into,
+        level,
+        named,
         pull,
         push,
+        relief,
         room,
+        set_down,
         stand_up,
         swing,
         take,
+        tip_over,
         wipe,
     )
 
     return {
-        "measure": "It names up to two ways to grip what is under the LLM's pixel, by nothing but "
-        "its shape and the room for the hand and the arm, and the LLM takes one or none.",
-        "room": f"It names up to {_word(room.MANY)} places near the LLM's pixel, and the LLM takes "
-        "one or none.",
+        "measure": f"It names up to {_word(named.TOLD)} ways to grip what is under the LLM's "
+        "pixel, each by a number and the best first, by nothing but its shape and the room for the "
+        "hand and the arm. How good each is follows from a formula that we fitted to closings of "
+        "our practice flights. Near where the hand has just brought nothing up it counts a grip "
+        "for less, up to "
+        f"{100 * grips.AFTER_M[1]:g} cm off, and so it does, as it names the next, near those that "
+        "it has named. What the arm has felt to weigh "
+        f"{grips.HEAVY_KG:g} kg or more it rates by that weight from then on, and for a hand that "
+        f"leans by {grips.LEAN_DEG:g} degrees where one would as it lifts that. "
+        "The LLM takes one or none. Of something flat whose largest face is "
+        f"{edges.LEANS_DEG[0]:g} to {edges.LEANS_DEG[1]:g} degrees off level it looks for grips "
+        "over its edges too, with the hand along that face, and leaves out those from above whose "
+        "fingers would close aslant on it. Where it is in what it leans on, such a grip counts as "
+        "bearing no more of its weight than pulls down along its slope. Narrow pieces side by side "
+        f"in one plane, with grooves of up to {1000 * relief.GROOVE_M:g} mm between them, it takes "
+        f"for one thing where there are at least {_word(relief.MANY)}, or {_word(relief.FEW)} if "
+        "the bottom of the grooves shows. Of what is closed and too wide for the "
+        "hand as it lies it names instead the call that brings it up on its side, if one goes by "
+        "the looks. Of what lies on its side and would stand on an end it names the call that "
+        "stands it up too: one for each end that may come up, or the one for its open end. The LLM "
+        "sends one of them or none.",
+        "room": f"It names up to {_word(room.TOLD)} places on the surface at the LLM's pixel, or "
+        "on the floor inside what that shows, each by a number, and more only where the LLM asks "
+        f"for them, up to {_word(room.MANY)}. It looks for the thing that the "
+        "hand holds or that was measured last, unless the LLM names a grip or a size, and names "
+        "those places first where the hand has room by a grip that was named for the thing. Where "
+        f"one within {100 * room.ASIDE_M:g} cm of a place has more room all round, up to "
+        f"{100 * room.AIRY_M[0]:g} cm, it names that one. If the hand holds the thing already, it "
+        f"works out for up to {_word(room.SETS_OUT)} of them whether the hand gets over the place "
+        "with it from where it is, names one first for which it does, and says of the others what "
+        "keeps the hand from there. Where it gets to none of them it names the calls that bring "
+        "the thing there by way of the start pose, if that goes. It says how large that surface or "
+        "that inside is, and where its middle lies. Of "
+        "each it says, by what all looks so far have shown, whether something hangs over "
+        "it, and if so how a hand gets in under that: turned otherwise, or leaning by the least of "
+        "a small fixed set of leans that goes, and to which side it is open. Where that hangs too "
+        "low for the arm behind a hand from above, those grips alone count that bring the thing in "
+        "level from that side. If none that was named does, it asks of up to "
+        f"{_word(room.DENSE)} places there, {100 * room.BESIDE_M:g} cm apart, whether an open hand "
+        f"gets in to them level. For up to {_word(room.ANEW)} of those to which it does, those "
+        "near the pixel first, it works out a grip by itself, until one is found that is fair or "
+        "better. It is the best by the same formula of those of a hand that leans, and of those "
+        "that hold as well that for which the hand turns less from the thing to that side. One "
+        f"that leaves {100 * level.FOLDS_M:g} cm round the arm and {100 * level.ROOM_M:g} cm round "
+        "the hand and the thing on the way in, with the arm as it is folded by then, goes before "
+        f"all others. After {_word(room.TAKEN)} such grips it looks no further. "
+        "Something longer than a floor with walls is deep it has stick out at "
+        f"the open side, by up to {100 * room.STICKS:g} % of its length. The answer names the "
+        "calls that take the thing, carry it to the first place and set it down, which the LLM may "
+        "send or not. If the grip is over an edge of something that leans in something, the call "
+        "that draws it out of that comes after the first of them, and the place is as long as the "
+        "thing is once it lies. Where the hand holds the thing by a grip that does not get in, "
+        "they first put it back where it was taken. Where no picture shows what is over the first "
+        "place, as high as the arm goes up behind the hand, and the hand is empty, it names none "
+        "at first but the calls that look there and ask again. Where the hand holds something, or "
+        "that look has been named before, it names the look beside the place. And where no picture "
+        "shows whether what the pixel is on is open and has a floor inside, it names one look at "
+        "that instead.",
         "look_at": "It has the picture the right way up or turned by half, whichever turns the "
-        "hand less, or the other where the arm has no way to that, and says which.",
+        "hand less, or the other where the arm has no way to that or something stands there, and "
+        "says which. It gets there as a plain move does, so an empty hand goes over what the "
+        "cameras' depth has shown in its line, by the same fixed way. Where that is not free "
+        f"either nothing moves, {UNLESS} to go there even so. Then, and where the arm has no way, "
+        "the answer names the nearest other yaw, pitch or distance that goes, if one is found, or "
+        "the way by the pose the arm started at. The LLM may send that or not.",
         PLANNER: "It has a path planner in it: the LLM names the pose, and a search over what the "
         "cameras' depth has shown lays the way there for the empty hand and the arm. If it finds "
         "none, nothing moves.",
-        "take": f"It weighs what it has gripped. From {take.HEAVY_KG:g} kg on it puts it back and "
-        f"stays closed on it, by our rule, {UNLESS} how far the hand is to lean. The LLM is told "
-        "the weight and decides what comes next. Where the LLM asks for a lean, it leans the hand "
-        "to the side where there is room, before it lifts or on the way up, and lifts as far as "
-        f"that needs if the LLM names no height. It lifts by {100 * take.NOD_M:g} cm more than it "
+        "take": "Where the LLM names the number of a grip, the open hand goes there first: to "
+        f"{100 * bring.BACKS_M[0]:g} cm before it, or to {100 * bring.BACKS_M[1]:g}, with either "
+        "of its fingers on either side, straight or by the fixed way of a plain move over what the "
+        "cameras' depth has shown, or by the pose the arm started at. Of these it takes the first "
+        "that goes, worked out before anything moves, and first the way round that the grip has, "
+        "where that was named for a place under something. If none does, or what the grip was on "
+        "is no longer there, nothing moves, and the answer says why. If none does, it names "
+        "another grip on the same thing to which the hand gets, which the LLM may send or not: one "
+        "that was named before, or else the best by the same formula of those of a hand that "
+        "leans, which it works out for that by itself. A hand that is shut on nothing it opens "
+        "first. Where the arm gets to the grip only so, it turns the hand half round, "
+        "which is the same grip with the two fingers changed over. Where the cameras' depth shows "
+        f"that a finger would stand in something there, nothing moves, by our rule, {UNLESS} to go "
+        "there even so. "
+        "It weighs what it has gripped as it begins to lift. What weighs "
+        f"{grips.HEAVY_KG:g} kg or more it lets down again at once where it stood, by our rule, "
+        f"{UNLESS} how far the hand is to lean. Where by the cameras' depth such a grip bears "
+        "that, by how much of the pads touches it and how far off it balances, it lifts it from "
+        "there with the hand leaning by "
+        f"{grips.LEAN_DEG:g} degrees, so that one finger is partly under it. Else it stays closed "
+        "on it as it stands, and the LLM is told the weight and decides what comes next. The hand "
+        "leans to the side where there is room, before it lifts or on the way up, and lifts as far "
+        "as that needs if the LLM names no height. "
+        f"It lifts by {100 * take.NOD_M:g} cm more than it "
         "is to and goes down again by that, to feel whether the thing hangs free. Where something "
-        f"stops the open hand {100 * take.EARLY_M:g} cm or more before the point, it draws back by "
-        f"up to {100 * take.BACK_M:g} cm and ends without closing. Where something is too heavy, "
-        "or an end of it still stands, the answer may name a call that can come next.",
-        "carry": "It leans the hand, where the LLM asks for that, over the finger with which the "
-        f"arm has a way. With {take.HEAVY_KG:g} kg or more in a hand that does not lean it does "
-        f"not set out, by our rule, {UNLESS} how far to lean, which may be not at all, and the "
-        "answer names the short hops that lead there, which the LLM may call or not. Nor does it "
-        "set out where the cameras' depth has shown something on its way, "
+        "light does not, or what it lifts leaning, it goes straight on up, for an end of it may "
+        "still stand: as high as that "
+        "end is away from the hand by the cameras' depth, and then, if it still does not, to "
+        f"{take.MOST_CM:g} cm over where the hand closed, or as high as the arm gets or as nothing "
+        "hangs over it. Where something hangs over the hand by that depth, or over the arm behind "
+        "it, it lifts no higher than "
+        f"up to that, and not at all where that is under {100 * take.LOW_M:g} cm, and the answer "
+        "names the carry that brings the hand level out from under it, which the LLM may send or "
+        f"not. Where something stops the open hand {100 * take.EARLY_M:g} cm or more "
+        "before the point, it draws back by "
+        f"up to {100 * take.BACK_M:g} cm and ends without closing. A lean it leaves out where the "
+        f"hand leans by {take.LEANT_DEG:g} degrees or more already, and a lift outside "
+        f"{take.LIFT_CM:g} to {take.MOST_CM:g} cm it takes for the nearest of the two, and says "
+        "so. It weighs on that way up, and what it took for light it sets back at once if that "
+        "turns out heavy later on. If nothing hangs in the hand then, it opens, draws back along "
+        f"the fingers by up to {100 * anew.BACK_TO_M:g} cm and ends. For its answer the code then "
+        "takes a picture by itself, which the LLM is not shown and which takes none of the "
+        "episode's time, looks for the thing in it, and names the call that measures it there. "
+        "After a lift it does so to say how the thing hangs. What it has over its edge, and whose "
+        "low end still is in what it leans on, it lifts no further than it was to, and the answer "
+        "names the call that draws it out. Where something is too heavy, or an end of it still "
+        "stands, the answer may name a call that can come next.",
+        "carry": "Where the LLM names the number of a place, the code reckons where the hand has "
+        "to be for what it holds to hang over the middle of that place, turned as it goes there, "
+        "and how high it goes over what the cameras' depth has shown, in the last look too where "
+        "the arm has met something since, and in the looks before that as well where the arm gets "
+        "over that. Of the ways round that the "
+        "thing goes there it takes the first for which the arm has a way, also from there straight "
+        "down and back out, that of the least turn first. Where the arm does not get over the "
+        "place as high as the thing has to go on the way, it comes down aslant to there, by that "
+        "depth, from the last point of a fixed few on its way across from which that goes. If "
+        "there is none, nothing moves, the answer may name another of the places that were "
+        "numbered with that one, to which there is a way, and "
+        "where something hangs over the hand the answer names the level way out from under that, "
+        "which the LLM may send or not. Where the arm has no way from where it stands but would "
+        "have one from the start pose, the answer names the calls that go by there, which the "
+        "LLM may send or not. Over a place that something hangs low over, or where the "
+        "arm behind the hand would meet something up there by that depth, it does not "
+        "come from above. It goes to in front of that, as far out as nothing hangs over the hand "
+        "any more, down there, and then level in, by one fixed way: along the hand's own level "
+        "line. In the same way it comes level out first where something hangs over the hand, or "
+        "over the arm behind it, as it "
+        "sets out and is in its way. To a height under the hand's it goes across at the height it "
+        "has and then down, until it is there or touches something. "
+        "It leans the hand, where the LLM asks for that, over the finger with which the "
+        f"arm has a way. Under {grips.HEAVY_KG:g} kg or more it leans one that does not lean by "
+        f"{grips.LEAN_DEG:g} degrees, by our rule, {UNLESS} how far to lean, which may be not at "
+        "all. Where the grip would not bear that by the cameras' depth it does not set out, and "
+        "the answer names the short hops that lead there, which the LLM may call or not. Nor does "
+        "it set out where the cameras' depth has shown something on its way, "
         f"{UNLESS} to go there even so, and the answer says from which height on it would go over "
         "that, if the arm gets so high. It takes something so heavy to have slid down in the hand "
-        "by then, at the rate that we reckoned.",
-        "set_down": "It turns a hand that leans level before it opens. Where something stops that "
+        "by then, at the rate that we reckoned. Where something stops it on the way, the answer "
+        "says what the cameras' depth has shown there, and may name one call that can come next, "
+        "which the LLM may send or not: the look at what no picture has shown, or a way higher "
+        "over what one has. Where the LLM names no speed, it goes "
+        f"{carry.LIGHT_M_S:g} m/s with what it knows to be lighter than that and "
+        f"{carry.SPEED_M_S:g} m/s with all else. A speed over {carry.MOST_M_S:g} m/s it takes for "
+        "that. At its end the code takes a picture by itself, which the LLM is not shown and which "
+        "takes none of the episode's time, to say how the thing hangs. Where that is otherwise "
+        "than it was measured, the next way is reckoned by it, as it is by the one that is taken "
+        "once a thing was lifted.",
+        "set_down": "Where the LLM names the number of a place, it goes down to the height at "
+        "which the thing stood when it was measured, over that place, and lets go of it there "
+        "although nothing was felt. Where the answer had said before that the thing has no room "
+        "there, it lets go wherever something stops it. If the hand is not over that place, "
+        "nothing moves. Where the LLM names neither a place nor a height, the code reckons from "
+        "the looks so far, or from a place that was numbered there, at which height the thing "
+        f"stands on what is under its middle. It goes quickly until {100 * set_down.NEAR_M:g} cm "
+        "over that height or the one that was named, whichever is higher, and slowly from there. "
+        "What something stops over "
+        f"{100 * set_down.HIGH_M:g} cm above that height, or above the one that the LLM named, it "
+        f"does not let go, by our rule, {UNLESS} that height, and the answer may name the call "
+        "that goes on from there. A "
+        "hand that is shut on nothing it opens over the place all the same. Where the arm does not "
+        "get as far back as was asked it draws back by half of that, by 3 cm or not at all. "
+        "Where by the cameras' depth something hangs low over the hand, or the arm behind it has "
+        "no room to go back that far, it draws back along its "
+        f"fingers by {100 * into.BACK_STEPS * into.STEP_M:g} cm, or as long as it comes nearer to "
+        "nothing there, and then level out from under that. "
+        "It turns a hand that leans level once the first of what it holds stands, before it opens. "
+        "Where something stops that "
         "turn it ends there, the hand still closed, and the answer may name the two calls that can "
-        "go on from there.",
+        "go on from there. Before it goes down the code takes a picture by itself, which the "
+        "LLM is not shown, to say in its answer whether the thing hung askew.",
         "lay_down": "To which side the thing leans it tells by the push on the hand, and goes "
-        "round its end that way. Where it ends too high to let go, the answer names the call that "
-        "lets go there even so, which the LLM may send or not.",
-        "stand_up": "It turns the hand aside on its way, by as little as it needs, where the wrist "
-        "has no way without that. Where the foot presses on the ground meanwhile it gives way "
-        f"upwards, by up to {100 * stand_up.GIVES_M:g} cm.",
+        "round its end that way. It does not set out, by our rule, where the cameras' depth shows "
+        f"that what it comes to lie on is not level, {UNLESS} to go there even so. Where it ends "
+        "too high to let go, the answer names the call that lets go there even so, which the LLM "
+        "may send or not.",
+        "stand_up": "By a number it goes to the grip that has it, closes there and goes round the "
+        "foot that was found with that grip as the thing was measured. Without one it works out "
+        "by how much what the hand holds is off upright, from how it was measured and from a "
+        "picture that it takes by itself and that the LLM is not shown. What was measured with an "
+        "open end gets that on top, what stood is turned back to how it stood, and of something "
+        "closed that lay the end that hangs lower is the foot, or the one farther from the hand, "
+        "unless the LLM names it. Either way it takes a picture before it lets go, which the LLM "
+        "is not shown either: that tells what still leans by more than "
+        f"{stand_up.LEANS_DEG:g} degrees. That it does not let go, and the answer names the call "
+        "that turns it by the rest, which the LLM may send or not. Where something ends its "
+        "way no farther than that from its end it lets the thing stand there. It turns the hand "
+        "aside on its way, by as little as it needs, where the wrist has no way without that. "
+        "Where the foot presses on the ground meanwhile it gives way upwards, by up to "
+        f"{100 * stand_up.GIVES_M:g} cm.",
         "hop": "It makes one hop a call. Where the way is longer than the LLM allows for one, or "
         f"than {hop.EACH_CM:g} cm where it says nothing of that, nothing moves, and the answer "
         "names the shorter hops that lead there, which the LLM may call or not. A hand that leans "
         "it turns level first, and then it lowers what hangs there until that stands, by up to "
         f"{100 * hop.STANDS_M:g} cm, {UNLESS} to let go up there. Where the cameras' depth shows "
         "something in the way, which it can tell once it has closed, it goes nowhere, and a hand "
-        f"that was open before opens again, {UNLESS} to go there even so.",
+        f"that was open before opens again, {UNLESS} to go there even so. A hop that ends with "
+        "another gap between the fingers than it began with, or "
+        f"{100 * hop.FLUSH_M:g} cm or more over its height, counts as failed, so that a chain of "
+        "calls ends there. If the hand has closed on nothing it opens and draws back, and the code "
+        "looks for the thing in a picture that it takes by itself.",
         "swing": "To press as hard as the LLM has said the hand leaves its circle, by up to "
         f"{100 * swing.SLACK_M:g} cm towards the line and {100 * swing.WIDER_M:g} cm away from it.",
-        "tip_over": "Where the LLM names no degrees, how far it goes round follows from where it "
-        "touched the thing and from the edge that the LLM named. It does not move, by our rule, "
-        f"where the cameras' depth shows no room for the thing to fall, {UNLESS} to tip it even "
-        "so, and the answer says whether there is room the other way round.",
+        "tip_over": "How hard it pushes, how fast and how far round it goes is the code's to find. "
+        "It pushes level, harder and harder, until the thing gives way, goes round the edge that "
+        "the LLM named, or has slid on to, with a share of that, and ends a little past where the "
+        "thing falls by itself by the cameras' depth. Where the arm cannot feel that push to the "
+        "side it goes by what it was sent to push with. "
+        "Where the LLM names the way that the thing goes over, the code takes a picture by itself "
+        "if something was touched since the last look, which the LLM is not shown. Then the shut "
+        "hand comes down behind it first, by one fixed way up, across and down over what that "
+        "depth has shown. Where the arm would have little hold to the side then, it folds its "
+        "elbow out to one side on that way, as far as that depth shows room for it, and the hand "
+        "goes where it goes without that. It gives up where it has come no farther round for "
+        f"{_word(tip_over.STALLS_STEPS)} control steps. "
+        "At the end it feels from above whether what lay flat stands on its side, and goes "
+        f"up by {100 * tip_over.UP_M:g} cm. It does not move, by our rule, where that depth shows "
+        "no room for the thing to fall, no such edge or a thing too flat to come up, "
+        f"{UNLESS} to tip it even so, and the answer names the call that goes by what they show, "
+        "the other way round too, which the LLM may send or not. Where no look shows a thing "
+        "before that edge it names the call that looks there, or that measures it.",
         "push": "It does not set out, by our rule, where the cameras' depth shows that the thing "
-        f"would come over the end of the ground by half, {UNLESS} to go there even so. On its way "
-        f"the hand gives way up and down, by up to {100 * push.YIELDS_M:g} cm, to what it feels "
-        "there, and it ends where nothing pushes back any more.",
+        "would come over the end of the ground by half, that the fingertips would pass over it or "
+        f"that nothing stands on the way, {UNLESS} to go there even so, and the answer may name "
+        "the call that goes. On its way the hand gives way up and down, by up to "
+        f"{100 * push.YIELDS_M:g} cm, to what it feels there, and it ends where nothing pushes "
+        "back any more.",
         "wipe": "How deep it goes it tells by the push on the hand. Where it loses the touch it "
         "goes on at the last depth, and ends after "
         f"{_word(wipe.GONE_STEPS)} control steps without one.",
         "pull": "The way is the code's to find: it goes on the way that the thing went in its last "
-        f"{100 * pull.BACK_M:g} cm, and gives way to what the hand feels beside that.",
+        f"{100 * pull.BACK_M:g} cm, and gives way to what the hand feels beside that. Where the "
+        "LLM names only how far, it goes along the length of the thing in the hand by the cameras' "
+        "depth, the nearer end first, and never down. Where the hand has something flat over its "
+        "edge, by a grip that was named, and the low end of that still is in what it leans on by "
+        "the looks so far, it goes another way: up along its slope and turning with it, so that it "
+        "goes on leaning on the same point, until it is "
+        f"{edges.STEEP_DEG[0]:g} degrees off level, or {edges.STEEP_DEG[1]:g} or "
+        f"{edges.STEEP_DEG[2]:g} where the arm gets no further, and then straight up until its low "
+        f"end is {100 * edges.OVER_M:g} cm over that. For its answer the code then takes a picture "
+        "by itself, which the LLM is not shown and which takes none of the episode's time, to say "
+        "how the thing hangs. As it hangs then it is carried and set down, and the answer names "
+        "the call that carries it to its place, if it has one.",
         "twist": "It may close the hand several times in one call, by our rule: where the wrist "
         "runs out before the turn is done that the LLM asked for, it lets go, draws back, turns "
         "back and closes again. Where the thing stops turning it ends.",
@@ -1379,7 +1588,7 @@ def _settled() -> dict[str, str]:
 
 def _nearest(frozen: Mapping[str, Any]) -> str:
     """What a strict reader of "No scripted actions" would stop at first, by the contract."""
-    from roboglot_robolab.movements import take
+    from roboglot_robolab.movements import anew, grips, take
 
     ours, settled = _movements(frozen), _settled()
     again = [f"`{name}`" for name in ours if AGAIN in settled.get(name, "")]
@@ -1391,16 +1600,21 @@ def _nearest(frozen: Mapping[str, Any]) -> str:
         "our code begins none anew that has failed."
     ]
     near = {
-        "take": f"`take`, which puts back what weighs {take.HEAVY_KG:g} kg or more unless the LLM "
-        f"has said how far the hand is to lean, and draws back by up to {100 * take.BACK_M:g} cm "
-        "where something has stopped it early",
+        "take": f"`take`, which lets down again what weighs {grips.HEAVY_KG:g} kg or more as it "
+        "begins to lift that, and lifts it from there with the hand leaning or leaves it there, "
+        "unless the LLM has said how far the hand is to lean, draws back by up to "
+        f"{100 * take.BACK_M:g} cm where "
+        "something has stopped it early, and opens and draws back by up to "
+        f"{100 * anew.BACK_TO_M:g} cm where nothing hangs in it",
         "hop": "`hop`, which opens the hand again where it sees something in its way once it has "
         "closed",
     }
     if goes := [said for name, said in near.items() if name in ours]:
         lead = "Near to one of these comes" if again else "What comes nearest to one of these is"
         told.append(f"{lead} {', and '.join(goes)}.")
-    if held := [f"`{name}`" for name in ours if UNLESS in settled.get(name, "")]:
+    keeps = [name for name in ("move_tool", "move_tool_path") if name in frozen["verbs"]]
+    keeps += [name for name in ours if UNLESS in settled.get(name, "")]
+    if held := [f"`{name}`" for name in keeps]:
         told.append(
             f"And where it is likely to go wrong a rule of ours keeps {_listed(held)} from what "
             "was asked for, until the LLM says in the call to do it even so."
@@ -1686,8 +1900,9 @@ def _moving(frozen: Mapping[str, Any]) -> str:
         f"{verbs.HOLDING_M_S:g} with something in the hand, where it gives none, and open or "
         f"close, one to {_word(verbs.MAX_WAYPOINTS)} of them in a row. Our code lays the straight "
         f"line to each out in control steps{follow}\n\n"
-        "Such a move avoids no obstacle, and nothing changes the pose that was asked for. "
-        f"{HOME} A move counts as reached by measurement alone: within {stops} where the arm "
+        f"Nothing changes the pose that was asked for. {WAYS}\n\n"
+        f"{_over()}\n\n"
+        f"A move counts as reached by measurement alone: within {stops} where the arm "
         f"stops, {arrived} It ends early where the arm stops making progress, and where what the "
         "hand held is gone. The answer says which of the two and where, or how far short it "
         f"stopped, and the arm holds there{turns}.{_path_ends()} Nothing retries.{carries}\n\n"
@@ -1697,12 +1912,51 @@ def _moving(frozen: Mapping[str, Any]) -> str:
     )
 
 
+def _over() -> str:
+    """What becomes of a plain move in whose way the looks show something, and what is named to the
+    LLM where nothing comes of it."""
+    from roboglot_robolab import verbs
+    from roboglot_robolab.movements import over
+
+    turns = " or ".join((", ".join(map(str, verbs.OTHER_ROUND[:-1])), str(verbs.OTHER_ROUND[-1])))
+    first, last = (f"{100 * min(over.ASIDE_M):g}", f"{100 * max(over.ASIDE_M):g}")
+    return (
+        "Before it sets out our code holds the hand, what hangs in it and the arm against what the "
+        "cameras' depth has shown since the arm last met something. Where an empty hand that is "
+        "sent to one pose would meet something on the straight line, or pass less than "
+        f"{100 * over.CLEAR_M:g} cm over it, it goes to the same pose by one other way, which is "
+        "the same for every task: straight up, level across, where it turns as well, and straight "
+        f"down, so high that it passes {100 * over.CLEAR_M:g} cm over what is shown. The answer "
+        "says so, and over what. There is no search for a way. Where that one is not free either, "
+        "or the arm cannot follow it, the hand goes straight if it passes by "
+        f"{1000 * over.CLOSE_M:g} mm or more, and else nothing moves. Nor does anything move where "
+        "the hand or the arm would stand in something at the end, or where a hand that holds "
+        "something would meet it on the way. A path of several poses is never changed: where "
+        f"something stands in it nothing moves. All this holds {UNLESS} to go there even so. Then "
+        "the hand goes as it was told, and the answer says what stands there. It holds for the way "
+        "to the pose the arm started at as well.\n\n"
+        "Where nothing moves the answer says what stands there, and may name one other call, which "
+        "the LLM may send or not. What only looks from before the arm last met something have "
+        "shown, and no later one has seen through, keeps the hand from its way only where such a "
+        "call was found. It is the first that goes by the same checks out of a fixed few: "
+        f"the same pose with the hand turned by {turns} degrees about its own fingers, or up to "
+        f"{verbs.HIGHER_CM} cm higher; a path over what stands there, which may first go {first} "
+        f"to {last} cm back along the fingers or towards the robot, or come in along the fingers "
+        "over as much at its end; or the path that was asked for, with the way over put in."
+    )
+
+
 def _reach(frozen: Mapping[str, Any]) -> str:
     """What is refused before anything moves, and what a refusal offers."""
+    from roboglot_robolab import verbs
+
     by, slower = (
         (
             "our inverse kinematics",
-            " One on which a joint could not keep up is flown slower than was asked.",
+            " One on which a joint could not keep up is flown slower than was asked. One to the "
+            f"side that would end with joint 2 within {verbs.LIMP_RAD:g} rad of 0, where RoboLab's "
+            f"arm has no hold to come to rest, ends up to {1000 * verbs.BESIDE_M:g} mm nearer to "
+            "the base than asked, or farther out, and the answer to a plain move says by how much.",
         )
         if _by_joints(frozen)
         else ("our own reckoning of that solver", "")
@@ -1809,9 +2063,14 @@ def _figures(whole: Sequence[tuple[Flight, Row]], *names: str) -> tuple[list[dic
 
 
 def _resumed(whole: Iterable[tuple[Flight, Row]]) -> list[Flight]:
-    """The flights whose session broke off and went on. A wait that nothing came after has no
-    length."""
-    return [flight for flight, _row in whole if any(wait["s"] > 0 for wait in flight.waits)]
+    """The flights whose session broke off and went on."""
+    return [flight for flight, _row in whole if any(map(_a_break, flight.waits))]
+
+
+def _a_break(wait: Mapping[str, Any]) -> bool:
+    """Whether a session broke off for this wait and went on after it. One that nothing came after
+    has no length, and one that is `inside` broke nothing off."""
+    return wait["s"] > 0 and not wait.get("inside")
 
 
 def _gone_on(frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]]) -> str:
@@ -2128,8 +2387,9 @@ def _boxes(
         f"entries' episodes on the same tasks have shaped {_listed(shaped)}, as the notes say. A "
         f"person has to know: was any change in the log of {PROTOCOL} made for one of them?"
         f"{_told_of_robolab(experiment, events)}",
-        "The LLM chose every target, and our code laid out the way there: a straight line, or home "
-        f"by the joints{ways}, as What's new tells. For the first second of an episode the arm was "
+        "The LLM chose every target, and our code laid out the way there: a straight line, one "
+        "fixed way over what the cameras' depth has shown in that, or home by the joints"
+        f"{ways}, as What's new tells. For the first half second of an episode the arm was "
         "held still, which no LLM asked for. The runner commands the arm nothing. Where a session "
         "ended with its episode still running, the arm was held to what it was told last, up to "
         "RoboLab's own limit."
@@ -2160,7 +2420,7 @@ def moves(
     A move is what one decision brings about, told apart as `timing.decisions` does: a verb plays
     it as several `act`s that follow each other at once, and all that one answer of the LLM's asked
     for is one move, a chain as well as several calls. What was sent and never played is none, and
-    neither is the second for which the arm is held still at the start."""
+    neither is the half second for which the arm is held still at the start."""
     found: list[int] = []
     acted = list(acted)
     pictures = last = 0.0
@@ -2319,14 +2579,15 @@ def _its_tools(frozen: Mapping[str, Any]) -> list[str]:
         f"has the arm's {_word(len(allowed))} verbs, and through `robot_run_verbs` up to "
         f"{_word(CHAIN_MAX)} of them in one call. {_listed(look)} look, and cost no simulated "
         f"time. {_listed(move)} play control steps. `stop` ends one that is running.",
-        "What the tools do by themselves. For the first second of an episode the arm is held "
+        "What the tools do by themselves. For the first half second of an episode the arm is held "
         "still. Nothing moves before the LLM has given a verdict on the task. A call outside the "
-        "task contract's limits, or a line that the arm cannot follow, is refused before the "
-        f"start, with the reason. No {plain} picks a target, corrects one or "
+        "task contract's limits, a line that the arm cannot follow, or a way in which the "
+        "cameras' depth has shown something, is refused before the start, with the reason, but for "
+        f"what What's new tells of the last. No {plain} picks a target, corrects one or "
         f"tries anything twice.{rules} A chain of verbs in one call plays them in the order the "
         "LLM wrote, ends at the first that is refused or not done, and leaves out every move after "
         "it. Where the last of them is `observe`, that look is taken all the same. "
-        f"{HOME} Between two calls the arm is told nothing. Once a session has ended, the arm is "
+        f"{WAYS} Between two calls the arm is told nothing. Once a session has ended, the arm is "
         "held to what it was told last, up to RoboLab's own limit.",
     ]
 
@@ -2401,7 +2662,7 @@ def _broke_off(frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]]) -
         str(wait["why"]).partition(":")[0]
         for flight in _resumed(whole)
         for wait in flight.waits
-        if wait["s"] > 0
+        if _a_break(wait)
     )
     said = f"Broken sessions. {_gone_on(frozen, whole)}"
     if reasons:
@@ -2410,6 +2671,7 @@ def _broke_off(frozen: Mapping[str, Any], whole: Sequence[tuple[Flight, Row]]) -
         limits=sum(bool(flight.told.get("limit_waits")) for flight, _row in whole),
         sessions=many(len(whole), "session"),
         retried=_retried(whole),
+        long=sum(any(w.get("inside") for w in flight.waits) for flight, _row in whole),
     )
     return f"{said} {waited}"
 

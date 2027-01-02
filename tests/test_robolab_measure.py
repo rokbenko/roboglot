@@ -85,6 +85,41 @@ def yaw_off(thing: measure.Thing, yaw: float) -> float:
     return abs((math.degrees(thing.yaw) - yaw + 90) % 180 - 90)
 
 
+def box_open_above(at: Any, size: Any, yaw: float, wall: float = 0.006) -> list[Box]:
+    """A floor and four walls round so much room."""
+    (long, wide, high), a = size, math.radians(yaw)
+    x, y = np.array([math.cos(a), math.sin(a), 0.0]), np.array([-math.sin(a), math.cos(a), 0.0])
+    middle, up = np.array([*at, 0.0]), np.array([0.0, 0.0, 1.0])
+    out = [(tuple(middle + wall / 2 * up), (long, wide, wall), yaw)]
+    for s in (-0.5, 0.5):
+        end, side = (
+            middle + high / 2 * up + s * (n + wall) * way for n, way in ((long, x), (wide, y))
+        )
+        out.append((tuple(end), (wall, wide + 2 * wall, high), yaw))
+        out.append((tuple(side), (long + 2 * wall, wall, high), yaw))
+    return out
+
+
+def test_a_board_that_leans_out_of_a_box_is_no_handle_of_it() -> None:
+    """It is held up by that alone and sticks out of its side, as a handle does. But a hand cannot
+    close round it: it is as wide as the box is, both ways, so it is a thing of its own."""
+    lean, yaw, (long, wide, thick) = math.radians(45.0), math.radians(140.0), (0.30, 0.20, 0.02)
+    level = np.array([math.cos(yaw), math.sin(yaw), 0.0])
+    up = math.cos(lean) * level + [0.0, 0.0, math.sin(lean)]
+    rim = np.array([0.52, -0.05, 0.13]) + 0.16 * level
+    foot = rim - (0.13 - 0.006) / math.sin(lean) * up
+    middle = (
+        foot
+        + long / 2 * up
+        + thick / 2 * (math.cos(lean) * np.array([0.0, 0.0, 1.0]) - math.sin(lean) * level)
+    )
+    board = (tuple(middle), (long, wide, thick), 140.0, 45.0)
+    box = box_open_above((0.52, -0.05), (0.32, 0.26, 0.13), 140.0)
+    thing = under(scene(*box, board, eyes=(SHOULDER,)), middle + long / 2 * up)
+    assert thing.part is None or thing.part.alone
+    assert thing.length == pytest.approx(wide, abs=0.01) and thing.width < 0.12
+
+
 @pytest.mark.parametrize("eye", ["eye0", "eye1"])
 @pytest.mark.parametrize("yaw", [0.0, 25.0, -60.0])
 def test_a_box_that_two_cameras_see_is_as_large_as_it_is_wherever_it_is_pointed_at(
@@ -121,6 +156,15 @@ def test_what_one_camera_cannot_see_is_told_with_how_far_it_may_go() -> None:
     # one on the other side sees them
     both = scene(box, eyes=(SHOULDER, ((0.85, -0.3, 0.5), (0.5, 0.0, 0.0))))
     assert all(side.hidden < 0.004 for side in under(both, (0.5, 0.0, 0.1)).sides)
+
+
+def test_how_far_it_may_go_on_is_told_of_two_walls_with_nothing_between_them_too() -> None:
+    box = (0.5, 0.0, 0.025), (0.2, 0.1, 0.05), 0.0
+    walls = np.array([[x, y, 0.05] for x in np.linspace(0.4, 0.6, 41) for y in (-0.05, 0.05)])
+    eyes = list(scene(box).values())
+    far = measure._hidden(eyes, walls, np.array([1.0, 0.0]), 0.0)
+    last = measure._hidden(eyes, walls[-1:], np.array([1.0, 0.0]), 0.0)
+    assert far == pytest.approx(last) and 0.0 <= far < 0.25
 
 
 def test_a_ball_is_taken_to_go_on_as_round_as_it_began_and_the_answer_says_so() -> None:
@@ -887,16 +931,74 @@ def test_an_open_end_that_no_camera_sees_is_told_as_one_that_may_be() -> None:
     )
 
 
+def headdown(far: float = 0.045, high: float = 0.08, cut: float = 0.01) -> list[Box]:
+    """A round that stands on its open end, whose closed one is on top, its edge cut off so far."""
+    turns, wide = [22.5 * i for i in range(16)], 2 * far * math.tan(math.pi / 16) + 0.001
+    parts: list[Box] = []
+    for turn in turns:
+        c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+        for off, up, size, tilt in (
+            (far - 0.002, (high - cut) / 2, (0.004, wide, high - cut), 0.0),
+            (far - cut / 2 - 0.0014, high - cut / 2 - 0.0014, (1.414 * cut, wide, 0.004), 45.0),
+        ):
+            parts.append(((0.5 + off * c, off * s, up), size, turn + 180 * (tilt > 0), tilt))
+    lid = 2 * (far - cut), 2 * (far - cut) * math.tan(math.pi / 16), 0.004
+    return [*parts, *(((0.5, 0.0, high - 0.002), lid, turn) for turn in turns[:8])]
+
+
+def test_what_stands_on_its_open_end_is_not_told_as_one_that_lies() -> None:
+    """Its worn edge looks like that of a round that lies, and where nobody sees whether the end of
+    such a one is open that is guessed. So a mug on its head was told with a call that fails."""
+    thing = under(scene(*headdown(), eyes=(SHOULDER, ABOVE)), (0.5, 0.0, 0.08))
+    assert thing.level is not None and thing.end is None and thing.opens is None
+    assert "It lies" not in (said := measure.words(thing)) and "open end" not in said
+
+
 def test_the_edge_of_a_closed_box_is_no_round_one_though_a_circle_goes_near_it() -> None:
     across = np.linspace(-0.021, 0.021, 29)
     # as level as the upper edge of a box whose corners are a little worn, over 42 mm
     edge = 0.2 - 0.0009 * (np.abs(across) > 0.018)
-    top, high, arched = opening._top(across, edge)
-    assert not arched and (top, high) == pytest.approx((0.0, 0.2), abs=1e-6)
+    top, high, radius = opening._top(across, edge)
+    assert radius == 0.0 and (top, high) == pytest.approx((0.0, 0.2), abs=1e-6)
     # and one of a round that lies, 9 cm wide, of which less is seen, with as much noise
     round_ = 0.155 + np.sqrt(0.045**2 - across**2) + 0.0004 * np.sin(1000 * across)
-    top, high, arched = opening._top(across, round_)
-    assert arched and (top, high) == pytest.approx((0.0, 0.2), abs=0.0015)
+    top, high, radius = opening._top(across, round_)
+    assert radius == pytest.approx(0.045, abs=0.006)
+    assert (top, high) == pytest.approx((0.0, 0.2), abs=0.0015)
+
+
+@pytest.mark.parametrize(("across", "seen", "told"), [(0.1, False, True), (0.14, False, False)])
+def test_an_open_end_that_nobody_sees_is_guessed_only_on_what_is_as_high_as_it_is_round(
+    monkeypatch: pytest.MonkeyPatch, across: float, seen: bool, told: bool
+) -> None:
+    """Something closed that is flat has blunt corners too, and a wide circle goes through those.
+    Where a camera looks in, the end is open whatever its edge is like."""
+    at = np.array([0.5, 0.0, 0.083])
+    end = opening.End(np.array([1.0, 0.0]), at, at[:2], at[None], seen, across)
+    monkeypatch.setattr(measure, "open_end", lambda *_: end)
+    lies = measure.Thing(at[None], ["wrist_cam"])
+    lies.stands = 0.003
+    assert (measure._opens({}, {}, lies) is end) is told
+    monkeypatch.setattr(end, "seen", True)
+    assert measure._opens({}, {}, lies) is end
+
+
+@pytest.mark.parametrize("neck", [0, 1, -1], ids=["none", "beyond that edge", "at its other end"])
+def test_nor_is_an_open_end_guessed_on_what_has_a_neck(
+    monkeypatch: pytest.MonkeyPatch, neck: int
+) -> None:
+    """Its shoulder ends in the air too, and so does the edge of its foot."""
+    x, y = np.meshgrid(np.arange(0.4, 0.6, 0.004), np.arange(-0.048, 0.049, 0.004))
+    its = np.column_stack((x.ravel(), y.ravel(), np.full(x.size, 0.098)))
+    if neck:
+        its = its[(neck * (its[:, 0] - 0.5) < 0.05) | (np.abs(its[:, 1]) < 0.018)]
+    rim = 0.55 if neck > 0 else 0.6
+    wall, foot = np.array([rim - 0.022, 0.0, 0.098]), np.array([0.4, 0.0])
+    end = opening.End(np.array([1.0, 0.0]), wall, foot, wall[None], False, 0.098)
+    monkeypatch.setattr(measure, "open_end", lambda *_: end)
+    lies = measure.Thing(its, ["wrist_cam"])
+    lies.stands, lies.width = 0.0, 0.1
+    assert (measure._opens({}, {}, lies) is end) is (neck == 0)
 
 
 def test_what_lies_and_goes_well_between_the_pads_is_taken_from_above() -> None:
@@ -1143,6 +1245,18 @@ def test_a_pilot_measures_what_it_points_at_and_nothing_moves() -> None:
     assert middle is not None, said
     assert [float(n) for n in middle.groups()] == pytest.approx([0.5, 0.1], abs=0.002)
     assert fly.arm.t == before and not fly.arm.sent
+
+
+def test_of_what_lies_where_the_arm_does_not_get_to_no_grip_is_looked_for() -> None:
+    """As of a thing that has fallen off the table. The answer still says where it is."""
+    fly = Pilot()
+    eye = (0.5, 0.6, 0.9), (0.5, 0.9, 0.0)
+    fly.arm.cameras = scene(((0.5, 0.92, 0.03), (0.06, 0.12, 0.06), 0.0), eyes=(eye,))
+    fly.ok("observe")
+    u, w = pixel(fly.arm.cameras["eye0"], (0.5, 0.92, 0.06))
+    said = fly.ok("measure", camera="eye0", u=u, v=w)
+    assert "middle (0.500, 0.920), top z 0.060" in said
+    assert "The arm does not get to all of it." in said and "Grip" not in said
 
 
 def test_a_pixel_of_the_close_up_is_the_one_it_shows() -> None:

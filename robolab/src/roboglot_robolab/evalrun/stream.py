@@ -234,6 +234,11 @@ class Record:
         """How long the requests took, all together, that our own loop said brought no answer."""
         self.retrying = ""
         """The error Claude Code said last that it tries again after, until something else comes."""
+        self.retrying_words = ""
+        """And the service's own words for it, where our own loop asked."""
+        self.unanswered = 0.0
+        """Since when, in Unix time, the service has answered nothing that it was asked, and 0 where
+        it has. A usage limit is no such case, and is in `limit_waits`."""
         self.waiting_for_limit = False
         self.limit_waits: list[list[float]] = []
         """From when to when Claude Code itself waited for a usage limit, in Unix time."""
@@ -306,6 +311,7 @@ class Record:
             return
         self.result = None
         self.error = self.error_words = self.retrying = ""
+        self.unanswered = 0.0
         self.heard = time.monotonic()
         self.unheard = line["event"] == "sent_on"
         self.sent_on += self.unheard
@@ -374,7 +380,8 @@ class Record:
         self.unheard = False
         kind, subtype = event.get("type"), event.get("subtype")
         received = float(event.get("received") or time.time())
-        self.failed_s += _number(event.get("failed_after_ms")) / 1000
+        failed_s = _number(event.get("failed_after_ms")) / 1000
+        self.failed_s += failed_s
         if kind in ("assistant", "user", "result"):
             self.retrying = ""
             if self.waiting_for_limit:
@@ -386,6 +393,7 @@ class Record:
             self._given = received
         elif kind == "system" and subtype == "api_retry":
             self.retrying = str(event.get("error") or "unknown")
+            self.retrying_words = str(event.get("words") or "")
             self._retries[self.retrying] += 1
             wait_s = _number(event.get("retry_delay_ms")) / 1000
             self.waits_until = time.monotonic() + wait_s
@@ -394,6 +402,8 @@ class Record:
                     self.limit_waits.append([received, received])
                 self.waiting_for_limit = True
                 self.limit_waits[-1][1] = received + wait_s
+            elif not self.unanswered:
+                self.unanswered = received - failed_s
         elif kind == "system" and subtype == "compact_boundary":
             self._summed_up.append(len(self._answers))
         elif kind == "system" and subtype == "fewer_pictures":
@@ -429,6 +439,7 @@ class Record:
             self.error_words = " ".join(str(b.get("text") or "") for b in blocks).strip()
             return
         self.error = self.error_words = ""
+        self.unanswered = 0.0  # which an error is not: with one of those a session gives up
         llm, answer = str(message.get("model") or ""), str(message.get("id"))
         # Claude Code writes its own notices under the name `<synthetic>`, which is no LLM's
         if event.get("parent_tool_use_id") is None and not llm.startswith("<"):
@@ -569,15 +580,44 @@ class Record:
 
 OVER = "the episode is over"
 """How everything begins that the arm's verbs say once the episode has ended."""
+HEARD_OVER = "episode_over"
+"""The `terminal_reason` of a session of our own loop that ended since a tool had said so."""
+_VERB_SAID = re.compile(rf"(?:cannot \w+: )?{OVER}\b")
+"""How the report on a verb begins that says it: the episode ended while it ran, or before."""
+_LOOK_SAID = re.compile(rf"\S+: cannot observe: {OVER}\b")
+"""And the answer of `robot_observe`, which names the robot first and is no JSON."""
+
+
+def says_over(tool: str, content: Any) -> bool:
+    """Whether the robot's server says with this answer of a tool that the episode has ended.
+
+    An LLM can write those words too, so it goes by where they stand: at the beginning of what the
+    server reports on a verb that was not done. What an LLM wrote never comes first there. A verb
+    that there is not and a param that is wrong are told of in a sentence of the server's, and its
+    verdict comes back from another tool, which is not asked here. Nor is what a picture shows."""
+    if tool == "robot_observe":
+        return _LOOK_SAID.match(_first_text(content)) is not None
+    if tool not in ("robot_run_verb", "robot_run_verbs"):
+        return False
+    report = _report_in(content)
+    steps = report.get("steps")
+    each = [report, *(steps if isinstance(steps, list) else [])]
+    failed = (one for one in each if isinstance(one, dict) and one.get("ok") is False)
+    return any(_VERB_SAID.match(str(one.get("summary"))) for one in failed)
+
+
+def _first_text(content: Any) -> str:
+    """The first words of a tool's answer, which is a text or a list of blocks."""
+    if isinstance(content, list):
+        texts = (block.get("text") for block in content if isinstance(block, dict))
+        content = next(filter(None, texts), "")
+    return content if isinstance(content, str) else ""
 
 
 def _report_in(content: Any) -> dict[str, Any]:
-    """The report that `robot_run_verbs` answers with: the first text of its answer, as JSON."""
-    if isinstance(content, list):
-        texts = (block.get("text") for block in content if isinstance(block, dict))
-        content = next(filter(None, texts), None)
-    with contextlib.suppress(ValueError, TypeError, RecursionError):
-        report = json.loads(content)
+    """The report that a verb or several of them are answered with: the first text, as JSON."""
+    with contextlib.suppress(ValueError, RecursionError):
+        report = json.loads(_first_text(content))
         if isinstance(report, dict):
             return report
     return {}
@@ -778,6 +818,7 @@ def _rejected(said: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 __all__ = [
+    "HEARD_OVER",
     "Ending",
     "Expected",
     "Record",
@@ -787,6 +828,7 @@ __all__ = [
     "is_ours",
     "limits_of",
     "objections",
+    "says_over",
     "server_failed",
     "signed_in_by",
     "windows_of",

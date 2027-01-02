@@ -40,7 +40,8 @@ TOOK = {
 """What an episode took: each figure's name in the tables, and the places after its point. The
 tokens in are all that the LLM read, from the cache or not. The dollars are at list price, as the
 session's own account has them, and an LLM whose price nobody knows here has none. The minutes are
-the session's, without those it waited for a usage limit, or between a break and going on."""
+the session's, without those it waited for a usage limit, for a service that gave no answer for
+long, or between a break and going on."""
 
 SETTINGS = {
     "roboglot": "code",

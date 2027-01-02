@@ -8,7 +8,9 @@ to go on as it does beside it."""
 from __future__ import annotations
 
 import math
+from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -36,6 +38,12 @@ ROUND_M = 0.15
 """So far round the thing its ground is looked at."""
 TRIED, FEW = 4, 3
 """So many points of what is met are tried in the pictures, and so many make something of it."""
+EMPTY_M, EMPTY = 0.12, 0.8
+"""Nothing stands before a place where the looks went through so much of so far on from there."""
+
+
+Now = tuple[list[Any], s.Space]
+"""The looks that still hold, the newest first, and what they show of all but the arm."""
 
 
 @dataclass(frozen=True)
@@ -81,23 +89,27 @@ class Ahead:
 
     @classmethod
     def of(
-        cls, body: Body, start: np.ndarray, way: np.ndarray, far: float, low: float
+        cls,
+        body: Body,
+        start: np.ndarray,
+        way: np.ndarray,
+        far: float,
+        low: float,
+        aside: float = LINE_M,
+        now: Now | None = None,
     ) -> Ahead | None:
-        """Of the thing that a level `way` from `start` meets first in so far, on the ground that is
-        nearest to the height `low`. None where the looks show none, or no longer hold."""
-        memory, arm = v._memory(body.ctx), body.arm
-        looks = [one for one in (memory.shown, *memory.looks) if one and one.state.readable]
-        if not looks or (memory.touched and memory.grip is None):
+        """Of the thing that a level `way` from `start` meets first in so far, or passes no farther
+        `aside` than so, on the ground that is nearest to the height `low`. None where the looks
+        show none, or no longer hold. `now`: these looks, where somebody has them already."""
+        if (now := now or looks_now(body)) is None:
             return None
-        at, turn, q = arm.leaves()
-        mount = base_for_point(at, turn, pad_forward(arm.closure))
-        space = s.Space.seen(looks, s.body_of(q, mount, arm.closure, s.lens_of(looks[0])))
+        looks, space = now
         (on, left), z = _frame(space.points, start, way), space.points[:, 2]
         round_ = (on > -ROUND_M) & (on < far + ROUND_M) & (np.abs(left) < ROUND_M)
         if not round_.any():
             return None
         ground = _level(z[round_], low)
-        line = (np.abs(left) < LINE_M) & (on > -NEAR_M) & (on < far + NEAR_M)
+        line = (np.abs(left) < aside) & (on > -NEAR_M) & (on < far + NEAR_M)
         for high in HEIGHTS_M:
             some = np.flatnonzero(line & (z > ground + LEVEL_M) & (np.abs(z - start[2]) < high))
             nearest = space.points[some[np.argsort(on[some])[:TRIED]]]
@@ -107,6 +119,23 @@ class Ahead:
                     top = max(own[:, 2].max(), z[line & (on > on[some].min() - NEAR_M)].max())
                     return cls(space, own, ground, float(top) - ground)
         return None
+
+    @classmethod
+    def found(cls, body: Body) -> Iterator[Ahead]:
+        """Of each thing that `measure` found in the looks that still hold, the newest first. It
+        puts together what all of them show, and so it has all of something open, of which one
+        picture shows `of` a wall."""
+        if (now := looks_now(body)) is None:
+            return
+        times = [float(one.state.t) for one in now[0]]
+        for its in v._memory(body.ctx).measured:
+            if its.t in times:
+                yield cls(now[1], its.points, its.foot, its.high)
+
+    def on_way(self, start: np.ndarray, way: np.ndarray, far: float) -> bool:
+        """Whether it stands on a level way from there, no farther on than so."""
+        on, left = _frame(self.own, start, way)
+        return int(((np.abs(left) < LINE_M) & (on > -NEAR_M) & (on < far)).sum()) >= FEW
 
     def near(self, at: np.ndarray, way: np.ndarray) -> np.ndarray:
         """The foot of its side that is nearest along that way, on the line through `at`."""
@@ -194,6 +223,26 @@ class Ahead:
             ends[~(deep & (along[:, None] >= ends)).any(axis=0)] = math.inf
         middle = float(np.median(ends))
         return middle if math.isfinite(middle) else None, unseen
+
+
+def looks_now(body: Body) -> Now | None:
+    """The looks that still hold, and what they show of all but the arm, or None where none does."""
+    memory, arm = v._memory(body.ctx), body.arm
+    looks = [one for one in (memory.shown, *memory.looks) if one and one.state.readable]
+    if not looks or (memory.touched and memory.grip is None):
+        return None
+    at, turn, q = arm.leaves()
+    mount = base_for_point(at, turn, pad_forward(arm.closure))
+    return looks, s.Space.seen(looks, s.body_of(q, mount, arm.closure, s.lens_of(looks[0])))
+
+
+def empty(body: Body, start: np.ndarray, way: np.ndarray) -> bool:
+    """Whether the looks that still hold show that nothing stands right on from there."""
+    if (now := looks_now(body)) is None:
+        return False
+    on = np.arange(s.CELL_M, EMPTY_M, s.CELL_M)[:, None]
+    line = start + on * way + LOW_M * v._Z
+    return float(now[1].known(line).mean()) >= EMPTY
 
 
 def _frame(points: np.ndarray, at: np.ndarray, way: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

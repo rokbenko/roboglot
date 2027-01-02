@@ -19,7 +19,7 @@ from roboglot_robolab import verbs
 from roboglot_robolab.farend import geometry as g
 from roboglot_robolab.farend import kinematics
 from roboglot_robolab.farend.wirecodec import State
-from roboglot_robolab.movements import measure, over, space
+from roboglot_robolab.movements import measure, over, placed, space
 from roboglot_robolab.transport import Seen
 from tests.test_robolab_measure import Box, scene, under
 
@@ -158,7 +158,7 @@ def test_a_leaning_hand_is_told_for_which_of_its_own_fingers_no_camera_sees_room
         assert stuck([look(LOW, roof, *things, eyes=eyes)], thing)
         yaw, pitch, _, at = leant(thing)
         assert thing.leant is not None and abs(yaw) < 1, "its right side is that of the lower y"
-        words = measure._hold_words(thing.leant, "", lambda m: f"{1000 * m:.0f}")
+        words = measure._hold_words(thing.leant, "")
         return words, room(yaw, pitch, at, *things) if things else math.inf
 
     words, free = said(behind, eyes=[left])
@@ -242,6 +242,27 @@ def test_no_hand_leans_along_what_is_thin_where_a_finger_would_come_down_on_a_ne
     assert "pitch" not in said and "a finger would come down on what stands 22 mm" in said, said
 
 
+def test_no_hand_leans_in_under_a_board_that_slopes() -> None:
+    """The looks show its upper side, and all under that looked free. A level hand was named here,
+    one of its fingers in the board or under it, wherever along the board the grip was."""
+    yaw, slope = math.radians(95), math.radians(28)
+    flat = math.cos(slope)
+    up = np.array([math.cos(yaw) * flat, math.sin(yaw) * flat, math.sin(slope)])
+    middle = np.array([0.55, 0.02, 0.12])
+    eyes = ((-0.05, 0.45, 0.65), (0.5, 0.0, 0.05)), ((-0.1, 0.1, 0.45), (0.6, 0.0, 0.15))
+    seen = look((tuple(middle), (0.43, 0.13, 0.018), 95.0, 28.0), eyes=eyes)
+    for along in (-0.12, 0.0, 0.12):
+        spot = middle + along * up
+        top = float(spot[2]) + 0.009 / flat
+        beside = measure.Beside(0.003, top)  # no finger has room from straight above
+        grip = measure.Grip(yaw, 0.021, spot[:2], spot[:2], top, top - 0.02, beside, beside)
+        none = np.empty((0, 3))
+        thing = measure.Thing(none, [], middle=spot[:2], top=top, stands=None, grips=[grip])
+        thing.length = thing.width = 0.021
+        assert over.whole_hand([seen], thing) == [] and grip.free == 2
+        assert thing.leant is None, thing.leant
+
+
 def test_what_is_higher_or_has_no_clear_length_is_named_straight_down_as_before() -> None:
     for thing in (lying(0.02), lying(0.007, long=0.06, wide=0.058)):
         assert thing.leant is None and thing.grips and all(grip.goes for grip in thing.grips)
@@ -276,6 +297,37 @@ def carries(*things: Any, wide: float = 0.05, z: float = 0.3, **memory: Any) -> 
     seen = {"shown": Seen(state, scene(*things, *itself, eyes=SIDES)), **memory}
     arm = verbs.Arm(0.0, at, g.DOWN, at, g.DOWN, closure, bool(wide), q.q)
     return SimpleNamespace(ctx=verbs._Memory(**seen), arm=arm)
+
+
+@pytest.mark.parametrize("most", [0.01, 0.05, 0.3])
+def test_what_is_far_above_all_points_is_left_out_and_the_rest_is_measured_as_before(
+    most: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ways over a place were worked out in minutes, most of that for a hand far above all."""
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    free = over.Free.of(carries(HELD, WALL))
+    assert free is not None
+    load, dice = free.load, np.random.default_rng(5)
+    at = np.vstack(
+        [
+            dice.uniform((0.2, -0.5, -0.1), (0.9, 0.6, 0.9), (4000, 3)),
+            load.points[dice.integers(len(load.points), size=500)] + dice.normal(0, most, (500, 3)),
+            [[5.0, 5.0, 0.1], [-5.0, 0.0, 0.1], [0.5, 0.0, 5.0]],
+        ]
+    )
+    (far, which), (its, theirs) = load.nearest(at, most), space.nearest(load.points, at, most)
+    assert far == pytest.approx(its, abs=1e-9)
+    near = its < most
+    assert near.sum() > 100 and (which[near] == theirs[near]).all()
+    counted, plain = list[int](), space.nearest
+
+    def counts(points: np.ndarray, at: np.ndarray, most: float) -> Any:
+        counted.append(len(at))
+        return plain(points, at, most)
+
+    monkeypatch.setattr(space, "nearest", counts)
+    load.nearest(at, most)
+    assert sum(counted) < 0.75 * len(at)
 
 
 def across(z: float) -> list[tuple[np.ndarray, np.ndarray]]:
@@ -352,6 +404,63 @@ def test_after_a_grip_and_nothing_else_the_look_before_it_still_says_what_stands
     assert " higher than the lower side of what you hold " in over.in_the_way(after, across(0.36))
     after.ctx.grip = None  # it touched something else too, and nobody knows what stands where
     assert over.in_the_way(after, across(0.36)) == ""
+
+
+TALL: Box = (0.5, 0.25, 0.25), (0.09, 0.05, 0.18), 0.0
+"""Held near its top, 14 cm of it under the tool point."""
+
+
+@pytest.mark.parametrize(
+    ("had", "hidden", "aside"),
+    [(False, False, 0.0), (True, True, 0.0), (True, True, 0.05), (True, False, 0.05)],
+)
+def test_what_was_measured_hangs_from_the_hand_down_to_its_foot_and_what_is_near_it_does_not(
+    had: bool, hidden: bool, aside: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """But for what has swung in the hand: a look that shows all of it says how that hangs, and
+    where none does, what is near it may be of it still."""
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    near = (0.5, 0.33, 0.2), (0.09, 0.05, 0.4), 0.0
+    round_it = [((0.5 + x, 0.255, 0.165), (0.01, 0.24, 0.33), 0.0) for x in (-0.11, 0.11)]
+    round_it += [((0.5, 0.255 + y, 0.165), (0.23, 0.01, 0.33), 0.0) for y in (-0.12, 0.12)]
+    x, y, z = np.mgrid[0.455:0.546:0.01, 0.225:0.276:0.01, 0.18:0.341:0.01]  # no look had its foot
+    upper = np.column_stack((x.ravel(), y.ravel(), z.ravel()))
+    upper = upper[(np.abs(upper[:, 0] - 0.5) > 0.04) | (np.abs(upper[:, 1] - 0.25) > 0.02)]
+    size = placed.Size(np.array([0.5, 0.25]), 0.0, 0.09, 0.05, 0.16, 0.18, upper, False, -2.0)
+    here, others = ((0.5 + aside, 0.25, 0.25), *TALL[1:]), [near, *(round_it if hidden else [])]
+    shown = carries(here, *others, wide=0.05 if had else 0.0).ctx.shown
+    closed = np.array([0.5, 0.25, 0.3]), g.DOWN, -1.0 if had else 1.0
+    after = carries(shown=shown, touched=not had, measured=(size,), closed=closed)
+    after.ctx.grip = None if had else closed[:2]
+    load = over.loaded(after)
+    assert load is not None
+    low = float((load.hangs @ g.matrix(g.DOWN).T)[:, 2].min())
+    whole = bool(aside) and not hidden
+    assert low == pytest.approx(-0.14 if whole else -0.14 + over.SEEN_M, abs=0.002)
+    if not whole:
+        beside = load.others[np.abs(load.others[:, 1] - 0.33) < 0.026]
+        assert (float(beside[:, 2].max(initial=0.0)) > 0.35) == (not aside)
+
+
+@pytest.mark.parametrize("had", [True, False])
+def test_the_last_look_still_tells_most_of_it_once_the_arm_has_met_something(
+    had: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whether the hand held the thing in that look already or has closed on it since."""
+    monkeypatch.setattr(verbs, "_memory", lambda ctx: ctx)
+    before = carries(HELD, WALL, wide=0.05 if had else 0.0).ctx.shown
+    closed = np.array([0.5, 0.25, 0.3]), g.DOWN, -1.0 if had else 1.0
+    after = carries(HELD, WALL, shown=before, touched=True, closed=closed)
+    assert over.loaded(after) is None and over.Free.of(after) is None
+    load, last = over.loaded(after, old=True), over.Free.last(after)
+    assert load is not None and last is not None
+    plain = over.loaded(carries(HELD, WALL))
+    assert plain is not None
+    assert load.hangs.min(axis=0) == pytest.approx(plain.hangs.min(axis=0), abs=0.011)
+    assert load.hangs.max(axis=0) == pytest.approx(plain.hangs.max(axis=0), abs=0.011)
+    assert load.meets(across(0.36)) is not None and load.meets(across(0.5)) is None
+    after.ctx.closed = None
+    assert over.Free.last(after) is None, "nobody knows what it holds"
 
 
 def test_what_the_hand_hides_of_a_thing_it_holds_does_not_stand_in_its_own_way(

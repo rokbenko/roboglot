@@ -3,6 +3,7 @@ hand."""
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from typing import Any
@@ -15,6 +16,7 @@ pytest.importorskip("roboglot_robolab")
 from roboglot_robolab import verbs
 from roboglot_robolab.farend import geometry as g
 from roboglot_robolab.farend.wirecodec import Camera
+from roboglot_robolab.movements.body import call
 from tests.test_robolab_verbs import (
     HAND_CAMERA,
     Loses,
@@ -92,15 +94,16 @@ def test_a_side_the_arm_cannot_get_to_is_refused_with_ones_it_can() -> None:
     sent = len(fly.arm.sent)
     said = fly.no("look_at", **asked)
     found = re.match(
-        r"Not moved: the hand would be 0\.\d\d m past the arm's reach\. It goes with pitch (\d+), "
-        r"or with yaw (-?\d+)\. Tool",
+        r"Not moved: the hand would be 0\.\d\d m past the arm's reach\. `look_at` (\{.*\}) goes\. ",
         said,
     )
     assert found is not None and len(fly.arm.sent) == sent, said
-    for name, other in zip(("pitch", "yaw"), found.groups(), strict=True):
-        assert pilot()("look_at", **{**asked, name: float(other)}).ok, (name, other)
+    other = json.loads(found[1])
+    assert sum(other[name] != value for name, value in asked.items()) <= 1, "one number is another"
+    assert pilot()("look_at", **other).ok, other
     far = {**asked, "x": 1.4}
-    assert "Nothing near it goes from here. The start pose always does" in fly.no("look_at", **far)
+    home = f"The start pose does: {call('move_tool', **verbs.START)}."
+    assert f"Nothing near it goes from here. {home}" in fly.no("look_at", **far)
 
 
 def test_where_only_the_way_there_is_closed_it_goes_from_the_start_pose() -> None:
@@ -109,8 +112,8 @@ def test_where_only_the_way_there_is_closed_it_goes_from_the_start_pose() -> Non
     for yaw in (180, 0):
         fly.ok("look_at", **aim, yaw=yaw)
     said = fly.no("look_at", **aim, yaw=90)
-    start = ", ".join(f"{name} {value:g}" for name, value in verbs.START.items())
-    way = f", or from the start pose: go to {start}, then ask for this again."
+    home = call("move_tool", **verbs.START)
+    way = f", or from the start pose: {home}, then ask for this again."
     assert "along the straight line" in said and way in said, said
     fly.ok("move_tool", **verbs.START)
     fly.ok("look_at", **aim, yaw=90)
@@ -130,7 +133,9 @@ def test_what_stands_in_the_way_ends_it_and_the_answer_says_where_the_point_is_n
     fly = pilot(wall=floor(0.3))
     said = fly.no("look_at", **POINT, yaw=0, pitch=60)
     found = re.match(
-        r"Stopped (\d+) cm short of there: the arm goes no further\. In the next", said
+        r"Stopped (\d+) cm short of there: the arm goes no further\. By the looks nothing stands "
+        r"against the hand: what stopped it may be under or beside the arm, .*\. In the next ",
+        said,
     )
     assert found is not None and 5 < int(found[1]) < 20, said
     u, w, _ = g.pixel_of(next_picture(fly), np.array(list(POINT.values())))

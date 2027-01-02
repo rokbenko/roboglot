@@ -62,28 +62,28 @@ through `robot_observe`, which brings the pictures:
 | `locate` | turns pixels of a camera into points in the robot's frame, from that camera's depth | no |
 | `zoom` | sets a close-up that the next `observe` brings, that one alone | no |
 | `report_state` | where the gripper's tip is and how it is turned, and what the gripper reads | no |
-| `measure` | says how large the thing under one pixel is, where its middle is and which way it lies, from depth alone, and what of it no camera sees. Of a flat top or a rim that is seen all round it says whether that is level, or how far off that and towards where. Looks from several sides add up until something is touched. It names up to two ways for the hand to close on it, from above, leaning or level at a handle, first one with room for all of the hand. Where there is none it begins with that and with what stands in the way | no |
-| `room` | says where a thing of a given size can be put down on the surface under one pixel, inside walls too: up to three places, how it lies there and how far each is free on its four sides, or what is missing | no |
-| `move_tool` | one move of the tip, in a straight line, to a pose the pilot chose | yes |
-| `move_tool_path` | up to six such poses in turn, opening or closing the gripper on arrival | yes |
-| `gripper` | opens or closes it, and reads it once it has settled | yes |
+| `measure` | says how large the thing under one pixel is, where its middle is and which way it lies, from depth alone, what of it no camera sees, and how far off level its flat top or rim is. Looks from several sides add up until something is touched. It names up to three grips with room for the whole hand, each by a number that `take` goes by, good, fair or poor by how such grips have held. What lies on its side and would stand on an end gets one more for each end that may come up, by which `stand_up` stands it up, also where it is too wide for the hand and only that end is narrower. Something flat that leans gets them over its edges, with the hand along its slope. Else it says what stands in the way, or which call brings something closed and too wide up on its side. Narrow pieces side by side in one plane, with grooves between them, it takes for one thing | no |
+| `room` | says where a thing goes on the surface under one pixel, or inside what that shows: what the hand holds, what was measured last, or a size. It numbers up to eight places, for `carry` and `set_down`, those first where the hand has room, and with the thing in the hand one over which `carry` gets it. It says what hangs over each, to which side that is open, and how far a hand must lean there, and where no known grip gets in it finds one. Without room it names what is missing. It ends in the calls that bring it there, or in a look at what no picture shows | no |
+| `move_tool` | one move of the tip, in a straight line, to a pose the pilot chose. Where the pictures show something in the way of an empty hand it goes over that instead: straight up, level across, straight down. Where that is not free either, or the hand would stand in something at the end, it does not move: it says what stands there and gives a call that goes, if it finds one. The pilot can have it go there all the same | yes |
+| `move_tool_path` | up to six such poses in turn, opening or closing the gripper on arrival. It goes as it was told, or not at all where the pictures show something in the way | yes |
+| `gripper` | opens or closes it, and reads it once it has settled. If something still hangs on the open hand it says how heavy that is, with the call that may free the hand of it | yes |
 | `wait` | lets the scene settle for a time the pilot gives | no, but time passes |
-| `look_at` | puts the hand where the camera on it looks at a point, from the side, the height and the distance the pilot names, and says where the point falls in the next picture and which way up that is | yes |
+| `look_at` | puts the hand where the camera on it looks at a point, from the side, the height and the distance the pilot names, and says where the point falls in the next picture and which way up that is. It gets there as `move_tool` does | yes |
 | `travel` | brings the empty hand to a pose by a way round everything the pictures have shown since something was last touched, and stops at the first touch. The hand keeps off all that by as much as the pilot says, and the arm behind it may come closer. Where the hand turns in a bend it can tell no touch of under 20 N, and says on which part of the way that was. It says which way it went, how near the hand came to what, and how much of the way no picture has shown. Where no way goes it does not move and says what is in the way. The task file of RoboLab's episodes leaves it out, since it has a path planner in it, and the leaderboard counts an entry with one as another kind of entry | yes |
 | `feel` | goes straight towards a point and stops at the first touch, and says where that was and how hard | yes |
-| `take` | goes straight in with the open hand, to its point or until something stops it, closes, lifts a little, and says how wide and heavy what hangs in the hand is. If asked to, the hand leans over one finger before it lifts, so that something heavy does not slide out, and to the side where the pictures show room for it. Where nobody has said whether to lean, it weighs first, and what weighs over 0.6 kg stays where it stood, in the closed hand. Where something stops it 5 cm or more before its point it does not close, draws back by 1 cm, and says where that was, how hard, and what the pictures show there. It has failed where nothing hangs free after the lift, so it is not for what is fixed, such as a handle. Something light whose far end still stands on the ground comes free on the way straight up in most tries, and the answer gives that move. For something heavy it gives the `hop` | yes |
-| `carry` | takes what the hand holds straight up to a height and then level to a place, turning it on the way across if asked to, and stops at the first touch: it says where that was, how hard, and which way it was pushed. Where the pictures show something on that way it does not set out, and says how high that is and from which height on the hand goes over it. What is heavy may slide down in the hand on the way, and it counts on that. The pilot can have it go there all the same. A hand that `take` has leaned goes on leaning, and one that has not leans if asked to. With over 0.6 kg in a hand that does not lean it does not set out unless a lean is named, 0 too, and gives the hops that go there | yes |
-| `set_down` | goes straight down until what the hand holds stands on something, quickly to 3 cm over a height that is given and slowly from there, levels a hand that leans for something heavy, stands still, opens and draws back, turning on the way out if asked to, and says whether something still hangs on the hand. What something stops over 5 cm above that height it does not let go, nor what it holds with a hand that something keeps from levelling: that the answer says, with the calls that go on from there | yes |
-| `lay_down` | lays down something long that hangs from the hand with an end down: goes down until that end touches, then round it, the thing turning between the fingers, until it lies, draws it back over its place, lets go and draws back. What comes no lower and is still over 5 cm above the height that is given it does not let go: the answer says so, with the call that lets go of it there | yes |
-| `stand_up` | stands up what lies, once the hand has closed on it near the end that is to be up: goes round the lower edge of its other end, which the pilot names and which stays where it is, turning with the thing until it is upright, then sets it down, lets go and draws back. Where the wrist runs out on that way the hand turns aside too, and the answer says by how much | yes |
-| `hop` | sets something over that is too heavy to carry, from where the hand is round it, open or closed, in one quick, low hop: it closes, goes a few centimetres up, across and down until the thing stands, and opens round it. What hangs in the hand it lowers first, until it stands. One hop goes 8 cm at the most, where the pilot names no other length. Asked for more it does not move, and gives the hops that lead there, ready to send in one `robot_run_verbs`. Where the pictures show something on that low way it does not set out, and says how high to go. The pilot can have it go there all the same. Over a wall there is often no room for the open hand to go down, so where the pilot says so it lets go up there. In the air it feels nothing | yes |
+| `take` | goes to a grip that `measure` has numbered, over what the pictures show in between, or begins where the hand is. It goes straight in, closes, lifts a little, no higher than what hangs over it, and says how wide and heavy what it has is, and how far off level. Under what weighs over 0.65 kg the hand leans as it lifts, if the grip bears that. If not, that stays where it stood, in the closed hand, and the answer says what fits it. Where nothing hangs free after the lift it has failed. Then it says why, by the pictures, opens, draws back, and says where the thing is now | yes |
+| `carry` | takes what the hand holds over a place that `room` has numbered, turned as it goes there and over all that the pictures show in between, or level in under something, and out again. Or straight up and then level to a point, turning if asked to. It stops at a touch, and says where that was, how hard, and which way it was pushed. Where the pictures show something on its way it does not set out, and says from which height on the hand goes over it. It ends with how far off level the thing hangs | yes |
+| `set_down` | goes straight down until what the hand holds stands on something: quickly to 2 cm over its height there, then slowly. That height is given, or a numbered place has it, or the pictures show on what the thing will stand. It levels a hand that leans, opens, draws back, level where something hangs over it, and says whether something still hangs on the hand. What something stops over 5 cm above that height it does not let go. It says what the thing stands on, with the call that goes on from there | yes |
+| `lay_down` | lays down something long that hangs from the hand with an end down: goes down until that end touches, then round it, the thing turning between the fingers, until it lies, draws it back over its place, lets go and draws back. What comes no lower and is still over 5 cm above the height that is given it does not let go: the answer says so, with the call that lets go of it there. Where the pictures show that place not to be level it says where, and does not move unless told to all the same | yes |
+| `stand_up` | stands up what lies, by the number of a grip that `measure` has named for that: goes there, closes, goes round the lower edge of its other end, which stays where it is, turning with the thing until it is upright, then sets it down, lets go and draws back. Without a number it turns what already hangs in the hand upright, by a look at how that hangs, and sets it down under there. Either way it looks at the thing before it lets go, and holds on to what still leans by that. Where the wrist runs out on its way the hand turns aside too, and the answer says by how much | yes |
+| `hop` | sets something over that is too heavy to carry, from where the hand is round it, in one quick, low hop: it closes, goes a few centimetres up, across and down until the thing stands, and opens round it. One hop goes 8 cm at the most, where the pilot names no other length. Asked for more it does not move, and gives the hops that lead there, ready to send in one `robot_run_verbs`. A hop after which the thing does not stand as it did has failed, so that a chain ends there | yes |
 | `give` | holds what is in the hand out to somebody, still, until they take hold of it, and only then opens. It feels that by a push on the hand that was not there before and that stays. Where nobody takes it within the time the pilot names, the hand stays shut. The task file of RoboLab's episodes leaves it out, since nobody stands at that table | yes |
 | `swing` | goes round a line in space, the hand turning with it or not, and presses towards the line as hard as the pilot says: to tip something up, lay it down, pour or open a lid | yes |
-| `tip_over` | tips over what stands, or up on its side what lies, by a push at one side: goes level towards the lower edge of the other side, which the pilot names, until it touches, and then round that edge as far as that takes. Where the pictures show that something stands in the place where the thing would fall, or that the table ends there, it does not move, and says what is there, how far on, and whether the thing has room the other way round. The pilot can have it tipped there all the same. It may slide instead of falling, so a look has to say what became of it | yes |
-| `push` | goes straight on until it touches something and pushes it from there by a distance the pilot names, however heavy it is, and says how hard that was. Where the pictures show that the thing would come over the end of the table by half, it does not move, and says how far on that end is. The pilot can have it pushed there all the same. What stands ahead of the thing it names in its answer, and goes on. It has failed where it felt no touch, and where nothing pushed back any more: there it ends | yes |
+| `tip_over` | tips over what stands, or up on its side what lies, by a push at one side. The pilot names the lower edge of the other side, and which way it goes over if the hand is to come behind it by itself. It pushes until the thing slides, then goes round that edge with a share of that. Where the arm would have little hold to the side it folds its elbow out on its way there. Where the pictures show a wrong number, a thing too flat or no room to fall it does not move, unless told to all the same, and names the right call. Look what became of it | yes |
+| `push` | goes straight on until it touches something and pushes it from there by a distance the pilot names, however heavy it is, and says how hard that was and what stands ahead of the thing. Where the pictures show that the thing would come over the end of the table by half, that the fingertips would pass over it, or that nothing stands on the way, it says so, and does not move unless told to all the same. It has failed where it felt no touch, and where nothing pushed back any more: there it ends | yes |
 | `press` | goes straight and slowly until it touches something, presses on it with the newtons and for the seconds the pilot names, and draws back: for a button or a switch, or to find out whether something is firm. It says how hard it really pressed, by how much that gave way, and whether something pushed the hand to a side, as an edge does or a knob between its fingers | yes |
 | `wipe` | with the hand shut and empty, goes along the fingers until they touch, and then along that surface to a place, pressing on it as hard as the pilot says and following it up and down, as to find its edge. It ends where the touch is lost or something stands in the way, and says where. What the hand holds slides up in it, so a thing to wipe with is laid down and pushed along | yes |
-| `pull` | pulls or pushes what the hand holds and lets it lead: straight on, or round a hinge that nobody named, as far as the pilot says. It says what way that was, so that `swing` can come back on it | yes |
+| `pull` | pulls or pushes what the hand holds and lets it lead: straight on, or round a hinge that nobody named, as far as the pilot says. If the pilot names no way it draws what is caught, or too heavy to lift, out along its own length, as the pictures show it, and something flat that is held over its edge up over what it leans in. It says what way that was, so that `swing` can come back on it, and where nothing came along it says that | yes |
 | `twist` | closes on a knob, a tap or a cap and turns it by as many degrees as the pilot says, round the line on which the fingers point. Where the wrist runs out it lets go, turns back and grips again. It ends where it gets harder to turn, as at a stop, and says how far the hand turned. The task file of RoboLab's episodes leaves it out, since it grips again by a rule of its own | yes |
 | `stop` | ends the move under way, and the arm stands still | no |
 
@@ -93,10 +93,52 @@ or picks a grasp. A move that is blocked ends there, and the arm holds where it 
 there too, and at a waypoint where a grip closes on nothing or what the hand held is gone. One move
 may go on a curve: back to the pose the arm started in, where no straight line leads there.
 
+What has stopped a move the answer names by what the pictures show there. Where none shows the place
+it says so, and gives a look at it.
+
 Some follow a rule of ours beyond the call's own words, and the leaderboard's form is told of each.
-The three that go furthest: `twist` may close the hand several times in one call. `take` puts back
-what weighs over 0.6 kg and stays closed on it, and `carry` does not set out with that, unless the
-pilot has said how far the hand is to lean.
+The three that go furthest: `twist` may close the hand several times in one call. `take` lets what
+weighs over 0.65 kg down again, and lifts it from there with the hand leaning or stays closed on it
+there. And `carry` leans the hand under that, or does not set out. In both the pilot may say how far
+the hand is to lean, and then that is what it does.
+
+The four that take a thing and bring it somewhere have some rules more:
+
+- **A lean.** `take` leans the hand over one finger as it lifts, so that nothing heavy slides out,
+  to the side where the pictures show room. It does so if asked to, and by itself with more than
+  0.65 kg where the grip bears that by the pictures: near where the thing balances, with enough of
+  the pads on it. A leaning hand goes on leaning as it carries, and `carry` leans one by the same
+  rule. With what is as heavy and gripped otherwise neither goes, unless a lean is named, 0 too,
+  and the answer says what does.
+- **What `take` meets.** Where a finger would stand in something by the pictures it does not go in,
+  unless the pilot says so. Where something stops it 1 cm or more before its point it does not
+  close, draws back by 1 cm, and says where that was and what the pictures show there. It is not for
+  what is fixed, such as a handle.
+- **What `take` weighs.** It weighs what it has taken on its way up. What is heavy it sets back at
+  once, also where that shows only later on. Something light whose far end still stands on the
+  ground comes free on the way straight up in most tries, and the answer gives that move.
+- **What leans in something.** Something flat that sticks out of something open, and leans on its
+  edge, is taken over its own edge. `take` lifts it only a little, since its low end still stands in
+  there, and the answer gives the `pull` that draws it out: up along its slope and turning with it,
+  so that it goes on leaning on the same point, and straight up at the end. From then on it is
+  carried and set down aslant, as it hangs. It tips over there, so `room` finds it a place as long
+  as it is.
+- **What `set_down` lets go.** At a numbered place also what is too light to be felt, since the
+  height was measured, and what has no room there, wherever something stops it. Nothing in a hand
+  that something keeps from levelling. A hand that it finds empty it opens over the place all the
+  same, and where the arm gets no farther back it draws back less.
+- **How `hop` goes.** What hangs in the hand it lowers first, until it stands. Where the pictures
+  show something on that low way it does not set out, unless the pilot says so. Over a wall there is
+  often no room for the open hand to go down, so where the pilot says so it lets go up there. In the
+  air it feels nothing.
+- **What does not end a chain.** `take` opens a hand that is shut on nothing. It turns the hand half
+  round, which is the same grip, where the arm gets there only so, and leaves out a lean on top of
+  one. `carry` to a height under the hand's goes across first and then down. A lift outside 3 to 20
+  cm, a `carry` faster than 0.5 m/s and a way down of over 40 cm are taken for the nearest that
+  goes. The answer says each of these.
+
+For what an answer says of the thing, `take` and `carry` look by themselves at the end. That takes
+none of the episode's time, and the pilot is not shown those pictures.
 
 ### The movements
 
@@ -111,16 +153,23 @@ public recordings of that arm. By it the transport sends joints 1 and 3 farther 
 arm keeps to its line.
 
 That is known of RoboLab's own arm from the first step on. Another engine's arm has to run on there
-first, and one with hold is sent what it was. No push from the side is felt in the ring, and in its
-middle 8 mm nothing stops the arm. An answer says so.
+first, and one with hold is sent what it was. No push from the side is felt in the ring, and an
+answer says so.
+
+In the middle of it nothing stops a hand that comes from the side. So a move that would come to rest
+there from the side comes to rest up to 14 mm beside that, nearer to the base or farther out, where
+the arm has hold, and the answer to `move_tool` says by how much. On our practice engine 23 of 90
+such moves came to rest before, and all 90 since. A move straight up, down, in or out ends right
+where it was told.
 
 A job is then a chain of movements that the LLM puts together, and no program is written for a job.
 What is asked of each of them:
 
 - **The LLM decides and the movement carries out.** Where, which way, how far and how hard come from
-  the call, or are a default that stands in the call as the LLM reads it. A movement picks no
-  target, changes no number it was given and never starts again by itself. It may go slower than it
-  was asked to. It may stop early, and then says where and why.
+  the call, or are a default that stands in the call as the LLM reads it. A movement picks no target
+  and never starts again by itself. It changes a number it was given only where that one does not go
+  and the nearest does, and its answer says so. It may go slower than it was asked to. It may stop
+  early, and then says where and why.
 - **It is general.** Nothing in it is about one job, one thing or one scene.
 - **It chains.** It starts from wherever the arm is, ends at rest, and its answer has what the next
   call needs. Where one certain call can go next, the answer gives it ready to send. In our practice
@@ -161,7 +210,7 @@ with what was tried and left out.
 | `tip_over`, then `take` leaning, `carry` and `set_down` | a box of 1 kg that stands 18 cm high among other things, brought over the 19 cm wall of its bin in 8 of 12 tries by a script that was told which way is free. By one that was told nothing and began each time with the same way 7 of 12, and 4 of 12 with nothing asked of the looks. With four other boxes, in 12 places where mostly no way was free, 3 of 12 either way | 1 of 12 by `hop`. 6 of 12 with `feel` and `swing` for the push, which have to be told the line, which way round it and how far |
 | `carry`, leaning | 3 of 15 things of 0.6 to 1.5 kg lost on the way, for one number | 11 of 15 with the hand straight down, 3 with three angles that the pilot reckons |
 | `lay_down` | 8 of 9 long things that hung with an end down laid, 5 of them within 4 cm of their place and 3 at 4 to 9 cm | 2 of 9 within 5 cm, by `set_down`, in a practice engine whose fingers held things better |
-| `stand_up` | 19 of 19 things that lay | 7 of 12 by `take`, `carry` and `set_down`, 8 of 14 by a push with `swing` |
+| `stand_up` | 19 of 19 things that lay, held near one end by a script that knew where. By the calls that `measure` and its own answers name 34 of 42, half of them within 7.4 s. Of what is too wide for the hand, by its narrower end, 34 of 36 | 7 of 12 by `take`, `carry` and `set_down`, 8 of 14 by a push with `swing`. Against the second count 45 of 70, by `take` and then `stand_up` |
 | `pull` | 21 of 24 drawers and doors opened, no hinge named | 17 of 24, with the hinge named to 3 cm |
 | `press` | the push held for its second on 10 of 10 tables | 2 of 10 |
 | `wipe` | in touch all of the way on 9 of 10 tables, near its push on 80% of it | 6 of 10, 36% |
@@ -306,7 +355,7 @@ first run there.
 `robolab:sim` connects to that far end. `--address` names its port, and `127.0.0.1:8795` is taken
 where none is given. `127.0.0.1:8795/3` is that far end's third episode and no other, which is how
 the runner below gives each session its own. Where nothing has moved yet in an episode, the arm is
-held still for a second first, since things still fall into their place then. For a RoboLab on
+held still for half a second first, since things still fall into their place then. For a RoboLab on
 another computer, open a tunnel first and leave it open:
 
 ```bash
@@ -499,12 +548,19 @@ uv run --no-sync roboglot-robolab run kimi --billing nebius \
 - **So Kimi's pictures are saved again** at JPEG quality 60, which is a quarter of their bytes, and
   as wide and as high as they were. In 6 rounds of tries the two of a look came through every time
   so, and never as they had been.
-- **What is turned down even so is asked again,** and after five refusals with the pictures of the
-  last look alone, since a long flight may have too many that are not in the cache. Where that look
-  was a close-up alone, the last one at the whole goes along. The pilot flies on without the older
-  ones, and `form.md` says in how many sessions that happened. After about two minutes the session
-  gives up, and the runner asks on from there for as long as `--max-wait-hours` allows. The
-  simulator stands still meanwhile.
+- **What is turned down even so is asked again,** every minute after the first few tries, for as
+  long as `--max-wait-hours` allows. The simulator stands still meanwhile, and the session stays as
+  it is. After two minutes `status` says that it waits, and for what.
+- **After five refusals every other try has the pictures of the last look alone,** since a long
+  flight may have too many that are not in the cache. Where that look was a close-up alone, the last
+  one at the whole goes along. Once Nebius takes such a request the pilot flies on without the older
+  ones, and `form.md` says in how many sessions that happened.
+- **A key, an account or an LLM that Nebius no longer knows is waited for in the same way,** if it
+  has answered in this run before. `status` then says that something is wrong. Put money on the
+  account, for instance, and every flight in the air goes on where it was. Before the first answer
+  such a refusal stops the run at once, and costs no episode.
+- **A request that hangs is given up:** after 20 seconds where it does not get through to Nebius, and
+  after four minutes without an answer. It is sent again at once.
 
 ## What is built, and what has not been run
 
