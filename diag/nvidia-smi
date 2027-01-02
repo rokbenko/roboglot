@@ -1,0 +1,12 @@
+#!/bin/sh
+# a stand-in for a machine without a card. Until the first restart its driver is upgraded and does not answer
+if [ -e /run/mismatch ]; then echo "Failed to initialize NVML: Driver/library version mismatch"; exit 18; fi
+case "$*" in
+  *name,memory.total,driver_version*) echo "NVIDIA GeForce RTX 3090, 24576, 580.95.05" ;;
+  *name,memory.total*) echo "NVIDIA GeForce RTX 3090, 24576" ;;
+  *driver_version*) echo 580.95.05 ;;
+  *memory.used,*) echo "1 MiB, 0 %" ;;
+  *memory.used*) echo 7000 ;;
+  *memory.total*) echo 24576 ;;
+  *) echo "GPU 0: a stand-in for a card" ;;
+esac

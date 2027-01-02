@@ -1,0 +1,64 @@
+# Throwaway, and never for main. The whole way to the leaderboard, less all that needs a card: the rented machines are
+# virtual ones, booted from the image that Vast.ai starts its own from. The engine is the package's own small world with
+# four tasks, and the LLM's service is a stand-in on each machine. No secret is needed, and nothing of NVIDIA's is fetched.
+name: diag full run
+on:
+  push:
+    branches: ["diag/full-run"]
+permissions:
+  contents: read
+concurrency:
+  group: diag-full-run
+  cancel-in-progress: true
+jobs:
+  rehearsal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [one, three, claude]
+    env:
+      IMAGE: docker.io/vastai/kvm:cuda-12.9.1-auto
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: room, and the machines' disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/share/swift || true
+          sudo mkdir -p /mnt/vm && sudo chown "$USER" /mnt/vm; df -h / /mnt; free -g
+          sudo apt-get update -qq && sudo apt-get install -y -qq qemu-system-x86 qemu-utils cloud-image-utils > /dev/null
+          sudo chmod 666 /dev/kvm; sudo sysctl -w vm.overcommit_memory=1
+          docker pull --quiet "$IMAGE" && docker create --name look "$IMAGE" true
+          docker cp look:/root/images/ubuntu.img /mnt/vm/ubuntu.img
+          docker rm look && docker image rm "$IMAGE" > /dev/null
+          pipx install uv==0.12.21 && uv --version
+          mkdir -p ~/.ssh && ssh-keygen -q -t ed25519 -N '' -C robolab-box -f ~/.ssh/robolab_box
+          python3 diag/user_data.py diag ~/.ssh/robolab_box.pub > /tmp/user-data
+          grep -E '^(COMMIT|MOVEMENTS)=' diag/names-7.sh; df -h / /mnt
+
+      - name: ${{ matrix.what }}
+        timeout-minutes: 125
+        run: bash diag/${{ matrix.what }}.sh
+
+      - name: a look at what there is
+        if: always()
+        run: |
+          for one in /tmp/w-*.txt; do echo; echo "######## $one"; tail -n 25 "$one" | cut -c1-250; done
+          ls -la /tmp/results/*/ /tmp/results/*/machines/* /tmp/results/*/parts | head -150
+          for one in /tmp/results/*/machines/*/; do echo; echo "######## $one"; cut -c1-220 "$one/log.txt" | tail -n 150; cat "$one/tell.txt" "$one/copy.txt"; done
+          for one in /tmp/serial-*.txt; do echo "--- $one"; tail -n 5 "$one" | cut -c1-200; done
+          free -g; df -h / /mnt
+          cp diag/gate-1.md /tmp/w-*.txt /tmp/results/ || true
+          mv /tmp/machine-3.tar.gz /tmp/results/ || true
+          tar -C /tmp --exclude=uv-cache --exclude=code --exclude=entry --exclude=scored -cf /tmp/results.tar results && ls -la /tmp/results.tar
+
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.what }}
+          path: /tmp/results.tar
+          compression-level: 0
+          retention-days: 5

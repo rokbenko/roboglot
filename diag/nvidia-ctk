@@ -1,0 +1,3 @@
+#!/bin/sh
+# a stand-in for NVIDIA's container toolkit, so that the set-up finds one and fetches none
+echo "a stand-in for: nvidia-ctk $*" >&2

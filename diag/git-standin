@@ -1,0 +1,12 @@
+#!/bin/bash
+# RoboLab's checkout is a stand-in: nothing of NVIDIA's is fetched
+if [ "${1-}" = -C ] && [[ ${2-} == */RoboLab ]]; then
+  folder=$2; shift 2
+  case "$*" in
+    rev-parse*) echo 364f1b8888b6e15f45a87bc918f815cc5ac845ab ;;
+    "lfs pull") mkdir -p "$folder/docker"; printf '#!/bin/bash\n/usr/bin/docker tag ubuntu:24.04 "robolab:$1" && echo "a stand-in for the build"\n' > "$folder/docker/build_docker.sh" ;;
+    *) echo "a stand-in for: git $*" >&2 ;;
+  esac
+  exit 0
+fi
+exec /usr/bin/git "$@"
